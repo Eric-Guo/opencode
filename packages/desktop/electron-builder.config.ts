@@ -51,22 +51,10 @@ function resolveChannel() {
 }
 
 const APP_IDS = {
-  dev: "ai.opencode.desktop.dev",
+  dev: "ai.opencode.desktop",
   beta: "ai.opencode.desktop.beta",
   prod: "ai.opencode.desktop",
 } as const
-
-// The update service answers a multi-range request that carries electron-updater's `Cache-Control: no-cache` with the
-// whole file instead of `multipart/byteranges`, so every differential download failed and fell back to the full
-// installer. One range per request keeps it differential.
-function updateFeed(feed: "dev" | "beta" | "latest") {
-  return {
-    provider: "generic",
-    url: `https://opencode.ai/update/api/${feed}/desktop/opencode/`,
-    channel: "latest",
-    useMultipleRangeRequest: false,
-  }
-}
 
 // libappimage (used by AppImageLauncher) resolves the .desktop entry inside an
 // AppImage by globbing `*.desktop` at the squashfs root. If the main
@@ -81,23 +69,22 @@ function linuxExecutableName(appId: string): string {
   return appId.replace(/\.desktop$/, "")
 }
 
-const getBase = (appId: string): Configuration => {
+const getBase = (appId: string, updateUrl: string): Configuration => {
   const target = getCurrentCli()
   const binding = previewBinding(target.os, target.cpu)
   const desktopName = `${appId}.desktop`
   const channel = resolveChannel()
   const iconChannel = channel === "dev" ? "prod" : channel
   const iconDir = `icons/${iconChannel}`
-  const updateUrl = `https://cybros.thape.com.cn/system/opencode/desktop/${channel}`
 
   return {
-    artifactName: "opencode-desktop-${os}-${arch}.${ext}",
+    artifactName: "SigmaAgents-${os}-${arch}-${version}.${ext}",
     beforePack: async () => {
       await execFileAsync("bun", ["install", "--cwd", thapeConfigDir])
       await mkdir(generatedDir, { recursive: true })
       await writeFile(
         path.join(generatedDir, "app-update.yml"),
-        `provider: generic\nurl: ${updateUrl}\nchannel: latest\n`,
+        `provider: generic\nurl: ${updateUrl}\nchannel: latest\nuseMultipleRangeRequest: false\n`,
         "utf8",
       )
     },
@@ -298,20 +285,24 @@ const getBase = (appId: string): Configuration => {
 
 export function getConfig() {
   const channel = resolveChannel()
-  const updateUrl = `https://cybros.thape.com.cn/system/opencode/desktop/${channel}`
   const appId = APP_IDS[channel]
-  const base = getBase(appId)
+  const updateUrl = `https://cybros.thape.com.cn/system/opencode/desktop/${channel}`
+
+  const base = {
+    ...getBase(appId, updateUrl),
+    // Request one range at a time so differential updates work with the update service.
+    publish: { provider: "generic", url: updateUrl, channel: "latest", useMultipleRangeRequest: false },
+  } satisfies Configuration
 
   switch (channel) {
     case "dev": {
       return {
         ...base,
         appId,
-        productName: "OpenCode Dev",
-        publish: updateFeed("dev"),
+        productName: "SigmaAgents",
         deb: { fpm: [...previewCompressionFpm("deb"), metainfoFpm(appId)] },
         rpm: {
-          packageName: "opencode-dev",
+          packageName: "sigma-agents",
           fpm: [rpmNoBuildIdLinksFpm, ...previewCompressionFpm("rpm"), metainfoFpm(appId)],
         },
       }
@@ -323,7 +314,6 @@ export function getConfig() {
         appId,
         productName: "OpenCode Beta",
         protocols: { name: "OpenCode Beta", schemes: ["opencode"] },
-        publish: updateFeed("beta"),
         deb: { fpm: [...previewCompressionFpm("deb"), metainfoFpm(appId)] },
         rpm: {
           packageName: "opencode-beta",
@@ -343,7 +333,6 @@ export function getConfig() {
         mac: { ...base.mac, icon: "resources/icons/icon.icon" },
         // The DMG volume icon would otherwise use the same actool-generated ICNS.
         dmg: { icon: "resources/icons/icon.icns" },
-        publish: updateFeed("latest"),
         deb: { fpm: [metainfoFpm(appId), legacyDesktopEntryFpm] },
         rpm: { packageName: "opencode", fpm: [rpmNoBuildIdLinksFpm, metainfoFpm(appId), legacyDesktopEntryFpm] },
       }
