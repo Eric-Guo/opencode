@@ -28,6 +28,7 @@ import { useWorkspacesPrefetch } from "./workspaces/queries"
 import { SettingsProjects } from "./workspaces/projects"
 import { SettingsExtensions } from "./providers/extensions"
 import { SettingsAbout } from "./about/about"
+import { useSettingsDialogTitle } from "./title"
 import { SettingsServerDataScope } from "./server-scope"
 import { SettingsNavigation, SettingsPanel, type SettingsNavGroup } from "./navigation"
 import { SettingsProjectGeneral } from "./workspaces/project"
@@ -213,6 +214,9 @@ function RootSettings() {
       surface.open("general")
   })
 
+  const serverCtx = useServerCtx(reachable)
+  const title = useSettingsDialogTitle(() => serverCtx()?.sync)
+
   const selectServer = (server: ServerConnection.Any) => surface.selectServer(ServerConnection.key(server))
 
   const addServer = () => void dialog.push(() => <DialogServer mode="add" onSave={selectServer} />)
@@ -232,7 +236,7 @@ function RootSettings() {
 
   const groups = createMemo<SettingsNavGroup[]>(() =>
     [
-      { items: rootClientTabs.map((item) => ({ ...item, label: language.t(item.label) })) },
+      { label: title(), items: rootClientTabs.map((item) => ({ ...item, label: language.t(item.label) })) },
       {
         items: [
           ...visibleServerTabs().map((item) => ({
