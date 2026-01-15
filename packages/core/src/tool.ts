@@ -170,6 +170,8 @@ export interface Snapshot {
     readonly cancel?: Effect.Effect<void>
     /** Surviving request definitions, keyed by the names advertised after session context hooks. */
     readonly definitions?: ReadonlyMap<string, ToolDefinition>
+    /** Execute a registered Code Mode tool by its effective name for trusted debug callers. */
+    readonly allowUnadvertised?: boolean
   }) => Effect.Effect<NormalizedResult, Tool.Error>
   /**
    * A restarted server resumes the execute call saved on its running part. None when no snapshot this build can resume
@@ -728,7 +730,7 @@ const layer = Layer.effect(
               // A tool this request only offers inside Code Mode, called by the model at the top level or renamed there by
               // a plugin, runs as a Code Mode call when the request offered execute.
               const found =
-                codemode && name !== "execute" && !direct.has(name) && offersExecute()
+                codemode && !input.allowUnadvertised && name !== "execute" && !direct.has(name) && offersExecute()
                   ? CodeModeTool.find(codemode.inventory, name)
                   : undefined
               if (codemode && (name === "execute" || found)) {
@@ -765,6 +767,9 @@ const layer = Layer.effect(
               }
               const tool = direct.get(name)
               if (tool) return yield* executeTool(tool, name, event.input, context, reachable)
+              const unadvertised = input.allowUnadvertised && codemode ? CodeModeTool.find(codemode.inventory, name) : undefined
+              if (unadvertised)
+                return yield* executeTool(unadvertised.registration, unadvertised.id, event.input, context, reachable)
               return yield* new Tool.Error({
                 message: `No tool named "${name}" is currently available. Please use a tool from the available tool list.`,
               })
