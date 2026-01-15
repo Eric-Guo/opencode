@@ -2467,6 +2467,27 @@ pub fn debug_location_evict(input: &DebugLocationEvictInput) -> Call<()> {
     call
 }
 
+/// `GET /api/debug/agent/:agentID/tool` (`agent.tools`)
+pub fn debug_agent_tools(input: &DebugAgentToolsInput) -> Call<DebugAgentToolsOutput> {
+    let mut call = Call::new("GET", String::new(), Reply::Json, 200, &[400, 401, 404, 503]);
+    call.path = format!("/api/debug/agent/{}/tool", call.param(&input.agent_id));
+    if let Some(value) = &input.location {
+        call.query("location", value);
+    }
+    call
+}
+
+/// `POST /api/debug/agent/:agentID/tool/:toolID` (`agent.executeTool`)
+pub fn debug_agent_execute_tool(input: &DebugAgentExecuteToolInput) -> Call<DebugAgentExecuteToolOutput> {
+    let mut call = Call::new("POST", String::new(), Reply::Json, 200, &[400, 401, 403, 404, 503]);
+    call.path = format!("/api/debug/agent/{}/tool/{}", call.param(&input.agent_id), call.param(&input.tool_id));
+    if let Some(value) = &input.location {
+        call.query("location", value);
+    }
+    call.json(&input.payload);
+    call
+}
+
 /// `GET /api/experimental/migration/v1` (`v1.status`)
 pub fn experimental_migration_v1_status() -> Call<ExperimentalMigrationV1StatusOutput> {
     Call::new("GET", "/api/experimental/migration/v1".to_owned(), Reply::Json, 200, &[400, 401])
@@ -2526,6 +2547,11 @@ pub fn config_get(input: &ConfigGetInput) -> Call<ConfigGetOutput> {
 /// `GET /api/config/shell` (`shells`)
 pub fn config_shells() -> Call<ConfigShellsOutput> {
     Call::new("GET", "/api/config/shell".to_owned(), Reply::Json, 200, &[400, 401, 404])
+}
+
+/// `GET /global/config` (`global`)
+pub fn config_global() -> Call<ConfigGlobalOutput> {
+    Call::new("GET", "/global/config".to_owned(), Reply::Json, 200, &[400, 401, 404])
 }
 
 /// `PATCH /api/experimental/config` (`update`)
@@ -3795,6 +3821,22 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
                 ),
             )
         }
+        "debug.agent.tools" => Some((|| {
+            Ok(debug_agent_tools(&DebugAgentToolsInput {
+                agent_id: field(input, "agentID")?,
+                location: field(input, "location")?,
+            })
+            .cast())
+        })()),
+        "debug.agent.executeTool" => Some((|| {
+            Ok(debug_agent_execute_tool(&DebugAgentExecuteToolInput {
+                agent_id: field(input, "agentID")?,
+                tool_id: field(input, "toolID")?,
+                location: field(input, "location")?,
+                payload: field(input, "payload")?,
+            })
+            .cast())
+        })()),
         "experimental.migration.v1.status" => Some((|| Ok(experimental_migration_v1_status().cast()))()),
         "websearch.providers" => {
             Some((|| Ok(websearch_providers(&WebsearchProvidersInput { location: field(input, "location")? }).cast()))())
@@ -3815,6 +3857,7 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
         })()),
         "config.get" => Some((|| Ok(config_get(&ConfigGetInput { location: field(input, "location")? }).cast()))()),
         "config.shells" => Some((|| Ok(config_shells().cast()))()),
+        "config.global" => Some((|| Ok(config_global().cast()))()),
         "experimental.config.update" => Some((|| {
             Ok(experimental_config_update(&ExperimentalConfigUpdateInput {
                 shell: field(input, "shell")?,
