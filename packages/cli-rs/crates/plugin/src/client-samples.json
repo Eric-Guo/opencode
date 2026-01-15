@@ -201,6 +201,8 @@
 "debug.heapDump":{"directory":"s1"},
 "debug.location.list":{},
 "debug.location.evict":{"location":{"directory":"s3"}},
+"debug.agent.tools":{"agentID":"s0","location":{"directory":"s3"}},
+"debug.agent.executeTool":{"agentID":"s0","toolID":"s0","location":{"directory":"s3"},"payload":{"key":"any"}},
 "experimental.migration.v1.status":{},
 "websearch.providers":{"location":{"directory":"s3"}},
 "websearch.query":{"location":{"directory":"s3"},"query":"s0","providerID":"s0"},
@@ -208,5 +210,6 @@
 "experimental.flag.get":{"location":{"directory":"s3"}},
 "config.get":{"location":{"directory":"s3"}},
 "config.shells":{},
+"config.global":{},
 "experimental.config.update":{"shell":"s1","agents":{"key":{"model":"s3"}},"experimental":{"mcp_apps":true,"env_secrets":true}}
 }

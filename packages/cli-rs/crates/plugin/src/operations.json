@@ -201,6 +201,8 @@
 "debug.heapDump":{"method":"POST","path":"/api/debug/heap-dump","fields":[["directory","query",true,"string?"]],"body":null,"reply":"json"},
 "debug.location.list":{"method":"GET","path":"/api/debug/location","fields":[],"body":null,"reply":"json"},
 "debug.location.evict":{"method":"DELETE","path":"/api/debug/location","fields":[["location","query",true,"{ directory: string? }?"]],"body":null,"reply":"empty"},
+"debug.agent.tools":{"method":"GET","path":"/api/debug/agent/:agentID/tool","fields":[["agentID","params",false,"string"],["location","query",true,"{ directory: string? }?"]],"body":null,"reply":"json"},
+"debug.agent.executeTool":{"method":"POST","path":"/api/debug/agent/:agentID/tool/:toolID","fields":[["agentID","params",false,"string"],["toolID","params",false,"string"],["location","query",true,"{ directory: string? }?"],["payload","payload",false,null]],"body":"json","reply":"json"},
 "experimental.migration.v1.status":{"method":"GET","path":"/api/experimental/migration/v1","fields":[],"body":null,"reply":"json"},
 "websearch.providers":{"method":"GET","path":"/api/websearch/provider","fields":[["location","query",true,"{ directory: string? }?"]],"body":null,"reply":"json"},
 "websearch.query":{"method":"POST","path":"/api/websearch","fields":[["location","query",true,"{ directory: string? }?"],["query","payload",false,null],["providerID","payload",true,null]],"body":"object","reply":"json"},
@@ -208,5 +210,6 @@
 "experimental.flag.get":{"method":"GET","path":"/api/experimental/flag","fields":[["location","query",true,"{ directory: string? }?"]],"body":null,"reply":"json"},
 "config.get":{"method":"GET","path":"/api/config","fields":[["location","query",true,"{ directory: string? }?"]],"body":null,"reply":"json"},
 "config.shells":{"method":"GET","path":"/api/config/shell","fields":[],"body":null,"reply":"json"},
+"config.global":{"method":"GET","path":"/global/config","fields":[],"body":null,"reply":"json"},
 "experimental.config.update":{"method":"PATCH","path":"/api/experimental/config","fields":[["shell","payload",true,null],["agents","payload",true,null],["experimental","payload",true,null]],"body":"object","reply":"empty"}
 }

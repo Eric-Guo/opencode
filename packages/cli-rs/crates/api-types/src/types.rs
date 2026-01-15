@@ -13560,6 +13560,46 @@ pub struct DebugLocationEvictInput {
     pub location: Option<LocationQueryInput>,
 }
 
+/// Input of `Client::debug_agent_tools`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DebugAgentToolsInput {
+    pub agent_id: AgentID,
+    pub location: Option<LocationQueryInput>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct DebugAgentToolsOutput {
+    pub location: LocationPublicRef,
+    pub data: IndexMap<String, bool>,
+}
+
+/// `AgentToolParams`
+pub type AgentToolParams = IndexMap<String, serde_json::Value>;
+
+/// Input of `Client::debug_agent_execute_tool`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DebugAgentExecuteToolInput {
+    pub agent_id: AgentID,
+    pub tool_id: String,
+    pub location: Option<LocationQueryInput>,
+    pub payload: AgentToolParams,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct AgentToolResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<serde_json::Value>,
+    pub content: Vec<ToolContent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<IndexMap<String, serde_json::Value>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct DebugAgentExecuteToolOutput {
+    pub location: LocationPublicRef,
+    pub data: AgentToolResult,
+}
+
 literal_enum! {
 ExperimentalMigrationV1StatusOutput2Variant1Status {
     Required => "required",
@@ -13913,6 +13953,8 @@ pub struct ConfigEntryDocumentInfoAgentsValueRequest {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ConfigEntryDocumentInfoAgentsValue {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<ConfigEntryDocumentInfoModel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -14807,6 +14849,8 @@ pub struct ConfigEntryDocumentInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub automations: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clerk_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permissions: Option<PermissionRuleset>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policies: Option<Vec<ConfigEntryDocumentInfoPoliciesItem>>,
@@ -14915,6 +14959,12 @@ pub struct ConfigShellOption {
 
 /// Output of `Client::config_shells`.
 pub type ConfigShellsOutput = Vec<ConfigShellOption>;
+
+/// `GlobalConfig`
+pub type GlobalConfig = IndexMap<String, serde_json::Value>;
+
+/// Output of `Client::config_global`.
+pub type ConfigGlobalOutput = GlobalConfig;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ExperimentalConfigUpdateInputAgentsValue {
