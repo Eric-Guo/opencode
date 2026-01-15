@@ -270,6 +270,8 @@ impl Client {
         DebugLocationListOutput
     );
     endpoint!(" `DELETE /api/debug/location` (`location.evict`)", debug_location_evict, debug_location_evict_call, empty, (), input: DebugLocationEvictInput);
+    endpoint!(" `GET /api/debug/agent/:agentID/tool` (`agent.tools`)", debug_agent_tools, debug_agent_tools_call, json, DebugAgentToolsOutput, input: DebugAgentToolsInput);
+    endpoint!(" `POST /api/debug/agent/:agentID/tool/:toolID` (`agent.executeTool`)", debug_agent_execute_tool, debug_agent_execute_tool_call, json, DebugAgentExecuteToolOutput, input: DebugAgentExecuteToolInput);
     endpoint!(
         " `GET /api/experimental/migration/v1` (`v1.status`)",
         experimental_migration_v1_status,
@@ -283,5 +285,6 @@ impl Client {
     endpoint!(" `GET /api/experimental/flag` (`get`)", experimental_flag_get, experimental_flag_get_call, json, ExperimentalFlagGetOutput, input: ExperimentalFlagGetInput);
     endpoint!(" `GET /api/config` (`get`)", config_get, config_get_call, json, ConfigGetOutput, input: ConfigGetInput);
     endpoint!(" `GET /api/config/shell` (`shells`)", config_shells, config_shells_call, json, ConfigShellsOutput);
+    endpoint!(" `GET /global/config` (`global`)", config_global, config_global_call, json, ConfigGlobalOutput);
     endpoint!(" `PATCH /api/experimental/config` (`update`)", experimental_config_update, experimental_config_update_call, empty, (), input: ExperimentalConfigUpdateInput);
 }

@@ -1051,6 +1051,14 @@ declare module "opencode:plugin" {
     permissions: PermissionRuleset
   }
 
+  export type AgentToolParams = Record<string, unknown>
+
+  export type AgentToolResult = {
+    output?: unknown
+    content: ToolContent[]
+    metadata?: Record<string, unknown> | null
+  }
+
   export type AgentUpdated = _Event1<"agent.updated", unknown>
 
   export type ApiLocationRef = {
@@ -1324,6 +1332,7 @@ declare module "opencode:plugin" {
   export type CommandUpdated = _Event1<"command.updated", unknown>
 
   export type ConfigAgentEncoded = {
+    name?: string
     model?: ConfigModelShort | {
       providerID: string
       model: string
@@ -1416,6 +1425,7 @@ declare module "opencode:plugin" {
     username?: string
     timezone?: string
     automations?: boolean
+    clerk_code?: string
     permissions?: PermissionRuleset
     policies?: Array<{
       action: "provider.use" | "tool.use" | "experimental.tool.auto" | "experimental.permission.save" | "experimental.server.pair" | "integration.connect" | "integration.use" | "mcp.use" | "skill.use" | "plugin.use" | "websearch.use"
@@ -2226,6 +2236,8 @@ declare module "opencode:plugin" {
     id: GenerateVideoID
     status: "running"
   }
+
+  export type GlobalConfig = Record<string, unknown>
 
   export type InstallationUpdateAvailable = _Event1<"installation.update-available", {
     version: string
@@ -3436,6 +3448,12 @@ declare module "opencode:plugin" {
     sessionID: SessionID
   }>
 
+  export type SessionFileGenerated = _Event2<"session.file.generated", {
+    sessionID: SessionID
+    assistantMessageID: SessionMessageID
+    file: SessionMessageAssistantFile
+  }>
+
   export type SessionForkBoundary = {
     type: "before"
     messageID: SessionMessageID
@@ -3638,7 +3656,7 @@ declare module "opencode:plugin" {
     agent: AgentID
     model: ModelRef
     credentialID?: CredentialID
-    content: Array<SessionMessageAssistantText | SessionMessageAssistantReasoning | SessionMessageAssistantTool>
+    content: Array<SessionMessageAssistantText | SessionMessageAssistantReasoning | SessionMessageAssistantFile | SessionMessageAssistantTool>
     snapshot?: {
       start?: SnapshotID
       end?: SnapshotID
@@ -3651,6 +3669,15 @@ declare module "opencode:plugin" {
     tokens?: TokenUsageInfo
     error?: SessionStructuredError
     retry?: SessionMessageAssistantRetry
+  }
+
+  export type SessionMessageAssistantFile = {
+    type: "file"
+    id: string
+    mime: string
+    filename?: string
+    url: string
+    native?: SessionMessageNative
   }
 
   export type SessionMessageAssistantReasoning = {
@@ -4418,7 +4445,7 @@ declare module "opencode:plugin" {
     resetsAt: number
   }
 
-  export type V2Event = LocationShutdown | ModelsDevRefreshed | CredentialUpdated | CredentialSwitched | IntegrationUpdated | ProviderUpdated | ModelUpdated | AgentUpdated | SessionCreated | SessionAgentSelected | SessionModelSelected | SessionMoved | SessionRenamed | SessionMetadataUpdated | SessionPermissions | SessionViewed | SessionArchived | SessionUnarchived | SessionUsageUpdated | SessionDeleted | SessionForked | SessionInboxDelivered | SessionInboxEnqueued | SessionInboxCancelled | SessionInboxDeliveryChanged | SessionExecutionStarted | SessionExecutionSucceeded | SessionExecutionFailed | SessionExecutionInterrupted | SessionInstructionsUpdated | SessionSynthetic | SessionSkillActivated | SessionShellStarted | SessionShellEnded | SessionStepStarted | SessionStepFirstToken | SessionStepStreamed | SessionStepEnded | SessionStepFailed | SessionTextStarted | SessionTextDelta | SessionTextEnded | SessionReasoningStarted | SessionReasoningDelta | SessionReasoningEnded | SessionToolInputStarted | SessionToolInputDelta | SessionToolInputEnded | SessionToolCalled | SessionToolDurable | SessionToolProgress | SessionToolSuccess | SessionToolFailed | SessionRetryScheduled | SessionCompactionStarted | SessionCompactionDelta | SessionCompactionEnded | SessionCompactionFailed | SessionRevertStaged | SessionRevertCleared | SessionRevertCommitted | FilesystemChanged | ReferenceUpdated | PermissionAsked | PermissionReplied | PluginUpdated | ProjectUpdated | WorktreeUpdated | WorktreeResolved | CommandUpdated | ConfigUpdated | SkillUpdated | PtyCreated | PtyUpdated | PtyExited | PtyDeleted | PersistentPtyAdded | PersistentPtyRemoved | PersistentPtyUpdated | ShellCreated | ShellExited | ShellDeleted | ExperimentalJobUpdated | FormCreated | FormReplied | FormCancelled | WebsearchUpdated | ExperimentalPushUpdated | ArtifactUpdated | EnvSecretUpdated | SessionStatusUpdated | SessionIdle | TuiPromptAppend | TuiCommandExecute | TuiToastShow | TuiSessionSelect | InstallationUpdated | InstallationUpdateAvailable | VcsBranchUpdated | McpStatusChanged | McpResourcesChanged | ExperimentalMcpEvent | ExperimentalSpaceResync | ExperimentalSpaceUpdated | ExperimentalSpaceDeleted | V2EventRpc | V2EventServerConnected
+  export type V2Event = LocationShutdown | ModelsDevRefreshed | CredentialUpdated | CredentialSwitched | IntegrationUpdated | ProviderUpdated | ModelUpdated | AgentUpdated | SessionCreated | SessionAgentSelected | SessionModelSelected | SessionMoved | SessionRenamed | SessionMetadataUpdated | SessionPermissions | SessionViewed | SessionArchived | SessionUnarchived | SessionUsageUpdated | SessionDeleted | SessionForked | SessionInboxDelivered | SessionInboxEnqueued | SessionInboxCancelled | SessionInboxDeliveryChanged | SessionExecutionStarted | SessionExecutionSucceeded | SessionExecutionFailed | SessionExecutionInterrupted | SessionInstructionsUpdated | SessionSynthetic | SessionSkillActivated | SessionShellStarted | SessionShellEnded | SessionStepStarted | SessionStepFirstToken | SessionStepStreamed | SessionStepEnded | SessionStepFailed | SessionTextStarted | SessionTextDelta | SessionTextEnded | SessionReasoningStarted | SessionReasoningDelta | SessionReasoningEnded | SessionFileGenerated | SessionToolInputStarted | SessionToolInputDelta | SessionToolInputEnded | SessionToolCalled | SessionToolDurable | SessionToolProgress | SessionToolSuccess | SessionToolFailed | SessionRetryScheduled | SessionCompactionStarted | SessionCompactionDelta | SessionCompactionEnded | SessionCompactionFailed | SessionRevertStaged | SessionRevertCleared | SessionRevertCommitted | FilesystemChanged | ReferenceUpdated | PermissionAsked | PermissionReplied | PluginUpdated | ProjectUpdated | WorktreeUpdated | WorktreeResolved | CommandUpdated | ConfigUpdated | SkillUpdated | PtyCreated | PtyUpdated | PtyExited | PtyDeleted | PersistentPtyAdded | PersistentPtyRemoved | PersistentPtyUpdated | ShellCreated | ShellExited | ShellDeleted | ExperimentalJobUpdated | FormCreated | FormReplied | FormCancelled | WebsearchUpdated | ExperimentalPushUpdated | ArtifactUpdated | EnvSecretUpdated | SessionStatusUpdated | SessionIdle | TuiPromptAppend | TuiCommandExecute | TuiToastShow | TuiSessionSelect | InstallationUpdated | InstallationUpdateAvailable | VcsBranchUpdated | McpStatusChanged | McpResourcesChanged | ExperimentalMcpEvent | ExperimentalSpaceResync | ExperimentalSpaceUpdated | ExperimentalSpaceDeleted | V2EventRpc | V2EventServerConnected
 
   export type V2EventRpc = {
     id: EventID
@@ -4831,6 +4858,7 @@ declare module "opencode:plugin" {
       get: (input?: {
         location?: { directory?: string }
       }) => Promise<ConfigEntry[]>
+      global: (input?: {}) => Promise<GlobalConfig>
       shells: (input?: {}) => Promise<ConfigShellOption[]>
     }
     credential: {
@@ -4854,6 +4882,24 @@ declare module "opencode:plugin" {
       }) => Promise<void>
     }
     debug: {
+      agent: {
+        executeTool: (input: {
+          agentID: string
+          toolID: string
+          location?: { directory?: string }
+          payload: AgentToolParams
+        }) => Promise<{
+          location: LocationPublicRef
+          data: AgentToolResult
+        }>
+        tools: (input: {
+          agentID: string
+          location?: { directory?: string }
+        }) => Promise<{
+          location: LocationPublicRef
+          data: Record<string, boolean>
+        }>
+      }
       heapDump: (input?: {
         directory?: string
       }) => Promise<{
