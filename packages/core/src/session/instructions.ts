@@ -12,6 +12,7 @@ import { EnvironmentPath } from "../environment/path.js"
 import type { FileAccess } from "../file-access.js"
 import { InstructionDiscovery } from "../instruction-discovery.js"
 import { Instructions } from "../instructions/index.js"
+import { InstructionVariable } from "../instruction-variable.js"
 import { Location } from "../location.js"
 import { SessionEvent } from "./event.js"
 import { MessageDecodeError } from "./error.js"
@@ -206,10 +207,15 @@ const layer = Layer.effect(
           (item): item is InstructionDiscovery.File => item instanceof InstructionDiscovery.File,
         )
         if (readable.length === 0) return
+        const substitute = yield* InstructionVariable.load(database.db, location.project.id)
+        const substituted = readable.map((file) =>
+          new InstructionDiscovery.File({ path: file.path, content: substitute(file.content) }),
+        )
+
         // Publish directly rather than through Session.synthetic to avoid a LocationServiceMap layer cycle.
         yield* bus.publish(SessionEvent.Synthetic, {
           sessionID: input.sessionID,
-          text: InstructionDiscovery.render(readable),
+          text: InstructionDiscovery.render(substituted),
           description: `Loaded ${readable.map((file) => describePath(root, file.path, environment.path)).join(", ")}`,
           metadata: { instruction: { paths: readable.map((file) => file.path) } },
         })
