@@ -1,6 +1,8 @@
+import { execFile } from "node:child_process"
 import { copyFile, readdir, stat } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import { promisify } from "node:util"
 
 import { Arch, type Configuration } from "electron-builder"
 import { NativeArch } from "../../script/native-arch"
@@ -9,7 +11,11 @@ import { CLI_BINARIES, getCurrentCli, nodePtyPackage } from "./script/utils"
 import { previewBinding, verifyPreviewBinding } from "./script/preview-binding"
 import { setMachOUuid } from "./script/macho-uuid"
 
+const execFileAsync = promisify(execFile)
+
 const packageDir = path.dirname(fileURLToPath(import.meta.url))
+
+const thapeConfigDir = path.join(packageDir, "resources", "thape-config")
 
 // The Electron 42 packaging update briefly installed Linux launchers/icons under
 // "opencode-desktop". Keep that hidden desktop entry around so existing GNOME/KDE
@@ -83,6 +89,9 @@ const getBase = (appId: string): Configuration => {
 
   return {
     artifactName: "opencode-desktop-${os}-${arch}.${ext}",
+    beforePack: async () => {
+      await execFileAsync("bun", ["install", "--cwd", thapeConfigDir])
+    },
     directories: {
       output: "dist",
       buildResources: "resources",
@@ -101,6 +110,7 @@ const getBase = (appId: string): Configuration => {
       "resources/**/*",
       "!resources/opencode-cli*",
       `!**/node_modules/@yuuang/ffi-rs-!(${binding}){,/**/*}`,
+      "!resources/thape-config/**",
       "!resources/icons/**",
       // Keep only the target platform's node-pty prebuild when cross-packaging with --cpu=*.
       ...CLI_BINARIES.filter((item) => item.os !== target.os || item.cpu !== target.cpu).map(
@@ -131,6 +141,16 @@ const getBase = (appId: string): Configuration => {
       {
         from: iconDir,
         to: "icons",
+      },
+      {
+        from: "resources/thape-config",
+        to: "thape-config",
+        filter: ["**/*", "!**/.git/**"],
+      },
+      {
+        from: "resources/thape-config/node_modules",
+        to: "thape-config/node_modules",
+        filter: ["**/*"],
       },
     ],
     // Electron stores cookies in plain text by default. The browser pane keeps sign-ins, so encrypt them with the OS
