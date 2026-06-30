@@ -1,4 +1,4 @@
-import { app, BrowserWindow, systemPreferences } from "electron"
+import { app, systemPreferences } from "electron"
 import { Effect } from "effect"
 import { WindowRpcs } from "../../shared/ipc-rpc"
 import { IpcPortHandoff } from "../ipc-transport"
@@ -6,6 +6,7 @@ import { ApplicationLifecycle } from "../lifecycle"
 import { Toasts } from "../notifications"
 import {
   getPinchZoomEnabled,
+  getWindowFromWebContents,
   setPinchZoomEnabled,
   setTaskbarBadge,
   setTaskbarProgress,
@@ -27,7 +28,7 @@ export const windowHandlers = WindowRpcs.toLayer(
 
     return WindowRpcs.of({
       WindowRequestAttention: (_args, context) =>
-        Effect.promise(() => requestAttention(BrowserWindow.fromWebContents(sender(handoff, context)))),
+        Effect.promise(() => requestAttention(getWindowFromWebContents(sender(handoff, context)))),
       WindowRequestMicrophone: () =>
         Effect.promise(() =>
           process.platform === "darwin" ? systemPreferences.askForMediaAccess("microphone") : Promise.resolve(true),
@@ -38,19 +39,18 @@ export const windowHandlers = WindowRpcs.toLayer(
         }),
       WindowThemeReady: (_args, context) =>
         Effect.sync(() => {
-          const win = BrowserWindow.fromWebContents(sender(handoff, context))
-
+          const win = getWindowFromWebContents(sender(handoff, context))
           if (!win) throw new Error("Window not found")
           setWindowThemeReady(win)
         }),
       WindowGetFocused: (_args, context) =>
-        Effect.sync(() => BrowserWindow.fromWebContents(sender(handoff, context))?.isFocused() ?? false),
+        Effect.sync(() => getWindowFromWebContents(sender(handoff, context))?.isFocused() ?? false),
       WindowGetFullscreen: (_args, context) =>
-        Effect.sync(() => BrowserWindow.fromWebContents(sender(handoff, context))?.isFullScreen() ?? false),
+        Effect.sync(() => getWindowFromWebContents(sender(handoff, context))?.isFullScreen() ?? false),
       WindowSetFocus: (_args, context) =>
-        Effect.sync(() => focusWindow(BrowserWindow.fromWebContents(sender(handoff, context)), app)),
+        Effect.sync(() => focusWindow(getWindowFromWebContents(sender(handoff, context)), app)),
       WindowShow: (_args, context) =>
-        Effect.sync(() => showWindow(BrowserWindow.fromWebContents(sender(handoff, context)))),
+        Effect.sync(() => showWindow(getWindowFromWebContents(sender(handoff, context)))),
       WindowOpenSettings: ({ url }) =>
         Effect.sync(() => {
           lifecycle.openSettingsWindow(url)
@@ -62,8 +62,7 @@ export const windowHandlers = WindowRpcs.toLayer(
         Effect.sync(() => {
           const contents = sender(handoff, context)
           contents.setZoomFactor(factor)
-          const win = BrowserWindow.fromWebContents(contents)
-
+          const win = getWindowFromWebContents(contents)
           if (win) updateTitlebar(win)
         }),
       WindowGetZoomLevel: () => Effect.sync(storedZoomLevel),
@@ -72,25 +71,24 @@ export const windowHandlers = WindowRpcs.toLayer(
       WindowSetPinchZoomEnabled: ({ enabled }) => Effect.sync(() => setPinchZoomEnabled(enabled)),
       WindowSetTitlebar: ({ theme }, context) =>
         Effect.sync(() => {
-          const win = BrowserWindow.fromWebContents(sender(handoff, context))
-
+          const win = getWindowFromWebContents(sender(handoff, context))
           if (win) setTitlebar(win, theme)
         }),
       WindowSetTrafficLightsPosition: (position, context) =>
         Effect.sync(() => {
-          const win = BrowserWindow.fromWebContents(sender(handoff, context))
+          const win = getWindowFromWebContents(sender(handoff, context))
 
           if (win) setTrafficLightsPosition(win, position)
         }),
       WindowSetTaskbarBadge: ({ count, description }, context) =>
         Effect.sync(() => {
-          const win = BrowserWindow.fromWebContents(sender(handoff, context))
+          const win = getWindowFromWebContents(sender(handoff, context))
 
           if (win) setTaskbarBadge(win, count, description)
         }),
       WindowSetTaskbarProgress: ({ mode }, context) =>
         Effect.sync(() => {
-          const win = BrowserWindow.fromWebContents(sender(handoff, context))
+          const win = getWindowFromWebContents(sender(handoff, context))
 
           if (win) setTaskbarProgress(win, mode)
         }),
