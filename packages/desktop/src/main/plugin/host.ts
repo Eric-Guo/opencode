@@ -59,7 +59,7 @@ import {
 import { SidecarCredentials } from "../service/sidecar-credentials"
 import type { Database } from "../storage/database"
 import type { StateStore } from "../storage/state"
-import { getLastFocusedWindow, getMainWindows, getRendererWindows, onMainWindow, onRendererWindow } from "../windows"
+import { getLastFocusedWindow, getMainWindows, getPrimaryWebContents, getRendererWindows, onMainWindow, onRendererWindow } from "../windows"
 import { PluginError } from "./error"
 import { createLifecycle, type ErrorLog, type Instance, type Revision } from "./lifecycle"
 import { createManager } from "./manager"
@@ -231,7 +231,8 @@ export function createHost(input: {
   const closed = new Set<(win: BrowserWindow) => void>()
   let nextEntry = 0
 
-  const broadcast = (event: DesktopEvent) => getRendererWindows().forEach((win) => emitIpcEvent(win.webContents, event))
+  const broadcast = (event: DesktopEvent) =>
+    getRendererWindows().forEach((win) => emitIpcEvent(getPrimaryWebContents(win), event))
   const changed = () => broadcast(new PluginsChanged({ list: installed() }))
 
   const subscribers = (ipc: string, window?: number) => {
@@ -261,7 +262,7 @@ export function createHost(input: {
 
       if (Exit.isFailure(encoded))
         return input.log("plugin state encoding failed", { ipc, cause: String(encoded.cause) })
-      emitIpcEvent(win.webContents, new PluginState({ ipc, state: encoded.value }))
+      emitIpcEvent(getPrimaryWebContents(win), new PluginState({ ipc, state: encoded.value }))
     })
   }
 
@@ -807,7 +808,7 @@ export function createHost(input: {
           if (window === undefined) return broadcast(event)
           const win = BrowserWindow.fromId(window)
 
-          if (win && !win.isDestroyed()) emitIpcEvent(win.webContents, event)
+          if (win && !win.isDestroyed()) emitIpcEvent(getPrimaryWebContents(win), event)
         },
         dispose,
       }
@@ -846,6 +847,7 @@ export function createHost(input: {
         return (created.windows ??= {
           get: (window) => getMainWindows().find((win) => win.id === window),
           list: getMainWindows,
+          contents: getPrimaryWebContents,
           focused: () => getLastFocusedWindow() ?? undefined,
           on: (event, handler) => {
             if (event === "open") return contribute(onMainWindow(handler))
@@ -943,7 +945,7 @@ export function createHost(input: {
   const wire = (win: BrowserWindow, main: boolean) => {
     const window = win.id
     const forget = () => input.subscriptions.forEach((ids) => ids.delete(window))
-    win.webContents.on(
+    getPrimaryWebContents(win).on(
       "did-start-navigation",
       (event: Electron.Event<{ isMainFrame: boolean; isSameDocument: boolean }>) => {
         if (!event.isMainFrame || event.isSameDocument) return
