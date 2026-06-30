@@ -1,13 +1,18 @@
 import { Schema } from "effect"
 import { Rpc, RpcGroup } from "effect/rpc"
 
-const ServerReadyData = Schema.Struct({
-  url: Schema.String,
-})
+const ServerReadyData = Schema.StructWithRest(Schema.Struct({ url: Schema.String }), [
+  Schema.Record(Schema.String, Schema.Unknown),
+])
 
 export const AppAwaitInitialization = Rpc.make("AppAwaitInitialization", { success: ServerReadyData })
 
 export const AppReconnectService = Rpc.make("AppReconnectService", { success: ServerReadyData })
+// Wire compatibility for existing bundled renderers. The optional extension owns the implementation.
+
+export const AppGetCybrosCurrentUser = Rpc.make("AppGetCybrosCurrentUser", {
+  success: Schema.Unknown,
+})
 
 // The waiting deep links, if this renderer is the first to take them. Renderers take once on startup and again on each
 // DeepLinkReceived.
@@ -78,8 +83,10 @@ export const AppSetNativeTranslations = Rpc.make("AppSetNativeTranslations", {
 
 export const AppRelaunch = Rpc.make("AppRelaunch")
 
+export const AppQuit = Rpc.make("AppQuit")
 export const AppRpcs = RpcGroup.make(
   AppAwaitInitialization,
+  AppGetCybrosCurrentUser,
   AppReconnectService,
   AppTakeDeepLinks,
   AppIsFirstLaunchOnboardingPending,
@@ -98,4 +105,5 @@ export const AppRpcs = RpcGroup.make(
   AppRecordFatalRendererError,
   AppSetNativeTranslations,
   AppRelaunch,
+  AppQuit,
 )
