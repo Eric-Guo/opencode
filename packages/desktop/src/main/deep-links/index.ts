@@ -4,7 +4,7 @@ import type { BrowserWindow } from "electron"
 import { consoleReturnWindow } from "../../shared/deep-links"
 import { DeepLinkReceived } from "../../shared/ipc-rpc/events"
 import { emitIpcEvent } from "../ipc-events"
-import { getLastFocusedWindow, getWindowByID } from "../windows"
+import { getLastFocusedWindow, getPrimaryWebContents, getWindowByID } from "../windows"
 
 export interface Interface {
   readonly receive: (urls: readonly string[]) => void
@@ -33,7 +33,7 @@ export function make(focus: (win: BrowserWindow | null) => void): Interface {
       const win = getLastFocusedWindow()
       focus(win)
 
-      if (win) emitIpcEvent(win.webContents, new DeepLinkReceived())
+      if (win) emitIpcEvent(getPrimaryWebContents(win), new DeepLinkReceived())
     },
     take: () => pending.splice(0),
   }
