@@ -36,17 +36,33 @@ const databaseLayer = (lock: Effect.Effect<Semaphore.Semaphore>, legacyCredentia
   Layer.effect(
     Service,
     Effect.gen(function* () {
+      yield* startupTrace("creating client")
       const db = yield* makeDatabase
-      // Durable Object SQLite rejects tuning pragmas and `PRAGMA foreign_keys` (which it enforces by default).
-      if (!EffectDrizzleSqlite.managesTransactionsNatively(db.$client)) {
+      yield* startupTrace("client created")
+      // An injected Durable Object client may run under a non-workerd module condition in tests.
+      const durableObject = EffectDrizzleSqlite.managesTransactionsNatively(db.$client)
+
+      if (!durableObject) {
+        yield* startupTrace("setting journal mode")
         yield* db.run("PRAGMA journal_mode = WAL")
+        yield* startupTrace("setting synchronous mode")
         yield* db.run("PRAGMA synchronous = NORMAL")
+        yield* startupTrace("setting busy timeout")
         yield* db.run("PRAGMA busy_timeout = 5000")
+        yield* startupTrace("setting cache size")
         yield* db.run("PRAGMA cache_size = -64000")
-        yield* db.run("PRAGMA foreign_keys = ON")
+        // Node's SQLite client enables foreign keys when opening the connection.
+        yield* db.run("PRAGMA foreign_keys = OFF")
       }
+      yield* startupTrace("applying migrations")
       const semaphore = yield* lock
       yield* semaphore.withPermit(DatabaseMigration.apply(db, { legacyCredentials }))
+      yield* startupTrace("migrations applied")
+      // Durable Object SQLite always enforces foreign keys and rejects the pragma.
+      if (!durableObject) {
+        yield* startupTrace("enabling foreign keys")
+        yield* db.run("PRAGMA foreign_keys = ON")
+      }
 
       return { db }
     }).pipe(Effect.orDie),
@@ -106,6 +122,11 @@ async function restrictToOwner(filename: string) {
 export const layerFromClient: Layer.Layer<Service, never, SqlClient.SqlClient | Global.Service> = databaseLayer(
   Semaphore.make(1),
 )
+
+function startupTrace(message: string) {
+  if (process.env.OPENCODE_STARTUP_TRACE !== "1") return Effect.void
+  return Effect.sync(() => console.log(`[database] ${message}`))
+}
 
 export function configured(options?: Options) {
   return makeGlobalNode({ service: Service, layer: layer(options), deps: [Global.node] })
