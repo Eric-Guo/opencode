@@ -903,7 +903,7 @@ function serviceEnv(root: string, content = "{}") {
     BUN_RUNTIME_TRANSPILER_CACHE_PATH: transpilerCache,
     HOME: root,
     OPENCODE_CONFIG_CONTENT: content,
-    OPENCODE_CONFIG_DIR: undefined,
+    OPENCODE_CONFIG_DIR: path.join(root, "config", "opencode"),
     OPENCODE_DB: path.join(root, "opencode.db"),
     OPENCODE_DISABLE_FILEWATCHER: "true",
     OPENCODE_DISABLE_MODELS_FETCH: "true",
