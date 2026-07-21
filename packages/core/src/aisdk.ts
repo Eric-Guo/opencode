@@ -649,10 +649,17 @@ function streamPartEvents(state: StreamState, event: LanguageModelV3StreamPart):
     case "stream-start":
     case "response-metadata":
     case "raw":
-    case "file":
     case "source":
     case "tool-approval-request":
       return []
+    case "file":
+      return [
+        StreamEvent.file({
+          mediaType: event.mediaType,
+          data: event.data,
+          native: nativeMetadata(event.providerMetadata),
+        }),
+      ]
     case "text-start":
       return openFragment(state, "text", event.id, nativeMetadata(event.providerMetadata))
     case "text-delta":
