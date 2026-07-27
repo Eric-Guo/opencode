@@ -43,6 +43,7 @@ import { ShellCapture } from "./shell/capture.js"
 import { ShellResult } from "./shell/result.js"
 import { ShellSelect } from "./shell/select.js"
 import { ToolOutput } from "./tool-output.js"
+import { API_KEY_ENV_NAMES } from "./thape-sso.js"
 
 export class NotFoundError extends Schema.TaggedError<NotFoundError>()("Shell.NotFoundError", {
   id: Shell.ID,
@@ -873,7 +874,16 @@ const layer = () =>
           cwd: input.cwd ?? cwdBase,
           timeout: input.timeout ?? 0,
           shell: target.shell ?? input.shell ?? (yield* shell.resolve({ priority: "config" })),
-          env: { ...baseEnv, TERM: "xterm-256color", OPENCODE_TERMINAL: "1" },
+          env: {
+            ...Object.fromEntries(
+              Object.entries(baseEnv ?? {}).filter(
+                ([key]) =>
+                  input.metadata?.protectThapeSsoApiKeys !== true || !API_KEY_ENV_NAMES.some((name) => name === key),
+              ),
+            ),
+            TERM: "xterm-256color",
+            OPENCODE_TERMINAL: "1",
+          },
         }
         yield* hooks.trigger("shell", "create.before", invocation)
         if (before) yield* before(invocation)
