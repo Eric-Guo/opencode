@@ -485,6 +485,7 @@ export const Plugin = {
                         sessionID: context.sessionID,
                         callID: (yield* CodeModeTool.Parent) ?? context.id,
                         ...(background ? { background: true } : {}),
+                        protectThapeSsoApiKeys: true,
                       },
                       waited: timeoutBackgrounds,
                       toolCall: {
