@@ -28,6 +28,11 @@ const selected = Info.make({
   ...Info.default(Provider.ID.make("test-provider"), ID.make("gemini")),
   package: Provider.aisdk("@ai-sdk/perplexity"),
 })
+const fallback = Info.make({
+  ...Info.default(Provider.ID.make("kimi-for-coding"), ID.make("k3")),
+  package: Provider.aisdk("@ai-sdk/mistral"),
+  variants: [{ id: VariantID.make("high") }],
+})
 const runtime = languageModel({
   id: "gemini",
   provider: "test-provider",
@@ -40,6 +45,7 @@ const providers = Layer.mock(Provider.Service, {
 })
 const models = Layer.mock(Model.Service, {
   get: () => Effect.succeed(selected),
+  default: () => Effect.succeed(fallback),
 })
 const integrations = Layer.mock(Integration.Service, {
   revision: () => 0,
@@ -1182,3 +1188,13 @@ const DECISION_RESPONSE =
 const WAV = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0, 0, 0, 0x57, 0x41, 0x56, 0x45])
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52])
+resolverIt.effect("uses the high variant for the fallback default model", () =>
+  Effect.gen(function* () {
+    const resolver = yield* ModelResolver.Service
+    const result = yield* resolver.resolve()
+
+    expect(result?.ref).toEqual(
+      Ref.make({ providerID: fallback.providerID, id: fallback.id, variant: VariantID.make("high") }),
+    )
+  }),
+)
