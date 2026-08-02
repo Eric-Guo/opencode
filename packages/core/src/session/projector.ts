@@ -1209,6 +1209,7 @@ function projectSession(
     case SessionEvent.Tool.Failed.type:
     case SessionEvent.Reasoning.Started.type:
     case SessionEvent.Reasoning.Ended.type:
+    case SessionEvent.File.Generated.type:
     case SessionEvent.RetryScheduled.type:
     case SessionEvent.Compaction.Started.type:
     case SessionEvent.Compaction.Failed.type:
