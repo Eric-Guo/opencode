@@ -210,7 +210,7 @@ export const File = Schema.Struct({
   type: Schema.tag("file"),
   mediaType: Schema.String,
   data: Schema.Union([Schema.String, Schema.Uint8Array]),
-  providerMetadata: Schema.optional(ProviderMetadata),
+  native: Schema.optional(NativeMetadata),
 }).annotate({ identifier: "LLM.Event.File" })
 export type File = Schema.Schema.Type<typeof File>
 
@@ -505,6 +505,16 @@ const reduceResponseState = (state: ResponseState, event: StreamEvent): Response
   switch (event.type) {
     case "compaction":
       state.parts.push(event)
+      break
+    case "file":
+      state.parts.push({
+        type: "media",
+        media:
+          typeof event.data === "string"
+            ? (Media.parseDataUrl(event.data) ?? Media.base64(event.data, event.mediaType))
+            : Media.bytes(event.data, event.mediaType),
+        native: event.native,
+      })
       break
     case "text-start":
       ensureSlot(state, "text", event.id, event.native)
