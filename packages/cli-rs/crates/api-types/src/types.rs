@@ -1382,6 +1382,18 @@ pub struct SessionMessageAssistantReasoning {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SessionMessageAssistantFile {
+    pub r#type: tag::File,
+    pub id: String,
+    pub mime: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filename: Option<String>,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native: Option<SessionMessageNative>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct SessionMessageToolStateStreaming {
     pub status: tag::Streaming,
     pub input: String,
@@ -1555,6 +1567,7 @@ pub struct SessionMessageAssistantTool {
 pub enum SessionMessageAssistantContentItem {
     Text(SessionMessageAssistantText),
     Reasoning(SessionMessageAssistantReasoning),
+    File(SessionMessageAssistantFile),
     Tool(SessionMessageAssistantTool),
     /// A member this client does not know, kept as it arrived.
     Unknown(serde_json::Value),
@@ -1571,6 +1584,7 @@ impl SessionMessageAssistantContentItem {
         match raw.field("type").as_str() {
             Some("text") => raw.variant().map(Self::Text),
             Some("reasoning") => raw.variant().map(Self::Reasoning),
+            Some("file") => raw.variant().map(Self::File),
             Some("tool") => raw.variant().map(Self::Tool),
             _ => raw.unknown().map(Self::Unknown),
         }
@@ -1583,6 +1597,7 @@ impl SessionMessageAssistantContentItem {
         match self {
             Self::Text(value) => value.r#type.as_str(),
             Self::Reasoning(value) => value.r#type.as_str(),
+            Self::File(value) => value.r#type.as_str(),
             Self::Tool(value) => value.r#type.as_str(),
             Self::Unknown(value) => value.get("type").and_then(serde_json::Value::as_str).unwrap_or_default(),
         }
@@ -1593,7 +1608,7 @@ impl SessionMessageAssistantContentItem {
         match self {
             Self::Text(value) => Some(value.text.as_str()),
             Self::Reasoning(value) => Some(value.text.as_str()),
-            Self::Tool(_) | Self::Unknown(_) => None,
+            Self::File(_) | Self::Tool(_) | Self::Unknown(_) => None,
         }
     }
 
@@ -1602,8 +1617,18 @@ impl SessionMessageAssistantContentItem {
         match self {
             Self::Text(value) => value.native.as_ref(),
             Self::Reasoning(value) => value.native.as_ref(),
+            Self::File(value) => value.native.as_ref(),
             Self::Tool(value) => value.native.as_ref(),
             Self::Unknown(_) => None,
+        }
+    }
+
+    /// The `id` field, of the members that have it.
+    pub fn id(&self) -> Option<&str> {
+        match self {
+            Self::File(value) => Some(value.id.as_str()),
+            Self::Tool(value) => Some(value.id.as_str()),
+            Self::Text(_) | Self::Reasoning(_) | Self::Unknown(_) => None,
         }
     }
 }
@@ -4363,6 +4388,29 @@ pub struct SessionReasoningEnded {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SessionFileGeneratedData {
+    #[serde(rename = "sessionID")]
+    pub session_id: SessionID,
+    #[serde(rename = "assistantMessageID")]
+    pub assistant_message_id: SessionMessageID,
+    pub file: SessionMessageAssistantFile,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SessionFileGenerated {
+    pub id: EventID,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub created: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<IndexMap<String, serde_json::Value>>,
+    pub r#type: tag::SessionFileGenerated,
+    pub durable: SessionCreatedDurable,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<LocationRef>,
+    pub data: SessionFileGeneratedData,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct SessionToolInputStartedData {
     #[serde(rename = "sessionID")]
     pub session_id: SessionID,
@@ -4723,6 +4771,7 @@ pub struct SessionUsageRecorded {
 pub enum SessionMessageAssistantContentEncoded {
     Text(SessionMessageAssistantText),
     Reasoning(SessionMessageAssistantReasoning),
+    File(SessionMessageAssistantFile),
     Tool(SessionMessageAssistantTool),
     /// A member this client does not know, kept as it arrived.
     Unknown(serde_json::Value),
@@ -4739,6 +4788,7 @@ impl SessionMessageAssistantContentEncoded {
         match raw.field("type").as_str() {
             Some("text") => raw.variant().map(Self::Text),
             Some("reasoning") => raw.variant().map(Self::Reasoning),
+            Some("file") => raw.variant().map(Self::File),
             Some("tool") => raw.variant().map(Self::Tool),
             _ => raw.unknown().map(Self::Unknown),
         }
@@ -4751,6 +4801,7 @@ impl SessionMessageAssistantContentEncoded {
         match self {
             Self::Text(value) => value.r#type.as_str(),
             Self::Reasoning(value) => value.r#type.as_str(),
+            Self::File(value) => value.r#type.as_str(),
             Self::Tool(value) => value.r#type.as_str(),
             Self::Unknown(value) => value.get("type").and_then(serde_json::Value::as_str).unwrap_or_default(),
         }
@@ -4761,7 +4812,7 @@ impl SessionMessageAssistantContentEncoded {
         match self {
             Self::Text(value) => Some(value.text.as_str()),
             Self::Reasoning(value) => Some(value.text.as_str()),
-            Self::Tool(_) | Self::Unknown(_) => None,
+            Self::File(_) | Self::Tool(_) | Self::Unknown(_) => None,
         }
     }
 
@@ -4770,8 +4821,18 @@ impl SessionMessageAssistantContentEncoded {
         match self {
             Self::Text(value) => value.native.as_ref(),
             Self::Reasoning(value) => value.native.as_ref(),
+            Self::File(value) => value.native.as_ref(),
             Self::Tool(value) => value.native.as_ref(),
             Self::Unknown(_) => None,
+        }
+    }
+
+    /// The `id` field, of the members that have it.
+    pub fn id(&self) -> Option<&str> {
+        match self {
+            Self::File(value) => Some(value.id.as_str()),
+            Self::Tool(value) => Some(value.id.as_str()),
+            Self::Text(_) | Self::Reasoning(_) | Self::Unknown(_) => None,
         }
     }
 }
@@ -4837,6 +4898,7 @@ pub enum SessionEventDurable {
     SessionTextEnded(SessionTextEnded),
     SessionReasoningStarted(SessionReasoningStarted),
     SessionReasoningEnded(SessionReasoningEnded),
+    SessionFileGenerated(SessionFileGenerated),
     SessionToolInputStarted(SessionToolInputStarted),
     SessionToolInputEnded(SessionToolInputEnded),
     SessionToolCalled(SessionToolCalled),
@@ -4899,6 +4961,7 @@ impl SessionEventDurable {
             Some("session.text.ended") => raw.variant().map(Self::SessionTextEnded),
             Some("session.reasoning.started") => raw.variant().map(Self::SessionReasoningStarted),
             Some("session.reasoning.ended") => raw.variant().map(Self::SessionReasoningEnded),
+            Some("session.file.generated") => raw.variant().map(Self::SessionFileGenerated),
             Some("session.tool.input.started") => raw.variant().map(Self::SessionToolInputStarted),
             Some("session.tool.input.ended") => raw.variant().map(Self::SessionToolInputEnded),
             Some("session.tool.called") => raw.variant().map(Self::SessionToolCalled),
@@ -4957,6 +5020,7 @@ impl SessionEventDurable {
             Self::SessionTextEnded(value) => value.r#type.as_str(),
             Self::SessionReasoningStarted(value) => value.r#type.as_str(),
             Self::SessionReasoningEnded(value) => value.r#type.as_str(),
+            Self::SessionFileGenerated(value) => value.r#type.as_str(),
             Self::SessionToolInputStarted(value) => value.r#type.as_str(),
             Self::SessionToolInputEnded(value) => value.r#type.as_str(),
             Self::SessionToolCalled(value) => value.r#type.as_str(),
@@ -5013,6 +5077,7 @@ impl SessionEventDurable {
             Self::SessionTextEnded(value) => value.id.as_str(),
             Self::SessionReasoningStarted(value) => value.id.as_str(),
             Self::SessionReasoningEnded(value) => value.id.as_str(),
+            Self::SessionFileGenerated(value) => value.id.as_str(),
             Self::SessionToolInputStarted(value) => value.id.as_str(),
             Self::SessionToolInputEnded(value) => value.id.as_str(),
             Self::SessionToolCalled(value) => value.id.as_str(),
@@ -5069,6 +5134,7 @@ impl SessionEventDurable {
             Self::SessionTextEnded(value) => value.created,
             Self::SessionReasoningStarted(value) => value.created,
             Self::SessionReasoningEnded(value) => value.created,
+            Self::SessionFileGenerated(value) => value.created,
             Self::SessionToolInputStarted(value) => value.created,
             Self::SessionToolInputEnded(value) => value.created,
             Self::SessionToolCalled(value) => value.created,
@@ -5125,6 +5191,7 @@ impl SessionEventDurable {
             Self::SessionTextEnded(value) => value.metadata.as_ref(),
             Self::SessionReasoningStarted(value) => value.metadata.as_ref(),
             Self::SessionReasoningEnded(value) => value.metadata.as_ref(),
+            Self::SessionFileGenerated(value) => value.metadata.as_ref(),
             Self::SessionToolInputStarted(value) => value.metadata.as_ref(),
             Self::SessionToolInputEnded(value) => value.metadata.as_ref(),
             Self::SessionToolCalled(value) => value.metadata.as_ref(),
@@ -5181,6 +5248,7 @@ impl SessionEventDurable {
             Self::SessionTextEnded(value) => value.durable.aggregate_id.as_str(),
             Self::SessionReasoningStarted(value) => value.durable.aggregate_id.as_str(),
             Self::SessionReasoningEnded(value) => value.durable.aggregate_id.as_str(),
+            Self::SessionFileGenerated(value) => value.durable.aggregate_id.as_str(),
             Self::SessionToolInputStarted(value) => value.durable.aggregate_id.as_str(),
             Self::SessionToolInputEnded(value) => value.durable.aggregate_id.as_str(),
             Self::SessionToolCalled(value) => value.durable.aggregate_id.as_str(),
@@ -5239,6 +5307,7 @@ impl SessionEventDurable {
             Self::SessionTextEnded(value) => value.durable.seq,
             Self::SessionReasoningStarted(value) => value.durable.seq,
             Self::SessionReasoningEnded(value) => value.durable.seq,
+            Self::SessionFileGenerated(value) => value.durable.seq,
             Self::SessionToolInputStarted(value) => value.durable.seq,
             Self::SessionToolInputEnded(value) => value.durable.seq,
             Self::SessionToolCalled(value) => value.durable.seq,
@@ -5297,6 +5366,7 @@ impl SessionEventDurable {
             Self::SessionTextEnded(value) => value.durable.version,
             Self::SessionReasoningStarted(value) => value.durable.version,
             Self::SessionReasoningEnded(value) => value.durable.version,
+            Self::SessionFileGenerated(value) => value.durable.version,
             Self::SessionToolInputStarted(value) => value.durable.version,
             Self::SessionToolInputEnded(value) => value.durable.version,
             Self::SessionToolCalled(value) => value.durable.version,
@@ -5355,6 +5425,7 @@ impl SessionEventDurable {
             Self::SessionTextEnded(value) => value.location.as_ref(),
             Self::SessionReasoningStarted(value) => value.location.as_ref(),
             Self::SessionReasoningEnded(value) => value.location.as_ref(),
+            Self::SessionFileGenerated(value) => value.location.as_ref(),
             Self::SessionToolInputStarted(value) => value.location.as_ref(),
             Self::SessionToolInputEnded(value) => value.location.as_ref(),
             Self::SessionToolCalled(value) => value.location.as_ref(),
@@ -5411,6 +5482,7 @@ impl SessionEventDurable {
             Self::SessionTextEnded(value) => value.data.session_id.as_str(),
             Self::SessionReasoningStarted(value) => value.data.session_id.as_str(),
             Self::SessionReasoningEnded(value) => value.data.session_id.as_str(),
+            Self::SessionFileGenerated(value) => value.data.session_id.as_str(),
             Self::SessionToolInputStarted(value) => value.data.session_id.as_str(),
             Self::SessionToolInputEnded(value) => value.data.session_id.as_str(),
             Self::SessionToolCalled(value) => value.data.session_id.as_str(),
@@ -5495,6 +5567,7 @@ impl SessionLogItem {
             | Some("session.text.ended")
             | Some("session.reasoning.started")
             | Some("session.reasoning.ended")
+            | Some("session.file.generated")
             | Some("session.tool.input.started")
             | Some("session.tool.input.ended")
             | Some("session.tool.called")
@@ -10029,6 +10102,7 @@ pub enum V2Event {
     SessionReasoningStarted(SessionReasoningStarted),
     SessionReasoningDelta(SessionReasoningDelta),
     SessionReasoningEnded(SessionReasoningEnded),
+    SessionFileGenerated(SessionFileGenerated),
     SessionToolInputStarted(SessionToolInputStarted),
     SessionToolInputDelta(SessionToolInputDelta),
     SessionToolInputEnded(SessionToolInputEnded),
@@ -10149,6 +10223,7 @@ impl V2Event {
             Some("session.reasoning.started") => raw.variant().map(Self::SessionReasoningStarted),
             Some("session.reasoning.delta") => raw.variant().map(Self::SessionReasoningDelta),
             Some("session.reasoning.ended") => raw.variant().map(Self::SessionReasoningEnded),
+            Some("session.file.generated") => raw.variant().map(Self::SessionFileGenerated),
             Some("session.tool.input.started") => raw.variant().map(Self::SessionToolInputStarted),
             Some("session.tool.input.delta") => raw.variant().map(Self::SessionToolInputDelta),
             Some("session.tool.input.ended") => raw.variant().map(Self::SessionToolInputEnded),
@@ -10265,6 +10340,7 @@ impl V2Event {
             Self::SessionReasoningStarted(value) => value.r#type.as_str(),
             Self::SessionReasoningDelta(value) => value.r#type.as_str(),
             Self::SessionReasoningEnded(value) => value.r#type.as_str(),
+            Self::SessionFileGenerated(value) => value.r#type.as_str(),
             Self::SessionToolInputStarted(value) => value.r#type.as_str(),
             Self::SessionToolInputDelta(value) => value.r#type.as_str(),
             Self::SessionToolInputEnded(value) => value.r#type.as_str(),
@@ -10379,6 +10455,7 @@ impl V2Event {
             Self::SessionReasoningStarted(value) => value.id.as_str(),
             Self::SessionReasoningDelta(value) => value.id.as_str(),
             Self::SessionReasoningEnded(value) => value.id.as_str(),
+            Self::SessionFileGenerated(value) => value.id.as_str(),
             Self::SessionToolInputStarted(value) => value.id.as_str(),
             Self::SessionToolInputDelta(value) => value.id.as_str(),
             Self::SessionToolInputEnded(value) => value.id.as_str(),
@@ -10493,6 +10570,7 @@ impl V2Event {
             Self::SessionReasoningStarted(value) => Some(value.created),
             Self::SessionReasoningDelta(value) => Some(value.created),
             Self::SessionReasoningEnded(value) => Some(value.created),
+            Self::SessionFileGenerated(value) => Some(value.created),
             Self::SessionToolInputStarted(value) => Some(value.created),
             Self::SessionToolInputDelta(value) => Some(value.created),
             Self::SessionToolInputEnded(value) => Some(value.created),
@@ -10606,6 +10684,7 @@ impl V2Event {
             Self::SessionReasoningStarted(value) => value.metadata.as_ref(),
             Self::SessionReasoningDelta(value) => value.metadata.as_ref(),
             Self::SessionReasoningEnded(value) => value.metadata.as_ref(),
+            Self::SessionFileGenerated(value) => value.metadata.as_ref(),
             Self::SessionToolInputStarted(value) => value.metadata.as_ref(),
             Self::SessionToolInputDelta(value) => value.metadata.as_ref(),
             Self::SessionToolInputEnded(value) => value.metadata.as_ref(),
@@ -10709,6 +10788,7 @@ impl V2Event {
             Self::SessionTextEnded(value) => Some(value.durable.aggregate_id.as_str()),
             Self::SessionReasoningStarted(value) => Some(value.durable.aggregate_id.as_str()),
             Self::SessionReasoningEnded(value) => Some(value.durable.aggregate_id.as_str()),
+            Self::SessionFileGenerated(value) => Some(value.durable.aggregate_id.as_str()),
             Self::SessionToolInputStarted(value) => Some(value.durable.aggregate_id.as_str()),
             Self::SessionToolInputEnded(value) => Some(value.durable.aggregate_id.as_str()),
             Self::SessionToolCalled(value) => Some(value.durable.aggregate_id.as_str()),
@@ -10823,6 +10903,7 @@ impl V2Event {
             Self::SessionTextEnded(value) => Some(value.durable.seq),
             Self::SessionReasoningStarted(value) => Some(value.durable.seq),
             Self::SessionReasoningEnded(value) => Some(value.durable.seq),
+            Self::SessionFileGenerated(value) => Some(value.durable.seq),
             Self::SessionToolInputStarted(value) => Some(value.durable.seq),
             Self::SessionToolInputEnded(value) => Some(value.durable.seq),
             Self::SessionToolCalled(value) => Some(value.durable.seq),
@@ -10937,6 +11018,7 @@ impl V2Event {
             Self::SessionTextEnded(value) => Some(value.durable.version),
             Self::SessionReasoningStarted(value) => Some(value.durable.version),
             Self::SessionReasoningEnded(value) => Some(value.durable.version),
+            Self::SessionFileGenerated(value) => Some(value.durable.version),
             Self::SessionToolInputStarted(value) => Some(value.durable.version),
             Self::SessionToolInputEnded(value) => Some(value.durable.version),
             Self::SessionToolCalled(value) => Some(value.durable.version),
@@ -11064,6 +11146,7 @@ pub enum EventKind {
     SessionReasoningStarted,
     SessionReasoningDelta,
     SessionReasoningEnded,
+    SessionFileGenerated,
     SessionToolInputStarted,
     SessionToolInputDelta,
     SessionToolInputEnded,
@@ -11131,7 +11214,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// How many kinds there are, `Unknown` included.
-    pub const COUNT: usize = 108;
+    pub const COUNT: usize = 109;
 
     /// The kind an event whose `type` is `tag` decodes to.
     pub fn from_tag(tag: &str) -> Self {
@@ -11181,6 +11264,7 @@ impl EventKind {
             "session.reasoning.started" => Self::SessionReasoningStarted,
             "session.reasoning.delta" => Self::SessionReasoningDelta,
             "session.reasoning.ended" => Self::SessionReasoningEnded,
+            "session.file.generated" => Self::SessionFileGenerated,
             "session.tool.input.started" => Self::SessionToolInputStarted,
             "session.tool.input.delta" => Self::SessionToolInputDelta,
             "session.tool.input.ended" => Self::SessionToolInputEnded,
@@ -11302,6 +11386,7 @@ impl V2Event {
             Self::SessionReasoningStarted(_) => EventKind::SessionReasoningStarted,
             Self::SessionReasoningDelta(_) => EventKind::SessionReasoningDelta,
             Self::SessionReasoningEnded(_) => EventKind::SessionReasoningEnded,
+            Self::SessionFileGenerated(_) => EventKind::SessionFileGenerated,
             Self::SessionToolInputStarted(_) => EventKind::SessionToolInputStarted,
             Self::SessionToolInputDelta(_) => EventKind::SessionToolInputDelta,
             Self::SessionToolInputEnded(_) => EventKind::SessionToolInputEnded,
@@ -15616,9 +15701,9 @@ pub mod tag {
         SessionExecutionFailed = "session.execution.failed",
         SessionExecutionInterrupted = "session.execution.interrupted",
         SessionExecutionStarted = "session.execution.started",
-        SessionExecutionSucceeded = "session.execution.succeeded", SessionForked = "session.forked",
-        SessionIdle = "session.idle", SessionInboxCancelled = "session.inbox.cancelled",
-        SessionInboxDelivered = "session.inbox.delivered",
+        SessionExecutionSucceeded = "session.execution.succeeded", SessionFileGenerated = "session.file.generated",
+        SessionForked = "session.forked", SessionIdle = "session.idle",
+        SessionInboxCancelled = "session.inbox.cancelled", SessionInboxDelivered = "session.inbox.delivered",
         SessionInboxDeliveryChanged = "session.inbox.delivery.changed", SessionInboxEnqueued = "session.inbox.enqueued",
         SessionInstructionsUpdated = "session.instructions.updated",
         SessionMessageContentUpdated = "session.message.content.updated",
