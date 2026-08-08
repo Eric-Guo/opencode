@@ -1,14 +1,14 @@
 import type { DatabaseMigration } from "./migration.js"
-import m00 from "./migration/20260127222353_familiar_lady_ursula.js"
-import m01 from "./migration/20260211171708_add_project_commands.js"
-import m02 from "./migration/20260213144116_wakeful_the_professor.js"
-import m03 from "./migration/20260225215848_workspace.js"
-import m04 from "./migration/20260227213759_add_session_workspace_id.js"
-import m05 from "./migration/20260228203230_blue_harpoon.js"
-import m06 from "./migration/20260303231226_add_workspace_fields.js"
-import m07 from "./migration/20260309230000_move_org_to_state.js"
-import m08 from "./migration/20260312043431_session_message_cursor.js"
-import m09 from "./migration/20260323234822_events.js"
+import m0 from "./migration/20260127222353_familiar_lady_ursula.js"
+import m1 from "./migration/20260211171708_add_project_commands.js"
+import m2 from "./migration/20260213144116_wakeful_the_professor.js"
+import m3 from "./migration/20260225215848_workspace.js"
+import m4 from "./migration/20260227213759_add_session_workspace_id.js"
+import m5 from "./migration/20260228203230_blue_harpoon.js"
+import m6 from "./migration/20260303231226_add_workspace_fields.js"
+import m7 from "./migration/20260309230000_move_org_to_state.js"
+import m8 from "./migration/20260312043431_session_message_cursor.js"
+import m9 from "./migration/20260323234822_events.js"
 import m10 from "./migration/20260410174513_workspace-name.js"
 import m11 from "./migration/20260413175956_chief_energizer.js"
 import m12 from "./migration/20260423070820_add_icon_url_override.js"
@@ -40,54 +40,55 @@ import m37 from "./migration/20260622202450_simplify_session_input.js"
 import m38 from "./migration/20260804233008_loose_psylocke.js"
 import m39 from "./migration/20260805200742_import_legacy_credentials.js"
 import m40 from "./migration/20260808023530_workspace_domain.js"
-import m41 from "./migration/20260811161259_execution_claim_attempts.js"
-import m42 from "./migration/20260812181746_session_inbox.js"
-import m43 from "./migration/20260812213948_worktree.js"
-import m44 from "./migration/20260819222447_session_viewed_state.js"
-import m45 from "./migration/20260823191254_nullable_workspace_binding.js"
-import m46 from "./migration/20260910120000_clear_v1_session_permission.js"
-import m47 from "./migration/20260923013825_project_time_active.js"
-import m48 from "./migration/20261007190000_azure_cli_external_credential.js"
-import m49 from "./migration/20261010180456_project_time_archived.js"
-import m50 from "./migration/20261024002554_session_allowance.js"
-import m51 from "./migration/20261024175301_drop_session_allowance.js"
-import m52 from "./migration/20261025123711_blob.js"
-import m53 from "./migration/20261025154125_drop_session_pending.js"
-import m54 from "./migration/20261026223005_schedule.js"
-import m55 from "./migration/20261029002625_session_part.js"
-import m56 from "./migration/20261029073502_session_time_busy.js"
-import m57 from "./migration/20261029165540_schedule_checks.js"
-import m58 from "./migration/20261030054400_job.js"
-import m59 from "./migration/20261116043204_automation.js"
-import m60 from "./migration/20261116181958_automation_event_position.js"
-import m61 from "./migration/20261116213417_automation_active_index.js"
-import m62 from "./migration/20261119211416_machine.js"
-import m63 from "./migration/20261120004954_machine-key.js"
-import m64 from "./migration/20261123115523_space.js"
-import m65 from "./migration/20261125001949_artifact.js"
-import m66 from "./migration/20261125002931_artifact-provider.js"
-import m67 from "./migration/20261130201611_blob_catalog.js"
-import m68 from "./migration/20261201211559_inbox_wake_on_restart.js"
-import m69 from "./migration/20261202041631_blob_hash.js"
-import m70 from "./migration/20261202051500_blob_hash_cleanup.js"
-import m71 from "./migration/20261203211648_session_parent_time_updated.js"
-import m72 from "./migration/20261206024613_codemode_repl.js"
-import m73 from "./migration/20261206082423_codemode_repl_metadata.js"
-import m74 from "./migration/20261209143635_add_env_secret.js"
-import m75 from "./migration/20261209191917_session_media_blobs.js"
-import m76 from "./migration/20261210063519_automation_timeout.js"
+import m41 from "./migration/20260808090000_repair_v2_foreign_keys.js"
+import m42 from "./migration/20260811161259_execution_claim_attempts.js"
+import m43 from "./migration/20260812181746_session_inbox.js"
+import m44 from "./migration/20260812213948_worktree.js"
+import m45 from "./migration/20260819222447_session_viewed_state.js"
+import m46 from "./migration/20260823191254_nullable_workspace_binding.js"
+import m47 from "./migration/20260910120000_clear_v1_session_permission.js"
+import m48 from "./migration/20260923013825_project_time_active.js"
+import m49 from "./migration/20261007190000_azure_cli_external_credential.js"
+import m50 from "./migration/20261010180456_project_time_archived.js"
+import m51 from "./migration/20261024002554_session_allowance.js"
+import m52 from "./migration/20261024175301_drop_session_allowance.js"
+import m53 from "./migration/20261025123711_blob.js"
+import m54 from "./migration/20261025154125_drop_session_pending.js"
+import m55 from "./migration/20261026223005_schedule.js"
+import m56 from "./migration/20261029002625_session_part.js"
+import m57 from "./migration/20261029073502_session_time_busy.js"
+import m58 from "./migration/20261029165540_schedule_checks.js"
+import m59 from "./migration/20261030054400_job.js"
+import m60 from "./migration/20261116043204_automation.js"
+import m61 from "./migration/20261116181958_automation_event_position.js"
+import m62 from "./migration/20261116213417_automation_active_index.js"
+import m63 from "./migration/20261119211416_machine.js"
+import m64 from "./migration/20261120004954_machine-key.js"
+import m65 from "./migration/20261123115523_space.js"
+import m66 from "./migration/20261125001949_artifact.js"
+import m67 from "./migration/20261125002931_artifact-provider.js"
+import m68 from "./migration/20261130201611_blob_catalog.js"
+import m69 from "./migration/20261201211559_inbox_wake_on_restart.js"
+import m70 from "./migration/20261202041631_blob_hash.js"
+import m71 from "./migration/20261202051500_blob_hash_cleanup.js"
+import m72 from "./migration/20261203211648_session_parent_time_updated.js"
+import m73 from "./migration/20261206024613_codemode_repl.js"
+import m74 from "./migration/20261206082423_codemode_repl_metadata.js"
+import m75 from "./migration/20261209143635_add_env_secret.js"
+import m76 from "./migration/20261209191917_session_media_blobs.js"
+import m77 from "./migration/20261210063519_automation_timeout.js"
 
 export const migrations = [
-  m00,
-  m01,
-  m02,
-  m03,
-  m04,
-  m05,
-  m06,
-  m07,
-  m08,
-  m09,
+  m0,
+  m1,
+  m2,
+  m3,
+  m4,
+  m5,
+  m6,
+  m7,
+  m8,
+  m9,
   m10,
   m11,
   m12,
@@ -155,4 +156,5 @@ export const migrations = [
   m74,
   m75,
   m76,
+  m77,
 ] satisfies DatabaseMigration.Migration[]
