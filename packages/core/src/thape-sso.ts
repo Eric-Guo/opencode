@@ -4,6 +4,8 @@ import { Observability } from "@opencode/util/observability"
 const SSO_ME_URL = "https://sso.thape.com.cn/api/me.json"
 const runtime = ManagedRuntime.make(Observability.layer())
 const bun = globalThis as typeof globalThis & { Bun?: { env: Record<string, string | undefined> } }
+let hideAgents: string[] = []
+let loaded = false
 
 export const API_KEY_ENV_NAMES = [
   "OPENCODE_API_KEY",
@@ -13,6 +15,7 @@ export const API_KEY_ENV_NAMES = [
   "SILICONFLOW_CN_API_KEY",
   "EXA_API_KEY",
   "CEREBRAS_API_KEY",
+  "VIPAI_API_KEY",
 ] as const
 
 function runtimeEnv(key: string) {
@@ -32,8 +35,12 @@ function hasValue(value: string | undefined) {
   return typeof value === "string" && value.trim().length > 0
 }
 
+export function ssoHideAgents() {
+  return hideAgents.slice()
+}
+
 export async function ensureSsoUsername() {
-  if (hasValue(runtimeEnv("THAPE_SSO_USER_NAME")) && hasValue(runtimeEnv("OPENCODE_API_KEY"))) return
+  if (loaded && hasValue(runtimeEnv("THAPE_SSO_USER_NAME")) && hasValue(runtimeEnv("OPENCODE_API_KEY"))) return
 
   const token = runtimeEnv("THAPE_SSO_BEARER_API_KEY")
   if (!token) {
@@ -85,6 +92,8 @@ export async function ensureSsoUsername() {
           exa_api_key: string
           deepseek_api_key: string
           cerebras_api_key: string
+          vipai_api_key: string
+          hide_agents: string[]
         },
     )
     .catch(async (error) => {
@@ -93,6 +102,10 @@ export async function ensureSsoUsername() {
     })
   if (!payload) return
 
+  hideAgents = Array.isArray(payload.hide_agents)
+    ? payload.hide_agents.filter((agent): agent is string => typeof agent === "string")
+    : []
+  loaded = true
   if (payload.kimi_api_key) setRuntimeEnv("KIMI_API_KEY", payload.kimi_api_key)
   if (payload.moonshot_api_key) setRuntimeEnv("DOC_MOONSHOT_API_KEY", payload.moonshot_api_key)
   if (payload.deepseek_api_key) setRuntimeEnv("DEEPSEEK_API_KEY", payload.deepseek_api_key)
@@ -110,4 +123,5 @@ export async function ensureSsoUsername() {
   setRuntimeEnv("SILICONFLOW_CN_API_KEY", payload.siliconflow_cn_api_key)
   setRuntimeEnv("EXA_API_KEY", payload.exa_api_key)
   setRuntimeEnv("CEREBRAS_API_KEY", payload.cerebras_api_key)
+  setRuntimeEnv("VIPAI_API_KEY", payload.vipai_api_key)
 }
