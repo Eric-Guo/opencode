@@ -46,15 +46,19 @@ export const api: ElectronAPI = {
   onMenuCommand: (cb) => listen("MenuCommandTriggered", (event) => cb(event.id, event.accelerator)),
   onDeepLink: (cb) => listen("DeepLinkReceived", () => cb()),
 
-  openDirectoryPicker: (opts) => invoke("FilesOpenDirectoryPicker", { options: opts }).then(mutable),
-  openFilePicker: (opts) => invoke("FilesOpenFilePicker", { options: opts }).then(mutable),
+  openDirectoryPicker: (opts) =>
+    invoke("FilesOpenDirectoryPicker", opts === undefined ? {} : { options: opts }).then(mutable),
+  openFilePicker: (opts) => invoke("FilesOpenFilePicker", opts === undefined ? {} : { options: opts }).then(mutable),
   readPickedFile: (token, path) => invoke("FilesReadPickedFile", { token, path }).then(toArrayBuffer),
   releasePickedFiles: (token) => invoke("FilesReleasePickedFiles", { token }),
   getPathForFile: (file) => window.electron.getPathForFile(file),
   saveFile: (opts, content) => invoke("FilesSaveFile", { options: opts, content }),
   openExternal: (url) => send("FilesOpenExternal", { url }),
   openBrowser: (url) => invoke("FilesOpenBrowser", { url }),
-  openPath: (path, app) => invoke("FilesOpenPath", { path, application: app }).then((value) => value ?? undefined),
+  openPath: (path, app) =>
+    invoke("FilesOpenPath", { path, ...(app === undefined ? {} : { application: app }) }).then(
+      (value) => value ?? undefined,
+    ),
   revealPath: (path) => invoke("FilesRevealPath", { path }),
   startFileDrag: (path) => invoke("FilesStartDrag", { path }),
   readClipboardImage: () =>
