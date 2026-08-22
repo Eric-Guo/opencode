@@ -12,6 +12,7 @@ import type {
 
 export type {
   AgentPart,
+  AttachmentMentionPart,
   ComposerStore,
   ContentPart,
   ContextItem,
