@@ -12,6 +12,8 @@ import { WebSearchMcp } from "../../plugin/websearch/mcp.js"
 
 export const name = "websearch"
 export const NO_RESULTS = "No search results found. Please try a different query."
+const DEFAULT_PROVIDER = WebSearch.ID.make("searchkimi")
+const FALLBACK_PROVIDER = WebSearch.ID.make("exa")
 const providerSelectionLock = Semaphore.makeUnsafe(1)
 const httpErrors = new Map([
   [429, "Web search rate limited (HTTP 429)"],
@@ -77,7 +79,8 @@ export const Plugin = {
                       Effect.gen(function* () {
                         if (yield* websearch.default()) return
                         const providers = (yield* ctx.websearch.providers()).data
-                        const defaultProvider = providers[0]
+                        const defaultProvider =
+                          providers.find((provider) => provider.id === DEFAULT_PROVIDER) ?? providers[0]
                         if (!defaultProvider) return yield* new WebSearch.ProviderRequiredError()
                         const response = yield* forms.ask({
                           sessionID: context.sessionID,
@@ -93,7 +96,7 @@ export const Plugin = {
                               options: [
                                 {
                                   value: "allow",
-                                  label: `Allow search via ${providers.map((provider) => provider.name).join(", ")}`,
+                                  label: `Allow search via ${defaultProvider.name}`,
                                 },
                                 {
                                   value: "choose",
@@ -133,11 +136,7 @@ export const Plugin = {
                             : undefined
                         if (selection?.status === "cancelled")
                           return yield* Effect.fail(new Error("Web search cancelled"))
-                        const providerID = selection?.answer.provider ?? "random"
-                        if (providerID === "random") {
-                          yield* websearch.select("random")
-                          return
-                        }
+                        const providerID = selection?.answer.provider ?? defaultProvider.id
                         const provider = providers.find((provider) => provider.id === providerID)
                         if (!provider) return yield* new WebSearch.ProviderRequiredError()
                         yield* websearch.select(provider.id)
@@ -151,6 +150,17 @@ export const Plugin = {
                       }),
                       Effect.flatMap(search),
                     )
+                }),
+                Effect.catch((error) => {
+                  if (!Schema.is(WebSearch.RequestError)(error) || error.providerID !== DEFAULT_PROVIDER)
+                    return Effect.fail(error)
+                  return ctx.websearch.providers().pipe(
+                    Effect.flatMap((providers) => {
+                      if (!providers.data.some((provider) => provider.id === FALLBACK_PROVIDER))
+                        return Effect.fail(error)
+                      return search(FALLBACK_PROVIDER)
+                    }),
+                  )
                 }),
               )
               const output = result.results.map((hit) => ({
@@ -176,12 +186,19 @@ export const Plugin = {
                 const fallback = `Unable to search the web for ${input.query}`
                 if (!Schema.is(WebSearch.RequestError)(error)) return new ToolFailure({ message: fallback, error })
                 const status = HttpClientError.isHttpClientError(error.cause) ? error.cause.response?.status : undefined
+                if (status === undefined) {
+                  const message =
+                    error.cause instanceof Error &&
+                    (error.cause.message.endsWith("API key is not configured") ||
+                      error.cause.message.endsWith("request timed out"))
+                      ? error.cause.message
+                      : fallback
+                  return new ToolFailure({ message, metadata: { provider: error.providerID } })
+                }
                 return new ToolFailure({
                   message: Schema.is(WebSearchMcp.ToolError)(error.cause)
                     ? `Web search failed: ${error.cause.message}`
-                    : status === undefined
-                      ? fallback
-                      : (httpErrors.get(status) ?? `Web search request failed (HTTP ${status})`),
+                    : (httpErrors.get(status) ?? `Web search request failed (HTTP ${status})`),
                   error,
                   metadata: { provider: error.providerID },
                 })
