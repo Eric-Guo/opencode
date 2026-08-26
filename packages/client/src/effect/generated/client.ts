@@ -2336,7 +2336,9 @@ const EndpointDebugAgentTools = (raw: RawClient["server.debug"]) => (input: Debu
     ),
   )
 
-type DebugAgentExecuteToolRequest = Parameters<RawClient["server.debug"]["debug.agent.executeTool"]>[0]
+type DebugAgentExecuteToolRequest = Parameters<RawClient["server.debug"]["debug.agent.executeTool"]>[0] & {
+  readonly responseMode?: "decoded-only"
+}
 const EndpointDebugAgentExecuteTool = (raw: RawClient["server.debug"]) => (input: DebugAgentExecuteToolInput) =>
   preserveEffect<DebugAgentExecuteToolOutput>()(
     raw["debug.agent.executeTool"]({

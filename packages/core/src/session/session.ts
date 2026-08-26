@@ -304,9 +304,11 @@ export const make = Effect.fn("Session.make")(function* () {
     yield* execution.awaitIdle(sessionID)
   })
   const resume = Effect.fn("Session.resume")(function* (sessionID: SessionSchema.ID) {
+    // Capture the active exit before the database read, which may outlast the execution.
+    const run = execution.resume(sessionID, { captureActive: true })
     const session = yield* get(sessionID)
     yield* requireOpen(session)
-    yield* execution.resume(sessionID)
+    yield* run
   })
   const admitSynthetic = SessionSynthetic.make(store, admission, execution.wake)
   const synthetic = (sessionID: SessionSchema.ID, input: Omit<Parameters<typeof admitSynthetic>[0], "sessionID">) =>
