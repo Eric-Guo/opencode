@@ -25,10 +25,11 @@ export interface Interface {
   /**
    * Starts execution while idle or joins the active execution. `continued` picks up a turn a
    * restart interrupted, so queued prompts keep waiting until that turn ends.
+   * `captureActive` retains a joinable exit at call time.
    */
   readonly resume: (
     sessionID: SessionSchema.ID,
-    options?: { readonly continued?: boolean },
+    options?: { readonly continued?: boolean; readonly captureActive?: boolean },
   ) => Effect.Effect<void, SessionRunner.RunError>
   /** Registers newly recorded work. Repeated wakeups may coalesce. */
   readonly wake: (sessionID: SessionSchema.ID) => Effect.Effect<void>
