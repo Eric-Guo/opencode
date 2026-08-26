@@ -15,8 +15,12 @@ export interface Coordinator<Key, E, Reason = never> {
   /**
    * Starts an execution while idle, or joins the active execution and returns its exit.
    * `continued` starts it inside an interrupted turn instead of at fresh work.
+   * `captureActive` captures a joinable execution when called.
    */
-  readonly run: (key: Key, options?: { readonly continued?: boolean }) => Effect.Effect<void, E>
+  readonly run: (
+    key: Key,
+    options?: { readonly continued?: boolean; readonly captureActive?: boolean },
+  ) => Effect.Effect<void, E>
   /** Rings the doorbell: an idle key starts an execution; an active one drains again before settling. */
   readonly wake: (key: Key, scope?: Promotable) => Effect.Effect<void>
   /**
@@ -198,7 +202,10 @@ export const make = <Key, E, Reason = never>(options: {
       active: Effect.sync(() => new Set(executions.keys())),
       draining,
       isActive,
-      run,
+      run: (key, options) => {
+        const active = options?.captureActive ? executions.get(key) : undefined
+        return active && !active.stopping ? Deferred.await(active.done) : run(key, options)
+      },
       wake,
       interrupt,
       interruption,
