@@ -1474,6 +1474,107 @@ pub struct SessionStructuredErrorResponse {
     pub body: String,
 }
 
+string_type!(IntegrationID, "`Integration.ID`");
+
+literal_enum! {
+ConnectionCredentialInfoMethod {
+    Key => "key",
+    Oauth => "oauth",
+    External => "external",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ConnectionStatus {
+    pub status: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ConnectionCredentialInfoExperimental {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConnectionCredentialInfo {
+    pub r#type: tag::Credential,
+    pub id: CredentialID,
+    pub label: String,
+    pub method: ConnectionCredentialInfoMethod,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<ConnectionStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub experimental: Option<ConnectionCredentialInfoExperimental>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ConnectionEnvInfo {
+    pub r#type: tag::Env,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<ConnectionStatus>,
+}
+
+/// `Connection.Info`, tagged by `type`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ConnectionInfo {
+    Credential(ConnectionCredentialInfo),
+    Env(ConnectionEnvInfo),
+    /// A member this client does not know, kept as it arrived.
+    Unknown(serde_json::Value),
+}
+
+impl<'de> Deserialize<'de> for ConnectionInfo {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        crate::de::union(deserializer, Self::from_raw)
+    }
+}
+
+impl ConnectionInfo {
+    pub fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
+        match raw.field("type").as_str() {
+            Some("credential") => raw.variant().map(Self::Credential),
+            Some("env") => raw.variant().map(Self::Env),
+            _ => raw.unknown().map(Self::Unknown),
+        }
+    }
+}
+
+impl ConnectionInfo {
+    /// The `type` tag, also of an unknown member.
+    pub fn tag(&self) -> &str {
+        match self {
+            Self::Credential(value) => value.r#type.as_str(),
+            Self::Env(value) => value.r#type.as_str(),
+            Self::Unknown(value) => value.get("type").and_then(serde_json::Value::as_str).unwrap_or_default(),
+        }
+    }
+
+    /// The `status` field, of the members that have it.
+    pub fn status(&self) -> Option<&ConnectionStatus> {
+        match self {
+            Self::Credential(value) => value.status.as_ref(),
+            Self::Env(value) => value.status.as_ref(),
+            Self::Unknown(_) => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionErrorConnectionFallbackRecovery {
+    pub r#type: String,
+    #[serde(rename = "integrationID")]
+    pub integration_id: IntegrationID,
+    pub previous: ConnectionInfo,
+    pub promoted: ConnectionInfo,
+    #[serde(rename = "unavailableUntil")]
+    pub unavailable_until: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct SessionStructuredError {
     pub r#type: String,
@@ -1484,6 +1585,8 @@ pub struct SessionStructuredError {
     pub response: Option<SessionStructuredErrorResponse>,
     #[serde(rename = "retryAfterMs", default, skip_serializing_if = "Option::is_none")]
     pub retry_after_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<SessionErrorConnectionFallbackRecovery>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -6867,8 +6970,6 @@ pub struct ProviderListInput {
     pub location: Option<LocationQueryInput>,
 }
 
-string_type!(IntegrationID, "`Integration.ID`");
-
 literal_enum! {
 ProviderInfoActivation {
     Auto => "auto",
@@ -6901,12 +7002,6 @@ pub struct ProviderCompatibility {
     pub media_input: Option<ModelMediaInput>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-pub struct ProviderInfoExperimental {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub identity: Option<String>,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProviderInfo {
     pub id: ProviderID,
@@ -6926,7 +7021,7 @@ pub struct ProviderInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<IndexMap<String, serde_json::Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub experimental: Option<ProviderInfoExperimental>,
+    pub experimental: Option<ConnectionCredentialInfoExperimental>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -7059,88 +7154,6 @@ impl IntegrationMethod {
             Self::Key(value) => value.form.as_ref(),
             Self::External(value) => value.form.as_ref(),
             Self::Command(_) | Self::Env(_) | Self::Unknown(_) => None,
-        }
-    }
-}
-
-literal_enum! {
-ConnectionCredentialInfoMethod {
-    Key => "key",
-    Oauth => "oauth",
-    External => "external",
-}
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-pub struct ConnectionStatus {
-    pub status: String,
-    pub message: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub url: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ConnectionCredentialInfo {
-    pub r#type: tag::Credential,
-    pub id: CredentialID,
-    pub label: String,
-    pub method: ConnectionCredentialInfoMethod,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub status: Option<ConnectionStatus>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub experimental: Option<ProviderInfoExperimental>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-pub struct ConnectionEnvInfo {
-    pub r#type: tag::Env,
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub status: Option<ConnectionStatus>,
-}
-
-/// `Connection.Info`, tagged by `type`.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(untagged)]
-pub enum ConnectionInfo {
-    Credential(ConnectionCredentialInfo),
-    Env(ConnectionEnvInfo),
-    /// A member this client does not know, kept as it arrived.
-    Unknown(serde_json::Value),
-}
-
-impl<'de> Deserialize<'de> for ConnectionInfo {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        crate::de::union(deserializer, Self::from_raw)
-    }
-}
-
-impl ConnectionInfo {
-    pub fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
-        match raw.field("type").as_str() {
-            Some("credential") => raw.variant().map(Self::Credential),
-            Some("env") => raw.variant().map(Self::Env),
-            _ => raw.unknown().map(Self::Unknown),
-        }
-    }
-}
-
-impl ConnectionInfo {
-    /// The `type` tag, also of an unknown member.
-    pub fn tag(&self) -> &str {
-        match self {
-            Self::Credential(value) => value.r#type.as_str(),
-            Self::Env(value) => value.r#type.as_str(),
-            Self::Unknown(value) => value.get("type").and_then(serde_json::Value::as_str).unwrap_or_default(),
-        }
-    }
-
-    /// The `status` field, of the members that have it.
-    pub fn status(&self) -> Option<&ConnectionStatus> {
-        match self {
-            Self::Credential(value) => value.status.as_ref(),
-            Self::Env(value) => value.status.as_ref(),
-            Self::Unknown(_) => None,
         }
     }
 }
@@ -8639,6 +8652,27 @@ pub struct IntegrationUpdated {
     pub data: IntegrationUpdatedData,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IntegrationConnectionSwitchedData {
+    #[serde(rename = "integrationID")]
+    pub integration_id: IntegrationID,
+    pub previous: ConnectionInfo,
+    pub promoted: ConnectionInfo,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IntegrationConnectionSwitched {
+    pub id: EventID,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub created: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<IndexMap<String, serde_json::Value>>,
+    pub r#type: tag::IntegrationConnectionSwitched,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<LocationRef>,
+    pub data: IntegrationConnectionSwitchedData,
+}
+
 /// Any value but `null`.
 pub type ProviderUpdatedData = crate::de::NotNull;
 
@@ -10062,6 +10096,7 @@ pub enum V2Event {
     CredentialUpdated(CredentialUpdated),
     CredentialSwitched(CredentialSwitched),
     IntegrationUpdated(IntegrationUpdated),
+    IntegrationConnectionSwitched(IntegrationConnectionSwitched),
     ProviderUpdated(ProviderUpdated),
     ModelUpdated(ModelUpdated),
     AgentUpdated(AgentUpdated),
@@ -10183,6 +10218,7 @@ impl V2Event {
             Some("credential.updated") => raw.variant().map(Self::CredentialUpdated),
             Some("credential.switched") => raw.variant().map(Self::CredentialSwitched),
             Some("integration.updated") => raw.variant().map(Self::IntegrationUpdated),
+            Some("integration.connection.switched") => raw.variant().map(Self::IntegrationConnectionSwitched),
             Some("provider.updated") => raw.variant().map(Self::ProviderUpdated),
             Some("model.updated") => raw.variant().map(Self::ModelUpdated),
             Some("agent.updated") => raw.variant().map(Self::AgentUpdated),
@@ -10300,6 +10336,7 @@ impl V2Event {
             Self::CredentialUpdated(value) => value.r#type.as_str(),
             Self::CredentialSwitched(value) => value.r#type.as_str(),
             Self::IntegrationUpdated(value) => value.r#type.as_str(),
+            Self::IntegrationConnectionSwitched(value) => value.r#type.as_str(),
             Self::ProviderUpdated(value) => value.r#type.as_str(),
             Self::ModelUpdated(value) => value.r#type.as_str(),
             Self::AgentUpdated(value) => value.r#type.as_str(),
@@ -10415,6 +10452,7 @@ impl V2Event {
             Self::CredentialUpdated(value) => value.id.as_str(),
             Self::CredentialSwitched(value) => value.id.as_str(),
             Self::IntegrationUpdated(value) => value.id.as_str(),
+            Self::IntegrationConnectionSwitched(value) => value.id.as_str(),
             Self::ProviderUpdated(value) => value.id.as_str(),
             Self::ModelUpdated(value) => value.id.as_str(),
             Self::AgentUpdated(value) => value.id.as_str(),
@@ -10530,6 +10568,7 @@ impl V2Event {
             Self::CredentialUpdated(value) => Some(value.created),
             Self::CredentialSwitched(value) => Some(value.created),
             Self::IntegrationUpdated(value) => Some(value.created),
+            Self::IntegrationConnectionSwitched(value) => Some(value.created),
             Self::ProviderUpdated(value) => Some(value.created),
             Self::ModelUpdated(value) => Some(value.created),
             Self::AgentUpdated(value) => Some(value.created),
@@ -10644,6 +10683,7 @@ impl V2Event {
             Self::CredentialUpdated(value) => value.metadata.as_ref(),
             Self::CredentialSwitched(value) => value.metadata.as_ref(),
             Self::IntegrationUpdated(value) => value.metadata.as_ref(),
+            Self::IntegrationConnectionSwitched(value) => value.metadata.as_ref(),
             Self::ProviderUpdated(value) => value.metadata.as_ref(),
             Self::ModelUpdated(value) => value.metadata.as_ref(),
             Self::AgentUpdated(value) => value.metadata.as_ref(),
@@ -10808,6 +10848,7 @@ impl V2Event {
             | Self::CredentialUpdated(_)
             | Self::CredentialSwitched(_)
             | Self::IntegrationUpdated(_)
+            | Self::IntegrationConnectionSwitched(_)
             | Self::ProviderUpdated(_)
             | Self::ModelUpdated(_)
             | Self::AgentUpdated(_)
@@ -10923,6 +10964,7 @@ impl V2Event {
             | Self::CredentialUpdated(_)
             | Self::CredentialSwitched(_)
             | Self::IntegrationUpdated(_)
+            | Self::IntegrationConnectionSwitched(_)
             | Self::ProviderUpdated(_)
             | Self::ModelUpdated(_)
             | Self::AgentUpdated(_)
@@ -11038,6 +11080,7 @@ impl V2Event {
             | Self::CredentialUpdated(_)
             | Self::CredentialSwitched(_)
             | Self::IntegrationUpdated(_)
+            | Self::IntegrationConnectionSwitched(_)
             | Self::ProviderUpdated(_)
             | Self::ModelUpdated(_)
             | Self::AgentUpdated(_)
@@ -11106,6 +11149,7 @@ pub enum EventKind {
     CredentialUpdated,
     CredentialSwitched,
     IntegrationUpdated,
+    IntegrationConnectionSwitched,
     ProviderUpdated,
     ModelUpdated,
     AgentUpdated,
@@ -11214,7 +11258,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// How many kinds there are, `Unknown` included.
-    pub const COUNT: usize = 109;
+    pub const COUNT: usize = 110;
 
     /// The kind an event whose `type` is `tag` decodes to.
     pub fn from_tag(tag: &str) -> Self {
@@ -11224,6 +11268,7 @@ impl EventKind {
             "credential.updated" => Self::CredentialUpdated,
             "credential.switched" => Self::CredentialSwitched,
             "integration.updated" => Self::IntegrationUpdated,
+            "integration.connection.switched" => Self::IntegrationConnectionSwitched,
             "provider.updated" => Self::ProviderUpdated,
             "model.updated" => Self::ModelUpdated,
             "agent.updated" => Self::AgentUpdated,
@@ -11346,6 +11391,7 @@ impl V2Event {
             Self::CredentialUpdated(_) => EventKind::CredentialUpdated,
             Self::CredentialSwitched(_) => EventKind::CredentialSwitched,
             Self::IntegrationUpdated(_) => EventKind::IntegrationUpdated,
+            Self::IntegrationConnectionSwitched(_) => EventKind::IntegrationConnectionSwitched,
             Self::ProviderUpdated(_) => EventKind::ProviderUpdated,
             Self::ModelUpdated(_) => EventKind::ModelUpdated,
             Self::AgentUpdated(_) => EventKind::AgentUpdated,
@@ -15729,7 +15775,8 @@ pub mod tag {
         FilesystemChanged = "filesystem.changed", FormCancelled = "form.cancelled", FormCreated = "form.created",
         FormReplied = "form.replied", Git = "git", Idle = "idle", Image = "image", Incompatible = "incompatible",
         Inline = "inline", InstallationUpdateAvailable = "installation.update-available",
-        InstallationUpdated = "installation.updated", Integer = "integer", IntegrationUpdated = "integration.updated",
+        InstallationUpdated = "installation.updated", Integer = "integer",
+        IntegrationConnectionSwitched = "integration.connection.switched", IntegrationUpdated = "integration.updated",
         Iroh = "iroh", Json = "json", Key = "key", Local = "local", LocationShutdown = "location.shutdown",
         LocationSwitched = "location-switched", LogSynced = "log.synced", McpResourcesChanged = "mcp.resources.changed",
         McpStatusChanged = "mcp.status.changed", ModelSwitched = "model-switched", ModelUpdated = "model.updated",

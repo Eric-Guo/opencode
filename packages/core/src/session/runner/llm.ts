@@ -42,6 +42,7 @@ import { PersistentPty } from "../../persistent-pty/index.js"
 import { ToolOutput } from "../../tool-output.js"
 import { Plugin } from "../../plugin.js"
 import { PluginHooks } from "../../plugin/hooks.js"
+import { KimiKeyRotation } from "../../integration/kimi-key-rotation.js"
 
 const MAX_MEDIA_RECOVERIES = 4
 
@@ -574,5 +575,6 @@ export const node = makeLocationNode({
     CodeModeRepl.node,
     ToolOutput.node,
     Database.node,
+    KimiKeyRotation.node,
   ],
 })
