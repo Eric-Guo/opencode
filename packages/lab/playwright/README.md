@@ -34,6 +34,8 @@ bun turbo test:components --filter=@opencode/app
 
 Component browser coverage deliberately remains separate from each package's default `test` script and from `packages/app`'s `test:e2e`, so expensive browser checks can be scheduled independently from required unit and full-app journey CI. CI runs each suite in its own leg of the `e2e` job in `.github/workflows/check-test.yml` (`session-ui-components` and `app-components`). Set `PLAYWRIGHT_LAB_URL` to reuse a running Lab server (`bun --cwd packages/lab dev`) or `PLAYWRIGHT_LAB_PORT` to choose its port.
 
+Local macOS runs use installed Google Chrome, so no Playwright Chromium download is needed. CI and other operating systems continue to use Playwright's Chromium.
+
 ## Adding a test
 
 Keep inspectable scenarios next to the production component in a `*.lab.tsx` Lab page. A page owns its fixtures, providers, states, and callbacks; its package-local spec owns user-visible interactions and assertions.
