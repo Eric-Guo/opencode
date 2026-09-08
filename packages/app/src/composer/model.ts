@@ -38,6 +38,7 @@ import { composerSubmitView } from "./machine"
 import { isComposerPopoverOpen } from "./suggestions/machine"
 import { useAttachmentDestination } from "./attachments/destination"
 import { parseClientSlashCommand } from "./client-slash-command"
+import { useMyTodoProject } from "@/my-todo/current-project"
 
 const NO_ATTACHMENTS: ComposerAttachment[] = []
 
@@ -107,6 +108,8 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
       (items) => prompt.quoteSource.retain(items.map((item) => item.key)),
     ),
   )
+
+  const project = useMyTodoProject(() => (adapter.kind === "active-session" ? adapter.session().id : undefined))
   let editor: HTMLDivElement | undefined
   // The element `prompt.stop` binds its keys to.
   const [editorElement, setEditorElement] = createSignal<HTMLDivElement>()
@@ -165,9 +168,13 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
 
   const stopping = createMemo(() => adapter.working() && blank())
 
+  const notice = createMemo(() => {
+    if (!project() || project()?.myTodo?.work_package_id) return
+
+    return language.t("myTodo.promptProjectRequired")
+  })
+
   const placeholder = () => {
-    if (adapter.kind === "new-session" && adapter.canStart?.() === false)
-      return language.t("myTodo.workPackageRequired")
     if (mode() === "shell") return language.t("prompt.placeholder.shell", { example: "git status" })
 
     if (adapter.working() || (options?.queue?.count() ?? 0) > 0)
@@ -600,6 +607,7 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
     },
     view: {
       placeholder,
+      notice,
       get agent() {
         const agents = adapter.controls().agents
 
