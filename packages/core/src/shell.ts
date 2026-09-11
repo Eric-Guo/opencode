@@ -41,7 +41,7 @@ import { ShellCapture } from "./shell/capture.js"
 import { ShellResult } from "./shell/result.js"
 import { ShellSelect } from "./shell/select.js"
 import { ToolOutput } from "./tool-output.js"
-import { API_KEY_ENV_NAMES } from "./thape-sso.js"
+import { isApiKeyEnvName } from "./thape-sso.js"
 
 export class NotFoundError extends Schema.TaggedError<NotFoundError>()("Shell.NotFoundError", {
   id: Shell.ID,
@@ -831,8 +831,7 @@ const layer = () =>
           env: {
             ...Object.fromEntries(
               Object.entries(baseEnv ?? {}).filter(
-                ([key]) =>
-                  input.metadata?.protectThapeSsoApiKeys !== true || !API_KEY_ENV_NAMES.some((name) => name === key),
+                ([key]) => input.metadata?.protectThapeSsoApiKeys !== true || !isApiKeyEnvName(key),
               ),
             ),
             TERM: "xterm-256color",
