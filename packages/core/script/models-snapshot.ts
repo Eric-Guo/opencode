@@ -65,6 +65,13 @@ async function validateModelsSnapshot(text: string) {
   return { text, providers }
 }
 
+async function readBundledSnapshot() {
+  const file = process.env.OPENCODE_MODELS_SNAPSHOT
+  const result = await validateModelsSnapshot(await Bun.file(file ?? committedSnapshot).text())
+  if (file) console.log(`bundling models.dev catalog from ${file} (${result.providers} providers)`)
+  return result
+}
+
 async function compile(text: string) {
   const [base, withSpeeds] = await Promise.all([
     Effect.runPromise(ModelsDev.decodeSnapshotForCompile(text, false)),
@@ -92,22 +99,19 @@ export function compiledModelsSnapshotModule(compiled: ModelsDev.CompiledSnapsho
 }
 
 export async function bundledModelsSnapshot() {
-  const file = process.env.OPENCODE_MODELS_SNAPSHOT
-  const { compiled, providers } = await compile(await Bun.file(file ?? committedSnapshot).text())
-  if (file) {
-    if (providers < MINIMUM_PROVIDERS)
-      throw new Error(`models.dev catalog has ${providers} providers, expected at least ${MINIMUM_PROVIDERS}`)
-    console.log(`bundling models.dev catalog from ${file} (${providers} providers)`)
-  }
-  return compiled
+  return (await compile((await readBundledSnapshot()).text)).compiled
+}
+
+export async function bundledModelsSnapshotText() {
+  return (await readBundledSnapshot()).text
 }
 
 export function modelsSnapshotPlugin(compiled: ModelsDev.CompiledSnapshot): BunPlugin {
-  const contents = compiledModelsSnapshotModule(compiled)
+  const contents = `export function load() { return ${JSON.stringify(compiled)} }\n`
   return {
     name: "opencode-models-snapshot",
     setup(build) {
-      build.onLoad({ filter: /models-dev[/\\]bundled\.[jt]s$/ }, () => ({ contents, loader: "js" }))
+      build.onLoad({ filter: /models-dev[/\\]snapshot\.[jt]s$/ }, () => ({ contents, loader: "js" }))
     },
   }
 }
