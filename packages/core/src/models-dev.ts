@@ -16,7 +16,7 @@ import { AISDKNative } from "./aisdk-native.js"
 import { Provider } from "./provider.js"
 import { Variant } from "./variant.js"
 import { KV } from "./kv.js"
-import { bundled } from "./models-dev/bundled.js"
+import { load } from "./models-dev/snapshot.js"
 import { isV1, toV2 } from "./models-dev/v1.js"
 
 // Only the fields opencode reads are decoded. Unknown keys are ignored, and a model that
@@ -839,11 +839,11 @@ export const decodeCompiledSnapshot = (compiled: CompiledSnapshot, speeds = fals
 
 // Bundled snapshot of the catalog at `catalogPath`, committed at
 // packages/core/src/models-dev/snapshot.txt and refreshed via
-// `bun run script/update-models-snapshot.ts`. Production builds pre-normalize
-// and gzip it into `models-dev/bundled.ts`, while dev and tests decode the raw
-// snapshot directly. Cached once per flag value per isolate (invalidated on UTC
-// day rollover for date-scoped promo prices) because one isolate can host many
-// runtimes (Cloudflare colocates Durable Object instances).
+// `bun run script/update-models-snapshot.ts`. Production core builds may replace
+// the loader with a pre-normalized and gzipped payload, while deferred Node builds
+// read the raw snapshot asset on demand. Cached once per flag value per isolate
+// (invalidated on UTC day rollover for date-scoped promo prices) because one
+// isolate can host many runtimes (Cloudflare colocates Durable Object instances).
 const bundledCache: { day?: string; readonly values: Map<boolean, readonly Snapshot[]> } = { values: new Map() }
 const bundledSnapshot = (speeds: boolean) =>
   Effect.suspend(() => {
@@ -854,9 +854,12 @@ const bundledSnapshot = (speeds: boolean) =>
     }
     const cached = bundledCache.values.get(speeds)
     if (cached) return Effect.succeed(cached)
-    const load =
-      typeof bundled === "string" ? decodeSnapshot(bundled, speeds) : decodeCompiledSnapshot(bundled, speeds, day)
-    return load.pipe(Effect.tap((snapshot) => Effect.sync(() => bundledCache.values.set(speeds, snapshot))))
+    return Effect.try(load).pipe(
+      Effect.flatMap((value) =>
+        typeof value === "string" ? decodeSnapshot(value, speeds) : decodeCompiledSnapshot(value, speeds, day),
+      ),
+      Effect.tap((snapshot) => Effect.sync(() => bundledCache.values.set(speeds, snapshot))),
+    )
   })
 
 // Versioned so an entry cached for another catalog query is never read: v1 was the v1 API, v2 had no realtime models,
