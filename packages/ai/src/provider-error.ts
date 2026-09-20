@@ -167,6 +167,15 @@ const RATE_LIMIT_TEXT = /rate increased too quickly|rate[-_\s]?limit|too[_\s]?ma
 // Cerebras reports its per-minute token throttle as `token_quota_exceeded`; that is a rate limit.
 const QUOTA_TEXT =
   /insufficient[-_\s]?(?:quota|balance)|(?<!token_)quota[-_\s]?exceeded|budget exceeded|usage limit|(?<!rate[-_\s]?)limit exhausted|package has expired|plan does not yet include/i
+const KIMI_ROLLING_QUOTA_TEXTS = [
+  "you've reached your usage limit for this period. your quota will be refreshed in the next period.",
+  "you've reached your 5-hour usage limit. your quota will reset when the current 5-hour window ends. to continue now, purchase extra usage or upgrade your plan: https://www.kimi.com/membership/subscription?tab=quota",
+  "you've reached your weekly (7-day) usage limit. your quota will reset when the current 7-day window ends. to continue now, purchase extra usage or upgrade your plan: https://www.kimi.com/membership/subscription?tab=quota",
+]
+const KIMI_ORDINARY_QUOTA_TEXT =
+  /you(?:'|’)ve reached (?:your usage limit for this billing cycle|kimi monthly usage limit)\b/i
+const KIMI_CONCURRENT_RATE_LIMIT_TEXT =
+  "you've reached your concurrent request limit. please wait for your ongoing requests to finish and try again."
 // Policy rejections without a dedicated code, matched against the provider's own
 // explanation only. OpenAI reuses `invalid_prompt` for usage-policy rejections while
 // Bedrock Mantle reuses it for schema validation; Anthropic reports blocked output
@@ -291,6 +300,11 @@ export function classifyProviderFailure(input: ProviderFailure): AIError["reason
     return new AIError.InvalidReasoning(details)
   if (codes.some((code) => CONTENT_POLICY_CODES.has(code)) || (clientScoped && CONTENT_POLICY_TEXT.test(input.message)))
     return new AIError.ContentFilter(details)
+  if ([input.message, body].some(isKimiRollingQuota))
+    return new AIError.QuotaExceeded({ ...details, classification: "rolling-window" })
+  if (KIMI_ORDINARY_QUOTA_TEXT.test(text)) return new AIError.QuotaExceeded(details)
+  if ([input.message, body].some(isKimiConcurrentRateLimit))
+    return new AIError.QuotaExceeded({ ...details, classification: "rolling-window" })
   if (
     input.status === 402 ||
     codes.some((code) => QUOTA_CODES.has(code)) ||
@@ -337,3 +351,11 @@ export function classifyProviderFailure(input: ProviderFailure): AIError["reason
 
 export const configurationError = (provider: string, message: string) =>
   new AIError({ reason: new AIError.ProviderConfiguration({ provider: ProviderID.make(provider), message }) })
+
+function isKimiRollingQuota(value: string) {
+  return KIMI_ROLLING_QUOTA_TEXTS.includes(value.trim().replaceAll("’", "'").toLowerCase())
+}
+
+function isKimiConcurrentRateLimit(value: string) {
+  return value.trim().replaceAll("’", "'").toLowerCase() === KIMI_CONCURRENT_RATE_LIMIT_TEXT
+}
