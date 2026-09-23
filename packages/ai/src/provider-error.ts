@@ -305,7 +305,12 @@ export function classifyProviderFailure(input: ProviderFailure): AIError["reason
   if (KIMI_ORDINARY_QUOTA_TEXT.test(text)) return new AIError.QuotaExceeded(details)
   // Kimi uses 403 for temporary concurrency limits; handle these before authentication failures.
   if ([input.message, body].some(isKimiConcurrentRateLimit))
-    return new AIError.RateLimit({ ...details, retryAfterMs: input.retryAfterMs, rateLimit: input.rateLimit })
+    return new AIError.RateLimit({
+      ...details,
+      classification: "concurrency",
+      retryAfterMs: input.retryAfterMs,
+      rateLimit: input.rateLimit,
+    })
   if (
     input.status === 402 ||
     codes.some((code) => QUOTA_CODES.has(code)) ||
