@@ -47,6 +47,7 @@ const retryHint = (http: HttpContext | undefined) => {
 /** Throttled; send again later, after `retryAfterMs` when the provider said. */
 export class RateLimit extends Schema.TaggedError<RateLimit>("AI.Error.RateLimit")("RateLimit", {
   ...ProviderReportFields,
+  classification: Schema.optional(Schema.Literal("concurrency")),
   /** Delay the provider asked for before retrying, from `retry-after` style headers. */
   retryAfterMs: Schema.optional(NonNegativeInt),
   rateLimit: Schema.optional(HttpRateLimitDetails),
