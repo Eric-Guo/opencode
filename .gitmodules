@@ -9,3 +9,7 @@
 [submodule "packages/desktop-tab"]
   path = packages/desktop-tab
   url = https://git.thape.com.cn/ai/opencode-desktop-tab.git
+
+[submodule "packages/nexus-runtime"]
+  path = packages/nexus-runtime
+  url = https://git.thape.com.cn/ai/opencode-nexus-runtime.git
