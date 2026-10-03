@@ -29,9 +29,12 @@ import { WorkspaceDriver } from "@opencode/core/workspace/driver"
 import { bytesToBase64 } from "@opencode/util/base64"
 import { PluginUpdate } from "@opencode/core/plugin/update"
 import { Npm } from "@opencode/util/npm"
+import { existsSync } from "node:fs"
+import path from "node:path"
 import { makeDurableObjectStorage } from "../../core/test/fixture/durable-object-storage"
 import { location } from "../../core/test/fixture/location"
 import { trackSleeps } from "../../core/test/lib/clock"
+import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { ServerFetch } from "../src/fetch"
 import { ServerWorkerd } from "../src/workerd"
@@ -39,8 +42,10 @@ import type { WorkerdMachineLink } from "../src/workerd-machine-link"
 
 // Covers the profile's replacement graph composing and the database booting
 // through the injected Durable Object storage.
-it.live("boots the workerd profile over durable object storage", () =>
+it.live("boots the workerd profile and admits sessions without creating local directories", () =>
   Effect.gen(function* () {
+    const tmp = yield* tmpdirScoped()
+    const directory = path.join(tmp.path, "remote-workspace")
     const handler = yield* ServerWorkerd.create({
       storage: makeDurableObjectStorage(),
       password: "secret",
@@ -65,6 +70,22 @@ it.live("boots the workerd profile over durable object storage", () =>
 
     // alarm() runs cleanly as a no-op when no workspaces are pending suspension.
     yield* Effect.promise(() => handler.alarm())
+
+    const session = yield* Effect.promise(() =>
+      handler(
+        new Request("http://opencode.local/api/session", {
+          method: "POST",
+          headers: {
+            authorization: `Basic ${btoa("opencode:secret")}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ location: { directory } }),
+        }),
+      ),
+    )
+    expect(session.status).toBe(200)
+    expect(yield* Effect.promise(() => session.json())).toMatchObject({ data: { location: { directory } } })
+    expect(existsSync(directory)).toBe(false)
   }),
 )
 
