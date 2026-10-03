@@ -286,319 +286,332 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Session") {}
 
-const layer = Layer.effect(
-  Service,
-  Effect.gen(function* () {
-    const app = yield* App.Service
-    const database = yield* Database.Service
-    const db = database.db
-    const bus = yield* Bus.Service
-    const projects = yield* Project.Service
-    const execution = yield* SessionExecution.Service
-    const llm = yield* AI.Service
-    const transport = yield* SessionModelTransport.Service
-    const store = yield* SessionStore.Service
-    const instances = yield* Instance.Service
-    const moves = yield* SessionMove.Service
-    const jobs = yield* Job.Service
-    const repl = yield* CodeModeRepl.Service
-    const environments = yield* SessionEnvironment.Service
-    const locations = yield* LocationServiceMap.Service
-    const environmentLookup = yield* Environments.Service
-    const fs = yield* FSUtil.Service
-    const sessions = yield* Session.make()
-    const mediaBlob = (session: SessionSchema.Info) => SessionBlob.enabledFor(instances, session)
-    // An unreachable environment, such as an offline machine or a cold sandbox, doesn't count as missing.
-    const folderMissing = (location: Location.Ref) =>
-      Effect.gen(function* () {
-        const id = Environment.ID.make(location.workspaceID ?? Environment.localID)
-        if ((yield* environmentLookup.availability(id))._tag !== "Ready") return false
-        const environment = yield* environmentLookup.get(id)
-        return !(yield* Environment.exists(environment.files, location.directory))
-      }).pipe(Effect.orElseSucceed(() => false))
-    const isDurableSessionEvent = (item: Bus.LogItem): item is SessionEvent.DurableEvent =>
-      Object.hasOwn(SessionEvent.Durable.cases, item.type)
+export interface Options {
+  /** Create the first session's directory locally. Disabled when the runtime has no local execution filesystem. */
+  readonly createDirectories?: boolean
+}
 
-    const result = Service.of({
-      create: Effect.fn("Session.create")(function* (input) {
-        const sessionID = input.id ?? SessionSchema.ID.create()
-        const recorded = yield* store.get(sessionID)
-        if (recorded) return yield* sessions.forSession(sessionID).get()
-        const parent = input.parentID ? yield* store.get(input.parentID) : undefined
-        if (input.parentID && parent === undefined) return yield* new NotFoundError({ sessionID: input.parentID })
-        if (parent && (yield* folderMissing(parent.location)))
-          return yield* new FolderNotFoundError({ directory: parent.location.directory })
-        const location = parent?.location ?? (input.location && LocationServiceMap.canonical(input.location))
-        if (location === undefined)
-          return yield* Effect.die(new Error("Session.create requires either location or an existing parentID"))
-        yield* fs.ensureDir(location.directory).pipe(Effect.orDie)
-        const project = yield* projects.resolve(location.directory)
-        const projected = yield* bus
-          .publish(
-            SessionEvent.Created,
-            {
-              sessionID,
-              slug: Slug.create(),
-              version: app.version,
-              projectID: project.id,
-              parentID: input.parentID,
-              location,
-              subpath: RelativePath.make(path.relative(project.directory, location.directory).replaceAll("\\", "/")),
-              title: input.title,
-              agent: input.agent,
-              // Children inherit metadata and permissions the way they inherit
-              // location, so host policies that read them treat the family uniformly.
-              metadata: input.metadata ?? parent?.metadata,
-              permissions: input.permissions ?? parent?.permissions,
-              model: input.model,
-            },
-            { location },
+const layer = (options?: Options) =>
+  Layer.effect(
+    Service,
+    Effect.gen(function* () {
+      const app = yield* App.Service
+      const database = yield* Database.Service
+      const db = database.db
+      const bus = yield* Bus.Service
+      const projects = yield* Project.Service
+      const execution = yield* SessionExecution.Service
+      const llm = yield* AI.Service
+      const transport = yield* SessionModelTransport.Service
+      const store = yield* SessionStore.Service
+      const instances = yield* Instance.Service
+      const moves = yield* SessionMove.Service
+      const repl = yield* CodeModeRepl.Service
+      const jobs = yield* Job.Service
+      const environments = yield* SessionEnvironment.Service
+      const locations = yield* LocationServiceMap.Service
+      const environmentLookup = yield* Environments.Service
+      const fs = yield* FSUtil.Service
+      const sessions = yield* Session.make()
+      const mediaBlob = (session: SessionSchema.Info) => SessionBlob.enabledFor(instances, session)
+      // An unreachable environment, such as an offline machine or a cold sandbox, doesn't count as missing.
+      const folderMissing = (location: Location.Ref) =>
+        Effect.gen(function* () {
+          const id = Environment.ID.make(location.workspaceID ?? Environment.localID)
+          if ((yield* environmentLookup.availability(id))._tag !== "Ready") return false
+          const environment = yield* environmentLookup.get(id)
+          return !(yield* Environment.exists(environment.files, location.directory))
+        }).pipe(Effect.orElseSucceed(() => false))
+      const isDurableSessionEvent = (item: Bus.LogItem): item is SessionEvent.DurableEvent =>
+        Object.hasOwn(SessionEvent.Durable.cases, item.type)
+
+      const result = Service.of({
+        create: Effect.fn("Session.create")(function* (input) {
+          const sessionID = input.id ?? SessionSchema.ID.create()
+          const recorded = yield* store.get(sessionID)
+          if (recorded) return recorded
+          const parent = input.parentID ? yield* store.get(input.parentID) : undefined
+          if (input.parentID && parent === undefined) return yield* new NotFoundError({ sessionID: input.parentID })
+          if (parent && (yield* folderMissing(parent.location)))
+            return yield* new FolderNotFoundError({ directory: parent.location.directory })
+          const location = parent?.location ?? (input.location && LocationServiceMap.canonical(input.location))
+          if (location === undefined)
+            return yield* Effect.die(new Error("Session.create requires either location or an existing parentID"))
+          // Only the first session may create its directory; deleted locations stay missing.
+          if (
+            options?.createDirectories !== false &&
+            (yield* store.list({ directory: location.directory, limit: 1 })).length === 0
           )
-          .pipe(
-            Effect.as({ type: "created" } as const),
-            Effect.catchDefect((defect) => {
-              if (!(defect instanceof SessionProjector.SessionAlreadyProjected)) {
-                return Effect.die(defect)
-              }
-              // Concurrent creation lost the projection race. The existing Session identity wins.
-              return store
-                .get(sessionID)
-                .pipe(
-                  Effect.flatMap((session) =>
-                    session ? Effect.succeed({ type: "existing", session } as const) : Effect.die(defect),
-                  ),
-                )
-            }),
-          )
-        if (projected.type === "existing") return projected.session
-        const inherited =
-          input.cwd === undefined && input.parentID ? yield* SessionCwd.read(db, input.parentID) : undefined
-        const cwd = input.cwd ?? inherited
-        if (cwd) yield* SessionCwd.write(db, sessionID, cwd)
-        // TODO: Restore recorded sessions onto replacement synchronized workspaces in a future API slice.
-        return yield* result.get(sessionID).pipe(Effect.orDie)
-      }),
-      fork: Effect.fn("Session.fork")(function* (input) {
-        const parent = yield* result.get(input.sessionID)
-        const boundary = yield* db
-          .select({ id: SessionMessageTable.id })
-          .from(SessionMessageTable)
-          .where(
-            and(
-              eq(SessionMessageTable.session_id, input.sessionID),
-              input.before ? eq(SessionMessageTable.id, input.before) : undefined,
-            ),
-          )
-          .orderBy(desc(SessionMessageTable.seq))
-          .limit(1)
-          .get()
-          .pipe(Effect.orDie)
-        if (!boundary && input.before)
-          return yield* new MessageNotFoundError({
-            sessionID: input.sessionID,
-            messageID: input.before,
-          })
-        if (!boundary) return yield* new ForkEmptyError({ sessionID: input.sessionID })
-        const sessionID = SessionSchema.ID.create()
-        const inherited = yield* db
-          .transaction(() =>
-            Effect.all({
-              instructions: InstructionState.current(db, parent.id),
-              instructionEntries: InstructionEntry.snapshot(db, parent.id),
-            }),
-          )
-          .pipe(Effect.orDie)
+            yield* fs.ensureDir(location.directory).pipe(Effect.orDie)
+          const project = yield* projects.resolve(location.directory)
+          const projected = yield* bus
+            .publish(
+              SessionEvent.Created,
+              {
+                sessionID,
+                slug: Slug.create(),
+                version: app.version,
+                projectID: project.id,
+                parentID: input.parentID,
+                location,
+                subpath: RelativePath.make(path.relative(project.directory, location.directory).replaceAll("\\", "/")),
+                title: input.title,
+                agent: input.agent,
+                // Children inherit metadata and permissions the way they inherit
+                // location, so host policies that read them treat the family uniformly.
+                metadata: input.metadata ?? parent?.metadata,
+                permissions: input.permissions ?? parent?.permissions,
+                model: input.model,
+              },
+              { location },
+            )
+            .pipe(
+              Effect.as({ type: "created" } as const),
+              Effect.catchDefect((defect) => {
+                if (!(defect instanceof SessionProjector.SessionAlreadyProjected)) {
+                  return Effect.die(defect)
+                }
+                // Concurrent creation lost the projection race. The existing Session identity wins.
+                return store
+                  .get(sessionID)
+                  .pipe(
+                    Effect.flatMap((session) =>
+                      session ? Effect.succeed({ type: "existing", session } as const) : Effect.die(defect),
+                    ),
+                  )
+              }),
+            )
+          if (projected.type === "existing") return projected.session
+          const inherited =
+            input.cwd === undefined && input.parentID ? yield* SessionCwd.read(db, input.parentID) : undefined
+          const cwd = input.cwd ?? inherited
+          if (cwd) yield* SessionCwd.write(db, sessionID, cwd)
+          // TODO: Restore recorded sessions onto replacement synchronized workspaces in a future API slice.
+          return yield* result.get(sessionID).pipe(Effect.orDie)
+        }),
+        fork: Effect.fn("Session.fork")(function* (input) {
+          const parent = yield* result.get(input.sessionID)
+          const boundary = yield* db
+            .select({ id: SessionMessageTable.id })
+            .from(SessionMessageTable)
+            .where(
+              and(
+                eq(SessionMessageTable.session_id, input.sessionID),
+                input.before ? eq(SessionMessageTable.id, input.before) : undefined,
+              ),
+            )
+            .orderBy(desc(SessionMessageTable.seq))
+            .limit(1)
+            .get()
+            .pipe(Effect.orDie)
+          if (!boundary && input.before)
+            return yield* new MessageNotFoundError({
+              sessionID: input.sessionID,
+              messageID: input.before,
+            })
+          if (!boundary) return yield* new ForkEmptyError({ sessionID: input.sessionID })
+          const sessionID = SessionSchema.ID.create()
+          const inherited = yield* db
+            .transaction(() =>
+              Effect.all({
+                instructions: InstructionState.current(db, parent.id),
+                instructionEntries: InstructionEntry.snapshot(db, parent.id),
+              }),
+            )
+            .pipe(Effect.orDie)
         // The projector seeds the fork from the parent's instruction state at the boundary when it can; these newest
         // values are its fallback.
-        // The parent's location, not the caller's, decides whether the copy's media is stored as blobs.
-        const media = yield* mediaBlob(parent)
-        yield* bus
-          .publish(SessionEvent.Forked, {
-            sessionID,
-            parentID: parent.id,
-            boundary: { type: input.before ? "before" : "through", messageID: boundary.id },
-            ...inherited,
+          // The parent's location, not the caller's, decides whether the copy's media is stored as blobs.
+          const media = yield* mediaBlob(parent)
+          yield* bus
+            .publish(SessionEvent.Forked, {
+              sessionID,
+              parentID: parent.id,
+              boundary: { type: input.before ? "before" : "through", messageID: boundary.id },
+              ...inherited,
+            })
+            .pipe(Effect.provideService(SessionBlob.ForkMedia, media))
+          const forked = yield* result.get(sessionID).pipe(Effect.orDie)
+          yield* Effect.gen(function* () {
+            yield* Plugin.awaitActivation
+            const hooks = yield* PluginHooks.Service
+            yield* hooks.trigger("session", "fork", { sessionID })
+          }).pipe(
+            instances.provide(forked),
+            Effect.catchCause((cause) => Effect.logWarning("fork hook failed", { sessionID, cause })),
+          )
+          return forked
+        }),
+        get: sessions.operations.get,
+        environment: Effect.fn("Session.environment")(function* (input) {
+          yield* result.get(input.sessionID)
+          if (input.variables !== undefined) yield* environments.set(input.sessionID, input.variables)
+          return yield* environments.get(input.sessionID)
+        }),
+        view: (input) => sessions.operations.view(input.sessionID, input),
+        remove: Effect.fn("Session.remove")(function* (sessionID) {
+          yield* result.get(sessionID)
+          yield* execution.interrupt(sessionID)
+          yield* execution.awaitIdle(sessionID)
+          yield* jobs.cancelSession(sessionID)
+          yield* transport.close(sessionID)
+          const children = yield* store.list({ parentID: sessionID })
+          // Delete the parent before its children: an interrupted child settles through the report
+          // path, and a report admitted just before the parent's deletion wakes an execution whose
+          // lifecycle write then fails on the deleted row.
+          yield* environments.clear(sessionID)
+          yield* bus.publish(SessionEvent.Deleted, { sessionID })
+          yield* bus.remove(sessionID)
+          yield* Effect.forEach(children, (child) => result.remove(child.id), { concurrency: 1, discard: true })
+        }),
+        list: Effect.fn("Session.list")(function* (input = {}) {
+          const filter =
+            input.cursor === undefined
+              ? input
+              : yield* ListCursor.parse(input.cursor).pipe(Effect.mapError(() => new InvalidListCursorError()))
+          const data = yield* store.list({ ...filter, limit: input.limit ?? DefaultListLimit })
+          const first = data[0]
+          const last = data.at(-1)
+          return {
+            data,
+            cursor: {
+              previous: first
+                ? ListCursor.make({
+                    ...filter,
+                    anchor: { id: first.id, time: DateTime.toEpochMillis(first.time.updated), direction: "previous" },
+                  })
+                : undefined,
+              next: last
+                ? ListCursor.make({
+                    ...filter,
+                    anchor: { id: last.id, time: DateTime.toEpochMillis(last.time.updated), direction: "next" },
+                  })
+                : undefined,
+            },
+          }
+        }),
+        messages: Effect.fn("Session.messages")(function* (input) {
+          yield* result.get(input.sessionID)
+          return yield* store.messages(input)
+        }),
+        message: (input) => sessions.operations.message(input.sessionID, input.messageID),
+        messagesWithRefs: Effect.fn("Session.messagesWithRefs")(function* (input) {
+          const session = yield* result.get(input.sessionID)
+          if (!(yield* mediaBlob(session))) return yield* store.messages(input)
+          return yield* store.messagesWithRefs(input)
+        }),
+        messageWithRefs: Effect.fn("Session.messageWithRefs")(function* (input) {
+          const session = yield* result.get(input.sessionID).pipe(Effect.option)
+          if (Option.isNone(session)) return undefined
+          if (!(yield* mediaBlob(session.value))) return yield* result.message(input)
+          const stored = yield* store.messageWithRefs(input.messageID)
+          return stored?.sessionID === input.sessionID ? stored.message : undefined
+        }),
+        context: Effect.fn("Session.context")(function* (sessionID) {
+          yield* result.get(sessionID)
+          return yield* store.context(sessionID)
+        }),
+        diff: Effect.fn("Session.diff")(function* (input) {
+          const session = yield* result.get(input.sessionID)
+          const active = yield* execution.isActive(input.sessionID)
+          return yield* SessionDiff.turn(db, locations, {
+            session,
+            active,
+            from: input.from,
+            to: input.to,
+            context: input.context,
           })
-          .pipe(Effect.provideService(SessionBlob.ForkMedia, media))
-        const forked = yield* result.get(sessionID).pipe(Effect.orDie)
-        yield* Effect.gen(function* () {
-          yield* Plugin.awaitActivation
-          const hooks = yield* PluginHooks.Service
-          yield* hooks.trigger("session", "fork", { sessionID })
-        }).pipe(
-          instances.provide(forked),
-          Effect.catchCause((cause) => Effect.logWarning("fork hook failed", { sessionID, cause })),
-        )
-        return forked
-      }),
-      get: sessions.operations.get,
-      environment: Effect.fn("Session.environment")(function* (input) {
-        yield* result.get(input.sessionID)
-        if (input.variables !== undefined) yield* environments.set(input.sessionID, input.variables)
-        return yield* environments.get(input.sessionID)
-      }),
-      view: (input) => sessions.operations.view(input.sessionID, input),
-      remove: Effect.fn("Session.remove")(function* (sessionID) {
-        yield* result.get(sessionID)
-        yield* execution.interrupt(sessionID)
-        yield* execution.awaitIdle(sessionID)
-        yield* jobs.cancelSession(sessionID)
-        yield* transport.close(sessionID)
-        const children = yield* store.list({ parentID: sessionID })
-        // Delete the parent before its children: an interrupted child settles through the report
-        // path, and a report admitted just before the parent's deletion wakes an execution whose
-        // lifecycle write then fails on the deleted row.
-        yield* environments.clear(sessionID)
-        yield* bus.publish(SessionEvent.Deleted, { sessionID })
-        yield* bus.remove(sessionID)
-        yield* Effect.forEach(children, (child) => result.remove(child.id), { concurrency: 1, discard: true })
-      }),
-      list: Effect.fn("Session.list")(function* (input = {}) {
-        const filter =
-          input.cursor === undefined
-            ? input
-            : yield* ListCursor.parse(input.cursor).pipe(Effect.mapError(() => new InvalidListCursorError()))
-        const data = yield* store.list({ ...filter, limit: input.limit ?? DefaultListLimit })
-        const first = data[0]
-        const last = data.at(-1)
-        return {
-          data,
-          cursor: {
-            previous: first
-              ? ListCursor.make({
-                  ...filter,
-                  anchor: { id: first.id, time: DateTime.toEpochMillis(first.time.updated), direction: "previous" },
-                })
-              : undefined,
-            next: last
-              ? ListCursor.make({
-                  ...filter,
-                  anchor: { id: last.id, time: DateTime.toEpochMillis(last.time.updated), direction: "next" },
-                })
-              : undefined,
-          },
-        }
-      }),
-      messages: Effect.fn("Session.messages")(function* (input) {
-        yield* result.get(input.sessionID)
-        return yield* store.messages(input)
-      }),
-      message: (input) => sessions.operations.message(input.sessionID, input.messageID),
-      messagesWithRefs: Effect.fn("Session.messagesWithRefs")(function* (input) {
-        const session = yield* result.get(input.sessionID)
-        if (!(yield* mediaBlob(session))) return yield* store.messages(input)
-        return yield* store.messagesWithRefs(input)
-      }),
-      messageWithRefs: Effect.fn("Session.messageWithRefs")(function* (input) {
-        const session = yield* result.get(input.sessionID).pipe(Effect.option)
-        if (Option.isNone(session)) return undefined
-        if (!(yield* mediaBlob(session.value))) return yield* result.message(input)
-        const stored = yield* store.messageWithRefs(input.messageID)
-        return stored?.sessionID === input.sessionID ? stored.message : undefined
-      }),
-      context: Effect.fn("Session.context")(function* (sessionID) {
-        yield* result.get(sessionID)
-        return yield* store.context(sessionID)
-      }),
-      diff: Effect.fn("Session.diff")(function* (input) {
-        const session = yield* result.get(input.sessionID)
-        const active = yield* execution.isActive(input.sessionID)
-        return yield* SessionDiff.turn(db, locations, {
-          session,
-          active,
-          from: input.from,
-          to: input.to,
-          context: input.context,
-        })
-      }),
-      inbox: sessions.operations.inbox,
-      inboxWithRefs: Effect.fn("Session.inboxWithRefs")(function* (sessionID) {
-        const session = yield* result.get(sessionID)
-        if (!(yield* mediaBlob(session))) return yield* result.inbox(sessionID)
-        return yield* SessionInbox.listWithRefs(db, sessionID)
-      }),
-      cancelInbox: (input) => sessions.operations.cancelInbox(input.sessionID, input.inboxID),
-      steerInbox: (input) => sessions.operations.steerInbox(input.sessionID, input.inboxID),
-      queueInbox: (input) => sessions.operations.queueInbox(input.sessionID, input.inboxID),
-      log: (input) =>
-        Stream.unwrap(
-          result
-            .get(input.sessionID)
-            .pipe(Effect.as(bus.log({ aggregateID: input.sessionID, after: input.after, follow: input.follow }))),
-        ).pipe(
-          Stream.filter(
-            (item): item is SessionEvent.DurableEvent | EventLog.Synced =>
-              Bus.isSynced(item) || isDurableSessionEvent(item),
+        }),
+        inbox: sessions.operations.inbox,
+        inboxWithRefs: Effect.fn("Session.inboxWithRefs")(function* (sessionID) {
+          const session = yield* result.get(sessionID)
+          if (!(yield* mediaBlob(session))) return yield* result.inbox(sessionID)
+          return yield* SessionInbox.listWithRefs(db, sessionID)
+        }),
+        cancelInbox: (input) => sessions.operations.cancelInbox(input.sessionID, input.inboxID),
+        steerInbox: (input) => sessions.operations.steerInbox(input.sessionID, input.inboxID),
+        queueInbox: (input) => sessions.operations.queueInbox(input.sessionID, input.inboxID),
+        log: (input) =>
+          Stream.unwrap(
+            result
+              .get(input.sessionID)
+              .pipe(Effect.as(bus.log({ aggregateID: input.sessionID, after: input.after, follow: input.follow }))),
+          ).pipe(
+            Stream.filter(
+              (item): item is SessionEvent.DurableEvent | EventLog.Synced =>
+                Bus.isSynced(item) || isDurableSessionEvent(item),
+            ),
           ),
-        ),
-      prompt: (input, onAccepted) => sessions.operations.prompt(input.sessionID, input, onAccepted),
-      generate: Effect.fn("Session.generate")(function* (input) {
-        const session = yield* result.get(input.sessionID)
-        const { sessionID: _, ...rest } = input
-        return yield* SessionGenerate.generate({ ...rest, session }).pipe(
-          Effect.provideService(Instance.Service, instances),
-          Effect.provideService(Database.Service, database),
-          Effect.provideService(AI.Service, llm),
-          Effect.provideService(Bus.Service, bus),
-        )
-      }),
-      command: Effect.fn("Session.command")(function* (input) {
-        const session = yield* result.get(input.sessionID)
-        return yield* SessionCommand.execute({ ...input, session }).pipe(
-          Effect.provideService(Instance.Service, instances),
-        )
-      }),
-      shell: (input) => sessions.operations.shell(input.sessionID, input),
-      skill: (input) => sessions.operations.skill(input.sessionID, input),
-      switchAgent: (input) => sessions.operations.switchAgent(input.sessionID, input),
-      switchModel: (input) => sessions.operations.switchModel(input.sessionID, input),
-      rename: (input) => sessions.operations.rename(input.sessionID, input),
-      archive: sessions.operations.archive,
-      unarchive: sessions.operations.unarchive,
-      setMetadata: (input) => sessions.operations.setMetadata(input.sessionID, input),
-      setPermissions: (input) => sessions.operations.setPermissions(input.sessionID, input),
-      cwd: Effect.fn("Session.cwd")(function* (sessionID) {
-        yield* result.get(sessionID)
-        return yield* SessionCwd.read(db, sessionID)
-      }),
-      setCwd: Effect.fn("Session.setCwd")(function* (input) {
-        yield* result.get(input.sessionID)
-        yield* SessionCwd.write(db, input.sessionID, input.cwd)
-      }),
-      move: moves.move,
-      compact: (input) => sessions.operations.compact(input.sessionID, input),
-      wait: sessions.operations.wait,
-      active: execution.active,
-      background: Effect.fn("Session.background")(function* (sessionID) {
-        yield* result.get(sessionID)
-        const backgrounded = yield* jobs.backgroundAll({ sessionID })
-        if (backgrounded.length === 0) return
+        prompt: (input, onAccepted) => sessions.operations.prompt(input.sessionID, input, onAccepted),
+        generate: Effect.fn("Session.generate")(function* (input) {
+          const session = yield* result.get(input.sessionID)
+          const { sessionID: _, ...rest } = input
+          return yield* SessionGenerate.generate({ ...rest, session }).pipe(
+            Effect.provideService(Instance.Service, instances),
+            Effect.provideService(Database.Service, database),
+            Effect.provideService(AI.Service, llm),
+            Effect.provideService(Bus.Service, bus),
+          )
+        }),
+        command: Effect.fn("Session.command")(function* (input) {
+          const session = yield* result.get(input.sessionID)
+          return yield* SessionCommand.execute({ ...input, session }).pipe(
+            Effect.provideService(Instance.Service, instances),
+          )
+        }),
+        shell: (input) => sessions.operations.shell(input.sessionID, input),
+        skill: (input) => sessions.operations.skill(input.sessionID, input),
+        switchAgent: (input) => sessions.operations.switchAgent(input.sessionID, input),
+        switchModel: (input) => sessions.operations.switchModel(input.sessionID, input),
+        rename: (input) => sessions.operations.rename(input.sessionID, input),
+        archive: sessions.operations.archive,
+        unarchive: sessions.operations.unarchive,
+        setMetadata: (input) => sessions.operations.setMetadata(input.sessionID, input),
+        setPermissions: (input) => sessions.operations.setPermissions(input.sessionID, input),
+        cwd: Effect.fn("Session.cwd")(function* (sessionID) {
+          yield* result.get(sessionID)
+          return yield* SessionCwd.read(db, sessionID)
+        }),
+        setCwd: Effect.fn("Session.setCwd")(function* (input) {
+          yield* result.get(input.sessionID)
+          yield* SessionCwd.write(db, input.sessionID, input.cwd)
+        }),
+        move: moves.move,
+        compact: (input) => sessions.operations.compact(input.sessionID, input),
+        wait: sessions.operations.wait,
+        active: execution.active,
+        background: Effect.fn("Session.background")(function* (sessionID) {
+          yield* result.get(sessionID)
+          const backgrounded = yield* jobs.backgroundAll({ sessionID })
+          if (backgrounded.length === 0) return
         const active = new Set(repl.activeRuns(sessionID))
         for (const job of backgrounded) {
           if (job.type === "codemode" && active.has(job.id)) repl.markBackground(sessionID, job.id)
         }
-        yield* result
-          .synthetic({
-            sessionID,
-            text: [
-              "User requested that active blocking work be moved to the background.",
-              "",
-              "Backgrounded work:",
-              ...backgrounded.map((job) => `- ${job.type}: ${job.title && job.title.length > 0 ? job.title : job.id}`),
-              "",
-              "The backgrounded work is still unfinished. Move on to other work if you can. If there is nothing else useful to do, finish your response. Do not wait, sleep, poll, or report the backgrounded work as complete until a later completion notification is added to the conversation.",
-            ].join("\n"),
-          })
-          .pipe(Effect.catchTag("Session.SyntheticConflictError", Effect.die))
-      }),
-      resume: sessions.operations.resume,
-      synthetic: (input) => sessions.operations.synthetic(input.sessionID, input),
-      interrupt: sessions.operations.interrupt,
-      revert: {
-        stage: (input) =>
-          sessions.operations.revert.stage(input.sessionID, {
-            messageID: input.messageID,
-            files: input.files,
+          yield* result
+            .synthetic({
+              sessionID,
+              text: [
+                "User requested that active blocking work be moved to the background.",
+                "",
+                "Backgrounded work:",
+                ...backgrounded.map(
+                  (job) => `- ${job.type}: ${job.title && job.title.length > 0 ? job.title : job.id}`,
+                ),
+                "",
+                "The backgrounded work is still unfinished. Move on to other work if you can. If there is nothing else useful to do, finish your response. Do not wait, sleep, poll, or report the backgrounded work as complete until a later completion notification is added to the conversation.",
+              ].join("\n"),
+            })
+            .pipe(Effect.catchTag("Session.SyntheticConflictError", Effect.die))
+        }),
+        resume: sessions.operations.resume,
+        synthetic: (input) => sessions.operations.synthetic(input.sessionID, input),
+        interrupt: sessions.operations.interrupt,
+        revert: {
+          stage: (input) =>
+            sessions.operations.revert.stage(input.sessionID, {
+              messageID: input.messageID,
+              files: input.files,
             beforeRestore: Effect.gen(function* () {
               const active = new Set(repl.activeRuns(input.sessionID))
               const ids = new Set(repl.backgroundRuns(input.sessionID))
@@ -611,38 +624,42 @@ const layer = Layer.effect(
                   ids.add(recovery.jobID)
               }
               yield* Effect.forEach(ids, (runID) => jobs.cancel(runID), { discard: true })
+              }),
             }),
-          }),
-        clear: sessions.operations.revert.clear,
-        commit: sessions.operations.revert.commit,
-      },
-    })
+          clear: sessions.operations.revert.clear,
+          commit: sessions.operations.revert.commit,
+        },
+      })
 
-    return result
-  }),
-)
+      return result
+    }),
+  )
 
-export const node: LayerNode.Provider<Service, never, typeof Node.tags.values.global> = Node.makeGlobalNode({
-  service: Service,
-  layer,
-  deps: [
-    CodeModeRepl.node,
-    Job.node,
-    SessionEnvironment.node,
-    Database.node,
-    Bus.node,
-    Project.node,
-    SessionExecution.node,
-    SessionModelTransport.node,
-    aiClient,
-    SessionStore.node,
-    Instance.node,
-    SessionInbox.node,
-    SessionMove.node,
-    SessionProjector.node,
-    LocationServiceMap.node,
-    Environments.node,
-    FSUtil.node,
-    App.node,
-  ],
-})
+export function configured(options?: Options): LayerNode.Provider<Service, never, typeof Node.tags.values.global> {
+  return Node.makeGlobalNode({
+    service: Service,
+    layer: layer(options),
+    deps: [
+      CodeModeRepl.node,
+      Job.node,
+      SessionEnvironment.node,
+      Database.node,
+      Bus.node,
+      Project.node,
+      SessionExecution.node,
+      SessionModelTransport.node,
+      aiClient,
+      SessionStore.node,
+      Instance.node,
+      SessionInbox.node,
+      SessionMove.node,
+      SessionProjector.node,
+      LocationServiceMap.node,
+      Environments.node,
+      FSUtil.node,
+      App.node,
+    ],
+  })
+}
+
+export const node = configured()
