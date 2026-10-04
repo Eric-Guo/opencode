@@ -862,7 +862,7 @@ export function createComposerEditor(input: {
 export type ComposerEditorModel = ReturnType<typeof createComposerEditor>
 
 export function shouldHandlePasteAsAttachment(
-  clipboard: (Pick<DataTransfer, "types"> & { items: ArrayLike<Pick<DataTransferItem, "kind">> }) | null,
+  clipboard: { items: ArrayLike<{ kind: string }>; types: readonly string[] } | null,
   readClipboardImage: boolean,
 ) {
   const types = Array.from(clipboard?.types ?? [])
