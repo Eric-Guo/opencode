@@ -182,9 +182,10 @@ test("stop escalates when the registration disappears before the process exits",
   await stop({ file: registration })
 
   expect(await fixture.signal()).toBe(stopSignal)
+  await existing.exited
+  if (catchesSigterm) expect(existing.signalCode).toBe("SIGKILL")
   expect(() => process.kill(original.pid, 0)).toThrow()
   await expectNotListening(original.url)
   expect(await Bun.file(registration).exists()).toBe(false)
-  await existing.exited
-})
+}, 15_000)
 
