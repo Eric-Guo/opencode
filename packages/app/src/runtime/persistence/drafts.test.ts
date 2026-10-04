@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test"
+import { Predicate } from "effect"
 import {
   blobDataUrl,
   createDraftStore,
@@ -25,10 +26,9 @@ function memoryDriver() {
         const ids = new Set<string>()
         // oxlint-disable anti-slop/no-runtime-typeof, anti-slop/no-unknown-parameters -- mirrors the stores' scan of opaque serialized documents
         JSON.parse(value, (_key, item) => {
-          if (item?.blob && typeof item.blob.id === "string") ids.add(item.blob.id)
+          if (item?.blob && Predicate.isString(item.blob.id)) ids.add(item.blob.id)
 
-          if (item?.blob && Array.isArray(item.blob.ids)) item.blob.ids.forEach((id: unknown) => ids.add(String(id)))
-          // oxlint-enable anti-slop/no-runtime-typeof, anti-slop/no-unknown-parameters
+          if (item?.blob && Array.isArray(item.blob.ids)) item.blob.ids.forEach((id: string) => ids.add(id))
 
           return item
         })
