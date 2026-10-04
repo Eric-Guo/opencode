@@ -7,11 +7,11 @@ import { createSimpleContext } from "@opencode/ui/context"
 import { showToast } from "@/shell/notifications/toast"
 import { useParams } from "@solidjs/router"
 import { getDirectory, getFilename, isMachinePath } from "@opencode/util/path"
+import { artifactKind, artifactMime } from "@opencode/util/artifact"
 import { useWorkspaceLocation } from "@/workspaces/location"
 import { useLanguage } from "@/runtime/i18n/language"
 import { usePluginAttachment } from "@/runtime/plugin/host-apis"
 import { createPathHelpers, machineFileMatches, splitMachineFile } from "./path"
-import { artifactKind, artifactMime } from "@opencode/util/artifact"
 import { usePlatform } from "@/runtime/platform/platform"
 import { fileStreamUrl, machineFileStreamUrl, serverRelativeUrl } from "@/runtime/server/api"
 import { fileContentFromBytes, headStreamedFile, streamedFileContent, streamedKinds } from "./artifact"
@@ -254,6 +254,10 @@ export const { use: useFile, provider: FileProvider, context: FileContext } = cr
     // for a response, and its body may take as long as it needs. A file on a paired machine reads through the server,
     // which with a password streams it from a URL carrying a ticket for that path; one it fails to issue downloads.
     const read = (file: string, request: { path: string; location: { directory: string } }, signal: AbortSignal) => {
+      // ZIP previews fetch bounded directory metadata in the viewer, never the archive bytes.
+      if (artifactKind(file) === "archive")
+        return Promise.resolve<FileContent>({ type: "binary", content: "", mimeType: artifactMime(file) })
+
       const machine = isMachinePath(file)
 
       const download = () =>
