@@ -585,6 +585,16 @@ test.concurrent("configured managed service port overrides the channel default",
     const info = await waitForInfo(registration)
     expect(new URL(info.url).port).toBe(String(port))
     expect(info.password).not.toBe("")
+
+    // Registration is published before startup persists the password to the config.
+    await Effect.runPromise(
+      Service.discover({ file: registration }).pipe(
+        Effect.repeat({ until: (endpoint) => endpoint !== undefined, schedule: Schedule.spaced("50 millis") }),
+        Effect.timeout("20 seconds"),
+        Effect.provide(NodeFileSystem.layer),
+      ),
+    )
+
     expect((await Bun.file(config).json()).password).toBe(info.password)
     await Effect.runPromise(Service.stop({ file: registration }).pipe(Effect.provide(NodeFileSystem.layer)))
     await owner.exited
@@ -662,8 +672,9 @@ test.concurrent("the original managed service contender binds when the occupied 
       id: "stale",
       version: OPENCODE_VERSION,
       url: "http://127.0.0.1:1",
-      pid: 2_147_483_647,
+      pid: process.pid,
       password: "stale",
+      provenance: await Effect.runPromise(Service.provenance),
     }),
   )
   const contender = Bun.spawn([process.execPath, path.join(import.meta.dir, "../src/index.ts"), "serve", "--service"], {
@@ -676,6 +687,8 @@ test.concurrent("the original managed service contender binds when the occupied 
     // The first probe is preflight; the second only happens after start() fails to bind.
     expect(await Promise.race([recognizing.promise.then(() => true), Bun.sleep(20_000).then(() => false)])).toBe(true)
     expect(requests).toEqual(["/api/info", "/api/info"])
+    // Retire the probe fixture before the contender publishes its own registration.
+    await fs.rm(registration)
     await listener.stop(true)
 
     const info = await Promise.race([
@@ -735,10 +748,11 @@ test.concurrent("port contender recognizes an incumbent registered during the bi
     registration,
     JSON.stringify({
       id: "stale",
-      version: OPENCODE_VERSION,
+      version: "stale-version",
       url: "http://127.0.0.1:1",
-      pid: 2_147_483_647,
+      pid: process.pid,
       password: "stale",
+      provenance: await Effect.runPromise(Service.provenance),
     }),
   )
   const contender = Bun.spawn([process.execPath, path.join(import.meta.dir, "../src/index.ts"), "serve", "--service"], {
@@ -756,6 +770,7 @@ test.concurrent("port contender recognizes an incumbent registered during the bi
       url: `http://127.0.0.1:${listener.port}`,
       pid: process.pid,
       password: "incumbent",
+      provenance: await Effect.runPromise(Service.provenance),
     }
     await fs.writeFile(registration, JSON.stringify(info))
 
@@ -777,10 +792,11 @@ test.concurrent.each([
 ])("service registration replaces a stale owner with a connectable address: %s", async (hostname, url) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "opencode-service-stale-"))
   const registration = path.join(root, "state", "opencode", "service-local.json")
+  const provenance = await Effect.runPromise(Service.provenance)
   await fs.mkdir(path.dirname(registration), { recursive: true })
   await fs.writeFile(
     registration,
-    JSON.stringify({ id: "dead", version: "dead", url: "http://127.0.0.1:4321", pid: 2_147_483_647 }),
+    JSON.stringify({ id: "dead", version: "dead", url: "http://127.0.0.1:4321", pid: 2_147_483_647, provenance }),
   )
   try {
     const cleanup = await Effect.runPromise(
@@ -798,6 +814,7 @@ test.concurrent.each([
       url,
       pid: process.pid,
       password: "secret",
+      provenance,
     })
     await Effect.runPromise(cleanup.pipe(Effect.provide(NodeFileSystem.layer)))
     expect(await Bun.file(registration).exists()).toBe(false)
