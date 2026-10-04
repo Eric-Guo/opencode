@@ -4,6 +4,7 @@ import { Menu } from "@opencode/ui/menu"
 import { ProviderIcon } from "@opencode/ui/provider-icon"
 import type { JSX } from "solid-js"
 import { createMemo, For, Match, Show, Switch } from "solid-js"
+
 import { OpenCodeLogo } from "@/providers/opencode-logo"
 import { providerIconID } from "@/providers/provider-icon"
 import { useLanguage } from "@/runtime/i18n/language"

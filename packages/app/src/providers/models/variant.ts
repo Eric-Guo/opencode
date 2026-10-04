@@ -1,3 +1,5 @@
+import type { Model } from "@/runtime/server/types"
+
 type AgentModel = {
   providerID: string
   modelID: string
@@ -8,10 +10,9 @@ type Agent = {
   variant?: string
 }
 
-// Only the presence of variants matters here.
-type Model = AgentModel & {
+type VariantModel = AgentModel & {
   baseModelID?: string
-  variants?: object
+  variants?: Model["variants"]
 }
 
 /** What a selection says about the variant: follow preferences and configuration, the explicit Default, or a name. */
@@ -52,7 +53,7 @@ export function durableVariantSelection(value: string | undefined): VariantSelec
   return normalized === undefined ? DEFAULT_VARIANT : { type: "named", value: normalized }
 }
 
-export function getConfiguredAgentVariant(input: { agent: Agent | undefined; model: Model | undefined }) {
+export function getConfiguredAgentVariant(input: { agent: Agent | undefined; model: VariantModel | undefined }) {
   if (!input.agent?.variant) return undefined
 
   if (!input.agent.model) return undefined
