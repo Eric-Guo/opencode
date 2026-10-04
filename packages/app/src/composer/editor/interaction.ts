@@ -913,7 +913,7 @@ function activeMentionRange(prompt: ComposerPersistedState["prompt"], cursor: nu
 }
 
 export function shouldHandlePasteAsAttachment(
-  clipboard: (Pick<DataTransfer, "types"> & { items: ArrayLike<Pick<DataTransferItem, "kind">> }) | null,
+  clipboard: { items: ArrayLike<{ kind: string }>; types: readonly string[] } | null,
   readClipboardImage: boolean,
 ) {
   const types = Array.from(clipboard?.types ?? [])
