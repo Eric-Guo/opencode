@@ -84,6 +84,7 @@ export const AppSetNativeTranslations = Rpc.make("AppSetNativeTranslations", {
 export const AppRelaunch = Rpc.make("AppRelaunch")
 
 export const AppQuit = Rpc.make("AppQuit")
+
 export const AppRpcs = RpcGroup.make(
   AppAwaitInitialization,
   AppGetCybrosCurrentUser,
