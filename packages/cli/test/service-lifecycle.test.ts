@@ -116,6 +116,35 @@ serviceTest(
   120_000,
 )
 
+serviceTest(
+  "a damaged registration requires verified cleanup before replacement, while a crash recovers automatically",
+  async () => {
+    await using home = await serviceHome()
+    await ensure(home)
+    const original = await settled(home)
+
+    // The original server keeps the port until its registration self-check notices the damage.
+    await fs.writeFile(home.registration, "{")
+    await expect(cli(home, "service", "start")).rejects.toThrow("Invalid service registration")
+    expect(await Bun.file(home.registration).text()).toBe("{")
+    await exited(original.pid)
+    await expect(ensure(home)).rejects.toThrow("Invalid service registration")
+
+    // An operator can remove the damaged record only after verifying that its original owner has exited.
+    await fs.rm(home.registration)
+    await cli(home, "service", "start")
+    const replacement = await settled(home)
+    expect(replacement.pid).not.toBe(original.pid)
+
+    process.kill(replacement.pid, "SIGKILL")
+    await exited(replacement.pid)
+    await cli(home, "service", "start")
+    const recovered = await steady(home)
+    expect(recovered.pid).not.toBe(replacement.pid)
+    await stopped(home)
+  },
+  120_000,
+)
 
 serviceTest(
   "a server that fails to boot reports the failure without respawning",
