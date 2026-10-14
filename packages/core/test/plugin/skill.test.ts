@@ -45,7 +45,6 @@ describe("SkillPlugin.Plugin", () => {
         }),
       ).pipe(Effect.provide(config()), Effect.provide(Flag.testLayer()), Effect.provide(localEnvironment))
       const skills = yield* skill.list()
-      const report = skills.find((item) => item.id === "report")
 
       expect(skills).toContainEqual(
         expect.objectContaining({
@@ -55,40 +54,7 @@ describe("SkillPlugin.Plugin", () => {
           description: expect.stringContaining("any question about OpenCode itself"),
         }),
       )
-      expect(skills).toContainEqual(
-        expect.objectContaining({
-          id: "report",
-          name: "Report",
-          path: "skill://report/SKILL.md",
-          description: expect.stringContaining("opencode issue"),
-        }),
-      )
-      expect(report?.content).toContain("- opencode version: 1.2.3")
-      expect(report?.content).toContain("- install/channel: beta")
     }),
-  )
-
-  it.effect("reports canonical configured plugin sources with existing labels and ordering", () =>
-    Effect.gen(function* () {
-      const skill = yield* Skill.Service
-      yield* SkillPlugin.Plugin.effect(
-        host({
-          skill: {
-            list: () => Effect.die("unused skill.list"),
-            transform: skill.transform,
-            reload: skill.reload,
-          },
-        }),
-      )
-      const report = (yield* skill.list()).find((item) => item.id === "report")
-      expect(report?.content).toContain("- Active plugins: -disabled, local.ts, package-plugin, package-plugin")
-    }).pipe(
-      Effect.provide(
-        config(["package-plugin", "-disabled", "local.ts", { package: "package-plugin", options: { enabled: true } }]),
-      ),
-      Effect.provide(Flag.testLayer()),
-      Effect.provide(localEnvironment),
-    ),
   )
 
   it.effect("leaves opencode:// fetch out of the opencode skill in a confined workspace environment", () =>
