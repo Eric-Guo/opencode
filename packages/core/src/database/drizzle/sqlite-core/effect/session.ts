@@ -130,7 +130,7 @@ export class SQLiteEffectPreparedQuery<
           (e) =>
             new EffectDrizzleQueryError({
               query: this.query.sql,
-              params: params.map(() => "[redacted]"),
+              params,
               cause: Cause.fail(e),
             }),
         ),
