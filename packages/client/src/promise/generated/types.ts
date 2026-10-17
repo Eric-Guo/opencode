@@ -5763,8 +5763,11 @@ export type ConfigShellsOutput = Array<ConfigShellOption>
 export type ConfigGlobalOutput = GlobalConfig
 
 export type ExperimentalConfigUpdateInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly target?: "global" | "user" | undefined
   readonly shell?: string | null | undefined
   readonly agents?: { readonly title?: { readonly model?: string | null } } | undefined
+  readonly websearch?: false | { readonly provider: "random" | string } | null | null | undefined
 }
 
 export type ExperimentalConfigUpdateOutput = void
