@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from "node:util"
 import { isRecord } from "@opencode/util/record"
 import { applyEdits, modify, type ParseError, parse } from "jsonc-parser"
 import { Context, Effect, FiberHandle, FiberMap, Layer, Option, PubSub, Ref, Schema, Semaphore, Stream } from "effect"
-import { Directory, Document, Info, type Patch, type Entry, Event } from "@opencode/schema/config"
+import { Directory, Document, Info, type Patch, type UpdateTarget, type Entry, Event } from "@opencode/schema/config"
 import { App } from "./app.js"
 import { Credential } from "./credential.js"
 import { FlagResolve } from "./flag/resolve.js"
@@ -66,8 +66,8 @@ export interface Interface {
    * source files they parse and rebuild their own state.
    */
   readonly changes: () => Stream.Stream<Watcher.Update>
-  /** Updates supported global config fields while preserving unrelated JSONC content. */
-  readonly update?: (patch: Patch) => Effect.Effect<void, FSUtil.Error>
+  /** Patches supported fields in the selected global document, or the standard user JSONC when target=user. */
+  readonly update?: (patch: Patch, target?: UpdateTarget) => Effect.Effect<void, FSUtil.Error>
   /**
    * Replaces, or clears with `undefined`, the document an integration connection contributes. It loads right after
    * managed policies: its settings layer below remote, user, and project config, while its policies outrank theirs.
@@ -80,10 +80,12 @@ export interface Interface {
 }
 
 export const Options = Schema.Struct({
+  /** Distribution resources load below user configuration without changing custom global directory precedence. */
+  defaults: Schema.optional(Schema.String),
   // Standard user configuration still loads when the host selects a custom directory.
   user: Schema.optional(Schema.String),
   project: Schema.optional(Schema.Boolean),
-  // false skips system, user, and global config dirs, ~/.claude, and ~/.agents;
+  // false skips defaults, system, user, and global config dirs, ~/.claude, and ~/.agents;
   // wellknown, file, and content entries still load.
   global: Schema.optional(Schema.Boolean),
   system: Schema.optional(Schema.Union([Schema.Boolean, Schema.String])),
@@ -372,8 +374,8 @@ export const layer = (options?: Options) =>
         )
         // Integration documents load right after managed policies: every remote, user, and project layer overrides
         // their settings, and since policies evaluate earliest-loaded first, only managed policies outrank theirs.
-        // Standard user configuration follows wellknown defaults. The selected global
-        // directory, explicit files, and project configuration can override it.
+        // Wellknown and distribution defaults precede standard user configuration.
+        // Custom global directories, explicit files, and project configuration retain their precedence.
         const globalSupplementary = sources.global
           ? yield* loadDirectory(sources.global, references).pipe(Effect.orDie)
           : []
@@ -409,6 +411,7 @@ export const layer = (options?: Options) =>
           ...managedPolicies,
           ...integrated.map((result) => result.document),
           ...wellknownDocuments.flat(),
+          ...(sources.defaults ? yield* loadDirectory(sources.defaults, references).pipe(Effect.orDie) : []),
           ...(sources.user ? yield* loadDirectory(sources.user, references).pipe(Effect.orDie) : []),
           ...globalSupplementary,
           ...explicit,
@@ -542,12 +545,19 @@ export const layer = (options?: Options) =>
       yield* reloadLock.withPermit(reconcile(sources))
 
       const update = Effect.fn("Config.update")(
-        function* (patch: Patch) {
-          const directory = initial.global ?? AbsolutePath.make(globalService.config)
+        function* (patch: Patch, target: UpdateTarget = "global") {
+          const directory =
+            target === "user"
+              ? (initial.user ?? AbsolutePath.make(globalService.config))
+              : (initial.global ?? AbsolutePath.make(globalService.config))
           const candidates = ConfigDiscovery.names.map((name) => path.join(directory, name))
           const filepath =
-            (yield* Effect.filter(candidates, fs.isFile)).at(-1) ?? path.join(directory, "opencode.jsonc")
-          const text = (yield* fs.readFileStringSafe(filepath)) ?? "{}\n"
+            target === "user"
+              ? path.join(directory, "opencode.jsonc")
+              : ((yield* Effect.filter(candidates, fs.isFile)).at(-1) ?? path.join(directory, "opencode.jsonc"))
+          const text = yield* fs
+            .readFileString(filepath)
+            .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("{}\n")))
           const updated = yield* Effect.try({
             try: () => applyPatch(text, patch),
             catch: (cause) => new FSUtil.FileSystemError({ method: "config.update", cause }),
@@ -623,14 +633,24 @@ export function configured(options?: Options) {
 export const node = configured()
 
 function applyPatch(text: string, patch: Patch) {
-  const withShell = patch.shell !== undefined ? editConfigJson(text, ["shell"], patch.shell ?? undefined) : text
+  const errors: ParseError[] = []
+  const input: unknown = parse(text, errors, { allowTrailingComma: true })
+  if (errors.length || !isRecord(input)) throw new Error("Invalid user configuration")
+
+  if (patch.shell !== undefined) text = editConfigJson(text, ["shell"], patch.shell ?? undefined)
+  if (patch.websearch !== undefined) {
+    text =
+      patch.websearch === null || patch.websearch === false || input.websearch === false
+        ? editConfigJson(text, ["websearch"], patch.websearch ?? undefined)
+        : editConfigJson(text, ["websearch", "provider"], patch.websearch.provider)
+  }
   const withAgents = patch.agents
     ? Object.entries(patch.agents).reduce(
         (current, [id, agent]) =>
           agent.model === undefined ? current : applyAgentModelPatch(current, id, agent.model),
-        withShell,
+        text,
       )
-    : withShell
+    : text
   const withMcpApps =
     patch.experimental?.mcp_apps === undefined
       ? withAgents
