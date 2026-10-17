@@ -128,6 +128,9 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   experimental: ConfigExperimental.Info.pipe(optional),
 }) {}
 
+export const UpdateTarget = Schema.Literals(["global", "user"])
+export type UpdateTarget = typeof UpdateTarget.Type
+
 const AgentPatch = Schema.Struct({
   model: Schema.NullOr(ConfigModel.Short).pipe(optional),
 })
@@ -139,6 +142,7 @@ export const Patch = Schema.Struct({
     mcp_apps: Schema.NullOr(Schema.Boolean).pipe(optional),
     env_secrets: Schema.NullOr(Schema.Boolean).pipe(optional),
   }).pipe(optional),
+  websearch: Schema.optional(Schema.NullOr(ConfigWebSearch.Selection)),
 }).annotate({ identifier: "Config.Patch" })
 export interface Patch extends Schema.Schema.Type<typeof Patch> {}
 
