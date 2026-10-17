@@ -1684,6 +1684,7 @@ export function make(options: ClientOptions) {
               declaredStatuses: [400, 401, 404, 503],
               empty: false,
               binaryBody: true,
+              contentType: "application/octet-stream",
             },
             requestOptions,
           ).then((value) => value.data),
@@ -2283,7 +2284,8 @@ export function make(options: ClientOptions) {
             {
               method: "PATCH",
               path: `/api/experimental/config`,
-              body: { shell: input?.["shell"], agents: input?.["agents"] },
+              query: { location: input?.["location"], target: input?.["target"] },
+              body: { shell: input?.["shell"], agents: input?.["agents"], websearch: input?.["websearch"] },
               successStatus: 204,
               declaredStatuses: [400, 401, 404],
               empty: true,
