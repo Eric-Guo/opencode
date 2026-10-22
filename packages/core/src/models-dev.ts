@@ -188,10 +188,20 @@ const Subscription = Schema.Struct({
 })
 const decodeSubscription = Schema.decodeUnknownOption(Subscription)
 
-const providerSources = new WeakMap<Snapshot, SourceProvider>()
+type CatalogSource = { data: { text: string } | { value: Record<string, unknown> } }
+
+// Share the original JSON with cache validation; decode only when source() is used.
+const providerSources = new WeakMap<Snapshot, { catalog: CatalogSource; key: string }>()
 
 export function source(snapshot: Snapshot) {
-  return providerSources.get(snapshot)
+  const entry = providerSources.get(snapshot)
+  if (!entry) return
+
+  if ("text" in entry.catalog.data) {
+    entry.catalog.data = { value: Schema.decodeUnknownSync(CatalogJson)(entry.catalog.data.text) }
+  }
+
+  return entry.catalog.data.value[entry.key]
 }
 
 type Route = {
@@ -222,7 +232,12 @@ const BUILDS_OWN_URL = new Set([
   "aisdk:watsonx-ai-provider",
 ])
 
-const normalize = Effect.fnUntraced(function* (catalog: Record<string, unknown>, dateCosts?: DateCost[]) {
+const normalize = Effect.fnUntraced(function* (
+  catalog: Record<string, unknown>,
+  text = JSON.stringify(catalog),
+  dateCosts?: DateCost[],
+) {
+  const original: CatalogSource = { data: { text } }
   const failed: { readonly model: string; readonly issue: unknown }[] = []
   const unknown = new Set<string>()
   const today = utcDay()
@@ -238,7 +253,7 @@ const normalize = Effect.fnUntraced(function* (catalog: Record<string, unknown>,
       return [[id, ids]]
     }),
   )
-  const snapshots = Object.values(source).flatMap((value) => {
+  const snapshots = Object.entries(source).flatMap(([key, value]) => {
     const item = Option.getOrUndefined(decodeProvider(value))
     if (!item || OPENAI_SUBSCRIPTIONS.includes(item.id)) return []
     const providerID = Provider.ID.make(item.id)
@@ -303,7 +318,7 @@ const normalize = Effect.fnUntraced(function* (catalog: Record<string, unknown>,
       ...(providerID === Provider.ID.openai && Object.keys(subscriptions).length > 0 ? { subscriptions } : {}),
     }
 
-    providerSources.set(snapshot, item)
+    providerSources.set(snapshot, { catalog: original, key })
     return [snapshot]
   })
   if (failed.length > 0)
@@ -699,19 +714,20 @@ const CacheMeta = Schema.Struct({
   digest: Schema.optional(Schema.String),
   etag: Schema.optional(Schema.String),
 })
-const Cache = Schema.Struct({ ...CacheMeta.fields, body: CatalogJson })
+const Cache = Schema.Struct({ ...CacheMeta.fields, body: Schema.String })
 const defaultSource = "https://models.opencode.ai"
 
 // The experimental v2 API, limited to the model types opencode keeps, with the hidden OpenAI subscription lists included.
 export const catalogPath = `/experimental/v2.0/api.json?type=${TYPES.join(",")}&include=${OPENAI_SUBSCRIPTIONS.join(",")}`
 
-export const decodeSnapshot = (text: string) => decodeCatalog(text).pipe(Effect.flatMap((catalog) => normalize(catalog)))
+export const decodeSnapshot = (text: string) =>
+  decodeCatalog(text).pipe(Effect.flatMap((catalog) => normalize(catalog, text)))
 
 export const decodeSnapshotForCompile = (text: string) =>
   decodeCatalog(text).pipe(
     Effect.flatMap((catalog) => {
       const dateCosts: DateCost[] = []
-      return normalize(catalog, dateCosts).pipe(Effect.map((snapshots) => ({ snapshots, dateCosts })))
+      return normalize(catalog, text, dateCosts).pipe(Effect.map((snapshots) => ({ snapshots, dateCosts })))
     }),
   )
 
@@ -812,7 +828,7 @@ export const layer = (options?: Options) =>
       const metaKey = `${key}:meta`
       const ttl = Duration.minutes(5)
       const lock = Semaphore.makeUnsafe(1)
-
+      let validatedBody: string | undefined
       // Free the multi-MB rows cached under earlier keys.
       yield* Effect.forEach(
         ["models-dev:", "models-dev:v2:", "models-dev:v3:"].map((prefix) => key.replace("models-dev:v4:", prefix)),
@@ -823,7 +839,7 @@ export const layer = (options?: Options) =>
       // Hand a refreshed catalog straight to populate() without rereading KV, and
       // keep working when KV rejects the payload (e.g. DO SQLite row limits).
       const memory: {
-        pending?: Record<string, unknown>
+        pending?: { catalog: Record<string, unknown>; body: string }
         meta?: typeof CacheMeta.Type
       } = {}
 
@@ -831,7 +847,19 @@ export const layer = (options?: Options) =>
         if (!useKV) return
         const value = yield* kv.get(key)
         const cached = Schema.decodeUnknownOption(Cache)(value)
-        if (Option.isSome(cached)) return cached.value.body
+        if (Option.isSome(cached)) {
+          // Compare the actual JSON so corrupted data cannot reuse valid metadata. The same
+          // text backs source(), avoiding both a second parsed catalog and repeated hashing.
+          if (cached.value.body === validatedBody) return { ...cached.value, body: validatedBody, catalog: undefined }
+
+          const catalog = Schema.decodeUnknownOption(CatalogJson)(cached.value.body)
+          if (Option.isSome(catalog)) {
+            validatedBody = cached.value.body
+            return { ...cached.value, catalog: catalog.value }
+          }
+        }
+
+
         if (value === undefined) return
         yield* kv.remove(key)
         yield* kv.remove(metaKey)
@@ -885,6 +913,15 @@ export const layer = (options?: Options) =>
           kv.set(key, { updatedAt: entry.updatedAt, digest, body: text }).pipe(Effect.andThen(kv.set(metaKey, entry))),
         )
         memory.meta = ok ? undefined : entry
+        validatedBody = text
+      })
+
+      const fetchAndWrite = Effect.fn("ModelsDev.fetchAndWrite")(function* () {
+        const response = yield* fetchApi()
+        if (!response) return { catalog: {}, body: undefined }
+        const catalog = yield* decodeCatalog(response.text)
+        yield* writeCache(response.text, response.etag)
+        return { catalog, body: response.text }
       })
 
       const populate = Effect.fn("ModelsDev.populate")(function* () {
@@ -898,26 +935,27 @@ export const layer = (options?: Options) =>
         if (useKV && memory.pending) {
           const pending = memory.pending
           memory.pending = undefined
-          return yield* normalize(pending)
+          return yield* normalize(pending.catalog, pending.body)
         }
-        const cached = yield* loadFromCache()
-        if (cached) return yield* normalize(cached)
+        const cached = options?.file ? undefined : yield* loadFromCache()
+        if (cached)
+          return yield* normalize(cached.catalog ?? (yield* decodeCatalog(cached.body)), cached.body)
+        // The bundled snapshot is the boot-time floor until the periodic fetch refreshes it.
         const bundled = options?.snapshot === false ? undefined : yield* bundledSnapshot
         if (bundled) return bundled
         if (!fetch) return []
-        const catalog = yield* lock.withPermit(
+        const loaded = yield* lock.withPermit(
           Effect.gen(function* () {
-            const stored = (useKV ? memory.pending : undefined) ?? (yield* loadFromCache())
-            if (stored) return stored
-            const response = yield* fetchApi()
-            if (!response) return {}
-            const decoded = yield* decodeCatalog(response.text)
-            if (Object.keys(decoded).length === 0) return {}
-            yield* writeCache(response.text, response.etag)
-            return decoded
+            const pending = useKV ? memory.pending : undefined
+            if (pending) return { catalog: pending.catalog, body: pending.body }
+            const stored = options?.file ? undefined : yield* loadFromCache()
+            if (stored) return { catalog: stored.catalog ?? (yield* decodeCatalog(stored.body)), body: stored.body }
+            const loaded = yield* fetchAndWrite()
+            if (Object.keys(loaded.catalog).length === 0) return { catalog: {}, body: undefined }
+            return loaded
           }),
         )
-        return yield* normalize(catalog)
+        return yield* normalize(loaded.catalog, loaded.body)
       }, Effect.orDie)
 
       const [cached, invalidate] = yield* Effect.cachedInvalidateWithTTL(populate(), Duration.infinity)
@@ -930,7 +968,7 @@ export const layer = (options?: Options) =>
               const stored =
                 memory.meta ??
                 Option.getOrUndefined(
-                  Schema.decodeUnknownOption(CacheMeta)((yield* kv.get(metaKey)) ?? (yield* kv.get(key))),
+                  Schema.decodeUnknownOption(CacheMeta)((yield* kv.get(metaKey)) ?? (yield* loadFromCache())),
                 )
               if (!force && stored && (yield* Clock.currentTimeMillis) - stored.updatedAt < Duration.toMillis(ttl))
                 return
@@ -955,7 +993,7 @@ export const layer = (options?: Options) =>
                 return
               }
               yield* writeCache(response.text, response.etag, digest)
-              memory.pending = catalog
+              memory.pending = { catalog, body: response.text }
               yield* invalidate
               yield* bus.publish(ModelsDev.Event.Refreshed, {}, { global: true })
             }),
