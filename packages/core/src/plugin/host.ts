@@ -272,6 +272,11 @@ export const makeFactory = Effect.fn("PluginHost.makeFactory")(function* (plugin
           callback({
             list: (providerID) => editor.list(providerID === undefined ? undefined : Provider.ID.make(providerID)),
             get: (providerID, modelID) => editor.get(Provider.ID.make(providerID), Model.ID.make(modelID)),
+            read: {
+              list: (providerID) =>
+                editor.read.list(providerID === undefined ? undefined : Provider.ID.make(providerID)),
+              get: (providerID, modelID) => editor.read.get(Provider.ID.make(providerID), Model.ID.make(modelID)),
+            },
             update: (providerID, modelID, update) =>
               editor.update(Provider.ID.make(providerID), Model.ID.make(modelID), update),
             remove: (providerID, modelID) => editor.remove(Provider.ID.make(providerID), Model.ID.make(modelID)),
