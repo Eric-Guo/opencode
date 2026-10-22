@@ -1,3 +1,4 @@
+import { gunzipSync } from "node:zlib"
 import { Cause, Clock, Context, Duration, Effect, Layer, Option, Result, Schedule, Schema, Semaphore } from "effect"
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { ConfigProvider } from "@opencode/schema/config/provider"
@@ -196,10 +197,23 @@ const Subscription = Schema.Struct({
 })
 const decodeSubscription = Schema.decodeUnknownOption(Subscription)
 
-const providerSources = new WeakMap<Snapshot, SourceProvider>()
+type CatalogSource = { data: { gzip: string } | { text: string } | { value: Record<string, unknown> } }
+
+// Decode the shared original catalog only when a provider source is requested.
+const providerSources = new WeakMap<Snapshot, { catalog: CatalogSource; key: string }>()
 
 export function source(snapshot: Snapshot) {
-  return providerSources.get(snapshot)
+  const entry = providerSources.get(snapshot)
+  if (!entry) return
+
+  if ("gzip" in entry.catalog.data) {
+    entry.catalog.data = { text: gunzipSync(decodeBase64(entry.catalog.data.gzip)).toString("utf8") }
+  }
+  if ("text" in entry.catalog.data) {
+    entry.catalog.data = { value: Schema.decodeUnknownSync(CatalogJson)(entry.catalog.data.text) }
+  }
+
+  return entry.catalog.data.value[entry.key]
 }
 
 type Route = {
@@ -231,7 +245,12 @@ const BUILDS_OWN_URL = new Set([
   "aisdk:watsonx-ai-provider",
 ])
 
-const normalize = Effect.fnUntraced(function* (catalog: Record<string, unknown>, dateCosts?: DateCost[]) {
+const normalize = Effect.fnUntraced(function* (
+  catalog: Record<string, unknown>,
+  text = JSON.stringify(catalog),
+  dateCosts?: DateCost[],
+) {
+  const original: CatalogSource = { data: { text } }
   const failed: { readonly model: string; readonly issue: unknown }[] = []
   const unknown = new Set<string>()
   const today = utcDay()
@@ -247,7 +266,7 @@ const normalize = Effect.fnUntraced(function* (catalog: Record<string, unknown>,
       return [[id, ids]]
     }),
   )
-  const snapshots = Object.values(source).flatMap((value) => {
+  const snapshots = Object.entries(source).flatMap(([key, value]) => {
     const item = Option.getOrUndefined(decodeProvider(value))
     if (!item || OPENAI_SUBSCRIPTIONS.includes(item.id)) return []
     const providerID = Provider.ID.make(item.id)
@@ -352,7 +371,8 @@ const normalize = Effect.fnUntraced(function* (catalog: Record<string, unknown>,
       environment: [...item.env],
       ...(providerID === Provider.ID.openai && Object.keys(subscriptions).length > 0 ? { subscriptions } : {}),
     }
-    providerSources.set(snapshot, item)
+
+    providerSources.set(snapshot, { catalog: original, key })
     return [snapshot]
   })
   if (failed.length > 0)
@@ -845,6 +865,7 @@ const Cache = Schema.Struct({
   ...CacheMeta.fields,
   version: Schema.String,
   base: Schema.String,
+  source: Schema.optional(Schema.Struct({ gzip: Schema.String, keys: Schema.Array(Schema.String) })),
   dateCosts: Schema.Array(DateCostSchema),
 })
 const defaultSource = "https://models.opencode.ai"
@@ -874,13 +895,13 @@ const unpromoted = (model: Model.Info): Model.Info => {
 }
 
 export const decodeSnapshot = (text: string) =>
-  decodeCatalog(text).pipe(Effect.flatMap((catalog) => normalize(catalog)))
+  decodeCatalog(text).pipe(Effect.flatMap((catalog) => normalize(catalog, text)))
 
 export const decodeSnapshotForCompile = (text: string) =>
   decodeCatalog(text).pipe(
     Effect.flatMap((catalog) => {
       const dateCosts: DateCost[] = []
-      return normalize(catalog, dateCosts).pipe(Effect.map((snapshots) => ({ snapshots, dateCosts })))
+      return normalize(catalog, text, dateCosts).pipe(Effect.map((snapshots) => ({ snapshots, dateCosts })))
     }),
   )
 
@@ -888,8 +909,8 @@ function decodeBase64(input: string) {
   return Buffer.from(input, "base64")
 }
 
-async function gzipJson(value: unknown): Promise<string> {
-  const stream = new Blob([JSON.stringify(value)]).stream().pipeThrough(new CompressionStream("gzip"))
+async function gzipText(text: string): Promise<string> {
+  const stream = new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"))
   return bytesToBase64(new Uint8Array(await new Response(stream).arrayBuffer()))
 }
 
@@ -942,11 +963,14 @@ function applyDateCosts(snapshots: readonly Snapshot[], overrides: readonly Date
           ? { ...model, cost: updated.cost, experimental: promoted(model.experimental, updated.promotion) }
           : model
       })
-    return {
+    const updated = {
       ...snapshot,
       models: priced(snapshot.models),
       ...(snapshot.speeds ? { speeds: priced(snapshot.speeds) } : {}),
     }
+    const source = providerSources.get(snapshot)
+    if (source) providerSources.set(updated, source)
+    return updated
   })
 }
 
@@ -1058,7 +1082,13 @@ export const layer = (options?: Options) =>
           yield* evictCache()
           return
         }
-        return applyDateCosts(parsed, cached.value.dateCosts, utcDay())
+        const snapshots = applyDateCosts(parsed, cached.value.dateCosts, utcDay())
+        if (cached.value.source) {
+          const { gzip, keys } = cached.value.source
+          const catalog: CatalogSource = { data: { gzip } }
+          snapshots.forEach((snapshot, index) => providerSources.set(snapshot, { catalog, key: keys[index] }))
+        }
+        return { snapshots, meta: cached.value }
       })
 
       const fetchApi = Effect.fn("ModelsDev.fetchApi")(function* (etag?: string) {
@@ -1103,13 +1133,19 @@ export const layer = (options?: Options) =>
         dateCosts: readonly DateCost[],
         etag: string | undefined,
         digest: string,
+        text: string,
       ) {
         const entry = metaEntry(yield* Clock.currentTimeMillis, app.version, digest, etag)
         const ok = yield* tryKV(
           "Failed to cache models.dev catalog",
-          Effect.tryPromise(() => gzipJson(snapshots)).pipe(
-            Effect.flatMap((base) =>
-              kv.set(key, { updatedAt: entry.updatedAt, digest, version: app.version, base, dateCosts }),
+          Effect.tryPromise(() => Promise.all([gzipText(JSON.stringify(snapshots)), gzipText(text)])).pipe(
+            Effect.flatMap(([base, gzip]) =>
+              kv.set(key, {
+                ...entry,
+                base,
+                dateCosts,
+                source: { gzip, keys: snapshots.map((snapshot) => providerSources.get(snapshot)!.key) },
+              }),
             ),
             Effect.andThen(kv.set(metaKey, entry)),
           ),
@@ -1128,21 +1164,21 @@ export const layer = (options?: Options) =>
         const pending = useKV ? consumePending() : undefined
         if (pending) return pending
         const cached = yield* loadFromCache()
-        if (cached) return cached
+        if (cached) return cached.snapshots
         const bundled = options?.snapshot === false ? undefined : yield* bundledSnapshot
         if (bundled) return bundled
         if (!fetch) return []
         return yield* lock.withPermit(
           Effect.gen(function* () {
-            const stored = (useKV ? consumePending() : undefined) ?? (yield* loadFromCache())
+            const stored = (useKV ? consumePending() : undefined) ?? (yield* loadFromCache())?.snapshots
             if (stored) return stored
             const response = yield* fetchApi()
             if (!response) return []
             const catalog = yield* decodeCatalog(response.text)
             if (Object.keys(catalog).length === 0) return []
             const dateCosts: DateCost[] = []
-            const snapshots = yield* normalize(catalog, dateCosts)
-            yield* writeCache(snapshots, dateCosts, response.etag, bodyDigest(response.text))
+            const snapshots = yield* normalize(catalog, response.text, dateCosts)
+            yield* writeCache(snapshots, dateCosts, response.etag, bodyDigest(response.text), response.text)
             return applyDateCosts(snapshots, dateCosts, utcDay())
           }),
         )
@@ -1159,7 +1195,7 @@ export const layer = (options?: Options) =>
               const kvMeta = memory.meta
                 ? undefined
                 : Option.getOrUndefined(
-                    Schema.decodeUnknownOption(CacheMeta)((yield* kv.get(metaKey)) ?? (yield* kv.get(key))),
+                    Schema.decodeUnknownOption(CacheMeta)((yield* kv.get(metaKey)) ?? (yield* loadFromCache())?.meta),
                   )
               const stored = memory.meta ?? (kvMeta?.version === app.version ? kvMeta : undefined)
               if (!force && stored && (yield* Clock.currentTimeMillis) - stored.updatedAt < Duration.toMillis(ttl))
@@ -1190,8 +1226,8 @@ export const layer = (options?: Options) =>
                 return
               }
               const dateCosts: DateCost[] = []
-              const snapshots = yield* normalize(catalog, dateCosts)
-              yield* writeCache(snapshots, dateCosts, response.etag, digest)
+              const snapshots = yield* normalize(catalog, response.text, dateCosts)
+              yield* writeCache(snapshots, dateCosts, response.etag, digest, response.text)
               memory.pending = { snapshots, dateCosts }
               yield* invalidate
               yield* bus.publish(ModelsDev.Event.Refreshed, {}, { global: true })
