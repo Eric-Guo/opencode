@@ -159,6 +159,7 @@ test("mobile session tabs switch views and work with top navigation", async ({
     const trigger = page.locator('[data-slot="mobile-tabs-trigger"]')
 
     const openTabs = async () => {
+      await expect(views).toBeHidden()
       await trigger.click()
       await expect(drawer).not.toHaveAttribute("data-transitioning")
     }
