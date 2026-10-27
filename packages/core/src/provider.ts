@@ -138,13 +138,7 @@ const builtins = new Map<string, () => Promise<unknown>>([
   ["@opencode/ai/providers/openai/responses", () => import("@opencode/ai/providers/openai/responses")],
   ["@opencode/ai/providers/openai/speech", () => import("@opencode/ai/providers/openai/speech")],
   ["@opencode/ai/providers/openai/transcriptions", () => import("@opencode/ai/providers/openai/transcriptions")],
-  [
-    "@opencode/ai/providers/openai/images",
-    async () => {
-      const { languageModel } = await import("@opencode/ai/providers/openai/images")
-      return { model: languageModel }
-    },
-  ],
+  ["@opencode/ai/providers/openai/images", () => import("@opencode/ai/providers/openai/images")],
   ["@opencode/ai/providers/openai/embeddings", () => import("@opencode/ai/providers/openai/embeddings")],
   ["@opencode/ai/providers/openai-compatible", () => import("@opencode/ai/providers/openai-compatible")],
   [
@@ -221,6 +215,7 @@ export const builtinPackages: ReadonlySet<string> = new Set(builtins.keys())
 
 /** What a provider package path exports: `model(modelID, settings)`. */
 export interface Package {
+  readonly languageModel?: Package["model"]
   readonly model: (modelID: string, settings: Readonly<Record<string, unknown>>) => LanguageModel
 }
 
@@ -587,6 +582,12 @@ const importPackage = Effect.fn("Provider.importPackage")(function* (
     return yield* new LoadError({
       package: specifier,
       cause: new Error(`Provider package ${specifier} does not export model(modelID, settings)`),
+    })
+  }
+  if ("languageModel" in module && module.languageModel !== undefined && typeof module.languageModel !== "function") {
+    return yield* new LoadError({
+      package: specifier,
+      cause: new Error(`Provider package ${specifier} exports an invalid languageModel(modelID, settings)`),
     })
   }
   return module as Package
