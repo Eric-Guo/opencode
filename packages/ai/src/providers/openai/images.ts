@@ -3,7 +3,7 @@ import { Effect, Schema, Stream } from "effect"
 import { ImageRequestSchema, ImageResponse, type ImageRequest } from "../../image.js"
 import { Api } from "../../api.js"
 import { Provider } from "../../provider.js"
-import { openai } from "../openai.js"
+import { openai, type Settings } from "../openai.js"
 import { ProviderShared } from "../../protocols/shared.js"
 import { Protocol } from "../../route/protocol.js"
 import type { HttpMiddleware, Transport } from "../../route/transport/index.js"
@@ -12,10 +12,7 @@ import type { ProviderPackage } from "../../provider-package.js"
 
 export const model = Provider.entrypoint(openai, { api: "openai-images" })
 
-export type Settings = ProviderPackage.Settings & {
-  readonly apiKey?: string
-  readonly provider?: string
-}
+export type { Settings } from "../openai.js"
 
 // Images endpoints return one JSON response, even when the caller consumes LLM.stream.
 // Reuse the media route so authentication, multipart edits, timeouts, and decoding have one owner.
@@ -38,7 +35,7 @@ const transport = {
   ImageResponse
 >
 
-export const languageModel: ProviderPackage.Definition<Settings>["model"] = (modelID, settings) => {
+export const languageModel: ProviderPackage.Definition<Settings & { readonly provider?: string }>["model"] = (modelID, settings) => {
   const { provider, ...connection } = settings
   const image = model(modelID, { apiKey: connection.apiKey, baseURL: connection.baseURL })
   const protocol = Protocol.make({
