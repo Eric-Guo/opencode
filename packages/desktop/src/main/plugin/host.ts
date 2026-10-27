@@ -233,6 +233,7 @@ export function createHost(input: {
 
   const broadcast = (event: DesktopEvent) =>
     getRendererWindows().forEach((win) => emitIpcEvent(getPrimaryWebContents(win), event))
+
   const changed = () => broadcast(new PluginsChanged({ list: installed() }))
 
   const subscribers = (ipc: string, window?: number) => {
