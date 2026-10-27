@@ -255,7 +255,7 @@ const resolveCatalogModel = Effect.fn("ModelResolver.resolveCatalogModel")(funct
   }
   const { resolved, configured, module, settings } = yield* loadCatalogPackage(model, credential, dependencies)
   const built = yield* Effect.try({
-    try: () => module.model(resolved.modelID ?? resolved.id, settings),
+    try: () => (module.languageModel ?? module.model)(resolved.modelID ?? resolved.id, settings),
     catch: (cause) => constructionError(resolved, cause),
   })
   // Packages check their settings and read the environment when the base URL is read; read it now so a misconfigured
@@ -543,10 +543,10 @@ export const layer = Layer.effect(
         ...selectedVariant,
         settings: Provider.mergeOverlay(provider?.settings, Provider.modelSettings(selectedVariant.settings)),
       }
-      return { provider, credential, runtimeInfo }
+      return { provider, connection, integrationID, credential, runtimeInfo }
     })
     const load = Effect.fn("ModelResolver.resolveModel")(function* (selected: Info, variant?: VariantID) {
-      const { provider, credential, runtimeInfo } = yield* prepare(selected, variant)
+      const { provider, connection, integrationID, credential, runtimeInfo } = yield* prepare(selected, variant)
       // An enabled provider without a key is a keyless host: the package gets `apiKey: false` and builds no auth. AI SDK
       // packages read their own environment, so they keep their settings.
       const keyless =
