@@ -268,7 +268,7 @@ const resolveCatalogModel = Effect.fn("ModelResolver.resolveCatalogModel")(funct
   }
   const { resolved, configured, module, settings } = yield* loadCatalogPackage(model, credential, dependencies)
   const built = yield* Effect.try({
-    try: () => module.model(resolved.modelID ?? resolved.id, settings),
+    try: () => (module.languageModel ?? module.model)(resolved.modelID ?? resolved.id, settings),
     catch: (cause) => constructionError(resolved, cause),
   })
   return yield* Effect.try({
@@ -631,15 +631,10 @@ export const layer = Layer.effect(
                 apiKey: Provider.isAISDK(selectedVariant.package) ? AISDK.IDENTITY_KEY : false,
               },
             }
-      return {
-        provider,
-        credential,
-        credentialID: connection?.type === "credential" ? connection.id : undefined,
-        runtimeInfo,
-      }
+      return { provider, connection, integrationID, credential, runtimeInfo }
     })
     const load = Effect.fn("ModelResolver.resolveModel")(function* (selected: Info, variant?: VariantID) {
-      const { provider, credential, credentialID, runtimeInfo } = yield* prepare(selected, variant)
+      const { provider, connection, integrationID, credential, runtimeInfo } = yield* prepare(selected, variant)
       // An enabled provider without a key is a keyless host: the package gets `apiKey: false` and builds no auth. AI SDK
       // packages read their own environment, so they keep their settings.
       const keyless =
@@ -660,7 +655,7 @@ export const layer = Layer.effect(
           providerID: selected.providerID,
           ...(variant === undefined ? {} : { variant }),
         }),
-        credentialID,
+        credentialID: connection?.type === "credential" ? connection.id : undefined,
         capabilities: selected.capabilities,
         cost: selected.cost,
         limit: selected.limit,
