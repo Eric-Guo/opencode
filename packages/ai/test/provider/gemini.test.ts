@@ -6,6 +6,7 @@ import {
   ai,
   AIError,
   isRetryable,
+  LLM,
   StreamEvent,
   Media,
   Message,
