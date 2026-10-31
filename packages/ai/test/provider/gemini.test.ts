@@ -4,6 +4,7 @@ import * as TestClock from "effect/testing/TestClock"
 import {
   ai,
   AIError,
+  LLM,
   StreamEvent,
   Media,
   Message,
