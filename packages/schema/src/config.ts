@@ -133,7 +133,7 @@ export const Patch = Schema.Struct({
       model: Schema.NullOr(ConfigModel.Short).pipe(optional),
     }).pipe(optional),
   }).pipe(optional),
-  websearch: Schema.optional(Schema.NullOr(ConfigWebSearch.Selection)),
+  websearch: Schema.NullOr(ConfigWebSearch.Selection).pipe(optional),
 }).annotate({ identifier: "Config.Patch" })
 export interface Patch extends Schema.Schema.Type<typeof Patch> {}
 
