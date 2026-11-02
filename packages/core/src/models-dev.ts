@@ -237,6 +237,9 @@ const normalize = Effect.fnUntraced(function* (
   text = JSON.stringify(catalog),
   dateCosts?: DateCost[],
 ) {
+  const bundled = bundledCatalog(text, speeds)
+  if (bundled) return bundled.snapshot
+
   const original: CatalogSource = { data: { text } }
   const failed: { readonly model: string; readonly issue: unknown }[] = []
   const unknown = new Set<string>()
@@ -791,6 +794,18 @@ const bundledSnapshot = Effect.suspend(() => {
   )
 })
 
+function bundledCatalog(text: string, speeds?: boolean) {
+  const cached = speeds === undefined ? bundledCache.values.values().next().value : bundledCache.values.get(speeds)
+  if (!cached) return
+
+  const data = providerSources.get(cached[0])?.catalog.data
+  if (!data || !("text" in data) || data.text !== text) return
+
+  // A refresh can fetch the bundled body unchanged. Reuse its definitions and
+  // original text rather than retaining another complete catalog.
+  return { text: data.text, snapshot: cached }
+}
+
 // Versioned so an entry cached for another catalog query is never read: v1 was the v1 API, v2 had no realtime models,
 // v3 no embedding or transcription models.
 const cacheKey = (source: string) =>
@@ -913,7 +928,7 @@ export const layer = (options?: Options) =>
           kv.set(key, { updatedAt: entry.updatedAt, digest, body: text }).pipe(Effect.andThen(kv.set(metaKey, entry))),
         )
         memory.meta = ok ? undefined : entry
-        validatedBody = text
+        validatedBody = bundledCatalog(text)?.text ?? text
       })
 
       const fetchAndWrite = Effect.fn("ModelsDev.fetchAndWrite")(function* () {
