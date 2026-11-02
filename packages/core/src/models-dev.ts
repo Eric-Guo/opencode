@@ -897,13 +897,16 @@ const unpromoted = (model: Model.Info): Model.Info => {
 export const decodeSnapshot = (text: string) =>
   decodeCatalog(text).pipe(Effect.flatMap((catalog) => normalize(catalog, text)))
 
+type CatalogSnapshot = { snapshots: readonly Snapshot[]; dateCosts: readonly DateCost[] }
+
+const compileCatalog = Effect.fnUntraced(function* (catalog: Record<string, unknown>, text: string) {
+  const dateCosts: DateCost[] = []
+  const snapshots = yield* normalize(catalog, text, dateCosts)
+  return { snapshots, dateCosts }
+})
+
 export const decodeSnapshotForCompile = (text: string) =>
-  decodeCatalog(text).pipe(
-    Effect.flatMap((catalog) => {
-      const dateCosts: DateCost[] = []
-      return normalize(catalog, text, dateCosts).pipe(Effect.map((snapshots) => ({ snapshots, dateCosts })))
-    }),
-  )
+  decodeCatalog(text).pipe(Effect.flatMap((catalog) => compileCatalog(catalog, text)))
 
 function decodeBase64(input: string) {
   return Buffer.from(input, "base64")
@@ -944,6 +947,8 @@ function promoted(experimental: Model.Info["experimental"], promotion: Model.Pro
 }
 
 function applyDateCosts(snapshots: readonly Snapshot[], overrides: readonly DateCost[], today: string) {
+  if (bundledCache.raw?.snapshots === snapshots && bundledCache.day === today && bundledCache.value)
+    return bundledCache.value
   if (overrides.length === 0) return snapshots
   const byProvider = new Map<string, Map<string, DateCost["cases"][number]>>()
   for (const override of overrides) {
@@ -985,18 +990,24 @@ export const decodeCompiledSnapshot = (compiled: CompiledSnapshot, today = utcDa
 // the loader with a pre-normalized and gzipped payload, while deferred Node builds
 // read the raw snapshot asset on demand. Cache per isolate until UTC day rollover
 // so date-scoped promo prices stay current across runtimes sharing an isolate.
-const bundledCache: { day?: string; value?: readonly Snapshot[] } = {}
-const bundledSnapshot = Effect.suspend(() => {
+const bundledCache: { day?: string; value?: readonly Snapshot[]; digest?: string; raw?: CatalogSnapshot } = {}
+const bundledSnapshot = Effect.gen(function* () {
   const day = utcDay()
-  if (bundledCache.day !== day) {
-    bundledCache.day = day
-    bundledCache.value = undefined
-  }
-  if (bundledCache.value) return Effect.succeed(bundledCache.value)
-  return Effect.try(load).pipe(
-    Effect.flatMap((value) => (typeof value === "string" ? decodeSnapshot(value) : decodeCompiledSnapshot(value, day))),
-    Effect.tap((snapshot) => Effect.sync(() => (bundledCache.value = snapshot))),
-  )
+  if (bundledCache.day === day && bundledCache.value) return bundledCache.value
+
+  const value = yield* Effect.try(load)
+  const raw = typeof value === "string" ? yield* decodeSnapshotForCompile(value) : undefined
+  const snapshots = raw
+    ? applyDateCosts(raw.snapshots, raw.dateCosts, day)
+    : yield* decodeCompiledSnapshot(value as CompiledSnapshot, day)
+  Object.assign(bundledCache, { day, value: snapshots, raw, digest: typeof value === "string" ? bodyDigest(value) : undefined })
+  return snapshots
+})
+
+const fetchedCatalog = Effect.fnUntraced(function* (text: string, digest: string) {
+  if (bundledCache.digest === digest && bundledCache.raw) return bundledCache.raw
+  const catalog = yield* decodeCatalog(text)
+  if (Object.keys(catalog).length > 0) return yield* compileCatalog(catalog, text)
 })
 
 // Versioned so an entry cached for another catalog query or format is never read: v1 was the v1 API, v2 had no
@@ -1050,10 +1061,7 @@ export const layer = (options?: Options) =>
       // Hand a refreshed catalog straight to populate() without rereading KV or re-normalizing,
       // and keep working when KV rejects the payload (e.g. DO SQLite row limits).
       const memory: {
-        pending?: {
-          readonly snapshots: readonly Snapshot[]
-          readonly dateCosts: readonly DateCost[]
-        }
+        pending?: CatalogSnapshot
         meta?: typeof CacheMeta.Type
       } = {}
 
@@ -1174,12 +1182,11 @@ export const layer = (options?: Options) =>
             if (stored) return stored
             const response = yield* fetchApi()
             if (!response) return []
-            const catalog = yield* decodeCatalog(response.text)
-            if (Object.keys(catalog).length === 0) return []
-            const dateCosts: DateCost[] = []
-            const snapshots = yield* normalize(catalog, response.text, dateCosts)
-            yield* writeCache(snapshots, dateCosts, response.etag, bodyDigest(response.text), response.text)
-            return applyDateCosts(snapshots, dateCosts, utcDay())
+            const digest = bodyDigest(response.text)
+            const catalog = yield* fetchedCatalog(response.text, digest)
+            if (!catalog) return []
+            yield* writeCache(catalog.snapshots, catalog.dateCosts, response.etag, digest, response.text)
+            return applyDateCosts(catalog.snapshots, catalog.dateCosts, utcDay())
           }),
         )
       }, Effect.orDie)
@@ -1220,15 +1227,13 @@ export const layer = (options?: Options) =>
                 return
               }
               if (!response || !digest) return
-              const catalog = yield* decodeCatalog(response.text)
-              if (Object.keys(catalog).length === 0) {
+              const catalog = yield* fetchedCatalog(response.text, digest)
+              if (!catalog) {
                 yield* Effect.logWarning("Ignored empty models.dev catalog")
                 return
               }
-              const dateCosts: DateCost[] = []
-              const snapshots = yield* normalize(catalog, response.text, dateCosts)
-              yield* writeCache(snapshots, dateCosts, response.etag, digest, response.text)
-              memory.pending = { snapshots, dateCosts }
+              yield* writeCache(catalog.snapshots, catalog.dateCosts, response.etag, digest, response.text)
+              memory.pending = catalog
               yield* invalidate
               yield* bus.publish(ModelsDev.Event.Refreshed, {}, { global: true })
             }),
