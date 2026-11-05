@@ -27,7 +27,7 @@ export async function rendererFixture(url: string, storage?: StateStore, main?: 
       AppAwaitInitialization: () => Effect.succeed({ url }),
       AppReconnectService: () => Effect.succeed({ url }),
       AppGetCybrosCurrentUser: () => Effect.succeed(null),
-      AppConsumeInitialDeepLinks: () => Effect.succeed([]),
+      AppTakeDeepLinks: () => Effect.succeed([]),
       AppIsFirstLaunchOnboardingPending: () => Effect.succeed(false),
       AppFinishFirstLaunchOnboarding: () => Effect.succeed(null),
       AppCheckAppExists: () => Effect.succeed(false),
