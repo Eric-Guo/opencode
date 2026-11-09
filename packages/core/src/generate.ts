@@ -198,6 +198,10 @@ export const layer = Layer.effect(
           n: input.n,
           aspect: input.aspect,
           resolution: input.resolution,
+          providerOptions: {
+            ...input.providerOptions,
+            ...(input.mask ? { mask: Media.base64(input.mask.data, input.mask.mime) } : {}),
+          },
         })
         .pipe(
           Effect.provideService(AI.Service, llm),
@@ -351,19 +355,6 @@ function resolutionError(ref: Model.Ref | undefined, type: Model.Type, error: Mo
   }
 }
 
-const providerFailure = {
-  InvalidRequest: "invalid_request",
-  Authentication: "authentication",
-  RateLimit: "rate_limit",
-  QuotaExceeded: "rate_limit",
-  ContentPolicy: "content_filter",
-  ProviderInternal: "provider",
-  Transport: "provider",
-  InvalidProviderOutput: "provider",
-  UnknownProvider: "provider",
-  Timeout: "provider",
-} satisfies Record<Exclude<AIError["reason"]["_tag"], "UnsupportedOperation">, typeof ProviderFailure.Type>
-
 function providerError(ref: Model.Ref, error: AIError) {
   const reason = error.reason
   if (reason._tag === "InvalidRequest" && reason.http === undefined)
@@ -373,11 +364,13 @@ function providerError(ref: Model.Ref, error: AIError) {
   const retryAfterMs = "retryAfterMs" in reason ? reason.retryAfterMs : undefined
   return new ProviderRequestError({
     providerID: ref.providerID,
-    reason:
-      reason._tag === "ProviderInternal" && (status === 503 || status === 529)
-        ? "overloaded"
-        : providerFailure[reason._tag],
-    message: reason.message,
+    reason: failureReason(reason._tag, status),
+    message: [
+      reason.message,
+      ...(error.code ? [`code=${error.code}`] : []),
+      ...(status === undefined ? [] : [`HTTP ${status}`]),
+      ...(reason.http?.headers["x-request-id"] ? [`requestID=${reason.http.headers["x-request-id"]}`] : []),
+    ].join("; "),
     ...(status === undefined ? {} : { status }),
     ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
   })
