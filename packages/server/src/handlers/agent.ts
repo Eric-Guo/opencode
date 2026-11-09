@@ -11,7 +11,6 @@ export const AgentHandler = HttpApiBuilder.group(Api, "server.agent", (handlers)
     .handle(
       "agent.get",
       Effect.fnUntraced(function* (ctx) {
-        yield* awaitPlugins
         const agent = yield* Agent.Service.use((service) => service.get(ctx.params.agentID))
         if (!agent)
           return yield* new AgentNotFoundError({
