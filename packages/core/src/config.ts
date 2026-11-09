@@ -637,6 +637,9 @@ function applyPatch(text: string, patch: Patch) {
   const input: unknown = parse(text, errors, { allowTrailingComma: true })
   if (errors.length || !isRecord(input)) throw new Error("Invalid user configuration")
 
+  if (patch.experimental?.image_generate !== undefined) {
+    text = editConfigJson(text, ["experimental", "image_generate"], patch.experimental.image_generate ?? undefined)
+  }
   if (patch.shell !== undefined) text = editConfigJson(text, ["shell"], patch.shell ?? undefined)
   if (patch.websearch !== undefined) {
     text =
