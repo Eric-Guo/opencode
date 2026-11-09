@@ -135,13 +135,17 @@ const AgentPatch = Schema.Struct({
   model: Schema.NullOr(ConfigModel.Short).pipe(optional),
 })
 
+export const ExperimentalPatch = Schema.Struct({
+  mcp_apps: Schema.NullOr(Schema.Boolean).pipe(optional),
+  env_secrets: Schema.NullOr(Schema.Boolean).pipe(optional),
+  image_generate: Schema.NullOr(ConfigExperimental.Info.fields.image_generate).pipe(optional),
+}).annotate({ identifier: "Config.ExperimentalPatch" })
+export interface ExperimentalPatch extends Schema.Schema.Type<typeof ExperimentalPatch> {}
+
 export const Patch = Schema.Struct({
+  experimental: ExperimentalPatch.pipe(optional),
   shell: Schema.NullOr(Schema.String).pipe(optional),
   agents: Schema.Record(Schema.NonEmptyString, AgentPatch).pipe(optional),
-  experimental: Schema.Struct({
-    mcp_apps: Schema.NullOr(Schema.Boolean).pipe(optional),
-    env_secrets: Schema.NullOr(Schema.Boolean).pipe(optional),
-  }).pipe(optional),
   websearch: Schema.NullOr(ConfigWebSearch.Selection).pipe(optional),
 }).annotate({ identifier: "Config.Patch" })
 export interface Patch extends Schema.Schema.Type<typeof Patch> {}
