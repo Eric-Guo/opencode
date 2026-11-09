@@ -198,6 +198,10 @@ export const layer = Layer.effect(
           n: input.n,
           aspect: input.aspect,
           resolution: input.resolution,
+          providerOptions: {
+            ...input.providerOptions,
+            ...(input.mask ? { mask: Media.base64(input.mask.data, input.mask.mime) } : {}),
+          },
         })
         .pipe(
           Effect.provideService(AI.Service, llm),
@@ -374,7 +378,8 @@ function providerError(ref: Model.Ref, error: AIError) {
   if (reason._tag === "InvalidRequest" && reason.http === undefined)
     return new InvalidRequestError({ message: reason.message })
   if (reason._tag === "UnsupportedOperation") return new InvalidRequestError({ message: reason.message })
-  const status = "http" in reason ? reason.http?.status : undefined
+  const http = "http" in reason ? reason.http : undefined
+  const status = http?.status
   const retryAfterMs = "retryAfterMs" in reason ? reason.retryAfterMs : undefined
   return new ProviderRequestError({
     providerID: ref.providerID,
@@ -382,7 +387,12 @@ function providerError(ref: Model.Ref, error: AIError) {
       reason._tag === "ProviderInternal" && (status === 503 || status === 529)
         ? "overloaded"
         : providerFailure[reason._tag],
-    message: reason.message,
+    message: [
+      reason.message,
+      ...(error.code ? [`code=${error.code}`] : []),
+      ...(status === undefined ? [] : [`HTTP ${status}`]),
+      ...(http?.headers["x-request-id"] ? [`requestID=${http.headers["x-request-id"]}`] : []),
+    ].join("; "),
     ...(status === undefined ? {} : { status }),
     ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
   })
