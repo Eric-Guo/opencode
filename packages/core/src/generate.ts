@@ -243,6 +243,10 @@ export const layer = Layer.effect(
           n: input.n,
           aspect: input.aspect,
           resolution: input.resolution,
+          providerOptions: {
+            ...input.providerOptions,
+            ...(input.mask ? { mask: Media.base64(input.mask.data, input.mask.mime) } : {}),
+          },
         }),
       ).pipe(Effect.mapError((error) => providerError(input.model, error)))
       // URL results are downloaded so every image comes back inline, like the request's own files.
@@ -489,12 +493,18 @@ function providerError(ref: Model.Ref, error: AIError) {
   // A request rejected before it was sent is the caller's mistake, not the provider's.
   if (failure === undefined || (failure === "invalid_request" && reason.http === undefined))
     return new InvalidRequestError({ message: reason.message })
-  const status = reason.http?.status
+  const http = reason.http
+  const status = http?.status
   const retryAfterMs = error.retryAfterMs
   return new ProviderRequestError({
     providerID: ref.providerID,
     reason: reason._tag === "Provider" && (status === 503 || status === 529) ? "overloaded" : failure,
-    message: reason.message,
+    message: [
+      reason.message,
+      ...(error.code ? [`code=${error.code}`] : []),
+      ...(status === undefined ? [] : [`HTTP ${status}`]),
+      ...(http?.headers["x-request-id"] ? [`requestID=${http.headers["x-request-id"]}`] : []),
+    ].join("; "),
     ...(status === undefined ? {} : { status }),
     ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
   })
