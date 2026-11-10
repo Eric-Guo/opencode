@@ -17,6 +17,8 @@ import { Environment } from "../../environment/index.js"
 import { FileAccess } from "../../file-access.js"
 import { Flag } from "../../flag.js"
 import { Generate } from "../../generate.js"
+import { ImageDimensions } from "../../image/dimensions.js"
+import { ImageNotice } from "../../image/notice.js"
 import { Job } from "../../job.js"
 import { Mime } from "../../mime.js"
 import { Model } from "../../model.js"
@@ -460,6 +462,10 @@ export const Plugin = {
                   }
                   written.push(saved.success)
                 }
+                const dimensions = written.map((file, index) => {
+                  const size = ImageDimensions.read(outputs[index]!.bytes)
+                  return `${file}: ${size ? `${size.width}x${size.height}` : "unknown"}`
+                })
                 return [
                   failed
                     ? `Saved ${written.length} of ${outputs.length} images: ${written.join(", ")} (${ref}); stopped at ${failed.file}: ${failed.reason}.`
@@ -472,7 +478,9 @@ export const Plugin = {
                     : written.length === 1
                       ? "Use the read tool on this path to view the image."
                       : "Use the read tool on these paths to view the images.",
+                  `Actual pixel dimensions: ${dimensions.join(", ")}.`,
                   `Submitted settings: ${JSON.stringify({ n: input.n ?? 1, aspect: input.aspect, resolution: input.resolution, ...providerOptions })}`,
+                  "Report the actual dimensions. The provider may return a different size; submitted settings do not prove the requested resolution was achieved.",
                 ].join("\n")
               }).pipe(
                 // The job keeps this text, so a restart can still deliver the outcome.
