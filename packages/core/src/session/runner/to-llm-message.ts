@@ -236,7 +236,7 @@ const assistant = (message: SessionMessage.Assistant, model: Model.Ref, metadata
           type: "media",
           media: Media.parseDataUrl(item.url) ?? Media.url(item.url, { mediaType: item.mime }),
           filename: item.filename,
-          providerMetadata: sameModel && item !== tail ? providerMetadata(providerMetadataKey, item.native) : undefined,
+          native: sameModel && item !== tail ? nativeMetadata(metadataKey, item.native) : undefined,
         },
       ]
     // Call-side metadata is model-scoped proof of generation (Gemini thought
@@ -251,8 +251,8 @@ const assistant = (message: SessionMessage.Assistant, model: Model.Ref, metadata
     return result ? [call, result] : [call]
   })
   const meaningful = content.filter((part) => {
-    if (part.type === "text") return cut ? part.text.trim() !== "" : part.text !== ""
-    if (part.type !== "reasoning") return true
+    if (part.type === "text" && cut) return part.text.trim() !== ""
+    if (part.type !== "text" && part.type !== "reasoning") return true
     return part.text !== "" || (part.native !== undefined && Object.keys(part.native).length > 0)
   })
   const results = items
