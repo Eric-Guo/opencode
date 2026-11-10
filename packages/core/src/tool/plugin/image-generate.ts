@@ -16,6 +16,8 @@ import { ConfigEntryObserver } from "../../config/plugin/entry-observer.js"
 import { Environment } from "../../environment/index.js"
 import { FileAccess } from "../../file-access.js"
 import { Generate } from "../../generate.js"
+import { ImageDimensions } from "../../image/dimensions.js"
+import { ImageNotice } from "../../image/notice.js"
 import { Job } from "../../job.js"
 import { Mime } from "../../mime.js"
 import { Model } from "../../model.js"
@@ -379,6 +381,7 @@ export const Plugin = {
                   )
                 if (!result.images.length) return yield* Effect.fail(new Error(`${ref} returned no image.`))
                 const saved: string[] = []
+                const dimensions: string[] = []
                 yield* Effect.forEach(result.images, (image, index) =>
                   Effect.gen(function* () {
                     const bytes = Buffer.from(image.data, "base64")
@@ -413,6 +416,8 @@ export const Plugin = {
                     }
                     yield* files.write(file, bytes)
                     saved.push(file)
+                    const size = ImageDimensions.read(bytes)
+                    dimensions.push(`${file}: ${size ? `${size.width}x${size.height}` : "unknown"}`)
                   }),
                 ).pipe(
                   Effect.mapError(
@@ -424,7 +429,9 @@ export const Plugin = {
                   `Image request finished. Saved image: ${saved.join(", ")} (${ref}).`,
                   ...(result.warnings ?? []).map((warning) => `Note: ${warning}.`),
                   `Use the read tool on ${saved.length === 1 ? "this path to view the image" : "these paths to view the images"}.`,
+                  `Actual pixel dimensions: ${dimensions.join(", ")}.`,
                   `Submitted settings: ${JSON.stringify({ n: input.n ?? 1, aspect: input.aspect, resolution: input.resolution, ...providerOptions })}`,
+                  "Report the actual dimensions. The provider may return a different size; submitted settings do not prove the requested resolution was achieved.",
                 ].join("\n")
               }).pipe(
                 // The job keeps this text, so a restart can still deliver the outcome.
