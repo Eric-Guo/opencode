@@ -1,6 +1,8 @@
+export * as ThapeSso from "./sso.js"
+
 import { Effect } from "effect"
 import { Observability } from "@opencode/util/observability"
-import { KimiEnvironment } from "./integration/kimi-environment.js"
+import { KimiEnvironment } from "@opencode/util/kimi-environment"
 
 const SSO_ME_URL = "https://sso.thape.com.cn/api/me.json"
 const bun = globalThis as typeof globalThis & { Bun?: { env: Record<string, string | undefined> } }
@@ -52,7 +54,7 @@ export function ssoHideAgents() {
   return hideAgents.slice()
 }
 
-export async function ensureSsoUsername() {
+export async function ensureSsoUsername(request: (url: string, init: RequestInit) => Promise<Response> = fetch) {
   if (loaded && hasValue(runtimeEnv("THAPE_SSO_USER_NAME")) && hasValue(runtimeEnv("OPENCODE_API_KEY"))) return
 
   const token = runtimeEnv("THAPE_SSO_BEARER_API_KEY")
@@ -63,7 +65,7 @@ export async function ensureSsoUsername() {
 
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 10000)
-  const response = await fetch(SSO_ME_URL, {
+  const response = await request(SSO_ME_URL, {
     method: "OPTIONS",
     headers: {
       Accept: "application/json",

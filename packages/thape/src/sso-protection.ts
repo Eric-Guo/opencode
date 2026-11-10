@@ -1,9 +1,9 @@
-export * as ThapeSsoProtection from "./thape-sso-protection"
+export * as ThapeSsoProtection from "./sso-protection.js"
 
 import { define, type Context } from "@opencode/plugin/effect/plugin"
 import { Tool } from "@opencode/schema/tool"
 import { Effect } from "effect"
-import { isApiKeyEnvName } from "../thape-sso"
+import { isApiKeyEnvName } from "./sso.js"
 
 export const ID = "opencode.protection.thape-sso"
 export const REDACTED = "[REDACTED]"
