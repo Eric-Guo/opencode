@@ -41,7 +41,7 @@ import { ShellCapture } from "./shell/capture.js"
 import { ShellResult } from "./shell/result.js"
 import { ShellSelect } from "./shell/select.js"
 import { ToolOutput } from "./tool-output.js"
-import { isApiKeyEnvName } from "./thape-sso.js"
+import { isApiKeyEnvName } from "@opencode/thape/sso"
 
 export class NotFoundError extends Schema.TaggedError<NotFoundError>()("Shell.NotFoundError", {
   id: Shell.ID,
