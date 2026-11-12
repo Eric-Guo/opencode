@@ -62,6 +62,7 @@ export class QuotaExceeded extends Schema.TaggedError<QuotaExceeded>("AI.Error.Q
   ...ProviderReportFields,
   retryAfterMs: Schema.optional(NonNegativeInt),
   classification: Schema.optional(Schema.Literals(["rolling-window"])),
+  window: Schema.optional(Schema.Literals(["5-hour", "weekly"])),
 }) {
   get isRetryable(): boolean {
     // OpenCode Console's Go-active refusal is fixed by switching models, so a sampled retry hint must not retry it.
