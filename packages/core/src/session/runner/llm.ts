@@ -377,6 +377,7 @@ const layer = Layer.effect(
             ...(endsTurnTool === undefined ? {} : { endsTurnTool }),
             ...(stepLimitReached ? { lastStep: true } : {}),
             retryAttempt,
+            retryWeeklyQuota: flags.enabled("kimi_weekly_quota_retry"),
             retry: (cause, error, proposed) =>
               retry.decide({
                 cause,
