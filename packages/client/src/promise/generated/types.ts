@@ -3054,6 +3054,7 @@ export type ConfigEntry =
           codemode_vm?: boolean
           all_flags?: boolean
           todo?: boolean
+          nexus_runtime?: boolean
           media_blob?: boolean
           kimi_weekly_quota_retry?: boolean
           artifacts?: boolean
@@ -5939,6 +5940,161 @@ export type DebugAgentExecuteToolInput = {
 
 export type DebugAgentExecuteToolOutput = { location: LocationPublicRef; data: AgentToolResult }
 
+export type ExperimentalNexusStatusOutput = {
+  origin: string
+  model: string
+  workspace: string
+  directory: string
+  state: "unpaired" | "pairing" | "connecting" | "ready" | "error"
+  identity?: { agent: string; name: string; runner: string; workspace: string; workspaceName: string } | undefined
+  pairing?: { code: string; url: string } | undefined
+  error?: string | undefined
+}
+
+export type ExperimentalNexusPairInput = {
+  readonly origin: string
+  readonly model: string
+  readonly workspace: string
+  readonly directory: string
+}
+
+export type ExperimentalNexusPairOutput = {
+  origin: string
+  model: string
+  workspace: string
+  directory: string
+  state: "unpaired" | "pairing" | "connecting" | "ready" | "error"
+  identity?: { agent: string; name: string; runner: string; workspace: string; workspaceName: string } | undefined
+  pairing?: { code: string; url: string } | undefined
+  error?: string | undefined
+}
+
+export type ExperimentalNexusDisconnectOutput = {
+  origin: string
+  model: string
+  workspace: string
+  directory: string
+  state: "unpaired" | "pairing" | "connecting" | "ready" | "error"
+  identity?: { agent: string; name: string; runner: string; workspace: string; workspaceName: string } | undefined
+  pairing?: { code: string; url: string } | undefined
+  error?: string | undefined
+}
+
+export type ExperimentalNexusLoginOutput = { url: string }
+
+export type ExperimentalNexusAccountOutput = { id: string; role: string } | null
+
+export type ExperimentalNexusLogoutOutput = void
+
+export type ExperimentalNexusOperatorInput = {
+  readonly workspace: string
+  readonly conversation: string
+  readonly runner: string
+  readonly receipt: string
+  readonly operation:
+    | { readonly tool: "files_bytes"; readonly path: string }
+    | { readonly tool: "checkpoint_restore"; readonly run: string; readonly task: string }
+}
+
+export type ExperimentalNexusOperatorOutput = { upload: string | null }
+
+export type ExperimentalNexusManageInput = {
+  readonly "x-nexus-origin"?: string | undefined
+  readonly "x-nexus-member-token"?: string | undefined
+  readonly payload:
+    | {
+        readonly action: "schedule.create"
+        readonly conversation: string
+        readonly key: string
+        readonly prompt: string
+        readonly name?: string | undefined
+        readonly rule:
+          | { readonly kind: "once"; readonly run_at: string }
+          | { readonly kind: "interval"; readonly starts_at: string; readonly every_seconds: number }
+          | { readonly kind: "daily"; readonly local_time: string; readonly time_zone: string }
+      }
+    | {
+        readonly action:
+          | "schedule.pause"
+          | "schedule.resume"
+          | "schedule.cancel"
+          | "schedule.run"
+          | "schedule.read"
+          | "schedule.executions"
+        readonly conversation: string
+        readonly id: string
+      }
+    | {
+        readonly action: "schedule.update"
+        readonly conversation: string
+        readonly id: string
+        readonly version: number
+        readonly prompt: string
+        readonly rule:
+          | { readonly kind: "once"; readonly run_at: string }
+          | { readonly kind: "interval"; readonly starts_at: string; readonly every_seconds: number }
+          | { readonly kind: "daily"; readonly local_time: string; readonly time_zone: string }
+      }
+    | { readonly action: "memory.create"; readonly name: string }
+    | {
+        readonly action: "memory.list" | "memory.read" | "memory.grep"
+        readonly collection: string
+        readonly path?: string | undefined
+        readonly pattern?: string | undefined
+      }
+    | {
+        readonly action: "memory.write"
+        readonly collection: string
+        readonly path: string
+        readonly content: string
+        readonly id: string | null
+        readonly version: number | null
+      }
+    | {
+        readonly action: "memory.delete"
+        readonly collection: string
+        readonly path: string
+        readonly id: string
+        readonly version: number
+      }
+    | { readonly action: "memory.archive" | "memory.restore"; readonly collection: string; readonly version: number }
+}
+
+export type ExperimentalNexusManageOutput = JsonValue
+
+export type ExperimentalNexusCatalogInput = {
+  readonly kind: "schedules" | "memory" | "mcp"
+  readonly after?: string | undefined
+}
+
+export type ExperimentalNexusCatalogOutput = {
+  items: Array<{ id: string; name: string; state: string; detail: string | null }>
+  next: string | null
+}
+
+export type ExperimentalNexusRunnersOutput = Array<{ id: string; name: string }>
+
+export type ExperimentalNexusModesInput = {
+  readonly workspace: string
+  readonly conversation: string
+  readonly patch?: { readonly code_mode?: boolean | undefined; readonly subagent?: boolean | undefined } | undefined
+}
+
+export type ExperimentalNexusModesOutput = { code_mode: boolean; subagent: boolean }
+
+export type ExperimentalNexusGrantInput = {
+  readonly workspace: string
+  readonly conversation: string
+  readonly run: string
+  readonly task: string
+}
+
+export type ExperimentalNexusGrantOutput = void
+
+export type ExperimentalNexusPolicyInput = { readonly workspace: string; readonly conversation: string }
+
+export type ExperimentalNexusPolicyOutput = { tools: Array<string>; directory: string | null; runner: string | null }
+
 export type ExperimentalMigrationV1StatusOutput =
   | { status: "required" | "completed" }
   | { status: "running"; progress: { label: string; numerator?: number | undefined; denominator?: number | undefined } }
@@ -6138,6 +6294,66 @@ export type FileUnwatchInput = ExperimentalFileUnwatchInput
 
 /** @deprecated Use `ExperimentalFileUnwatchOutput`. Removed in the next minor. */
 export type FileUnwatchOutput = ExperimentalFileUnwatchOutput
+
+/** @deprecated Use `ExperimentalNexusStatusOutput`. Removed in the next minor. */
+export type NexusStatusOutput = ExperimentalNexusStatusOutput
+
+/** @deprecated Use `ExperimentalNexusPairInput`. Removed in the next minor. */
+export type NexusPairInput = ExperimentalNexusPairInput
+
+/** @deprecated Use `ExperimentalNexusPairOutput`. Removed in the next minor. */
+export type NexusPairOutput = ExperimentalNexusPairOutput
+
+/** @deprecated Use `ExperimentalNexusDisconnectOutput`. Removed in the next minor. */
+export type NexusDisconnectOutput = ExperimentalNexusDisconnectOutput
+
+/** @deprecated Use `ExperimentalNexusLoginOutput`. Removed in the next minor. */
+export type NexusLoginOutput = ExperimentalNexusLoginOutput
+
+/** @deprecated Use `ExperimentalNexusAccountOutput`. Removed in the next minor. */
+export type NexusAccountOutput = ExperimentalNexusAccountOutput
+
+/** @deprecated Use `ExperimentalNexusLogoutOutput`. Removed in the next minor. */
+export type NexusLogoutOutput = ExperimentalNexusLogoutOutput
+
+/** @deprecated Use `ExperimentalNexusOperatorInput`. Removed in the next minor. */
+export type NexusOperatorInput = ExperimentalNexusOperatorInput
+
+/** @deprecated Use `ExperimentalNexusOperatorOutput`. Removed in the next minor. */
+export type NexusOperatorOutput = ExperimentalNexusOperatorOutput
+
+/** @deprecated Use `ExperimentalNexusManageInput`. Removed in the next minor. */
+export type NexusManageInput = ExperimentalNexusManageInput
+
+/** @deprecated Use `ExperimentalNexusManageOutput`. Removed in the next minor. */
+export type NexusManageOutput = ExperimentalNexusManageOutput
+
+/** @deprecated Use `ExperimentalNexusCatalogInput`. Removed in the next minor. */
+export type NexusCatalogInput = ExperimentalNexusCatalogInput
+
+/** @deprecated Use `ExperimentalNexusCatalogOutput`. Removed in the next minor. */
+export type NexusCatalogOutput = ExperimentalNexusCatalogOutput
+
+/** @deprecated Use `ExperimentalNexusRunnersOutput`. Removed in the next minor. */
+export type NexusRunnersOutput = ExperimentalNexusRunnersOutput
+
+/** @deprecated Use `ExperimentalNexusModesInput`. Removed in the next minor. */
+export type NexusModesInput = ExperimentalNexusModesInput
+
+/** @deprecated Use `ExperimentalNexusModesOutput`. Removed in the next minor. */
+export type NexusModesOutput = ExperimentalNexusModesOutput
+
+/** @deprecated Use `ExperimentalNexusGrantInput`. Removed in the next minor. */
+export type NexusGrantInput = ExperimentalNexusGrantInput
+
+/** @deprecated Use `ExperimentalNexusGrantOutput`. Removed in the next minor. */
+export type NexusGrantOutput = ExperimentalNexusGrantOutput
+
+/** @deprecated Use `ExperimentalNexusPolicyInput`. Removed in the next minor. */
+export type NexusPolicyInput = ExperimentalNexusPolicyInput
+
+/** @deprecated Use `ExperimentalNexusPolicyOutput`. Removed in the next minor. */
+export type NexusPolicyOutput = ExperimentalNexusPolicyOutput
 
 /** @deprecated Use `ExperimentalMigrationV1StatusOutput`. Removed in the next minor. */
 export type MigrationV1StatusOutput = ExperimentalMigrationV1StatusOutput

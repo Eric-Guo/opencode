@@ -28,6 +28,7 @@
     "probe:workerd-machine-link": "bun run script/workerd-machine-link.ts"
   },
   "dependencies": {
+    "@opencode/nexus-runtime": "workspace:*",
     "@mixtint/audio-recorder-node": "1.1.0",
     "@effect/platform-node": "catalog:",
     "@effect/platform-node-shared": "catalog:",
