@@ -509,6 +509,18 @@ export type VcsFileStatus = {
 
 export type VcsBranchList = Array<string>
 
+export type NexusExecutorStatus = {
+  running: boolean
+  in_flight: number
+  starting: number
+  startup_limit: number
+  claimed: number
+  swept: number
+  nudged: number
+  canceled: number
+  issue: { type: string; code: string | null } | null
+}
+
 export type WebSearchID = string
 
 export type WebSearchResult = { url: string; title?: string; content?: string; time: { published?: number } }
@@ -5940,15 +5952,49 @@ export type DebugAgentExecuteToolInput = {
 
 export type DebugAgentExecuteToolOutput = { location: LocationPublicRef; data: AgentToolResult }
 
+export type ExperimentalNexusExtensionsOutput = Array<{
+  id: string
+  name: string
+  description: string
+  configuration_version: number
+  configuration_schema: JsonValue
+  enabled: boolean
+  active: boolean
+  ready: boolean
+  restart_required: boolean
+  configuration: { [x: string]: JsonValue }
+  diagnostics: Array<string>
+  tools: Array<string>
+}>
+
+export type ExperimentalNexusConfigureExtensionInput = {
+  readonly id: string
+  readonly enabled?: boolean | undefined
+  readonly operations?:
+    | ReadonlyArray<
+        | { readonly op: "set"; readonly path: readonly [string, ...Array<string>]; readonly value: JsonValue }
+        | { readonly op: "unset"; readonly path: readonly [string, ...Array<string>] }
+      >
+    | undefined
+}
+
+export type ExperimentalNexusConfigureExtensionOutput = {
+  saved: boolean
+  applied: boolean
+  published: boolean
+  restart_required: boolean
+}
+
 export type ExperimentalNexusStatusOutput = {
   origin: string
   model: string
   workspace: string
   directory: string
   state: "unpaired" | "pairing" | "connecting" | "ready" | "error"
-  identity?: { agent: string; name: string; runner: string; workspace: string; workspaceName: string } | undefined
-  pairing?: { code: string; url: string } | undefined
-  error?: string | undefined
+  identity?: { agent: string; name: string; runner: string; workspace: string; workspaceName: string }
+  pairing?: { code: string; url: string }
+  error?: string
+  executor?: NexusExecutorStatus
 }
 
 export type ExperimentalNexusPairInput = {
@@ -5964,9 +6010,10 @@ export type ExperimentalNexusPairOutput = {
   workspace: string
   directory: string
   state: "unpaired" | "pairing" | "connecting" | "ready" | "error"
-  identity?: { agent: string; name: string; runner: string; workspace: string; workspaceName: string } | undefined
-  pairing?: { code: string; url: string } | undefined
-  error?: string | undefined
+  identity?: { agent: string; name: string; runner: string; workspace: string; workspaceName: string }
+  pairing?: { code: string; url: string }
+  error?: string
+  executor?: NexusExecutorStatus
 }
 
 export type ExperimentalNexusDisconnectOutput = {
@@ -5975,9 +6022,10 @@ export type ExperimentalNexusDisconnectOutput = {
   workspace: string
   directory: string
   state: "unpaired" | "pairing" | "connecting" | "ready" | "error"
-  identity?: { agent: string; name: string; runner: string; workspace: string; workspaceName: string } | undefined
-  pairing?: { code: string; url: string } | undefined
-  error?: string | undefined
+  identity?: { agent: string; name: string; runner: string; workspace: string; workspaceName: string }
+  pairing?: { code: string; url: string }
+  error?: string
+  executor?: NexusExecutorStatus
 }
 
 export type ExperimentalNexusLoginOutput = { url: string }
@@ -6002,12 +6050,256 @@ export type ExperimentalNexusManageInput = {
   readonly "x-nexus-origin"?: string | undefined
   readonly "x-nexus-member-token"?: string | undefined
   readonly payload:
+    | { readonly action: "preset.list" }
+    | {
+        readonly action: "preset.create"
+        readonly value: {
+          readonly name: string
+          readonly description: string
+          readonly configuration: {
+            readonly system_prompt?: string | null
+            readonly model?: string | null
+            readonly model_mode?: "default" | "follow"
+            readonly fallback_models?: ReadonlyArray<string> | null
+            readonly tools?: ReadonlyArray<string> | null
+            readonly runner_tool_names?: ReadonlyArray<string> | null
+            readonly mcp?: {
+              readonly disabled_connections: ReadonlyArray<
+                | { readonly source: "nexus"; readonly connection_public_id: string }
+                | { readonly source: "executor"; readonly executor_public_id: string; readonly server_key: string }
+              >
+              readonly disabled_tools: ReadonlyArray<
+                | { readonly source: "nexus"; readonly connection_public_id: string; readonly tool_name: string }
+                | {
+                    readonly source: "executor"
+                    readonly executor_public_id: string
+                    readonly server_key: string
+                    readonly tool_name: string
+                  }
+              >
+            }
+            readonly prompt_template?: { readonly [x: string]: JsonValue } | null
+            readonly approval_mode?: "bypass" | "ask" | "rules" | null
+            readonly approval_rules?: ReadonlyArray<{ readonly [x: string]: JsonValue }> | null
+            readonly compaction_policy?: { readonly [x: string]: JsonValue } | null
+            readonly lifecycle_hooks?: { readonly [x: string]: JsonValue } | null
+            readonly memory_context_limit?: {
+              readonly bindings: ReadonlyArray<{
+                readonly name: "conversation" | "workspace" | "user" | "agent" | "speaker"
+                readonly source: { readonly scope: "conversation" | "workspace" | "user" | "agent" | "speaker" }
+                readonly access: "read" | "read_write"
+              }>
+            } | null
+            readonly conversation_reach?: "workspace" | "subtree" | null
+          }
+        }
+      }
+    | {
+        readonly action: "preset.replace"
+        readonly id: string
+        readonly value: {
+          readonly name: string
+          readonly description: string
+          readonly configuration: {
+            readonly system_prompt?: string | null
+            readonly model?: string | null
+            readonly model_mode?: "default" | "follow"
+            readonly fallback_models?: ReadonlyArray<string> | null
+            readonly tools?: ReadonlyArray<string> | null
+            readonly runner_tool_names?: ReadonlyArray<string> | null
+            readonly mcp?: {
+              readonly disabled_connections: ReadonlyArray<
+                | { readonly source: "nexus"; readonly connection_public_id: string }
+                | { readonly source: "executor"; readonly executor_public_id: string; readonly server_key: string }
+              >
+              readonly disabled_tools: ReadonlyArray<
+                | { readonly source: "nexus"; readonly connection_public_id: string; readonly tool_name: string }
+                | {
+                    readonly source: "executor"
+                    readonly executor_public_id: string
+                    readonly server_key: string
+                    readonly tool_name: string
+                  }
+              >
+            }
+            readonly prompt_template?: { readonly [x: string]: JsonValue } | null
+            readonly approval_mode?: "bypass" | "ask" | "rules" | null
+            readonly approval_rules?: ReadonlyArray<{ readonly [x: string]: JsonValue }> | null
+            readonly compaction_policy?: { readonly [x: string]: JsonValue } | null
+            readonly lifecycle_hooks?: { readonly [x: string]: JsonValue } | null
+            readonly memory_context_limit?: {
+              readonly bindings: ReadonlyArray<{
+                readonly name: "conversation" | "workspace" | "user" | "agent" | "speaker"
+                readonly source: { readonly scope: "conversation" | "workspace" | "user" | "agent" | "speaker" }
+                readonly access: "read" | "read_write"
+              }>
+            } | null
+            readonly conversation_reach?: "workspace" | "subtree" | null
+          }
+        }
+      }
+    | { readonly action: "preset.duplicate"; readonly id: string; readonly name: string }
+    | {
+        readonly action:
+          | "preset.read"
+          | "preset.remove"
+          | "preset.unpublish"
+          | "preset.select-main"
+          | "preset.select-default-bot"
+          | "preset.export"
+        readonly id: string
+      }
+    | {
+        readonly action: "preset.publish"
+        readonly id: string
+        readonly role: { readonly name: string; readonly description: string }
+      }
+    | {
+        readonly action: "preset.import"
+        readonly value: {
+          readonly name: string
+          readonly description: string
+          readonly configuration: {
+            readonly system_prompt?: string | null
+            readonly model?: string | null
+            readonly model_mode?: "default" | "follow"
+            readonly fallback_models?: ReadonlyArray<string> | null
+            readonly tools?: ReadonlyArray<string> | null
+            readonly runner_tool_names?: ReadonlyArray<string> | null
+            readonly mcp?: {
+              readonly disabled_connections: ReadonlyArray<
+                | { readonly source: "nexus"; readonly connection_public_id: string }
+                | { readonly source: "executor"; readonly executor_public_id: string; readonly server_key: string }
+              >
+              readonly disabled_tools: ReadonlyArray<
+                | { readonly source: "nexus"; readonly connection_public_id: string; readonly tool_name: string }
+                | {
+                    readonly source: "executor"
+                    readonly executor_public_id: string
+                    readonly server_key: string
+                    readonly tool_name: string
+                  }
+              >
+            }
+            readonly prompt_template?: { readonly [x: string]: JsonValue } | null
+            readonly approval_mode?: "bypass" | "ask" | "rules" | null
+            readonly approval_rules?: ReadonlyArray<{ readonly [x: string]: JsonValue }> | null
+            readonly compaction_policy?: { readonly [x: string]: JsonValue } | null
+            readonly lifecycle_hooks?: { readonly [x: string]: JsonValue } | null
+            readonly memory_context_limit?: {
+              readonly bindings: ReadonlyArray<{
+                readonly name: "conversation" | "workspace" | "user" | "agent" | "speaker"
+                readonly source: { readonly scope: "conversation" | "workspace" | "user" | "agent" | "speaker" }
+                readonly access: "read" | "read_write"
+              }>
+            } | null
+            readonly conversation_reach?: "workspace" | "subtree" | null
+          }
+        }
+      }
+    | { readonly action: "bot.list" }
+    | {
+        readonly action: "bot.create"
+        readonly name: string
+        readonly description: string
+        readonly display_name?: string
+        readonly settings: {
+          readonly audience?: "owner" | "external"
+          readonly home_workspace_public_id?: string | null
+          readonly preset_public_id?: string
+          readonly welcome_message?: string | null
+          readonly subagent?: boolean
+        }
+      }
+    | {
+        readonly action: "bot.configure"
+        readonly id: string
+        readonly settings: {
+          readonly audience?: "owner" | "external"
+          readonly home_workspace_public_id?: string | null
+          readonly preset_public_id?: string
+          readonly welcome_message?: string | null
+          readonly subagent?: boolean
+        }
+        readonly display_name?: string
+        readonly description?: string
+      }
+    | {
+        readonly action: "bot.duplicate"
+        readonly id: string
+        readonly name: string
+        readonly audience?: "owner" | "external"
+      }
+    | {
+        readonly action: "bot.submit"
+        readonly id: string
+        readonly workspace: string
+        readonly conversation: string
+        readonly key: string
+        readonly text: string
+        readonly model?: string
+        readonly speaker?: string
+      }
+    | { readonly action: "bot.read" | "bot.remove" | "bot.history"; readonly id: string }
+    | { readonly action: "bot.current" | "bot.new"; readonly id: string; readonly key: string }
+    | {
+        readonly action: "bot.resume"
+        readonly id: string
+        readonly key: string
+        readonly conversation: string
+        readonly workspace: string
+      }
+    | {
+        readonly action: "bot.fork"
+        readonly id: string
+        readonly key: string
+        readonly conversation: string
+        readonly workspace: string
+        readonly turn: string
+        readonly variant?: string
+      }
+    | { readonly action: "acp.list" | "acp.sessions" }
+    | { readonly action: "acp.probe"; readonly agent: string; readonly workdir?: string }
+    | { readonly action: "acp.kill" | "acp.logs"; readonly session: string }
+    | { readonly action: "acp.release"; readonly workspace: string; readonly conversation: string }
+    | { readonly action: "persona.read" }
+    | { readonly action: "persona.reset" }
+    | { readonly action: "persona.write"; readonly content: string }
+    | { readonly action: "application.open"; readonly key: string; readonly title?: string | null }
+    | {
+        readonly action: "application.submit"
+        readonly key: string
+        readonly workspace: string
+        readonly conversation: string
+        readonly text: string
+        readonly model?: string | null
+        readonly preset?: string | null
+        readonly delivery?: "queue" | "steer" | "steer_now" | null
+      }
+    | {
+        readonly action: "application.result"
+        readonly workspace: string
+        readonly conversation: string
+        readonly input: string
+      }
+    | { readonly action: "extension.list" }
+    | {
+        readonly action: "extension.configure"
+        readonly change: {
+          readonly id: string
+          readonly enabled?: boolean
+          readonly operations?: ReadonlyArray<
+            | { readonly op: "set"; readonly path: readonly [string, ...Array<string>]; readonly value: JsonValue }
+            | { readonly op: "unset"; readonly path: readonly [string, ...Array<string>] }
+          >
+        }
+      }
     | {
         readonly action: "schedule.create"
         readonly conversation: string
         readonly key: string
         readonly prompt: string
-        readonly name?: string | undefined
+        readonly name?: string | null
         readonly rule:
           | { readonly kind: "once"; readonly run_at: string }
           | { readonly kind: "interval"; readonly starts_at: string; readonly every_seconds: number }
@@ -6039,8 +6331,8 @@ export type ExperimentalNexusManageInput = {
     | {
         readonly action: "memory.list" | "memory.read" | "memory.grep"
         readonly collection: string
-        readonly path?: string | undefined
-        readonly pattern?: string | undefined
+        readonly path?: string | null
+        readonly pattern?: string | null
       }
     | {
         readonly action: "memory.write"
@@ -6093,7 +6385,14 @@ export type ExperimentalNexusGrantOutput = void
 
 export type ExperimentalNexusPolicyInput = { readonly workspace: string; readonly conversation: string }
 
-export type ExperimentalNexusPolicyOutput = { tools: Array<string>; directory: string | null; runner: string | null }
+export type ExperimentalNexusPolicyOutput = {
+  tools: Array<string>
+  directory: string | null
+  runner: string | null
+  agent_configuration?: { [x: string]: JsonValue } | undefined
+  model?: string | undefined
+  fallback_models?: Array<string> | undefined
+}
 
 export type ExperimentalMigrationV1StatusOutput =
   | { status: "required" | "completed" }
@@ -6294,6 +6593,15 @@ export type FileUnwatchInput = ExperimentalFileUnwatchInput
 
 /** @deprecated Use `ExperimentalFileUnwatchOutput`. Removed in the next minor. */
 export type FileUnwatchOutput = ExperimentalFileUnwatchOutput
+
+/** @deprecated Use `ExperimentalNexusExtensionsOutput`. Removed in the next minor. */
+export type NexusExtensionsOutput = ExperimentalNexusExtensionsOutput
+
+/** @deprecated Use `ExperimentalNexusConfigureExtensionInput`. Removed in the next minor. */
+export type NexusConfigureExtensionInput = ExperimentalNexusConfigureExtensionInput
+
+/** @deprecated Use `ExperimentalNexusConfigureExtensionOutput`. Removed in the next minor. */
+export type NexusConfigureExtensionOutput = ExperimentalNexusConfigureExtensionOutput
 
 /** @deprecated Use `ExperimentalNexusStatusOutput`. Removed in the next minor. */
 export type NexusStatusOutput = ExperimentalNexusStatusOutput

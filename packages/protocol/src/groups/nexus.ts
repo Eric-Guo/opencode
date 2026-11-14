@@ -1,4 +1,6 @@
 import { NexusCommand, NexusOperator } from "../nexus-command.js"
+import { Nexus } from "@opencode/schema/nexus"
+import { optional } from "@opencode/schema/schema"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api"
 import { ForbiddenError, InvalidRequestError, ServiceUnavailableError } from "../errors.js"
@@ -12,17 +14,16 @@ const Setup = Schema.Struct({
 const Status = Schema.Struct({
   ...Setup.fields,
   state: Schema.Literals(["unpaired", "pairing", "connecting", "ready", "error"]),
-  identity: Schema.optional(
-    Schema.Struct({
-      agent: Schema.String,
-      name: Schema.String,
-      runner: Schema.String,
-      workspace: Schema.String,
-      workspaceName: Schema.String,
-    }),
-  ),
-  pairing: Schema.optional(Schema.Struct({ code: Schema.String, url: Schema.String })),
-  error: Schema.optional(Schema.String),
+  identity: Schema.Struct({
+    agent: Schema.String,
+    name: Schema.String,
+    runner: Schema.String,
+    workspace: Schema.String,
+    workspaceName: Schema.String,
+  }).pipe(optional),
+  pairing: Schema.Struct({ code: Schema.String, url: Schema.String }).pipe(optional),
+  error: Schema.String.pipe(optional),
+  executor: Nexus.ExecutorStatus.pipe(optional),
 })
 const error = [ForbiddenError, InvalidRequestError, ServiceUnavailableError]
 const annotations = (name: string, summary: string) =>
@@ -33,6 +34,15 @@ const annotations = (name: string, summary: string) =>
   })
 
 export const NexusGroup = HttpApiGroup.make("server.nexus").add(
+  HttpApiEndpoint.get("nexus.extensions", "/api/experimental/nexus/extensions", {
+    success: Schema.Array(Nexus.Extension),
+    error,
+  }).annotateMerge(annotations("extensions", "Inspect Nexus extension configuration and readiness")),
+  HttpApiEndpoint.patch("nexus.configureExtension", "/api/experimental/nexus/extensions/configuration", {
+    payload: Nexus.ExtensionChange,
+    success: Nexus.ConfigurationResult,
+    error,
+  }).annotateMerge(annotations("configureExtension", "Save Nexus extension configuration and schedule activation")),
   HttpApiEndpoint.get("nexus.status", "/api/experimental/nexus/status", { success: Status, error }).annotateMerge(
     annotations("status", "Get the Nexus connection"),
   ),
@@ -69,7 +79,9 @@ export const NexusGroup = HttpApiGroup.make("server.nexus").add(
     }),
     success: Schema.Json,
     error,
-  }).annotateMerge(annotations("manage", "Manage Nexus schedules and memory documents")),
+  }).annotateMerge(
+    annotations("manage", "Manage Nexus application inputs, Presets, Bots, persona, schedules and memory"),
+  ),
   HttpApiEndpoint.get("nexus.catalog", "/api/experimental/nexus/catalog", {
     query: Schema.Struct({
       kind: Schema.Literals(["schedules", "memory", "mcp"]),
@@ -119,6 +131,9 @@ export const NexusGroup = HttpApiGroup.make("server.nexus").add(
       tools: Schema.Array(Schema.String),
       directory: Schema.NullOr(Schema.String),
       runner: Schema.NullOr(Schema.String),
+      agent_configuration: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
+      model: Schema.optional(Schema.String),
+      fallback_models: Schema.optional(Schema.Array(Schema.String)),
     }),
     error,
   }).annotateMerge(annotations("policy", "Prepare this conversation's runner tools")),
