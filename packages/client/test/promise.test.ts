@@ -102,6 +102,7 @@ test("exposes every standard HTTP API group", () => {
   expect(Object.keys(client.experimental.browser)).toEqual(["tunnel"])
   expect(Object.keys(client.experimental.automation)).toEqual(["create", "list", "get", "pause", "resume", "run", "delete"])
   expect(Object.keys(client.experimental.nexus)).toEqual([
+    "run",
     "extensions",
     "configureExtension",
     "status",
@@ -202,6 +203,7 @@ test("nests a method under client.experimental exactly when its route is experim
     "nexus.operator",
     "nexus.pair",
     "nexus.policy",
+    "nexus.run",
     "nexus.runners",
     "nexus.status",
     "session.export",
