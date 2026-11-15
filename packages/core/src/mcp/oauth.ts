@@ -53,7 +53,11 @@ const rejections = new Set<string>([
   OAuthErrorCode.UnauthorizedClient,
 ])
 
-export const loggedFetch = (fields: { readonly server: string; readonly directory?: string }) =>
+export const loggedFetch = (fields: {
+  readonly server: string
+  readonly directory?: string
+  readonly redactErrors?: boolean
+}) =>
   Effect.gen(function* () {
     const run = Effect.runPromiseWith(yield* Effect.context())
     const fetch = yield* FetchHttpClient.Fetch
@@ -70,7 +74,7 @@ export const loggedFetch = (fields: { readonly server: string; readonly director
     const logFailure = (error: unknown, started: number, init: RequestInit | undefined) => {
       if (init?.signal?.aborted) return Effect.logDebug("mcp http request aborted")
       return Effect.logWarning("mcp http request failed", {
-        errors: ErrorSummary.from(error),
+        errors: fields.redactErrors ? "[redacted]" : ErrorSummary.from(error),
         durationMs: Date.now() - started,
       })
     }
@@ -111,7 +115,7 @@ export const loggedFetch = (fields: { readonly server: string; readonly director
             yield* Effect.logWarning("mcp oauth request rejected", {
               ...result,
               error: error?.code,
-              message: error?.message,
+              message: fields.redactErrors ? undefined : error?.message,
             })
             return response
           }
@@ -353,13 +357,19 @@ export const connectProvider = Effect.fnUntraced(function* (input: {
   readonly server: string
   readonly target: McpTarget.Remote
   readonly credential: Credential.Info | undefined
+  readonly readOnly?: boolean
+  readonly redactErrors?: boolean
 }): Effect.fn.Return<AuthProvider, never, Credential.Service> {
   const found = input.credential
   // Without onUnauthorized the transport answers a 401 with UnauthorizedError.
   if (found?.value.type !== "oauth") return { token: async () => undefined }
+  if (input.readOnly) {
+    const access = found.value.access
+    return { token: async () => access }
+  }
   const id = found.id
   const credentials = yield* Credential.Service
-  const fetchFn = yield* loggedFetch({ server: input.server })
+  const fetchFn = yield* loggedFetch({ server: input.server, redactErrors: input.redactErrors })
   const run = Effect.runPromiseWith(yield* Effect.context())
   const read = credentials.get(id).pipe(Effect.map((row) => (row?.value.type === "oauth" ? row.value : undefined)))
   // Only a refresh after a 401 signs out: one ahead of expiry that is rejected still sends the current token.
@@ -373,9 +383,10 @@ export const connectProvider = Effect.fnUntraced(function* (input: {
         exchange({ target: input.target, fetchFn, current, resourceMetadataUrl: options.resourceMetadataUrl }).pipe(
           Effect.tapError((error) =>
             options.signOut && error instanceof RefreshRejected
-              ? Effect.logWarning("mcp oauth credential invalidated", { credentialID: id, reason: error.message }).pipe(
-                  Effect.andThen(credentials.remove(id)),
-                )
+              ? Effect.logWarning("mcp oauth credential invalidated", {
+                  credentialID: id,
+                  reason: input.redactErrors ? "[redacted]" : error.message,
+                }).pipe(Effect.andThen(credentials.remove(id)))
               : Effect.void,
           ),
         ),
