@@ -894,6 +894,34 @@ describe("MCP OAuth refresh", () => {
   })
 })
 
+test("read-only probes use the saved token without refreshing or invalidating credentials", async () => {
+  const server = authServer()
+  await using saved = await processes(server.url, {
+    expires: Date.now() + 10_000,
+    metadata: { discovery: { authorizationServer: server.origin, resource: server.url } },
+  })
+  await (async () => {
+    const provider = await saved.first.runPromise(
+      Credential.Service.use((credentials) =>
+        credentials.get(id).pipe(
+          Effect.flatMap((credential) =>
+            McpOAuth.connectProvider({
+              server: "probe",
+              target: target(remote(server.url)),
+              credential,
+              readOnly: true,
+            }),
+          ),
+        ),
+      ),
+    )
+    expect(await provider.token()).toBe("a1")
+    expect(provider.onUnauthorized).toBeUndefined()
+    expect(server.state.tokens).toEqual([])
+    expect(await saved.stored()).toMatchObject({ access: "a1", refresh: "r1" })
+  })().finally(() => server.server.stop(true))
+})
+
 describe("MCP OAuth across processes", () => {
   // A token endpoint that rotates refresh tokens and rejects reuse. The test releases each response.
   const rotating = () => {
