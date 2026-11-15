@@ -3617,6 +3617,25 @@ export interface DebugApi<E = never> {
   }
 }
 
+export type ExperimentalNexusRunInput = {
+  readonly key: string
+  readonly prompt: string
+  readonly workspace?: string | undefined
+  readonly model?: string | undefined
+  readonly runner?: string | null | undefined
+  readonly agent?: string | undefined
+  readonly instructions?: string | undefined
+  readonly directory?: string | undefined
+  readonly attachments?: ReadonlyArray<string> | undefined
+  readonly code_mode?: boolean | undefined
+  readonly timeout_ms?: number | undefined
+  readonly until?: { readonly command: string; readonly attempts?: number | undefined } | undefined
+}
+export type ExperimentalNexusRunOutput = { readonly [x: string]: Schema.Json }
+export type ExperimentalNexusRunOperation<E = never> = (
+  input: ExperimentalNexusRunInput,
+) => Stream.Stream<ExperimentalNexusRunOutput, E>
+
 export type ExperimentalNexusExtensionsOutput = ReadonlyArray<{
   readonly id: string
   readonly name: string
@@ -3630,6 +3649,10 @@ export type ExperimentalNexusExtensionsOutput = ReadonlyArray<{
   readonly configuration: { readonly [x: string]: Schema.Json }
   readonly diagnostics: ReadonlyArray<string>
   readonly tools: ReadonlyArray<string>
+  readonly commands?: ReadonlyArray<string> | undefined
+  readonly requires?: ReadonlyArray<string> | undefined
+  readonly source?: Schema.Json | undefined
+  readonly webui?: { readonly version: string; readonly entry: string } | undefined
 }>
 export type ExperimentalNexusExtensionsOperation<E = never> = () => Effect.Effect<ExperimentalNexusExtensionsOutput, E>
 
@@ -3787,6 +3810,31 @@ export type ExperimentalNexusManageInput = {
   readonly "x-nexus-origin"?: string | undefined
   readonly "x-nexus-member-token"?: string | undefined
   readonly payload:
+    | { readonly action: "workspace.list" }
+    | { readonly action: "workspace.create"; readonly name: string; readonly key: string }
+    | { readonly action: "workspace.use"; readonly workspace: string }
+    | { readonly action: "settings.read" }
+    | {
+        readonly action: "settings.update"
+        readonly patch: {
+          readonly default_model?: string | null | undefined
+          readonly fallback_models?: ReadonlyArray<string> | undefined
+          readonly kernel_tools?: ReadonlyArray<string> | undefined
+          readonly subagent_default?: boolean | undefined
+          readonly adaptations?: string | undefined
+          readonly adaptations_dir?: string | null | undefined
+          readonly conversation_title_model?: string | null | undefined
+        }
+      }
+    | {
+        readonly action: "connection.import"
+        readonly origin: string
+        readonly model: string
+        readonly workspace: string
+        readonly directory: string
+        readonly access_token: string
+        readonly executor_access_token: string
+      }
     | { readonly action: "preset.list" }
     | {
         readonly action: "preset.create"
@@ -4009,7 +4057,13 @@ export type ExperimentalNexusManageInput = {
         readonly deliver_at?: string | undefined
         readonly expected_steering_run_public_id?: string | undefined
       }
-    | { readonly action: "bot.read" | "bot.remove" | "bot.history"; readonly id: string }
+    | { readonly action: "bot.read" | "bot.remove"; readonly id: string }
+    | {
+        readonly action: "bot.history"
+        readonly id: string
+        readonly after?: string | undefined
+        readonly archived?: boolean | undefined
+      }
     | { readonly action: "bot.current" | "bot.new"; readonly id: string; readonly key: string }
     | { readonly action: "bot.workspace"; readonly id: string; readonly key: string; readonly workspace: string }
     | {
@@ -4032,12 +4086,36 @@ export type ExperimentalNexusManageInput = {
     | { readonly action: "acp.probe"; readonly agent: string; readonly workdir?: string | undefined }
     | { readonly action: "acp.kill" | "acp.logs"; readonly session: string }
     | { readonly action: "acp.release"; readonly workspace: string; readonly conversation: string }
+    | {
+        readonly action: "application.accepted"
+        readonly workspace: string
+        readonly conversation: string
+        readonly input: string
+        readonly text: string
+        readonly model?: string | undefined
+        readonly replayed: boolean
+      }
+    | { readonly action: "application.skills" }
+    | {
+        readonly action: "application.approve"
+        readonly workspace: string
+        readonly conversation: string
+        readonly run: string
+        readonly task: string
+        readonly always?: boolean | undefined
+      }
     | { readonly action: "persona.read" }
     | { readonly action: "persona.reset" }
     | { readonly action: "persona.write"; readonly content: string }
-    | { readonly action: "application.open"; readonly key: string; readonly title?: string | undefined }
     | {
-        readonly action: "application.submit"
+        readonly action: "application.open"
+        readonly workspace?: string | undefined
+        readonly key: string
+        readonly title?: string | undefined
+        readonly runner?: string | null | undefined
+      }
+    | {
+        readonly action: "application.prepare" | "application.submit"
         readonly key: string
         readonly workspace: string
         readonly conversation: string
@@ -4052,6 +4130,9 @@ export type ExperimentalNexusManageInput = {
           | undefined
         readonly model?: string | undefined
         readonly preset?: string | undefined
+        readonly approval?: "bypass" | "ask" | "rules" | undefined
+        readonly target?: string | undefined
+        readonly instructions?: string | undefined
         readonly delivery?: "queue" | "steer" | "steer_now" | undefined
       }
     | {
@@ -4061,6 +4142,21 @@ export type ExperimentalNexusManageInput = {
         readonly input: string
       }
     | { readonly action: "extension.list" }
+    | { readonly action: "extension.asset"; readonly id: string; readonly version: string; readonly path: string }
+    | {
+        readonly action: "application.operation"
+        readonly workspace?: string | undefined
+        readonly operation: Schema.Json
+      }
+    | {
+        readonly action: "platform.request"
+        readonly principal: string
+        readonly path: string
+        readonly method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
+        readonly body?: Schema.Json | undefined
+        readonly key?: string | undefined
+      }
+    | { readonly action: "login.device" }
     | {
         readonly action: "extension.configure"
         readonly change: {
@@ -4080,7 +4176,16 @@ export type ExperimentalNexusManageInput = {
       }
     | { readonly action: "extension.call"; readonly name: string; readonly input: Schema.Json }
     | {
+        readonly action: "schedule.list"
+        readonly workspace?: string | undefined
+        readonly conversation?: string | undefined
+        readonly after?: string | undefined
+      }
+    | { readonly action: "memory.collections"; readonly workspace?: string | undefined }
+    | {
         readonly action: "schedule.create"
+        readonly workspace?: string | undefined
+        readonly approval?: "ask" | "rules" | "bypass" | undefined
         readonly conversation: string
         readonly key: string
         readonly prompt: string
@@ -4098,29 +4203,35 @@ export type ExperimentalNexusManageInput = {
           | "schedule.run"
           | "schedule.read"
           | "schedule.executions"
+        readonly workspace?: string | undefined
         readonly conversation: string
         readonly id: string
       }
     | {
         readonly action: "schedule.update"
+        readonly workspace?: string | undefined
         readonly conversation: string
         readonly id: string
         readonly version: number
+        readonly name?: string | undefined
+        readonly approval?: "ask" | "rules" | "bypass" | undefined
         readonly prompt: string
         readonly rule:
           | { readonly kind: "once"; readonly run_at: string }
           | { readonly kind: "interval"; readonly starts_at: string; readonly every_seconds: number }
           | { readonly kind: "daily"; readonly local_time: string; readonly time_zone: string }
       }
-    | { readonly action: "memory.create"; readonly name: string }
+    | { readonly action: "memory.create"; readonly name: string; readonly workspace?: string | undefined }
     | {
         readonly action: "memory.list" | "memory.read" | "memory.grep"
+        readonly workspace?: string | undefined
         readonly collection: string
         readonly path?: string | undefined
         readonly pattern?: string | undefined
       }
     | {
         readonly action: "memory.write"
+        readonly workspace?: string | undefined
         readonly collection: string
         readonly path: string
         readonly content: string
@@ -4129,12 +4240,18 @@ export type ExperimentalNexusManageInput = {
       }
     | {
         readonly action: "memory.delete"
+        readonly workspace?: string | undefined
         readonly collection: string
         readonly path: string
         readonly id: string
         readonly version: number
       }
-    | { readonly action: "memory.archive" | "memory.restore"; readonly collection: string; readonly version: number }
+    | {
+        readonly action: "memory.archive" | "memory.restore"
+        readonly workspace?: string | undefined
+        readonly collection: string
+        readonly version: number
+      }
 }
 export type ExperimentalNexusManageOutput = Schema.Json
 export type ExperimentalNexusManageOperation<E = never> = (
@@ -4166,7 +4283,12 @@ export type ExperimentalNexusModesInput = {
   readonly conversation: string
   readonly patch?: { readonly code_mode?: boolean | undefined; readonly subagent?: boolean | undefined } | undefined
 }
-export type ExperimentalNexusModesOutput = { readonly code_mode: boolean; readonly subagent: boolean }
+export type ExperimentalNexusModesOutput = {
+  readonly code_mode: boolean
+  readonly subagent: boolean
+  readonly available?: boolean | undefined
+  readonly code_mode_available?: boolean | undefined
+}
 export type ExperimentalNexusModesOperation<E = never> = (
   input: ExperimentalNexusModesInput,
 ) => Effect.Effect<ExperimentalNexusModesOutput, E>
@@ -4182,8 +4304,14 @@ export type ExperimentalNexusGrantOperation<E = never> = (
   input: ExperimentalNexusGrantInput,
 ) => Effect.Effect<ExperimentalNexusGrantOutput, E>
 
-export type ExperimentalNexusPolicyInput = { readonly workspace: string; readonly conversation: string }
+export type ExperimentalNexusPolicyInput = {
+  readonly workspace: string
+  readonly conversation: string
+  readonly model?: string | undefined
+}
 export type ExperimentalNexusPolicyOutput = {
+  readonly instructions?: string | undefined
+  readonly executor_contexts?: { readonly [x: string]: { readonly [x: string]: Schema.Json } } | undefined
   readonly tools: ReadonlyArray<string>
   readonly directory: string | null
   readonly runner: string | null
@@ -4196,6 +4324,7 @@ export type ExperimentalNexusPolicyOperation<E = never> = (
 ) => Effect.Effect<ExperimentalNexusPolicyOutput, E>
 
 export interface ExperimentalNexusApi<E = never> {
+  readonly run: ExperimentalNexusRunOperation<E>
   readonly extensions: ExperimentalNexusExtensionsOperation<E>
   readonly configureExtension: ExperimentalNexusConfigureExtensionOperation<E>
   readonly status: ExperimentalNexusStatusOperation<E>
@@ -4623,6 +4752,15 @@ export type FileUnwatchOutput = ExperimentalFileUnwatchOutput
 /** @deprecated Use `ExperimentalFileUnwatchOperation`. Removed in the next minor. */
 export type FileUnwatchOperation<E = never> = ExperimentalFileUnwatchOperation<E>
 
+/** @deprecated Use `ExperimentalNexusRunInput`. Removed in the next minor. */
+export type NexusRunInput = ExperimentalNexusRunInput
+
+/** @deprecated Use `ExperimentalNexusRunOutput`. Removed in the next minor. */
+export type NexusRunOutput = ExperimentalNexusRunOutput
+
+/** @deprecated Use `ExperimentalNexusRunOperation`. Removed in the next minor. */
+export type NexusRunOperation<E = never> = ExperimentalNexusRunOperation<E>
+
 /** @deprecated Use `ExperimentalNexusExtensionsOutput`. Removed in the next minor. */
 export type NexusExtensionsOutput = ExperimentalNexusExtensionsOutput
 
@@ -4842,6 +4980,9 @@ export interface AppApi<E = never> {
 
   /** @deprecated Use `client.experimental.nexus`. Removed in the next minor. */
   readonly nexus: {
+    /** @deprecated Use `client.experimental.nexus.run`. Removed in the next minor. */
+    readonly run: ExperimentalNexusRunOperation<E>
+
     /** @deprecated Use `client.experimental.nexus.extensions`. Removed in the next minor. */
     readonly extensions: ExperimentalNexusExtensionsOperation<E>
 
