@@ -239,6 +239,7 @@ export default { path: file, sha256: ${JSON.stringify(ripgrep.sha256)} }`
       windows: {},
     },
     define: {
+      SIGMA_AES_128_ECB_KEY: JSON.stringify(process.env.SIGMA_AES_128_ECB_KEY) ?? "undefined",
       OPENCODE_VERSION: `'${Script.version}'`,
       OPENCODE_CLI_NAME: "'opencode'",
       OPENCODE_CHANNEL: `'${Script.channel}'`,
