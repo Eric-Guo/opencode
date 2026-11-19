@@ -16,7 +16,7 @@ import {
   type PlatformError,
   Schema,
   Schedule,
-  type Scope,
+  Scope,
   Stream,
 } from "effect"
 import { ChildProcess } from "effect/process"
@@ -269,7 +269,7 @@ export interface DaemonInterface {
    */
   readonly at: (
     location: Location.Interface,
-  ) => Effect.Effect<Runs<PersistentPty.UnavailableError | PersistentPty.RequestError>>
+  ) => Effect.Effect<Runs<PersistentPty.UnavailableError | PersistentPty.RequestError>, never, Scope.Scope>
   /** Runs `effect` until it ends or the server stops, outliving the caller's Location (e.g. a job's completion notice). */
   readonly watch: (effect: Effect.Effect<void, unknown>) => Effect.Effect<void>
   readonly handoffPrepared: () => boolean
@@ -287,6 +287,8 @@ const makeRunPool = <E, Extra = {}>(options: {
   readonly persistent: boolean
   readonly lost: string
   readonly stopGrace?: Duration.Input
+  readonly hold?: () => void
+  readonly release?: Effect.Effect<void>
   readonly start: (input: RunCreateInput & Extra & { readonly metadata: Stored }) => Effect.Effect<CommandProcess, E>
 }) => {
   const runs = new Map<Shell.ID, Run>()
@@ -299,6 +301,12 @@ const makeRunPool = <E, Extra = {}>(options: {
         }),
       }
     : undefined
+
+  const using = <A, E>(effect: Effect.Effect<A, E>) => {
+    const release = options.release
+    if (!options.hold || !release) return effect
+    return Effect.acquireUseRelease(Effect.sync(options.hold), () => effect, () => release)
+  }
 
   const persisted = (run: Pick<Run, "info" | "toolCall" | "timeoutDeadline" | "stopReason" | "retain">): Stored => ({
     id: run.info.id,
@@ -569,10 +577,10 @@ const makeRunPool = <E, Extra = {}>(options: {
     runs: {
       get: (id) => runs.get(id),
       list: () => Array.from(runs.values()),
-      create,
+      create: (input) => using(create(input)),
       timeout,
       stop,
-      remove,
+      remove: (id) => using(remove(id)),
       release,
     } satisfies Runs<E, Extra>,
     adopt,
@@ -590,10 +598,14 @@ export const daemonNode = makeGlobalNode({
       const scope = yield* Effect.scope
       const context = yield* Effect.context()
       const global = yield* Global.Service
-      const places = new Map<
-        string,
-        { runs: Runs<PersistentPty.UnavailableError | PersistentPty.RequestError>; recovered: Deferred.Deferred<void> }
-      >()
+      type Place = {
+        runs: Runs<PersistentPty.UnavailableError | PersistentPty.RequestError>
+        recovered: Deferred.Deferred<void>
+        hold: () => void
+        release: Effect.Effect<void>
+        recover: Effect.Effect<void>
+      }
+      const places = new Map<string, Place>()
       // Fibers run with the server's context in its scope, so a Location closing never interrupts them.
       const fork = (effect: Effect.Effect<void>) =>
         effect.pipe(Effect.forkIn(scope, { startImmediately: true }), Effect.setContext(context))
@@ -626,19 +638,24 @@ export const daemonNode = makeGlobalNode({
         }
       }
 
-      const at = Effect.fnUntraced(function* (location: Location.Interface) {
-        const key = `${location.directory}\0${location.workspaceID ?? ""}`
-        const existing = places.get(key)
-        if (existing) {
-          yield* Deferred.await(existing.recovered)
-          return existing.runs
+      const place = (key: string, location: Location.Interface) => {
+        let holders = 0
+        let runs: Runs<PersistentPty.UnavailableError | PersistentPty.RequestError> | undefined
+        const hold = () => {
+          holders++
         }
+        const release = Effect.sync(() => {
+          holders--
+          if (holders === 0 && runs && runs.list().length === 0 && places.get(key)?.runs === runs) places.delete(key)
+        })
         const placed = makeRunPool({
           location,
           bus,
           fork,
           persistent: true,
           lost: "Command was killed: the process daemon stopped",
+          hold,
+          release,
           start: (input) =>
             pty
               .createPipe({
@@ -652,25 +669,46 @@ export const daemonNode = makeGlobalNode({
               })
               .pipe(Effect.map(wrapPipe)),
         })
-        const entry = { runs: placed.runs, recovered: Deferred.makeUnsafe<void>() }
-        places.set(key, entry)
-        const outputDir = path.join(global.data, DIRECTORY, location.project.id)
-        // Uninterruptible: the entry is shared, so a caller's interrupt must not leave it half recovered.
-        yield* pty.listPipes().pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("failed to list shell commands to recover", { error: error.message }).pipe(Effect.as([])),
-          ),
-          Effect.flatMap((pipes) =>
-            placed.adopt(
-              pipes.map((pipe) => ({ pipe, process: wrapPipe(pipe) })),
-              outputDir,
+        runs = placed.runs
+        const recovered = Deferred.makeUnsafe<void>()
+        return {
+          runs: placed.runs,
+          recovered,
+          hold,
+          release,
+          recover: pty.listPipes().pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("failed to list shell commands to recover", { error: error.message }).pipe(Effect.as([])),
             ),
+            Effect.flatMap((pipes) =>
+              placed.adopt(
+                pipes.map((pipe) => ({ pipe, process: wrapPipe(pipe) })),
+                path.join(global.data, DIRECTORY, location.project.id),
+              ),
+            ),
+            Effect.ensuring(Deferred.succeed(recovered, undefined)),
           ),
-          Effect.ensuring(Deferred.succeed(entry.recovered, undefined)),
-          Effect.uninterruptible,
+        }
+      }
+
+      const at = (location: Location.Interface) =>
+        Effect.uninterruptibleMask((restore) =>
+          Effect.gen(function* () {
+            const scope = yield* Effect.scope
+            const key = `${location.directory}\0${location.workspaceID ?? ""}`
+            const existing = places.get(key)
+            const entry = existing ?? place(key, location)
+            if (!existing) places.set(key, entry)
+            entry.hold()
+            const ready = existing ? restore(Deferred.await(entry.recovered)) : entry.recover
+            yield* ready.pipe(
+              Effect.onExit((exit) =>
+                Exit.isSuccess(exit) ? Scope.addFinalizer(scope, entry.release) : entry.release,
+              ),
+            )
+            return entry.runs
+          }),
         )
-        return placed.runs
-      })
 
       return Daemon.of({
         at,
