@@ -6098,6 +6098,7 @@ export type ExperimentalNexusManageInput = {
         readonly access_token: string
         readonly executor_access_token: string
       }
+    | { readonly action: "preset.tools" }
     | { readonly action: "preset.list" }
     | {
         readonly action: "preset.create"
@@ -6467,11 +6468,12 @@ export type ExperimentalNexusManageInput = {
         readonly version: number
         readonly name?: string | null
         readonly approval?: "ask" | "rules" | "bypass" | null
-        readonly prompt: string
-        readonly rule:
+        readonly prompt?: string | null
+        readonly rule?:
           | { readonly kind: "once"; readonly run_at: string }
           | { readonly kind: "interval"; readonly starts_at: string; readonly every_seconds: number }
           | { readonly kind: "daily"; readonly local_time: string; readonly time_zone: string }
+          | null
       }
     | { readonly action: "memory.create"; readonly name: string; readonly workspace?: string | null }
     | {
