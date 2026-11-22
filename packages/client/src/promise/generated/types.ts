@@ -6298,7 +6298,7 @@ export type ExperimentalNexusManageInput = {
         readonly conversation: string
         readonly key: string
         readonly text: string
-        readonly model?: string
+        readonly model?: string | null
         readonly speaker?: string
         readonly attachments?: ReadonlyArray<string>
         readonly delivery?: "queue" | "steer" | "steer_now"
@@ -6372,6 +6372,7 @@ export type ExperimentalNexusManageInput = {
         readonly model?: string | null
         readonly title?: string | null
         readonly runner?: string | null | null
+        readonly environment?: { readonly root: string; readonly directories?: ReadonlyArray<string> } | null
       }
     | {
         readonly action: "application.prepare" | "application.submit"
@@ -6387,7 +6388,7 @@ export type ExperimentalNexusManageInput = {
           readonly attempts?: number | null
           readonly directory?: string | null
         } | null
-        readonly model?: string | null
+        readonly model?: string | null | null
         readonly preset?: string | null
         readonly approval?: "bypass" | "ask" | "rules" | null
         readonly target?: string | null

@@ -69,6 +69,7 @@ export const NexusCommand = Schema.Union([
     model: Schema.optional(Schema.NonEmptyString),
     title: Schema.optional(Schema.String),
     runner: Schema.optional(Schema.NullOr(Schema.String)),
+    environment: Schema.optional(Nexus.EnvironmentRoots),
   }),
   Schema.Struct({
     action: Schema.Literals(["application.prepare", "application.submit"]),
@@ -86,7 +87,7 @@ export const NexusCommand = Schema.Union([
         directory: Schema.optional(Schema.String),
       }),
     ),
-    model: Schema.optional(Schema.String),
+    model: Schema.optional(Schema.NullOr(Schema.String)),
     preset: Schema.optional(Schema.String),
     approval: Schema.optional(Schema.Literals(["bypass", "ask", "rules"])),
     target: Schema.optional(Schema.String),
