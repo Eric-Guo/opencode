@@ -1,5 +1,12 @@
-import base, { expect } from "@playwright/test"
-import type { Locator } from "@playwright/test"
+import playwright, { expect } from "@playwright/test"
+import type {
+  Locator,
+  PlaywrightTestArgs,
+  PlaywrightTestOptions,
+  PlaywrightWorkerArgs,
+  PlaywrightWorkerOptions,
+  TestType,
+} from "@playwright/test"
 
 export { expect }
 
@@ -8,6 +15,12 @@ export { expect }
  * `/@fs//Users/...`, loads a second instance of the module, whose contexts the rest of the page never provides.
  */
 export const sourceURL = (url: URL) => `/@fs${url.pathname}`
+
+// The Lab server uses its own mount fixture in place of Playwright's built-in fixture.
+const base: TestType<
+  Omit<PlaywrightTestArgs, "mount"> & PlaywrightTestOptions,
+  PlaywrightWorkerArgs & PlaywrightWorkerOptions
+> = playwright
 
 export const test = base.extend<{
   mount: (
