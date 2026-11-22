@@ -2,9 +2,12 @@
 variables:
   GIT_SUBMODULE_STRATEGY: recursive
   # Keep this version aligned with the @playwright/test catalog entry in package.json.
-  PLAYWRIGHT_VERSION: "1.60.0"
+  PLAYWRIGHT_VERSION: "1.65.1"
   PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+  # Shanghai Jiao Tong University mirror for the Shanghai runner.
+  UBUNTU_APT_MIRROR: "https://mirror.sjtu.edu.cn"
   BUN_INSTALL_CACHE_DIR: "$CI_PROJECT_DIR/.cache/bun"
+  NPM_CONFIG_CACHE: "$CI_PROJECT_DIR/.cache/npm"
   HUSKY: "0"
   GITHUB_ACTIONS: "false"
   TURBO_TELEMETRY_DISABLED: "1"
@@ -36,7 +39,9 @@ default:
         - package.json
     paths:
       - .cache/bun/
+      - .cache/npm/
   before_script:
+    # Set NPM_CONFIG_REGISTRY in GitLab to use a nearby mirror for npm and Bun.
     - npm install --global "$(node -p 'require("./package.json").packageManager')"
     - test "$(bun --version)" = "$(node -p 'require("./package.json").packageManager.split("@")[1]')"
     - |
@@ -53,11 +58,17 @@ default:
     - rm -rf packages/nexus-ui
     - git clone --depth 1 --branch nexus_backend "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/ai/opencode-agent-7777.git" packages/nexus-ui
 
+.apt-update:
+  before_script:
+    # Keep /ubuntu/ on amd64 and /ubuntu-ports/ on arm64.
+    - 'sed -Ei "s|^URIs: https?://([[:alnum:].-]+\.)?ubuntu\.com/|URIs: ${UBUNTU_APT_MIRROR%/}/|" /etc/apt/sources.list.d/ubuntu.sources'
+    - apt-get update -qq
+
 .ci:
   # Allow dependency installation and job scripts to share a one-hour budget.
   timeout: 3600 seconds
   before_script:
-    - apt-get update -qq
+    - !reference [.apt-update, before_script]
     - apt-get install -y --no-install-recommends build-essential python3-setuptools ripgrep unzip
     - !reference [default, before_script]
     - bun install --frozen-lockfile
@@ -73,7 +84,17 @@ check:
   variables:
     # lint:changed needs the MR diff base even when it predates the shallow checkout.
     GIT_DEPTH: "0"
+    WINDOWS_PACKAGE_VERSION: !reference [build, variables, OPENCODE_VERSION]
   script:
+    - |
+      node -e '
+        const expected = require("./packages/desktop/package.json").version;
+        const actual = process.env.WINDOWS_PACKAGE_VERSION;
+        if (actual !== expected) {
+          console.error(`Windows build OPENCODE_VERSION (${actual ?? "unset"}) must match packages/desktop/package.json (${expected}).`);
+          process.exit(1);
+        }
+      '
     - bun run check
     - |
       if [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then
@@ -90,17 +111,32 @@ check:
 unit:
   extends: .ci
   stage: test
+  variables:
+    # Electron's binary download uses a separate mirror from the npm registry.
+    ELECTRON_MIRROR: "https://npmmirror.com/mirrors/electron/"
+  before_script:
+    # Unit tests need rg, and the Electron installer below uses the system unzip.
+    - !reference [.apt-update, before_script]
+    - apt-get install -y --no-install-recommends ripgrep unzip
+    - !reference [default, before_script]
+    - bun install --frozen-lockfile
   script:
     # Permission-denial tests need an ordinary user; the Playwright image starts as root.
     - chown -R pwuser:pwuser "$CI_PROJECT_DIR"
     - runuser -u pwuser -- git config --global user.email "bot@opencode.ai"
     - runuser -u pwuser -- git config --global user.name "opencode"
+    # Electron downloads on first import. Install it before the timed Electron fixtures start.
+    - runuser -u pwuser -- node .gitlab/install-electron.mjs
     # Turbo invokes each package's test command; the root bun test command is deliberately disabled.
     - runuser -u pwuser -- bun turbo test --concurrency=2
 
 packages:
   extends: .ci
   stage: test
+  # The package smoke tests use prebuilt dependencies. Skip the native toolchain setup.
+  before_script:
+    - !reference [default, before_script]
+    - bun install --frozen-lockfile
   script:
     - bun run --cwd packages/codemode pack
     - bun turbo verify:package --filter=@opencode/sdk
@@ -108,6 +144,8 @@ packages:
 .browser:
   extends: .ci
   stage: test
+  # A cold install on the Shanghai runner can consume most of the default one-hour budget.
+  timeout: 7200 seconds
   # Browser fixtures need no native toolchain. Downloading it on every shard can
   # exhaust the job timeout before Playwright gets to run.
   before_script:
@@ -131,6 +169,9 @@ packages:
 app-e2e:
   extends: .browser
   parallel: 2
+  # Avoid the renderer crashes seen with five Chromium workers on this runner.
+  variables:
+    PLAYWRIGHT_WORKERS: "2"
   script:
     # Both Playwright projects run, including the touch-scroll project.
     - bun run --cwd packages/app test:e2e:built --shard="$CI_NODE_INDEX/$CI_NODE_TOTAL" --reporter=line,html,junit
@@ -144,6 +185,9 @@ app-e2e:
 
 components:
   extends: .browser
+  variables:
+    # Chromium workers share the runner's CPU budget with the Lab dev server.
+    PLAYWRIGHT_WORKERS: "2"
   parallel:
     matrix:
       - PACKAGE: [app, session-ui]
@@ -162,7 +206,7 @@ build:
     - !reference [default, before_script]
     # NSIS uses a 32-bit bootstrapper even for x64 installers, so Wine needs its i386 runtime.
     - dpkg --add-architecture i386
-    - apt-get update -qq
+    - !reference [.apt-update, before_script]
     - apt-get install -y --no-install-recommends build-essential python3-setuptools ripgrep unzip libc6:amd64 libstdc++6:amd64 libgcc-s1:amd64 zlib1g:amd64 wine:amd64 wine32:i386 wine64:amd64
     # Replace any submodule checkouts with the branches required by the desktop extension.
     - rm -rf packages/desktop/resources/thape-config packages/7777 packages/plm-meeting packages/desktop-tab
