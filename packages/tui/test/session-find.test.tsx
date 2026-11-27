@@ -283,19 +283,19 @@ test("Find highlights prompts and markdown, moves between matches, and clears on
     (frame) => frame.includes("Find · 1 of 5") && frame.includes("Where is the needle?") && painted().length === 4,
   )
   expect(painted()).toEqual(["needle", "Needle", "needle", "needle"])
-  await app.waitFor(() => currentOn().length === 1)
+  await waitForHighlightedFrame(app, () => currentOn().length === 1)
   expect(currentOn()).toEqual(["Where is the needle?"])
 
   app.mockInput.pressEnter()
   await app.waitForFrame((frame) => frame.includes("Find · 2 of 5"))
-  await app.waitFor(() => currentOn()[0] === "The Needle is in the code:")
+  await waitForHighlightedFrame(app, () => currentOn()[0] === "The Needle is in the code:")
   app.mockInput.pressEnter()
   await app.waitForFrame((frame) => frame.includes("Find · 3 of 5"))
-  await app.waitFor(() => currentOn()[0] === "const needle = 1")
+  await waitForHighlightedFrame(app, () => currentOn()[0] === "const needle = 1")
   // The cell's text also appears in the code block above it.
   app.mockInput.pressEnter()
   await app.waitForFrame((frame) => frame.includes("Find · 4 of 5"))
-  await app.waitFor(() => currentOn().length === 1 && currentOn()[0]!.includes("hay"))
+  await waitForHighlightedFrame(app, () => currentOn().length === 1 && currentOn()[0]!.includes("hay"))
   app.mockInput.pressArrow("up")
   app.mockInput.pressArrow("up")
   app.mockInput.pressArrow("up")
@@ -309,7 +309,7 @@ test("Find highlights prompts and markdown, moves between matches, and clears on
     const focused = app.renderer.currentFocusedRenderable
     return focused instanceof TextareaRenderable && !(focused instanceof InputRenderable)
   })
-  await app.waitFor(() => painted().length === 0)
+  await waitForHighlightedFrame(app, () => painted().length === 0)
 
   // Matches count what markdown shows: not the fence's language, and across concealed markers.
   const search = async (query: string) => {
@@ -323,7 +323,7 @@ test("Find highlights prompts and markdown, moves between matches, and clears on
   }
   await search("typescript")
   await app.waitForFrame((frame) => frame.includes("Find · 1 of 1"))
-  await app.waitFor(() => currentOn("typescript")[0] === "We use typescript, foobar.")
+  await waitForHighlightedFrame(app, () => currentOn("typescript")[0] === "We use typescript, foobar.")
   // A code block streamed in after the current match while Find is open is counted and painted.
   app.events.emit({
     id: "evt_find_stream",
@@ -339,10 +339,10 @@ test("Find highlights prompts and markdown, moves between matches, and clears on
   await app.waitForFrame((frame) => frame.includes("Demo Model"))
   await search("foobar")
   await app.waitForFrame((frame) => frame.includes("Find · 1 of 1"))
-  await app.waitFor(() => currentOn("foobar")[0] === "We use typescript, foobar.")
+  await waitForHighlightedFrame(app, () => currentOn("foobar")[0] === "We use typescript, foobar.")
   app.mockInput.pressEscape()
   await app.waitForFrame((frame) => frame.includes("Demo Model"))
   await search("haystack")
   await app.waitForFrame((frame) => frame.includes("Find · 1 of 1"))
-  await app.waitFor(() => currentOn("haystack")[0] === "The haystack was summarized.")
+  await waitForHighlightedFrame(app, () => currentOn("haystack")[0] === "The haystack was summarized.")
 })
