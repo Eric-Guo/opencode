@@ -160,6 +160,7 @@ export const clientSettings: Entry<SettingsRootTab>[] = [
     description: "settings.experimental.row.newCodeModeTimeline.description",
     keywords: "new code mode timeline flatten execute scripts tools",
   },
+  // Playwright imports this module in plain Node, where Vite never injects import.meta.env.
   // Matches newNavigationAvailable in settings/model.tsx (local and dev builds, and any dev server); that module is
   // too heavy to import here.
   ...(import.meta.env?.VITE_OPENCODE_CHANNEL === "local" ||
