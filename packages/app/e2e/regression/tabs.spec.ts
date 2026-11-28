@@ -1250,23 +1250,15 @@ test("vertical tabs resize, scroll, show shortcut hints, and navigate", async ({
   expect(gutter.x).toBe(row.x + row.width)
   expect(gutter.x + gutter.width).toBe(chat.x)
 
-<<<<<<< HEAD
-  // Home sits above the PLM picker; Search, Automations, and New session share the action stack below it.
-  const actions = await Promise.all(
-    ["vertical-tabs-search", "vertical-tabs-automations", "vertical-tabs-new-session"].map(
-      async (action) => {
-=======
   // Home sits above the PLM picker; Search, Automations and New session share the action stack below it.
   const actions = await Promise.all(
     ["vertical-tabs-search", "vertical-tabs-automations", "vertical-tabs-new-session"].map(async (action) => {
->>>>>>> ea86764 (fix(app): account for automations in home focus test)
       const box = await sidebar.locator(`[data-action="${action}"]`).boundingBox()
 
-        if (!box) throw new Error(`${action} is not rendered`)
+      if (!box) throw new Error(`${action} is not rendered`)
 
-        return box
-      },
-    ),
+      return box
+    }),
   )
 
   const gaps = actions.slice(1).map((box, index) => box.y - (actions[index].y + actions[index].height))
