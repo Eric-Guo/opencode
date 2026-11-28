@@ -1476,6 +1476,7 @@ export const layer = (options?: Options) =>
                 : new ToolCallError({
                     server,
                     tool: input.name,
+                    code: "code" in error && typeof error.code === "number" ? error.code : undefined,
                     message:
                       error instanceof McpError.ReplyLostError
                         ? `MCP tool "${input.name}" on ${owner} "${server}" lost its reply before it finished. It may already have run, and OpenCode did not repeat it. Check before calling it again.`
