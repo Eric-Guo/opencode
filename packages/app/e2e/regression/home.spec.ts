@@ -65,10 +65,7 @@ test("Home projects, utility rows, search and recent sessions show keyboard focu
   await page.keyboard.press("Tab")
   await page.keyboard.press("Tab")
   await expect(automations).toBeFocused()
-<<<<<<< HEAD
   await expect(automations).toHaveCSS("outline-style", "solid")
-=======
->>>>>>> ea86764 (fix(app): account for automations in home focus test)
   await page.keyboard.press("Tab")
   await expect(settings).toBeFocused()
   await expect(settings).toHaveCSS("outline-style", "solid")
