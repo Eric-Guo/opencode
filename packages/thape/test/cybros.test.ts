@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
+import { gunzipSync } from "node:zlib"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import type { EventDomain } from "@opencode/plugin/effect/event"
 import { Agent } from "@opencode/schema/agent"
@@ -124,7 +125,8 @@ test.each(["success", "no-token", "http-error", "network-error"])(
       expect(request.headers.get("Authorization")).toBe("Bearer sso-token")
       expect(request.headers.get("Accept")).toBe("application/json")
       expect(request.headers.get("Content-Type")).toBe("application/json")
-      uploads.push(await request.json())
+      expect(request.headers.get("Content-Encoding")).toBe("gzip")
+      uploads.push(JSON.parse(gunzipSync(new Uint8Array(await request.arrayBuffer())).toString()))
 
       return new Response(scenario === "http-error" ? "unavailable" : null, {
         status: scenario === "http-error" ? 503 : 204,
