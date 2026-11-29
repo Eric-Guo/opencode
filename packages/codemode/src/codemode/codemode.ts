@@ -227,7 +227,7 @@ const validateLimit = (name: string, value: number | undefined, minimum: number)
 }
 
 const parseHint =
-  'Keep the program syntactically valid. JavaScript single- and double-quoted strings cannot contain literal line breaks; for multiline shell or Python text, build an array of quoted lines and join it with "\\n", or use a template literal while escaping nested backticks and "${...}".'
+  'Keep the program syntactically valid. JavaScript single- and double-quoted strings cannot contain literal line breaks; for multiline shell or Python text, build an array of quoted lines and join it with "\\n", or use a template literal while escaping nested backticks and "${...}". For shell commands and patches, escape JavaScript quotes and backslashes first; prefer an array of ordinary quoted lines joined with " && " or "\\n" when the text contains nested quotes, backticks, or "${...}".'
 
 const withParseHint = (error: Diagnostic): Diagnostic => {
   if (error.kind !== "ParseError" || error.suggestions?.includes(parseHint)) return error
