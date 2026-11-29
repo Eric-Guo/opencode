@@ -236,6 +236,7 @@ const description = (full: boolean, repl: boolean) =>
     repl
       ? "Persistent REPL: top-level variables, functions and classes persist across calls (redeclarable); keep reused data in variables instead of re-reading files or re-running commands."
       : "Each call is a fresh program; nothing carries over from earlier calls.",
+    'Keep the program syntactically valid. Single- and double-quoted strings cannot contain literal line breaks. For multiline shell commands or patches, build the text from ordinary quoted lines and join them with "\\n"; do not use an outer template literal when the text contains backticks or "${...}".',
     full
       ? "`fetch` does HTTP; `Bun.file`, `Bun.write` and `Bun.Glob` replace Node's `fs`. No imports or timers (no `setTimeout` or sleep). All other external access is via `tools`."
       : "`fetch` does HTTP. No imports, direct filesystem access or timers (no `setTimeout` or sleep). All other external access is via `tools`.",
