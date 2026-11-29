@@ -579,12 +579,13 @@ Mixed fields.`,
             Effect.provide(Config.testLayer([directoryEntry(tmp.path)])),
           )
 
-          const named = yield* agents.get(Agent.ID.make("named"))
-          expect(named).toMatchObject({
+          const reviewer = yield* agents.get(Agent.ID.make("reviewer"))
+          expect(reviewer).toMatchObject({
+            name: "named",
             description: "Named reviewer",
             permissions: [...defaultPermissions, { action: "edit", resource: "*", effect: "deny" }],
           })
-          expect(named?.request.body).toEqual({})
+          expect(reviewer?.request.body).toEqual({})
           const mixed = yield* agents.get(Agent.ID.make("mixed"))
           expect(mixed).toMatchObject({
             permissions: [...defaultPermissions, { action: "edit", resource: "*", effect: "deny" }],
