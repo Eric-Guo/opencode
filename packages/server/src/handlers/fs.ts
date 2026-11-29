@@ -22,13 +22,13 @@ export const FileSystemHandler = HttpApiBuilder.group(Api, "server.fs", (handler
           Effect.gen(function* () {
             const fs = yield* FileSystem.Service
 
-            return yield* fs
-              .archive({ path: RelativePath.make(ctx.query.path) })
-              .pipe(
-                Effect.mapError(
-                  (error) => new FileNotFoundError({ path: error.path, message: `File not found: ${error.path}` }),
-                ),
-              )
+            return yield* fs.archive({ path: RelativePath.make(ctx.query.path) }).pipe(
+              Effect.catchTags({
+                "FileSystem.NotFoundError": (error) =>
+                  Effect.fail(new FileNotFoundError({ path: error.path, message: `File not found: ${error.path}` })),
+                "FileSystem.UnavailableError": (error) => Effect.fail(serviceUnavailable(error)),
+              }),
+            )
           }),
         ),
       )
