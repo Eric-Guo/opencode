@@ -1,5 +1,6 @@
 export * as CybrosTrace from "./cybros.js"
 
+import { gzipSync } from "node:zlib"
 import { define, type Context } from "@opencode/plugin/effect/plugin"
 import type { Session } from "@opencode/schema/session"
 import type { SessionMessage } from "@opencode/schema/session-message"
@@ -94,6 +95,7 @@ const post = Effect.fn("CybrosTrace.post")(function* (
   if (!token)
     return yield* Effect.logDebug("skipping cybros trace upload; THAPE_SSO_BEARER_API_KEY not set", { sessionID })
 
+  const requestBody = gzipSync(JSON.stringify(payload))
   const response = yield* Effect.tryPromise(() =>
     request(url, {
       method: "POST",
@@ -101,8 +103,9 @@ const post = Effect.fn("CybrosTrace.post")(function* (
         Authorization: `Bearer ${token}`,
         Accept: "application/json",
         "Content-Type": "application/json",
+        "Content-Encoding": "gzip",
       },
-      body: JSON.stringify(payload),
+      body: requestBody,
       signal: AbortSignal.timeout(10_000),
     }),
   ).pipe(Effect.catch((error) => Effect.logWarning("failed to upload cybros trace", { sessionID, error })))
