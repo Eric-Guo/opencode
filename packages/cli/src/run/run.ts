@@ -3,7 +3,7 @@ import { OpenCode, type SessionMessageAssistantTool } from "@opencode/client/pro
 import { FSUtil } from "@opencode/util/fs-util"
 import { noTimeoutFetch } from "@opencode/util/no-timeout-fetch"
 import { constants } from "node:fs"
-import { open } from "node:fs/promises"
+import { open, stat } from "node:fs/promises"
 import path from "node:path"
 import { readStdin, readStdinIfReady } from "../util/io"
 import { ServerConnection } from "../services/server-connection"
@@ -63,6 +63,9 @@ async function run(input: RunCommandInput, signal: AbortSignal) {
     fail("--worktree starts a new session and cannot be combined with --continue or --session")
   const directory = process.cwd()
   const argument = input.message.join(" ") || undefined
+  // Reject bad attachments before waiting on stdin, so a FIFO --file cannot hang behind a silent pipe.
+  const files = await Promise.all(input.file.map((file) => prepareFile(file, directory)))
+  if (signal.aborted) return
   // With a message argument, stdin is extra context: a shell pipe is read in full, but the open, silent
   // stdin that spawn's default stdio gives a child must not hold the run.
   const piped = process.stdin.isTTY
@@ -73,8 +76,6 @@ async function run(input: RunCommandInput, signal: AbortSignal) {
   if (signal.aborted) return
   const message = mergeInput(argument, piped)
   if (!message?.trim()) fail("You must provide a message")
-  const files = await Promise.all(input.file.map((file) => prepareFile(file, directory)))
-  if (signal.aborted) return
   return execute(input, { directory, message, files }, input.server.endpoint, signal)
 }
 
@@ -164,15 +165,15 @@ export function parseRunModel(value?: string) {
 
 async function prepareFile(input: string, directory: string): Promise<FilePart> {
   const file = path.resolve(directory, input)
-  // A FIFO must reach the regular-file check without waiting for a writer.
+  // stat(2) classifies a FIFO without opening it. open() can still block on a FIFO when O_NONBLOCK is ignored.
+  const info = await stat(file).catch(() => fail(`File not found: ${input}`))
+  if (!info.isFile() || info.size > ATTACH_FILE_MAX_BYTES)
+    fail(`Cannot attach a directory, special file, or file larger than 10 MiB: ${input}`)
   const handle = await open(file, process.platform === "win32" ? "r" : constants.O_RDONLY | constants.O_NONBLOCK).catch(
     () => fail(`File not found: ${input}`),
   )
   try {
-    const stat = await handle.stat()
-    if (!stat.isFile() || stat.size > ATTACH_FILE_MAX_BYTES)
-      fail(`Cannot attach a directory, special file, or file larger than 10 MiB: ${input}`)
-    const content = Buffer.alloc(Number(stat.size))
+    const content = Buffer.alloc(Number(info.size))
     let offset = 0
     while (offset < content.length) {
       const read = await handle.read(content, offset, content.length - offset, offset)
