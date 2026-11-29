@@ -241,7 +241,7 @@ const normalize = Effect.fnUntraced(function* (
   speeds: boolean,
   text = JSON.stringify(catalog),
 ) {
-  const bundled = bundledCatalog(text, recommended)
+  const bundled = bundledCatalog(text, recommended, speeds)
   if (bundled) return bundled.snapshot
 
   const original: CatalogSource = { data: { text } }
@@ -761,8 +761,9 @@ const bundledSnapshot = (recommended: boolean, speeds: boolean) =>
         )
   })
 
-function bundledCatalog(text: string, recommended?: boolean) {
-  const cached = recommended === undefined ? bundledCache.values().next().value : bundledCache.get(recommended)
+function bundledCatalog(text: string, recommended?: boolean, speeds = false) {
+  const cached =
+    recommended === undefined ? bundledCache.values().next().value : bundledCache.get(`${recommended}:${speeds}`)
   if (!cached) return
 
   const data = providerSources.get(cached[0])?.catalog.data
