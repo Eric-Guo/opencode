@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
-import { symlink } from "node:fs/promises"
+import { symlink, unlink } from "node:fs/promises"
+import os from "node:os"
 import path from "node:path"
 import { isolatedEnv } from "../fixture/environment"
 import { tmpdir } from "../fixture/tmpdir"
@@ -67,7 +68,7 @@ async function serve(directory: string) {
 }
 
 function spawnRun(url: string, directory: string, message: string[], stdin: "pipe" | "ignore") {
-  return Bun.spawn([...opencode, "run", "--server", url, ...message], {
+  const child = Bun.spawn([...opencode, "run", "--server", url, ...message], {
     cwd: directory,
     env: isolatedEnv(directory),
     signal: AbortSignal.timeout(25_000),
@@ -76,6 +77,18 @@ function spawnRun(url: string, directory: string, message: string[], stdin: "pip
     stdout: "pipe",
     stderr: "pipe",
   })
+  // Drain while the run is in progress so a chatty CLI cannot fill the buffer and stall before it prompts.
+  return {
+    child,
+    stdout: new Response(child.stdout).text(),
+    stderr: new Response(child.stderr).text(),
+  }
+}
+
+async function settle(spawned: ReturnType<typeof spawnRun>) {
+  spawned.child.kill("SIGKILL")
+  // SIGKILL can leave Response.text() pending on Bun; only wait for the process exit.
+  await spawned.child.exited
 }
 
 test("run sends the message as typed with regular file attachments", async () => {
@@ -86,7 +99,7 @@ test("run sends the message as typed with regular file attachments", async () =>
   // Creating symlinks requires privileges on Windows.
   if (process.platform !== "win32") await symlink(file, link)
   const fake = await serve(directory.path)
-  const child = spawnRun(
+  const spawned = spawnRun(
     fake.server.url.toString(),
     directory.path,
     ["--file", file, ...(process.platform === "win32" ? [] : ["--file", link]), "say hello world", `it's "quoted"`],
@@ -100,8 +113,7 @@ test("run sends the message as typed with regular file attachments", async () =>
         (process.platform === "win32" ? "" : `\n\n<file name="linked.txt">\nattached context\n</file>`),
     })
   } finally {
-    child.kill("SIGKILL")
-    await child.exited
+    await settle(spawned)
     await fake.server.stop(true)
   }
 }, 30_000)
@@ -113,30 +125,27 @@ posix(
   "run rejects a FIFO attachment without waiting for a writer",
   async () => {
     await using directory = await tmpdir()
-    const file = path.join(directory.path, "attachment.txt")
+    // Keep the FIFO out of HOME/cwd so startup walks cannot block on it before --file is classified.
+    const file = path.join(os.tmpdir(), `opencode-cli-fifo-${process.pid}-${Date.now()}`)
     expect(Bun.spawnSync(["mkfifo", file]).exitCode).toBe(0)
     const fake = await serve(directory.path)
-    const child = spawnRun(
+    const spawned = spawnRun(
       fake.server.url.toString(),
       directory.path,
       ["--file", file, "--format", "json", "hello"],
       "ignore",
     )
     try {
-      const [stdout, stderr, exitCode] = await Promise.all([
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text(),
-        child.exited,
-      ])
+      const [stdout, stderr, exitCode] = await Promise.all([spawned.stdout, spawned.stderr, spawned.child.exited])
       expect({ stdout, stderr, exitCode }).toMatchObject({
         stdout: expect.stringContaining("Cannot attach a directory, special file, or file larger than 10 MiB"),
         exitCode: 1,
       })
       expect(fake.requests.some((item) => item.path === "/api/session")).toBe(false)
     } finally {
-      child.kill("SIGKILL")
-      await child.exited
+      await settle(spawned)
       await fake.server.stop(true)
+      await unlink(file).catch(() => undefined)
     }
   },
   30_000,
@@ -149,16 +158,15 @@ posix(
     await using directory = await tmpdir()
     const fake = await serve(directory.path)
     // A stdin pipe that stays open and silent, as with spawn's default stdio.
-    const child = spawnRun(fake.server.url.toString(), directory.path, ["hello"], "pipe")
+    const spawned = spawnRun(fake.server.url.toString(), directory.path, ["hello"], "pipe")
     try {
       await fake.prompted
       await Bun.sleep(200)
-      child.kill("SIGTERM")
-      expect(await child.exited).toBe(143)
+      spawned.child.kill("SIGTERM")
+      expect(await spawned.child.exited).toBe(143)
       expect(fake.requests.some((item) => item.path === "/api/session/ses_1/interrupt")).toBe(true)
     } finally {
-      child.kill("SIGKILL")
-      await child.exited
+      await settle(spawned)
       await fake.server.stop(true)
     }
   },
@@ -178,6 +186,10 @@ posix(
       stdout: "pipe",
       stderr: "pipe",
     })
+    // Drain while waiting so a chatty CLI cannot fill the pipe buffer and stall before it prompts.
+    // Do not await these after SIGKILL: Bun can leave Response.text() pending once the process is killed.
+    void new Response(child.stdout).text()
+    void new Response(child.stderr).text()
     try {
       await fake.prompted
       expect(fake.requests.find((item) => item.path.endsWith("/prompt"))?.body).toMatchObject({
