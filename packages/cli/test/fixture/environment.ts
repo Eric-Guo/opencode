@@ -18,6 +18,7 @@ export function isolatedEnv(root: string, overrides: Record<string, string | und
     OPENCODE_DISABLE_FILEWATCHER: "true",
     OPENCODE_DISABLE_MODELS_FETCH: "true",
     OPENCODE_TEST_HOME: root,
+    THAPE_SSO_BEARER_API_KEY: undefined,
     XDG_CACHE_HOME: path.join(root, "cache"),
     XDG_CONFIG_HOME: path.join(root, "xdg-config"),
     XDG_DATA_HOME: path.join(root, "data"),
