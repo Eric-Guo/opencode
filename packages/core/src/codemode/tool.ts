@@ -141,6 +141,7 @@ const description = (full: boolean) =>
       : "Run JavaScript in a confined Code Mode runtime to script tool calls and HTTP requests and compose their results.",
     "Write plain JavaScript and send it exactly as written: no code fence, and no JSON or other wrapper around it.",
     "Each call is a fresh program; nothing carries over from earlier calls.",
+    'Keep JavaScript strings valid: single- and double-quoted strings cannot contain literal line breaks. For multiline shell or Python text, use an array of quoted lines joined with "\\n", or a template literal with nested backticks and "${...}" escaped.',
     full
       ? "`fetch` is available for HTTP requests, and Bun's file APIs (`Bun.file`, `Bun.write`, `Bun.Glob`) for files, in place of Node's `fs`. Imports and timers are unavailable: there is no `setTimeout` or sleep. All other external access goes through `tools`."
       : "`fetch` is available for HTTP requests. Imports, direct filesystem access, and timers are unavailable: there is no `setTimeout` or sleep. All other external access goes through `tools`.",

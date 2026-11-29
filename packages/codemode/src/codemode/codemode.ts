@@ -226,6 +226,14 @@ const validateLimit = (name: string, value: number | undefined, minimum: number)
   return value
 }
 
+const parseHint =
+  'Keep the program syntactically valid. JavaScript single- and double-quoted strings cannot contain literal line breaks; for multiline shell or Python text, build an array of quoted lines and join it with "\\n", or use a template literal while escaping nested backticks and "${...}".'
+
+const withParseHint = (error: Diagnostic): Diagnostic => {
+  if (error.kind !== "ParseError" || error.suggestions?.includes(parseHint)) return error
+  return { ...error, suggestions: [...(error.suggestions ?? []), parseHint] }
+}
+
 /** Executes one Effect-native CodeMode program without constructing a reusable runtime. */
 export const execute = <
   const Provided extends Record<string, unknown>,
@@ -388,5 +396,9 @@ const reported = <R, E>(program: Language.Program<R, E>): Program<R, E> => ({
 const outcome = (ended: Language.Outcome): Outcome => {
   if (ended.ok === "suspended") return ended
   const { metadata, ...result } = ended
-  return { ...result, toolCalls: ToolRuntime.toolCalls(metadata) } as Result
+  return {
+    ...result,
+    ...(result.ok ? {} : { error: withParseHint(result.error as Diagnostic) }),
+    toolCalls: ToolRuntime.toolCalls(metadata),
+  } as Result
 }
