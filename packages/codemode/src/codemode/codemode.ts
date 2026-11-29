@@ -33,7 +33,7 @@ export const compile = (
   code: string,
 ): { readonly ok: true; readonly value: Script } | { readonly ok: false; readonly error: Diagnostic } => {
   const compiled = compiler.compile(code)
-  return compiled.ok ? compiled : { ok: false, error: diagnostic(compiled.error) }
+  return compiled.ok ? compiled : { ok: false, error: withParseHint(diagnostic(compiled.error)) }
 }
 
 /** A tool call admitted during an execution. */
@@ -291,6 +291,14 @@ const validateLimit = (name: string, value: number | undefined, minimum: number)
     throw new RangeError(`${name} must be a safe integer greater than or equal to ${minimum}.`)
   }
   return value
+}
+
+const parseHint =
+  'Keep the program syntactically valid. Single- and double-quoted strings cannot contain literal line breaks. For multiline shell commands or patches, build the text from ordinary quoted lines and join them with "\\n"; do not use an outer template literal when the text contains backticks or "${...}".'
+
+const withParseHint = (error: Diagnostic): Diagnostic => {
+  if (error.kind !== "ParseError" || error.suggestions?.includes(parseHint)) return error
+  return { ...error, suggestions: [...(error.suggestions ?? []), parseHint] }
 }
 
 /** Executes one Effect-native CodeMode program without constructing a reusable runtime. */
@@ -639,7 +647,7 @@ const reportedSession = <R>(session: Language.Session<R>, sessionRun?: Run): Ses
 const resultOf = (ended: Language.Result, runId?: string): Result => {
   const { metadata, ...result } = ended
   const toolCalls = runId === undefined ? ToolRuntime.toolCalls(metadata) : ToolRuntime.takeToolCalls(metadata, runId)
-  if (!result.ok) return { ...result, error: diagnostic(result.error), toolCalls }
+  if (!result.ok) return { ...result, error: withParseHint(diagnostic(result.error)), toolCalls }
   const { warnings, ...value } = result
   return { ...value, ...(warnings && { warnings: warnings.map(diagnostic) }), toolCalls }
 }
