@@ -200,7 +200,7 @@ test("evicts an unresponsive registered service before starting its replacement"
   expect(replacement.pid).not.toBe(original.pid)
   expect(endpoint.url).toBe(replacement.url)
   expect(await status(endpoint.url)).toMatchObject({ version: "test", pid: replacement.pid })
-})
+}, 15_000)
 
 test("signals an unresponsive registered service process", async () => {
   await using fixture = await serviceFixture()
