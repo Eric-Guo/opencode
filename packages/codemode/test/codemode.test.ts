@@ -589,6 +589,32 @@ describe("CodeMode console capture", () => {
   })
 })
 
+describe("CodeMode parse diagnostics", () => {
+  test("explains how to repair multiline command strings", async () => {
+    const invalid = await Effect.runPromise(
+      CodeMode.execute({
+        code: ['const command = "line one', 'line two"'].join("\n"),
+      }),
+    )
+
+    expect(invalid).toMatchObject({
+      ok: false,
+      error: {
+        kind: "ParseError",
+        suggestions: [expect.stringContaining("cannot contain literal line breaks")],
+      },
+    })
+
+    const repaired = await Effect.runPromise(
+      CodeMode.execute({
+        code: 'const command = ["line one", "line two"].join("\\n"); return command',
+      }),
+    )
+
+    expect(repaired).toMatchObject({ ok: true, value: "line one\nline two" })
+  })
+})
+
 describe("CodeMode output budget", () => {
   test("absent maxOutputBytes means no truncation at all", async () => {
     const result = await Effect.runPromise(
