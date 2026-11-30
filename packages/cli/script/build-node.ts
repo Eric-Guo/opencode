@@ -93,17 +93,16 @@ const builder =
 // descriptions should still be inlined into the JavaScript chunks.
 async function assertTextImportsInlined(root: string) {
   const files = (await collectFiles(root)).filter((file) => file.endsWith(".mjs"))
+  const bundle = (await Promise.all(files.map((file) => readFile(path.join(root, file), "utf8")))).join("\n")
   const markers = [
     { marker: "You are an AI agent running in OpenCode", source: "system prompt text" },
-    { marker: "/assets/snapshot", source: "models-dev snapshot inlined as asset URL" },
-    { marker: '="/assets/', source: "text import inlined as asset URL" },
+    { marker: "/assets/snapshot", source: "models-dev snapshot inlined as asset URL", forbidden: true },
+    { marker: '="/assets/', source: "text import inlined as asset URL", forbidden: true },
   ]
-  for (const file of files) {
-    const bundle = await readFile(path.join(root, file), "utf8")
-    for (const { marker, source } of markers) {
-      if (bundle.includes(marker))
-        throw new Error(`${file}: ${source} — text imports are not inlined as content (marker ${marker})`)
-    }
+  for (const { marker, source, forbidden } of markers) {
+    const present = bundle.includes(marker)
+    if (forbidden ? present : !present)
+      throw new Error(`${root}: ${source} — text imports are not inlined as content (marker ${marker})`)
   }
   if (!(await Bun.file(path.join(root, "models-dev.json")).json()).zhipuai)
     throw new Error("Packaged models-dev snapshot is missing zhipuai")
