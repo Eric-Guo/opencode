@@ -21,3 +21,16 @@ export function tail(text: string, limit: number) {
   const code = text.charCodeAt(start)
   return text.slice(code >= 0xdc00 && code <= 0xdfff ? start + 1 : start)
 }
+
+/** The last `limit` bytes of `bytes`, decoded after skipping up to 3 continuation bytes of a cut character. */
+export function utf8Tail(bytes: Uint8Array, limit: number) {
+  if (bytes.length <= limit) return decoder.decode(bytes)
+  const start = bytes.length - limit
+  const end = Math.min(bytes.length, start + 3)
+  let index = start
+  while (index < end && (bytes[index] & 0xc0) === 0x80) index++
+  return decoder.decode(bytes.subarray(index))
+}
+
+// Like Buffer#toString, keep a leading byte order mark.
+const decoder = new TextDecoder("utf-8", { ignoreBOM: true })
