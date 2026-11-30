@@ -333,8 +333,9 @@ const layer = (options?: Options) =>
           const location = parent?.location ?? (input.location && LocationServiceMap.canonical(input.location))
           if (location === undefined)
             return yield* Effect.die(new Error("Session.create requires either location or an existing parentID"))
-          // Only the first session may create its directory; deleted locations stay missing.
+          // Only the first local session may create its directory on the host; deleted locations stay missing.
           if (
+            location.workspaceID === undefined &&
             options?.createDirectories !== false &&
             (yield* store.list({ directory: location.directory, limit: 1 })).length === 0
           )
