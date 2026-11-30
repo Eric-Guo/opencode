@@ -1360,7 +1360,9 @@ describe("ModelsDev Service", () => {
   it.live("get() reuses a matching bundled snapshot after refresh", () =>
     Effect.gen(function* () {
       const cache = makeCache()
-      const state = yield* Ref.make({ ...initialState, body: load() })
+      const bundled = load()
+      if (typeof bundled !== "string") throw new Error("The test snapshot loader must return raw catalog text")
+      const state = yield* Ref.make({ ...initialState, body: bundled })
       const result = yield* provided(
         state,
         cache,
