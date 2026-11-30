@@ -48,7 +48,7 @@ for (const fixture of [
           messages: [Message.user("Earlier request"), Message.assistant("Earlier reply"), Message.user("A koi pond")],
           generation: { maxTokens: 100, temperature: 0.2 },
           providerOptions: { quality: "high", output_format: fixture.format },
-          headers: { "x-request": "yes" },
+          http: { headers: { "x-request": "yes" } },
         }).pipe(Stream.runCollect)
 
         expect(events.map((event) => event.type)).toEqual(["media", "step-finish", "finish"])
@@ -68,7 +68,7 @@ for (const fixture of [
           outputTokens: 8,
           totalTokens: 12,
         })
-        expect(events.find(StreamEvent.is.finish)?.reason.normalized).toBe("stop")
+        expect(events.find(StreamEvent.is.finish)?.reason).toBe("stop")
       }),
   )
 }
