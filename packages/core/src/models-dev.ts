@@ -794,8 +794,8 @@ const bundledSnapshot = Effect.suspend(() => {
   )
 })
 
-function bundledCatalog(text: string, speeds?: boolean) {
-  const cached = speeds === undefined ? bundledCache.values.values().next().value : bundledCache.values.get(speeds)
+function bundledCatalog(text: string, speeds = false) {
+  const cached = bundledCache.values.get(speeds)
   if (!cached) return
 
   const data = providerSources.get(cached[0])?.catalog.data
