@@ -935,6 +935,7 @@ export const layer = (options?: Options) =>
         const response = yield* fetchApi()
         if (!response) return { catalog: {}, body: undefined }
         const catalog = yield* decodeCatalog(response.text)
+        if (Object.keys(catalog).length === 0) return { catalog: {}, body: undefined }
         yield* writeCache(response.text, response.etag)
         return { catalog, body: response.text }
       })
@@ -965,9 +966,7 @@ export const layer = (options?: Options) =>
             if (pending) return { catalog: pending.catalog, body: pending.body }
             const stored = options?.file ? undefined : yield* loadFromCache()
             if (stored) return { catalog: stored.catalog ?? (yield* decodeCatalog(stored.body)), body: stored.body }
-            const loaded = yield* fetchAndWrite()
-            if (Object.keys(loaded.catalog).length === 0) return { catalog: {}, body: undefined }
-            return loaded
+            return yield* fetchAndWrite()
           }),
         )
         return yield* normalize(loaded.catalog, loaded.body)
