@@ -5,7 +5,7 @@ import type { SourceMessage, SourcePart, TransformInput } from "../v1-transform.
 
 const previousV2Marker = "20260730195856_optional_session_title"
 
-const migration: DatabaseMigration.Migration = {
+const migration: DatabaseMigration.Imperative = {
   id: "20260804233008_loose_psylocke",
   up(tx) {
     return Effect.gen(function* () {
@@ -273,7 +273,7 @@ const migration: DatabaseMigration.Migration = {
 
 export default migration
 
-function migrateLegacyHistory(tx: Parameters<DatabaseMigration.Migration["up"]>[0]) {
+function migrateLegacyHistory(tx: Parameters<DatabaseMigration.Imperative["up"]>[0]) {
   return Effect.gen(function* () {
     const { transformSession } = yield* Effect.promise(() => import("../v1-transform.js"))
     const decodeModel = Schema.decodeUnknownEffect(
