@@ -11,7 +11,7 @@ import { sseEvents } from "../lib/sse.js"
 const model = configure({ apiKey: "test-key" }).model("google/gemini-nano-banana-2.1")
 
 describe("OpenRouter generated images", () => {
-  it.effect("emits image-only output with its MIME type and step lifecycle", () =>
+  it.effect("emits image-only output with its MIME type", () =>
     Effect.gen(function* () {
       const response = yield* LLMClient.generate(LLM.request({ model, prompt: "Draw a dinosaur." })).pipe(
         Effect.provide(
@@ -30,8 +30,8 @@ describe("OpenRouter generated images", () => {
 
       expect(response.text).toBe("")
       expect(response.message.content).toEqual([{ type: "media", media: Media.base64("aW1hZ2U=", "image/png") }])
-      expect(response.events.map((event) => event.type)).toEqual(["step-start", "media", "step-finish", "finish"])
-      expect(response.finishReason.normalized).toBe("stop")
+      expect(response.events.map((event) => event.type)).toEqual(["media", "finish"])
+      expect(response.finish.reason).toBe("stop")
 
       const prepared = yield* compileRequest(
         LLM.request({ model, messages: [response.message, Message.user("Make it blue.")] }),
@@ -70,11 +70,9 @@ describe("OpenRouter generated images", () => {
         { type: "media", media: Media.base64("aW1hZ2U=", "image/png") },
       ])
       expect(response.events.map((event) => event.type)).toEqual([
-        "step-start",
         "reasoning-start",
         "media",
         "reasoning-end",
-        "step-finish",
         "finish",
       ])
     }),
