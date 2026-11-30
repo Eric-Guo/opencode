@@ -23,10 +23,13 @@ import { SkillInstructions } from "@opencode/core/skill/instructions"
 import { Workspace } from "@opencode/core/workspace"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Effect, Layer } from "effect"
+import { tmpdir } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
 import { toolIdentity } from "./lib/tool"
 import { PluginTestLayer } from "./plugin/fixture"
 
+await using temporary = await tmpdir()
+const localDirectory = AbsolutePath.make(temporary.path)
 const workspaceID = Workspace.ID.make("wrk_codemode_api")
 const directory = AbsolutePath.make("/workspace")
 const project = { id: Project.ID.global, directory, canonical: directory }
@@ -44,7 +47,7 @@ const makeLayer = (sandbox: boolean) =>
       Location.node.replace(
         sandbox
           ? Layer.succeed(Location.Service, Location.Service.of({ directory, workspaceID, project }))
-          : Location.boundNode({ directory: AbsolutePath.make("/project") }),
+          : Location.boundNode({ directory: localDirectory }),
       ),
       ...(sandbox
         ? [
@@ -100,7 +103,7 @@ const run = (ref: Location.Ref, code: string) =>
     return result.content?.map((part) => (part.type === "text" ? part.text : "")).join("")
   })
 
-const localRef = Location.Ref.make({ directory: AbsolutePath.make("/project") })
+const localRef = Location.Ref.make({ directory: localDirectory })
 const sandboxRef = Location.Ref.make({ directory, workspaceID })
 
 describe("SessionContext Code Mode API", () => {
