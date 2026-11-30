@@ -382,6 +382,15 @@ function providerError(ref: Model.Ref, error: AIError) {
   })
 }
 
+function failureReason(tag: AIError["reason"]["_tag"], status: number | undefined): typeof ProviderFailure.Type {
+  if (tag === "Authentication") return "authentication"
+  if (tag === "RateLimit" || tag === "QuotaExceeded") return "rate_limit"
+  if (tag === "ContentPolicy") return "content_filter"
+  if (tag === "InvalidRequest") return "invalid_request"
+  if (tag === "ProviderInternal" && (status === 503 || status === 529)) return "overloaded"
+  return "provider"
+}
+
 export const node = makeLocationNode({
   service: Service,
   layer,
