@@ -56,7 +56,6 @@ export const languageModel: ProviderPackage.Definition<Settings & { readonly pro
           prompt,
           images: content.flatMap((part) => (part.type === "media" ? [part.media] : [])),
           providerOptions: request.providerOptions,
-          headers: request.headers,
           http: request.http,
         })
       }),
@@ -73,7 +72,7 @@ export const languageModel: ProviderPackage.Definition<Settings & { readonly pro
                 totalTokens: response.usage.total,
               })
             : undefined
-        const finish = { reason: { normalized: "stop" as const }, usage, providerMetadata: response.providerMetadata }
+        const finish = { reason: "stop" as const, usage, providerMetadata: response.providerMetadata }
         const events: LLMEvent[] = [
           ...response.images.map((media) => MediaEvent.make({ media })),
           StepFinish.make({ ...finish, index: 0 }),
@@ -92,6 +91,6 @@ export const languageModel: ProviderPackage.Definition<Settings & { readonly pro
     endpoint: Endpoint.path("/images/generations", { baseURL: baseURL ?? "https://api.openai.com/v1" }),
     auth,
     transport,
-    options: { headers, http: body === undefined ? undefined : { body }, providerOptions },
+    options: { http: { headers, body }, providerOptions },
   }).model({ id: modelID })
 }
