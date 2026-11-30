@@ -1,14 +1,14 @@
 // This entry also adapts the Images API for language-model streams.
 import { Effect, Schema, Stream } from "effect"
-import { ImageRequestSchema, ImageResponse, type ImageRequest } from "../../image.js"
 import { Api } from "../../api.js"
-import { Provider } from "../../provider.js"
-import { openai, type Settings } from "../openai.js"
+import { ImageRequestSchema, ImageResponse, type ImageRequest } from "../../image.js"
 import { ProviderShared } from "../../protocols/shared.js"
+import type { ProviderPackage } from "../../provider-package.js"
+import { Provider } from "../../provider.js"
 import { Protocol } from "../../route/protocol.js"
 import type { HttpMiddleware, Transport } from "../../route/transport/index.js"
 import { Finish, MediaEvent, StepFinish, Usage, type StreamEvent } from "../../schema/index.js"
-import type { ProviderPackage } from "../../provider-package.js"
+import { openai, type Settings } from "../openai.js"
 
 export const model = Provider.entrypoint(openai, { api: "openai-images" })
 
@@ -35,7 +35,10 @@ const transport = {
   ImageResponse
 >
 
-export const languageModel: ProviderPackage.Definition<Settings & { readonly provider?: string }>["model"] = (modelID, settings) => {
+export const languageModel: ProviderPackage.Definition<Settings & { readonly provider?: string }>["model"] = (
+  modelID,
+  settings,
+) => {
   const { provider, ...connection } = settings
   const image = model(modelID, { apiKey: connection.apiKey, baseURL: connection.baseURL })
   const protocol = Protocol.make({
@@ -48,14 +51,13 @@ export const languageModel: ProviderPackage.Definition<Settings & { readonly pro
         const prompt = content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n\n")
         if (!prompt.trim()) return yield* ProviderShared.invalidRequest("Image generation requires a user prompt")
 
-        return ({
+        return {
           model: image,
           prompt,
           images: content.flatMap((part) => (part.type === "media" ? [part.media] : [])),
           providerOptions: request.providerOptions,
-          headers: request.headers,
           http: request.http,
-        })
+        }
       }),
     },
     stream: {
@@ -70,7 +72,7 @@ export const languageModel: ProviderPackage.Definition<Settings & { readonly pro
                 totalTokens: response.usage.total,
               })
             : undefined
-        const finish = { reason: { normalized: "stop" as const }, usage, providerMetadata: response.providerMetadata }
+        const finish = { reason: "stop" as const, usage, providerMetadata: response.providerMetadata }
         const events: StreamEvent[] = [
           ...response.images.map((media) => MediaEvent.make({ media })),
           StepFinish.make({ ...finish, index: 0 }),
@@ -86,6 +88,8 @@ export const languageModel: ProviderPackage.Definition<Settings & { readonly pro
     id: provider ?? "openai",
     baseURL: "https://api.openai.com/v1",
     auth: Provider.apiKey("OPENAI_API_KEY"),
-    apis: { language: Api.http({ name: "openai-images", kind: "language", protocol, path: "/images/generations", transport }) },
+    apis: {
+      language: Api.http({ name: "openai-images", kind: "language", protocol, path: "/images/generations", transport }),
+    },
   })(connection).model(modelID)
 }
