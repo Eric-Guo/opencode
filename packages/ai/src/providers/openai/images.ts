@@ -66,7 +66,7 @@ export const languageModel: ProviderPackage.Definition<Settings & { readonly pro
       step: (_state, response) => {
         const usage =
           response.usage?.type === "tokens"
-            ? Usage.from({
+            ? Usage.make({
                 inputTokens: response.usage.input,
                 outputTokens: response.usage.output,
                 totalTokens: response.usage.total,
