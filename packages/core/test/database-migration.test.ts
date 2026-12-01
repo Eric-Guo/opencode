@@ -1066,6 +1066,7 @@ function previousV2Database(db: EffectDrizzleSqlite.EffectSQLiteDatabase) {
     yield* db.run(sql`DROP TABLE space`)
     yield* db.run(sql`DROP TABLE machine`)
     yield* db.run(sql`DROP TABLE worktree`)
+    yield* db.run(sql`DROP TABLE blob_v2`)
     yield* db.run(sql`DROP TABLE blob_ref`)
     yield* db.run(sql`DROP TABLE blob`)
     yield* db.run(sql`DROP TABLE automation`)
