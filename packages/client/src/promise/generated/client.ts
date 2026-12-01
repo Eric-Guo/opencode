@@ -1696,6 +1696,7 @@ export function make(options: ClientOptions) {
               declaredStatuses: [400, 401, 404, 503],
               empty: false,
               binaryBody: true,
+              contentType: "application/octet-stream",
             },
             requestOptions,
           ).then((value) => value.data),
