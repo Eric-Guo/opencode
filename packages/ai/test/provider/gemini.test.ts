@@ -1510,7 +1510,7 @@ describe("Gemini route", () => {
 
   it.effect("preserves thoughtSignature from a final empty text chunk", () =>
     Effect.gen(function* () {
-      const response = yield* LLMClient.generate(request).pipe(
+      const response = yield* AI.generate(request).pipe(
         Effect.provide(
           fixedResponse(
             sseEvents(
@@ -1719,7 +1719,7 @@ describe("Gemini route", () => {
           },
         ],
       })
-      const response = yield* LLMClient.generate(request).pipe(Effect.provide(fixedResponse(body)))
+      const response = yield* generateResponse(request).pipe(Effect.provide(fixedResponse(body)))
 
       expect(response.events.find((event) => event.type === "media")).toEqual({
         type: "media",
