@@ -2,12 +2,13 @@
 import { Effect, Schema, Stream } from "effect"
 import { Api } from "../../api.js"
 import { ImageRequestSchema, ImageResponse, type ImageRequest } from "../../image.js"
+import { routeOf } from "../../media-model.js"
 import { ProviderShared } from "../../protocols/shared.js"
 import type { ProviderPackage } from "../../provider-package.js"
 import { Provider } from "../../provider.js"
 import { Protocol } from "../../route/protocol.js"
 import type { HttpMiddleware, Transport } from "../../route/transport/index.js"
-import { Finish, MediaEvent, StepFinish, Usage, type StreamEvent } from "../../schema/index.js"
+import { Finish, MediaEvent, StepFinish, type StreamEvent } from "../../schema/index.js"
 import { openai, type Settings } from "../openai.js"
 
 export const model = Provider.entrypoint(openai, { api: "openai-images" })
@@ -19,16 +20,17 @@ export type { Settings } from "../openai.js"
 const transport = {
   id: "openai-images",
   prepare: (input) => Effect.succeed({ request: input.body, middleware: input.middleware }),
-  execute: (prepared, _request, runtime) =>
-    Effect.succeed({
+  execute: (prepared, _request, runtime) => {
+    const route = routeOf(prepared.request.model)
+
+    return Effect.succeed({
       frames: Stream.fromEffect(
-        prepared.request.model.route.kind === "queued"
+        route.kind === "queued"
           ? Effect.fail(ProviderShared.invalidRequest("OpenAI Images does not support queued generation"))
-          : prepared.request.model.route.generate(prepared.request, (request) =>
-              runtime.http.execute(request, prepared.middleware),
-            ),
+          : route.generate(prepared.request, (request) => runtime.http.execute(request, prepared.middleware)),
       ),
-    }),
+    })
+  },
 } satisfies Transport<
   ImageRequest,
   { readonly request: ImageRequest; readonly middleware?: HttpMiddleware },
@@ -64,15 +66,7 @@ export const languageModel: ProviderPackage.Definition<Settings & { readonly pro
       event: Schema.instanceOf(ImageResponse),
       initial: () => undefined,
       step: (_state, response) => {
-        const usage =
-          response.usage?.type === "tokens"
-            ? Usage.from({
-                inputTokens: response.usage.input,
-                outputTokens: response.usage.output,
-                totalTokens: response.usage.total,
-              })
-            : undefined
-        const finish = { reason: "stop" as const, usage, providerMetadata: response.providerMetadata }
+        const finish = { reason: "stop" as const, usage: response.usage, providerMetadata: response.providerMetadata }
         const events: StreamEvent[] = [
           ...response.images.map((media) => MediaEvent.make({ media })),
           StepFinish.make({ ...finish, index: 0 }),
