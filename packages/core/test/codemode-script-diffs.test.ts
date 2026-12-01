@@ -104,6 +104,54 @@ const run = (directory: string, code: string) =>
   )
 
 describe("a script's changes from the real file tools", () => {
+  it.live("preserves a quoted patch addition with a duplicate leading plus", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const file = Bun.file(path.join(tmp.path, "notes.md"))
+        yield* Effect.promise(() => Bun.write(file, "Current pin\n"))
+
+        const result = yield* run(
+          tmp.path,
+          `return await Promise.allSettled([tools.patch([
+            "*** Begin Patch",
+            "*** Update File: notes.md",
+            "@@",
+            " Current pin",
+            "+The update is sufficient,",
+            +"+and its handlers return resource contents.",
+            "*** End Patch"
+          ].join("\\n"))])`,
+        )
+
+        expect(result.metadata?.toolCalls).toMatchObject([{ tool: "patch", status: "completed" }])
+        expect(yield* Effect.promise(() => file.text())).toBe(
+          "Current pin\nThe update is sufficient,\nand its handlers return resource contents.\n",
+        )
+      }),
+    ),
+  )
+
+  it.live("repairs the patchText argument while preserving a patch-shaped string passed to write", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        yield* run(
+          tmp.path,
+          `await tools.write({ path: "raw.txt", content: [
+            "*** Begin Patch", "*** Add File: numbers.txt", +"+42", "*** End Patch"
+          ].join("\\n") })
+          await tools.patch({ patchText: [
+            "*** Begin Patch", "*** Add File: numbers.txt", +"+42", "*** End Patch"
+          ].join("\\n") })`,
+        )
+
+        expect(yield* Effect.promise(() => Bun.file(path.join(tmp.path, "raw.txt")).text())).toBe(
+          "*** Begin Patch\n*** Add File: numbers.txt\n42\n*** End Patch",
+        )
+        expect(yield* Effect.promise(() => Bun.file(path.join(tmp.path, "numbers.txt")).text())).toBe("42\n")
+      }),
+    ),
+  )
+
   it.live("records each write, edit and patch from the tool's own result", () =>
     withTempDir((tmp) =>
       Effect.gen(function* () {
