@@ -1,7 +1,7 @@
 import { describe, expect } from "bun:test"
 import { ConfigProvider, Effect, Layer } from "effect"
 import { HttpClientRequest } from "effect/http"
-import { ai, ImageClient, Media } from "../../src/effect.js"
+import { ai, AI, Media } from "../../src/effect.js"
 import { model } from "../../src/providers/vipai/images.js"
 import { Google } from "../../src/providers.js"
 import { it } from "../lib/effect.js"
@@ -17,7 +17,7 @@ describe("VIPAI Images", () => {
     ai.image.generate({ model: painter(), prompt: "courtyard", n: 10 }).pipe(
       Effect.tap((result) => Effect.sync(() => expect(result.images).toHaveLength(10))),
       Effect.provide(
-        ImageClient.layer.pipe(
+        AI.layer.pipe(
           Layer.provide(
             dynamicResponse((input) => {
               expect(input.request.url).toBe("https://vipai.test/v1/images/generations")
@@ -56,7 +56,7 @@ describe("VIPAI Images", () => {
       .pipe(
         Effect.tap((result) => Effect.sync(() => expect(result.images).toHaveLength(1))),
         Effect.provide(
-          ImageClient.layer.pipe(
+          AI.layer.pipe(
             Layer.provide(
               dynamicResponse((input) =>
                 Effect.gen(function* () {
@@ -99,7 +99,7 @@ describe("VIPAI Images", () => {
           .generate({ model: painter(), prompt: "edit", images: [source], providerOptions: { size, quality } })
           .pipe(
             Effect.provide(
-              ImageClient.layer.pipe(
+              AI.layer.pipe(
                 Layer.provide(
                   dynamicResponse((input) =>
                     Effect.gen(function* () {
@@ -139,7 +139,7 @@ describe("VIPAI Images", () => {
             .pipe(
               Effect.tap((result) => Effect.sync(() => expect(result.images).toHaveLength(1))),
               Effect.provide(
-                ImageClient.layer.pipe(
+                AI.layer.pipe(
                   Layer.provide(
                     dynamicResponse((input) =>
                       Effect.gen(function* () {
@@ -183,7 +183,7 @@ describe("VIPAI Images", () => {
         ai.image.generate({ ...input, prompt: "invalid" }).pipe(
           Effect.flip,
           Effect.tap((error) => Effect.sync(() => expect(error.message.length).toBeGreaterThan(0))),
-          Effect.provide(ImageClient.layer.pipe(Layer.provide(dynamicResponse(() => Effect.die("unexpected HTTP"))))),
+          Effect.provide(AI.layer.pipe(Layer.provide(dynamicResponse(() => Effect.die("unexpected HTTP"))))),
         ),
     ),
   )
@@ -195,7 +195,7 @@ describe("VIPAI Images", () => {
         ai.image.generate({ model: painter(), prompt: "draw" }).pipe(
           Effect.flip,
           Effect.tap((error) => Effect.sync(() => expect(error.reason._tag).toBe("InvalidProviderOutput"))),
-          Effect.provide(ImageClient.layer.pipe(Layer.provide(fixedResponse(JSON.stringify(body), response)))),
+          Effect.provide(AI.layer.pipe(Layer.provide(fixedResponse(JSON.stringify(body), response)))),
         ),
     ),
   )
@@ -218,7 +218,7 @@ describe("VIPAI Images", () => {
         ai.image.generate({ model: entry.selected, prompt: "draw" }).pipe(
           Effect.flip,
           Effect.tap((error) => Effect.sync(() => expect(error.message).toContain(entry.credential))),
-          Effect.provide(ImageClient.layer.pipe(Layer.provide(dynamicResponse(() => Effect.die("unexpected HTTP"))))),
+          Effect.provide(AI.layer.pipe(Layer.provide(dynamicResponse(() => Effect.die("unexpected HTTP"))))),
           Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: entry.env }))),
         ),
     ),
@@ -236,7 +236,7 @@ describe("VIPAI Images", () => {
         }),
       ),
       Effect.provide(
-        ImageClient.layer.pipe(
+        AI.layer.pipe(
           Layer.provide(
             dynamicResponse((input) => {
               calls.push(input.request.url)
@@ -269,7 +269,7 @@ describe("Google image migration", () => {
       .pipe(
         Effect.tap((result) => Effect.sync(() => expect(result.images).toHaveLength(1))),
         Effect.provide(
-          ImageClient.layer.pipe(
+          AI.layer.pipe(
             Layer.provide(
               dynamicResponse((input) => {
                 const body = JSON.parse(input.text)
@@ -322,7 +322,7 @@ describe("Google image migration", () => {
           .pipe(
             Effect.flip,
             Effect.tap((error) => Effect.sync(() => expect(error.message.length).toBeGreaterThan(0))),
-            Effect.provide(ImageClient.layer.pipe(Layer.provide(fixedResponse(JSON.stringify(body), response)))),
+            Effect.provide(AI.layer.pipe(Layer.provide(fixedResponse(JSON.stringify(body), response)))),
           ),
     ),
   )
