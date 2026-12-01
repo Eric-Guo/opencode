@@ -101,6 +101,9 @@ check:
 unit:
   extends: .ci
   stage: test
+  variables:
+    # Electron's binary download uses a separate mirror from the npm registry.
+    ELECTRON_MIRROR: "https://npmmirror.com/mirrors/electron/"
   before_script:
     # Unit tests use prebuilt native dependencies and need rg on PATH.
     - !reference [.apt-update, before_script]
