@@ -6,6 +6,7 @@ import { LLMClient } from "../../src/route.js"
 import { compileRequest } from "../../src/route/client.js"
 import { it } from "../lib/effect.js"
 import { fixedResponse } from "../lib/http.js"
+import { generateResponse } from "../lib/response.js"
 import { sseEvents } from "../lib/sse.js"
 
 const model = configure({ apiKey: "test-key" }).model("google/gemini-nano-banana-2.1")
@@ -13,7 +14,7 @@ const model = configure({ apiKey: "test-key" }).model("google/gemini-nano-banana
 describe("OpenRouter generated images", () => {
   it.effect("emits image-only output with its MIME type", () =>
     Effect.gen(function* () {
-      const response = yield* LLMClient.generate(LLM.request({ model, prompt: "Draw a dinosaur." })).pipe(
+      const response = yield* generateResponse(LLM.request({ model, prompt: "Draw a dinosaur." })).pipe(
         Effect.provide(
           fixedResponse(
             sseEvents({
@@ -47,7 +48,7 @@ describe("OpenRouter generated images", () => {
   it.effect("keeps signature-only reasoning before an image when there is no visible text", () =>
     Effect.gen(function* () {
       const details = [{ type: "reasoning.text", format: "google-gemini-v1", index: 0, signature: "image-signature" }]
-      const response = yield* LLMClient.generate(LLM.request({ model, prompt: "Draw a dinosaur." })).pipe(
+      const response = yield* generateResponse(LLM.request({ model, prompt: "Draw a dinosaur." })).pipe(
         Effect.provide(
           fixedResponse(
             sseEvents(
@@ -81,7 +82,7 @@ describe("OpenRouter generated images", () => {
   it.effect("retains text, multiple images, and Gemini reasoning signatures on replay", () =>
     Effect.gen(function* () {
       const details = [{ type: "reasoning.text", format: "google-gemini-v1", index: 0, signature: "image-signature" }]
-      const response = yield* LLMClient.generate(LLM.request({ model, prompt: "Draw two dinosaurs." })).pipe(
+      const response = yield* generateResponse(LLM.request({ model, prompt: "Draw two dinosaurs." })).pipe(
         Effect.provide(
           fixedResponse(
             sseEvents(

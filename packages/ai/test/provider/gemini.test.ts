@@ -1718,7 +1718,7 @@ describe("Gemini route", () => {
           },
         ],
       })
-      const response = yield* LLMClient.generate(request).pipe(Effect.provide(fixedResponse(body)))
+      const response = yield* generateResponse(request).pipe(Effect.provide(fixedResponse(body)))
 
       expect(response.events.find((event) => event.type === "media")).toEqual({
         type: "media",

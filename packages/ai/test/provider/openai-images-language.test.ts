@@ -1,7 +1,7 @@
 import { expect } from "bun:test"
 import { Effect, Stream } from "effect"
 import { HttpClientRequest } from "effect/http"
-import { LLM, LLMEvent, Media, Message } from "../../src/effect.js"
+import { LLM, LLMEvent, Media, MediaPart, Message, TextPart } from "../../src/effect.js"
 import { languageModel } from "@opencode/ai/providers/openai/images"
 import { testEffect } from "../lib/effect.js"
 import { dynamicResponse, json } from "../lib/http.js"
@@ -89,12 +89,12 @@ testEffect(
   ),
 ).effect("passes explicit image attachments through the Images edit protocol", () =>
   Effect.gen(function* () {
-    const response = yield* LLM.generate({
+    const events = yield* LLM.stream({
       model: image,
-      prompt: [Message.text("Make it blue"), Message.media(Media.bytes(Uint8Array.from([1, 2, 3]), "image/png"))],
-    })
+      prompt: [TextPart.make("Make it blue"), MediaPart.make(Media.bytes(Uint8Array.from([1, 2, 3]), "image/png"))],
+    }).pipe(Stream.runCollect)
 
-    expect(response.events.find(LLMEvent.is.media)?.media.source).toMatchObject({
+    expect(events.find(LLMEvent.is.media)?.media.source).toMatchObject({
       type: "url",
       url: "https://images.test/edited.png",
     })
