@@ -42,6 +42,7 @@ import { CodeModeFetch } from "./fetch.js"
 import { CodeModeInputBlocks } from "./input-blocks.js"
 import { CodeModePath } from "./path.js"
 import { CodeModeSnapshots } from "./snapshots.js"
+import { compileWithPatchRepair } from "./patch.js"
 
 const ExecuteFile = Schema.Struct({
   data: Schema.String,
@@ -130,12 +131,13 @@ export const plain: Mode = { full: false, agents: false }
 /** The program `code` runs, its input blocks taken out and the rest compiled, or why it can't start. */
 export function prepare(
   code: string,
+  hasPatch = false,
 ):
   | { readonly ok: true; readonly script: CodeMode.Script; readonly inputs: Record<string, string> | undefined }
   | { readonly ok: false; readonly error: CodeMode.Diagnostic } {
   const blocks = CodeModeInputBlocks.parse(code)
   if (!blocks.ok) return blocks
-  const compiled = CodeMode.compile(blocks.code)
+  const compiled = hasPatch ? compileWithPatchRepair(blocks.code) : CodeMode.compile(blocks.code)
   if (!compiled.ok) return { ok: false, error: CodeModeInputBlocks.explain(blocks, compiled.error) }
   return { ok: true, script: compiled.value, inputs: blocks.inputs }
 }
@@ -599,7 +601,7 @@ export const create = (
     start: ({ code }: CodeMode.Input, context) =>
       Effect.gen(function* () {
         const runID = `cmr_${Identifier.ascending()}`
-        const program = prepare(code)
+        const program = prepare(code, inventory.tools.has("patch"))
         if (!program.ok) {
           const output = formatResult({ ok: false, error: program.error, toolCalls: [] }, [])
           runs.set(runID, {
