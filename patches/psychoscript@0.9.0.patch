@@ -1,16 +1,16 @@
 diff --git a/dist/runtime/execute.d.ts b/dist/runtime/execute.d.ts
-index 797d97e..41723cf 100644
+index e89620b..19698c2 100644
 --- a/dist/runtime/execute.d.ts
 +++ b/dist/runtime/execute.d.ts
-@@ -44,6 +44,7 @@ export declare const checkMaxBytes: (maxBytes: number | undefined) => void;
- export type Result = {
+@@ -46,6 +46,7 @@ export type Result = {
      readonly ok: true;
+     /** Under `translate: { functions: "mark" }`, it also holds `Host.functionMarker` where each function was. */
      readonly value: Json;
 +    readonly valueAbsent?: true;
      readonly warnings?: ReadonlyArray<Diagnostic>;
      readonly logs?: ReadonlyArray<string>;
      readonly truncated?: boolean;
-@@ -79,6 +80,7 @@ type Globals<R> = (ctx: Interpreter<R>) => ReadonlyArray<readonly [string, Value
+@@ -82,6 +83,7 @@ type Globals<R> = (ctx: Interpreter<R>) => ReadonlyArray<readonly [string, Value
  /** How a runtime runs programs: its limits and host globals, shared by every run it starts. */
  export type Setup<R> = {
      readonly limits: Limits;
@@ -19,21 +19,21 @@ index 797d97e..41723cf 100644
      /** Turns what a plain host function (one inside a result, or among the globals) returned into a value, a Promise or `HostWork`. */
      readonly adapt?: ((value: unknown, call: Call) => unknown) | undefined;
 diff --git a/dist/runtime/execute.js b/dist/runtime/execute.js
-index a625d69..e3c198e 100644
+index d959cb5..c6b498c 100644
 --- a/dist/runtime/execute.js
 +++ b/dist/runtime/execute.js
-@@ -135,6 +135,7 @@ const instantiate = (setup, run, bindings) => {
-         builtins: createBuiltins(),
-         logs: [],
-         modules: setup.modules,
-+        onConsole: setup.onConsole,
-         globals: (ctx) => [
-             ...(setup.programGlobals?.(ctx) ?? []),
-             ...(setup.globals === undefined ? [] : hostGlobals(ctx, setup.globals(run), setup.translate, setup.adapt)),
-@@ -254,15 +255,15 @@ export class Running {
-                 this.finished = true;
+@@ -205,6 +205,7 @@ const instantiate = (setup, run, bindings) => {
+ // What binds a runtime to one run: the host globals made for it, its module names and its bindings.
+ const runOptions = (setup, run, bindings) => ({
+     modules: setup.modules,
++    onConsole: setup.onConsole,
+     globals: (ctx) => [
+         ...(setup.programGlobals?.(ctx) ?? []),
+         ...(setup.globals === undefined
+@@ -360,16 +361,16 @@ export class Running {
                  if (!outcome.ok)
                      return failed(normalizeError(outcome.error));
+                 const settled = driver.idle;
 -                const result = outcome.value ?? null;
 +                const result = outcome.value === undefined ? { value: null, valueAbsent: true } : { value: outcome.value };
                  const vm = this.ctx.vm;
@@ -42,6 +42,7 @@ index a625d69..e3c198e 100644
                  // Host work the program left running is interrupted, not awaited.
                  await driver.interrupt();
                  const warnings = vm.diagnostics();
+                 this.settled = settled;
                  return {
                      ok: true,
 -                    value: result,
@@ -49,7 +50,7 @@ index a625d69..e3c198e 100644
                      ...(warnings.length > 0 ? { warnings } : {}),
                      ...logged(),
                      metadata: metadata(),
-@@ -282,7 +283,7 @@ export class Running {
+@@ -389,7 +390,7 @@ export class Running {
              // Keep the timeout warning first so truncation preserves it.
              return {
                  ok: true,
@@ -58,7 +59,7 @@ index a625d69..e3c198e 100644
                  warnings: [
                      {
                          kind: "TimeoutExceeded",
-@@ -532,6 +533,6 @@ const boundOutput = (result, maxOutputBytes) => {
+@@ -672,6 +673,6 @@ const boundOutput = (result, maxOutputBytes) => {
      const warningsPart = keptWarnings.length > 0 ? { warnings: keptWarnings } : {};
      const logsPart = kept.length > 0 ? { logs: kept } : {};
      return result.ok
@@ -67,18 +68,18 @@ index a625d69..e3c198e 100644
          : { ok: false, error: result.error, ...logsPart, truncated: true, metadata: result.metadata };
  };
 diff --git a/dist/runtime/interpreter.d.ts b/dist/runtime/interpreter.d.ts
-index 49ab5d2..e235546 100644
+index 06c77de..0256a9c 100644
 --- a/dist/runtime/interpreter.d.ts
 +++ b/dist/runtime/interpreter.d.ts
-@@ -19,6 +19,7 @@ export type NamespaceHandler = {
+@@ -26,6 +26,7 @@ export type NamespaceHandler = {
  export declare class Interpreter<R> {
      readonly builtins: Builtins;
-     readonly logs: Array<string>;
-+    readonly onConsole?: ((line: string) => void) | undefined;
+     logs: Array<string>;
++    onConsole: ((line: string) => void) | undefined;
      /** Runs program code, and keeps the job queue, promises, and host calls the program waits on. */
-     readonly vm: Vm;
+     vm: Vm;
      /** Names for this runtime's intrinsics, taken before any program code can change a built-in. */
-@@ -43,6 +44,7 @@ export declare class Interpreter<R> {
+@@ -54,6 +55,7 @@ export declare class Interpreter<R> {
      constructor(options: {
          readonly builtins: Builtins;
          readonly logs?: Array<string>;
@@ -86,11 +87,19 @@ index 49ab5d2..e235546 100644
          /** Module names that load a global, beyond its own name; see `Runtime.Options`. */
          readonly modules?: Readonly<Record<string, string>> | undefined;
          /** The host's globals (extensions, a test harness): made again, the same way, when a saved run is restored. */
+@@ -74,6 +76,7 @@ export declare class Interpreter<R> {
+     /** Binds the runtime, fresh or `reset`, to a run: its logs, module names, host globals and bindings. */
+     attach(options: {
+         readonly logs?: Array<string>;
++        readonly onConsole?: ((line: string) => void) | undefined;
+         readonly modules?: Readonly<Record<string, string>> | undefined;
+         readonly globals?: (ctx: Interpreter<R>) => ReadonlyArray<readonly [string, Value]>;
+         readonly bindings?: (ctx: Interpreter<R>) => ReadonlyArray<readonly [string, Value]>;
 diff --git a/dist/runtime/interpreter.js b/dist/runtime/interpreter.js
-index 287f187..3ed3b1b 100644
+index 6e7a4cf..e54fb75 100644
 --- a/dist/runtime/interpreter.js
 +++ b/dist/runtime/interpreter.js
-@@ -9,6 +9,7 @@ import { Prelude } from "../prelude/prelude.js";
+@@ -16,6 +16,7 @@ import { Prelude } from "../prelude/prelude.js";
  export class Interpreter {
      builtins;
      logs;
@@ -98,19 +107,27 @@ index 287f187..3ed3b1b 100644
      /** Runs program code, and keeps the job queue, promises, and host calls the program waits on. */
      vm;
      /** Names for this runtime's intrinsics, taken before any program code can change a built-in. */
-@@ -33,6 +34,7 @@ export class Interpreter {
-     constructor(options) {
-         this.builtins = options.builtins;
-         this.logs = options.logs ?? [];
+@@ -76,6 +77,7 @@ export class Interpreter {
+      */
+     reset() {
+         this.logs = [];
++        this.onConsole = undefined;
+         this.hosts = undefined;
+         this.hostNamespaces = new Map();
+         this.sources = new Map();
+@@ -91,6 +93,7 @@ export class Interpreter {
+     }
+     /** Binds the runtime, fresh or `reset`, to a run: its logs, module names, host globals and bindings. */
+     attach(options) {
 +        this.onConsole = options.onConsole;
+         if (options.logs !== undefined)
+             this.logs = options.logs;
          this.moduleGlobals = options.modules ?? {};
-         // Program code has no receiver: top-level `this` is undefined, as in a module.
-         this.globalScope = new Map([["this", { value: undefined }]]);
 diff --git a/dist/runtime/options.d.ts b/dist/runtime/options.d.ts
-index 808790b..6e56792 100644
+index f60870b..ef56a5f 100644
 --- a/dist/runtime/options.d.ts
 +++ b/dist/runtime/options.d.ts
-@@ -39,6 +39,8 @@ export type Options<G extends Globals = Globals> = {
+@@ -48,6 +48,8 @@ export type Options<G extends Globals = Globals> = {
      readonly modules?: Readonly<Record<string, string>> | undefined;
      /** Budgets every run gets; none by default. */
      readonly limits?: Limits | undefined;
@@ -118,37 +135,37 @@ index 808790b..6e56792 100644
 +    readonly onConsole?: ((line: string) => void) | undefined;
      /** How host calls receive program functions and promises inside arguments; both fail the call by default. */
      readonly translate?: Translate | undefined;
- };
+     /**
 diff --git a/dist/runtime/options.js b/dist/runtime/options.js
-index 926d8af..8f23a39 100644
+index 59b98de..57c507f 100644
 --- a/dist/runtime/options.js
 +++ b/dist/runtime/options.js
-@@ -5,6 +5,7 @@ export const makeSetup = (options) => ({
-         maxOutputBytes: validateLimit("maxOutputBytes", options.limits?.maxOutputBytes, 0),
-     },
-     globals: options.globals,
-+    onConsole: options.onConsole,
-     modules: options.modules,
-     translate: {
-         functions: options.translate?.functions ?? "error",
+@@ -9,6 +9,7 @@ export const makeSetup = (options) => {
+             maxValueDepth: validateLimit("maxValueDepth", options.limits?.maxValueDepth, 1, MAX_VALUE_DEPTH_LIMIT),
+         },
+         globals: options.globals,
++        onConsole: options.onConsole,
+         modules: options.modules,
+         translate: {
+             functions: options.translate?.functions ?? "error",
 diff --git a/dist/snapshot/codec.js b/dist/snapshot/codec.js
-index 57b6d4f..3640acf 100644
+index 598c5ee..db19f36 100644
 --- a/dist/snapshot/codec.js
 +++ b/dist/snapshot/codec.js
-@@ -154,7 +154,7 @@ const builtinSpecs = () => [
+@@ -189,7 +189,7 @@ const builtinSpecs = () => [
          ctor: Interpreter,
          anchor: "ctx",
          fields: ["logs", "globalScope", "modules", "namespaces", "protector", "consoleState"],
--        skip: ["builtins", "vm", "intrinsics", "hosts", "hostNamespaces", "moduleGlobals", "sources", "prelude"],
-+        skip: ["builtins", "vm", "intrinsics", "hosts", "hostNamespaces", "moduleGlobals", "sources", "prelude", "onConsole"],
+-        skip: ["builtins", "vm", "intrinsics", "hosts", "hostNamespaces", "moduleGlobals", "sources", "prelude", "made", "intrinsicGlobals"],
++        skip: ["builtins", "vm", "intrinsics", "hosts", "hostNamespaces", "moduleGlobals", "sources", "prelude", "made", "intrinsicGlobals", "onConsole"],
      },
  ];
  let builtins;
 diff --git a/dist/stdlib/console.js b/dist/stdlib/console.js
-index eacf006..1efedc5 100644
+index 2c5306a..1219820 100644
 --- a/dist/stdlib/console.js
 +++ b/dist/stdlib/console.js
-@@ -9,7 +9,9 @@ export const consoleGlobal = (ctx) => {
+@@ -10,7 +10,9 @@ export const consoleGlobal = (ctx) => {
      const state = () => ctx.consoleState;
      const push = (prefix, message) => {
          const indent = state().indent;
