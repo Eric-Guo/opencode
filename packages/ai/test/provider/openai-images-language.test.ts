@@ -1,7 +1,7 @@
 import { expect } from "bun:test"
 import { Effect, Stream } from "effect"
 import { HttpClientRequest } from "effect/http"
-import { LLM, StreamEvent, Media, Message } from "../../src/effect.js"
+import { LLM, Media, MediaPart, Message, TextPart } from "../../src/effect.js"
 import { languageModel } from "@opencode/ai/providers/openai/images"
 import { testEffect } from "../lib/effect.js"
 import { dynamicResponse, json } from "../lib/http.js"
@@ -52,7 +52,7 @@ for (const fixture of [
         }).pipe(Stream.runCollect)
 
         expect(events.map((event) => event.type)).toEqual(["media", "step-finish", "finish"])
-        const media = events.find(StreamEvent.is.media)?.media
+        const media = events.find((event) => event.type === "media")?.media
         expect(media?.mediaType).toBe(fixture.mime)
         expect(media?.source).toMatchObject(
           "url" in fixture.output
@@ -63,12 +63,12 @@ for (const fixture of [
                 mediaType: fixture.mime,
               },
         )
-        expect(events.find(StreamEvent.is.stepFinish)?.usage).toMatchObject({
+        expect(events.find((event) => event.type === "step-finish")?.usage).toMatchObject({
           inputTokens: 4,
           outputTokens: 8,
           totalTokens: 12,
         })
-        expect(events.find(StreamEvent.is.finish)?.reason).toBe("stop")
+        expect(events.find((event) => event.type === "finish")?.reason).toBe("stop")
       }),
   )
 }
@@ -89,12 +89,12 @@ testEffect(
   ),
 ).effect("passes explicit image attachments through the Images edit protocol", () =>
   Effect.gen(function* () {
-    const response = yield* LLM.generate({
+    const events = yield* LLM.stream({
       model: image,
-      prompt: [Message.text("Make it blue"), Message.media(Media.bytes(Uint8Array.from([1, 2, 3]), "image/png"))],
-    })
+      prompt: [TextPart.make("Make it blue"), MediaPart.make(Media.bytes(Uint8Array.from([1, 2, 3]), "image/png"))],
+    }).pipe(Stream.runCollect)
 
-    expect(response.events.find(StreamEvent.is.media)?.media.source).toMatchObject({
+    expect(events.find((event) => event.type === "media")?.media.source).toMatchObject({
       type: "url",
       url: "https://images.test/edited.png",
     })
