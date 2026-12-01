@@ -31,7 +31,7 @@ export function scanProgram(
   forwardingMembers: ReadonlyArray<string> = [],
 ): Result.Result<ProgramScan, Diagnostic> {
   if (code.trim().length === 0) {
-    return Result.fail({ kind: "ParseError", message: "Code cannot be empty." })
+    return Result.fail(diagnostic({ kind: "ParseError", message: "Code cannot be empty." }))
   }
   const parsed = parseProgram(code)
   if (!parsed.ok) return Result.fail(diagnostic(parsed.error))
