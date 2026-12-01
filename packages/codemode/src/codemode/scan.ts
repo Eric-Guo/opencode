@@ -9,7 +9,7 @@ import { formatLocation, moduleName, parseProgram } from "psychoscript/effect"
  * dynamic bracket access (`tools[name]`), or aliasing/passing `tools` rather than calling `tools.<path>(...)` directly.
  */
 export function scanTools(code: string): Result.Result<ReadonlyArray<string>, Diagnostic> {
-  if (code.trim().length === 0) return Result.fail({ kind: "ParseError", message: "Code cannot be empty." })
+  if (code.trim().length === 0) return Result.fail(diagnostic({ kind: "ParseError", message: "Code cannot be empty." }))
   const parsed = parseProgram(code)
   if (!parsed.ok) return Result.fail(diagnostic(parsed.error))
   return scanProgram(parsed.program, []).pipe(Result.map((scanned) => scanned.tools))
