@@ -19,7 +19,8 @@
   "exports": {
     "./sso": "./src/sso.ts",
     "./sso-protection": "./src/sso-protection.ts",
-    "./cybros": "./src/cybros.ts"
+    "./cybros": "./src/cybros.ts",
+    "./desktop-renderer": "./src/desktop-renderer.ts"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
