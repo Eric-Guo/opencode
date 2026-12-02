@@ -1,6 +1,6 @@
 import { createSignal, onCleanup, Show, untrack } from "solid-js"
 import { Loader } from "@opencode/ui/loader"
-import { usePlugin } from "@opencode/plugin/gui"
+import { useOfficeHost } from "./preview-context"
 import { createOfficeWorker, type WorkerClient } from "./office-worker"
 import { OfficePages, type PaintPage } from "./pages"
 import { paper } from "./paper"
@@ -36,7 +36,7 @@ type PaintCall = { readonly controller: AbortController; readonly timer: number 
  * it, so the window only shows the bitmaps it returns.
  */
 export default function OfficePresentation(props: FileViewerProps) {
-  const ctx = usePlugin()
+  const host = useOfficeHost()
 
   // A worker that stops, such as one out of memory, takes the deck with it.
   const viewer = createOfficeWorker<SlideMethods, Opened>({
@@ -46,7 +46,7 @@ export default function OfficePresentation(props: FileViewerProps) {
     open: async (client, buffer, signal) => {
       const slides = await client.call("open", { bytes: buffer }, { transfer: [buffer], signal })
 
-      return { value: { client, slides }, details: [ctx.plural("slides", slides.length)] }
+      return { value: { client, slides }, details: [host.plural("slides", slides.length)] }
     },
     onDetails: (details) => props.onDetails(details),
     onError: () => props.onError(),
@@ -71,7 +71,7 @@ export default function OfficePresentation(props: FileViewerProps) {
 
 /** One opened deck's slides. A reloaded file mounts a new one, with no slide failed. */
 function PresentationDeck(props: { opened: Opened }) {
-  const ctx = usePlugin()
+  const host = useOfficeHost()
   const slides = () => props.opened.slides
   // Each slide's paint, at most one per slide; a slide that left has none.
   const [paintState, setPaintState] = createSignal(INITIAL_SLIDE_PAINT_STATE)
@@ -209,7 +209,7 @@ function PresentationDeck(props: { opened: Opened }) {
     <OfficePages
       pages={slides()}
       paint={paint}
-      label={(index) => ctx.t("slide", { number: index + 1 })}
+      label={(index) => host.t("slide", { number: index + 1 })}
       overlay={(input) => (
         <>
           <Show when={slides()[input.index]?.hidden}>
@@ -222,7 +222,7 @@ function PresentationDeck(props: { opened: Opened }) {
                 role="status"
                 class="rounded-md bg-v2-background-bg-base px-3 py-1.5 text-12-regular text-v2-text-text-muted shadow-[var(--v2-elevation-raised)]"
               >
-                {ctx.t("slideFailed")}
+                {host.t("slideFailed")}
               </p>
             </div>
           </Show>
@@ -236,14 +236,14 @@ function PresentationDeck(props: { opened: Opened }) {
               <div class="flex w-0 min-w-full flex-col items-start gap-1.5">
                 <Show when={slide().hidden}>
                   <span class="rounded-[4px] border border-v2-border-border-base px-1.5 text-11-regular text-v2-text-text-muted">
-                    {ctx.t("hiddenSlide")}
+                    {host.t("hiddenSlide")}
                   </span>
                 </Show>
                 <Show when={slide().notes}>
                   {(notes) => (
                     <p
                       role="note"
-                      aria-label={ctx.t("speakerNotes")}
+                      aria-label={host.t("speakerNotes")}
                       class="w-full select-text whitespace-pre-wrap [overflow-wrap:anywhere] text-12-regular text-v2-text-text-muted"
                     >
                       {notes()}

@@ -1,7 +1,8 @@
 import { createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js"
 import { Button } from "@opencode/ui/button"
 import { Loader } from "@opencode/ui/loader"
-import { createLatest, usePlugin } from "@opencode/plugin/gui"
+import { createLatest } from "@opencode/plugin/gui"
+import { useOfficeHost } from "./preview-context"
 import { createOfficeWorker, type WorkerClient } from "./office-worker"
 import {
   createWordPaintState,
@@ -56,7 +57,7 @@ type Step = { current: AbortController | undefined }
  * each page makes its text selectable, findable and readable, and its links followable.
  */
 export default function OfficeDocument(props: FileViewerProps) {
-  const ctx = usePlugin()
+  const host = useOfficeHost()
 
   // A worker that dies after the pages showed takes them with it.
   const viewer = createOfficeWorker<WordMethods, Opened>({
@@ -68,7 +69,7 @@ export default function OfficeDocument(props: FileViewerProps) {
       // A longer document reports its page count once the rest is laid out.
       return {
         value: { client, first },
-        details: first.loading ? undefined : [ctx.plural("pages", first.pages.length)],
+        details: first.loading ? undefined : [host.plural("pages", first.pages.length)],
       }
     },
     onDetails: (details) => props.onDetails(details),
@@ -97,7 +98,7 @@ export default function OfficeDocument(props: FileViewerProps) {
  * asked for their paints, which the worker then runs first; a bookmark past the pages laid out starts it sooner.
  */
 function DocumentContent(props: { opened: Opened; onDetails: (details: readonly string[]) => void }) {
-  const ctx = usePlugin()
+  const host = useOfficeHost()
   const client = props.opened.client
   const scroll: Scroll = { to: undefined }
   const [layout, setLayout] = createSignal(createWordLayoutState(props.opened.first))
@@ -125,7 +126,7 @@ function DocumentContent(props: { opened: Opened; onDetails: (details: readonly 
 
     if (effect.type === "end-step") return step.current?.abort()
 
-    if (effect.type === "report-details") return props.onDetails([ctx.plural("pages", effect.pageCount)])
+    if (effect.type === "report-details") return props.onDetails([host.plural("pages", effect.pageCount)])
 
     waiters.splice(0).forEach((resolve) => resolve(effect.completed))
   }
@@ -297,7 +298,7 @@ function DocumentContent(props: { opened: Opened; onDetails: (details: readonly 
   }
 
   const follow = (link: WordLink) => {
-    if (link.kind === "external") return ctx.system.openExternal(link.url)
+    if (link.kind === "external") return host.openExternal(link.url)
 
     void bookmark(link.bookmark).then(
       (target) => {
@@ -311,7 +312,7 @@ function DocumentContent(props: { opened: Opened; onDetails: (details: readonly 
     <OfficePages
       pages={pages()}
       paint={paint}
-      label={(index) => ctx.t("page", { number: index + 1 })}
+      label={(index) => host.t("page", { number: index + 1 })}
       overlay={(input) => (
         <Show
           when={wordPaintFailed(paintState(), input.index)}
@@ -323,13 +324,13 @@ function DocumentContent(props: { opened: Opened; onDetails: (details: readonly 
               role="status"
               class="flex items-center gap-2 rounded-md bg-v2-background-bg-base px-3 py-1.5 text-12-regular text-v2-text-text-muted shadow-[var(--v2-elevation-raised)]"
             >
-              {ctx.t("document.pageFailed")}
+              {host.t("document.pageFailed")}
               <Button
                 size="small"
                 variant="outline"
                 onClick={() => dispatchPaint({ type: "paint.retried", index: input.index })}
               >
-                {ctx.t("common.retry")}
+                {host.t("common.retry")}
               </Button>
             </div>
           </div>
@@ -343,9 +344,9 @@ function DocumentContent(props: { opened: Opened; onDetails: (details: readonly 
           </Show>
           <Show when={failed()}>
             <div role="status" class="flex items-center gap-2 text-12-regular text-v2-text-text-muted">
-              {ctx.t("document.layoutFailed")}
+              {host.t("document.layoutFailed")}
               <Button size="small" variant="outline" onClick={() => dispatch({ type: "layout.requested" })}>
-                {ctx.t("common.retry")}
+                {host.t("common.retry")}
               </Button>
             </div>
           </Show>
