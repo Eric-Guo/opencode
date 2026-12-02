@@ -1,6 +1,5 @@
 import type { Model } from "@opencode/schema/model"
-
-const fullCodeModeHidden = ["glob", "grep", "webfetch"] as const
+import type { ConfigWebFetch } from "@opencode/schema/config/webfetch"
 
 export interface ModelTools {
   readonly hidden: Set<string>
@@ -10,12 +9,17 @@ export interface ModelTools {
 export function modelTools(input: {
   readonly model?: Model.Info
   readonly websearch: boolean
+  readonly webfetch: ConfigWebFetch.Provider
   readonly fullCodeMode: boolean
 }): ModelTools {
   const hidden = new Set<string>()
   if (!input.websearch) hidden.add("websearch")
-  // Code Mode programs search and fetch through shell and their `fetch` global, so these tools only add noise.
-  if (input.fullCodeMode) for (const name of fullCodeModeHidden) hidden.add(name)
+  if (input.fullCodeMode) {
+    hidden.add("glob")
+    hidden.add("grep")
+    // Raw fetch() covers direct HTTP. Hosted providers offer page extraction as a separate tool.
+    if (input.webfetch === "direct") hidden.add("webfetch")
+  }
 
   // GPT-5+ edits with patch; every other model edits with edit and write.
   if (input.model) {
