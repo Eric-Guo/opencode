@@ -3,12 +3,10 @@ import { closeSync, openSync } from "node:fs"
 import { symlink, unlink } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { opencode } from "../fixture/cli"
 import { isolatedEnv } from "../fixture/environment"
 import { tmpdir } from "../fixture/tmpdir"
 
-// The CLI runs in each test's temporary directory, so pass the package's Bun config explicitly.
-const cli = path.join(import.meta.dir, "../..")
-const opencode = [process.execPath, `--config=${path.join(cli, "bunfig.toml")}`, "run", path.join(cli, "src/index.ts")]
 // A cold CLI child can spend most of this time compiling the source when the package suite is under CI load.
 const CHILD_TIMEOUT_MS = 60_000
 const TEST_TIMEOUT_MS = CHILD_TIMEOUT_MS + 15_000
@@ -71,6 +69,19 @@ async function serve(directory: string) {
   return { server, requests, prompted: prompted.promise }
 }
 
+function waitForPrompt(fake: Awaited<ReturnType<typeof serve>>, child: Pick<Bun.Subprocess, "exited" | "signalCode">) {
+  return Promise.race([
+    fake.prompted,
+    child.exited.then((code) => {
+      const requests = fake.requests.map((request) => `${request.method} ${request.path}`).join(", ")
+
+      throw new Error(
+        `CLI exited before sending the prompt (${child.signalCode ?? code}). Requests: ${requests || "none"}`,
+      )
+    }),
+  ])
+}
+
 function spawnRun(
   url: string,
   directory: string,
@@ -119,7 +130,7 @@ test.concurrent("run sends the message as typed with regular file attachments", 
     "ignore",
   )
   try {
-    await fake.prompted
+    await waitForPrompt(fake, spawned.child)
     expect(fake.requests.find((item) => item.path.endsWith("/prompt"))?.body).toMatchObject({
       text:
         `say hello world it's "quoted"\n\n<file name="context.txt">\nattached context\n</file>` +
@@ -173,7 +184,7 @@ posix(
     // A stdin pipe that stays open and silent, as with spawn's default stdio.
     const spawned = captureRun(fake.server.url.toString(), directory.path, ["hello"], "pipe")
     try {
-      await fake.prompted
+      await waitForPrompt(fake, spawned.child)
       await Bun.sleep(50)
       spawned.child.kill("SIGTERM")
       expect(await spawned.child.exited).toBe(143)
@@ -261,7 +272,7 @@ posix(
     void new Response(child.stdout).text()
     void new Response(child.stderr).text()
     try {
-      await fake.prompted
+      await waitForPrompt(fake, child)
       expect(fake.requests.find((item) => item.path.endsWith("/prompt"))?.body).toMatchObject({
         text: "review\nslow context\n",
       })
