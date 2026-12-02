@@ -3,22 +3,15 @@ export * as WebSearchTool from "./websearch.js"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { ToolFailure } from "@opencode/ai/effect"
 import { Effect, Schema, Semaphore } from "effect"
-import { HttpClientError } from "effect/http"
 import { Flag } from "../../flag.js"
 import { Form } from "../../form.js"
 import { Permission } from "../../permission.js"
 import { WebSearch } from "../../websearch.js"
-import { WebSearchMcp } from "../../plugin/websearch/mcp.js"
 
 export const name = "websearch"
 export const NO_RESULTS = "No search results found. Please try a different query."
 const DEFAULT_PROVIDER = WebSearch.ID.make("searchkimi")
-const FALLBACK_PROVIDER = WebSearch.ID.make("exa")
 const providerSelectionLock = Semaphore.makeUnsafe(1)
-const httpErrors = new Map([
-  [429, "Web search rate limited (HTTP 429)"],
-  [401, "Web search authentication failed (HTTP 401)"],
-])
 
 export const description = `Search the web using the user's selected search integration. Use this for current information beyond knowledge cutoff.
 
@@ -69,6 +62,7 @@ export const Plugin = {
                   { ...input, providerID },
                   {
                     sessionID: context.sessionID,
+                    toolCallID: context.id,
                     onProvider: (provider) => context.progress({ provider: provider.id }),
                   },
                 )
@@ -151,17 +145,6 @@ export const Plugin = {
                       Effect.flatMap(search),
                     )
                 }),
-                Effect.catch((error) => {
-                  if (!Schema.is(WebSearch.RequestError)(error) || error.providerID !== DEFAULT_PROVIDER)
-                    return Effect.fail(error)
-                  return ctx.websearch.providers().pipe(
-                    Effect.flatMap((providers) => {
-                      if (!providers.data.some((provider) => provider.id === FALLBACK_PROVIDER))
-                        return Effect.fail(error)
-                      return search(FALLBACK_PROVIDER)
-                    }),
-                  )
-                }),
               )
               const output = result.results.map((hit) => ({
                 url: hit.url,
@@ -185,28 +168,7 @@ export const Plugin = {
               Effect.mapError((error) => {
                 const fallback = `Unable to search the web for ${input.query}`
                 if (!Schema.is(WebSearch.RequestError)(error)) return new ToolFailure({ message: fallback, error })
-                const status = HttpClientError.isHttpClientError(error.cause) ? error.cause.response?.status : undefined
-                if (Schema.is(WebSearchMcp.ToolError)(error.cause)) {
-                  return new ToolFailure({
-                    message: `Web search failed: ${error.cause.message}`,
-                    error,
-                    metadata: { provider: error.providerID },
-                  })
-                }
-                if (status === undefined) {
-                  const message =
-                    error.cause instanceof Error &&
-                    (error.cause.message.endsWith("API key is not configured") ||
-                      error.cause.message.endsWith("request timed out"))
-                      ? error.cause.message
-                      : fallback
-                  return new ToolFailure({ message, metadata: { provider: error.providerID } })
-                }
-                return new ToolFailure({
-                  message: httpErrors.get(status) ?? `Web search request failed (HTTP ${status})`,
-                  error,
-                  metadata: { provider: error.providerID },
-                })
+                return new ToolFailure({ message: error.message, metadata: { provider: error.providerID } })
               }),
             ),
         }),

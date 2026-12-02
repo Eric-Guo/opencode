@@ -89,6 +89,24 @@ function opaqueShellDenied(policies: readonly ConfigPolicy.Info[], action: "tool
   return matched?.effect === "deny"
 }
 
+/** A hosted fetcher follows redirects itself, so a deny for any possible next URL requires Direct. */
+export function webFetchNeedsRedirectChecks(
+  policies: readonly ConfigPolicy.Info[],
+  action: "tool.use" | "experimental.tool.auto",
+) {
+  const prefix = "webfetch:"
+  return (
+    policies.findLast((policy) => {
+      if (policy.action !== action) return false
+      const resource = ignoresCase("webfetch") ? policy.resource.toLowerCase() : policy.resource
+      if (policy.effect === "allow") return /^\*+$/.test(resource) || /^webfetch:\*+$/.test(resource)
+      // A wildcard in the tool name may also span the colon. Only exclude disjoint literal prefixes.
+      const literal = resource.split(/[?*]/u, 1)[0]!
+      return literal.startsWith(prefix) || prefix.startsWith(literal)
+    })?.effect === "deny"
+  )
+}
+
 /** True when `experimental.permission.save` denies saving or replaying approvals for the request. */
 export function saveDenied(policies: readonly ConfigPolicy.Info[], request: ToolRequest, options?: EvaluateOptions) {
   return [...request.resources, ...(request.save ?? [])].some(

@@ -1,6 +1,6 @@
 ---
 title: "Web search"
-description: "Let OpenCode search the web with Exa, Firecrawl, Parallel, Tavily, TinyFish, or your Claude plan, and choose the provider and permissions for searches."
+description: "Choose a web search provider and configure search permissions for Kimi, Exa, Firecrawl, Parallel, Tavily, TinyFish, or your Claude plan."
 ---
 
 Ask OpenCode for current information and it can search the web, read the results, and include source links in its response.
@@ -13,12 +13,13 @@ The first search asks you to allow web search and select a provider. OpenCode re
 
 ## Providers
 
-OpenCode includes five search providers:
+OpenCode includes these search providers.
 
 | Provider | ID | Environment variable |
 | --- | --- | --- |
 | Exa | `exa` | `EXA_API_KEY` |
 | Firecrawl | `firecrawl` | `FIRECRAWL_API_KEY` |
+| Kimi | `searchkimi` | `KIMI_API_KEY` |
 | Parallel | `parallel` | `PARALLEL_API_KEY` |
 | Tavily | `tavily` | `TAVILY_API_KEY` |
 | TinyFish | `tinyfish` | `TINYFISH_API_KEY` (optional) |
@@ -28,6 +29,15 @@ Connect an account from the TUI with `/connect`, or set the provider's environme
 ```bash
 $ TAVILY_API_KEY=your-key opencode
 ```
+
+Kimi search and [web fetch](/tools#webfetch) share the SearchKimi integration
+key. OpenCode sends `sk-kimi-` keys to `api.kimi.com/coding/v1` and uses
+`api.moonshot.cn/v1` for other keys.
+
+To configure either service independently, use `KIMI_WEB_SEARCH_API_KEY` or
+`KIMI_WEB_FETCH_API_KEY`. A custom `KIMI_WEB_SEARCH_BASE_URL` or
+`KIMI_WEB_FETCH_BASE_URL` takes precedence over that routing. Supply the
+complete endpoint URL and its matching service key if authentication is required.
 
 ### Claude Agent
 

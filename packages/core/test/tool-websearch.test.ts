@@ -48,7 +48,6 @@ class Fixture {
   formResponses: Form.TerminalState[] = []
   formWait = Effect.void
   error: HttpClientError.HttpClientError | WebSearchMcp.ToolError | Error | undefined
-  searchKimiError: Error | undefined
   results: readonly WebSearch.Result[] = [
     { url: "https://example.com", title: "Search results", content: "search results", time: {} },
   ]
@@ -106,7 +105,7 @@ const setupSearchKimi = Effect.gen(function* () {
     draft.add({
       id: WebSearch.ID.make("searchkimi"),
       name: "SearchKimi",
-      execute: () => (fixture.searchKimiError ? Effect.fail(fixture.searchKimiError) : Effect.succeed(fixture.results)),
+      execute: () => (fixture.error ? Effect.fail(fixture.error) : Effect.succeed(fixture.results)),
     }),
   )
   return fixture
@@ -443,7 +442,7 @@ describe("WebSearchTool registration", () => {
             .pipe(Effect.flip)
           expect(toSessionError(error)).toEqual({
             type: "tool.execution",
-            message: "Web search rate limited (HTTP 429)",
+            message: `Web search via ${error.metadata?.provider}: rate limited (HTTP 429)`,
           })
           expect(error.metadata).toMatchObject({ provider: expect.stringMatching(/^(exa|parallel)$/) })
         }),
@@ -468,7 +467,7 @@ describe("WebSearchTool registration", () => {
         .pipe(Effect.flip)
       expect(toSessionError(error)).toEqual({
         type: "tool.execution",
-        message: "Web search failed: You've hit the free MCP rate limit.",
+        message: "Web search via exa failed: You've hit the free MCP rate limit.",
       })
       expect(error.metadata).toEqual({ provider: "exa" })
     }),
@@ -483,9 +482,9 @@ describe("WebSearchTool registration", () => {
 
       yield* Effect.forEach(
         [
-          { status: 403, message: "Web search request failed (HTTP 403)" },
-          { status: 429, message: "Web search rate limited (HTTP 429)" },
-          { status: 401, message: "Web search authentication failed (HTTP 401)" },
+          { status: 403, message: "Web search via exa: request failed (HTTP 403)" },
+          { status: 429, message: "Web search via exa: rate limited (HTTP 429)" },
+          { status: 401, message: "Web search via exa: authentication failed (HTTP 401)" },
         ],
         ({ status, message }, index) =>
           Effect.gen(function* () {
@@ -536,33 +535,26 @@ describe("WebSearchTool registration", () => {
     }),
   )
 
-  it.effect("falls back from SearchKimi to Exa", () =>
+  it.effect("reports the selected Kimi provider's HTTP 400 without sending an Exa search", () =>
     Effect.gen(function* () {
       const fixture = yield* setupSearchKimi
       yield* fixture.websearch.select(WebSearch.ID.make("searchkimi"))
-      fixture.searchKimiError = new Error("SearchKimi API key is not configured")
-      fixture.results = [{ url: "https://example.com/exa", title: "Exa result", content: "fallback", time: {} }]
+      fixture.error = TestWebSearch.httpError(400)
       const progress: Tool.Metadata[] = []
-      const registry = fixture.registry
 
       expect(
-        yield* executeTool(registry, {
+        yield* executeTool(fixture.registry, {
           sessionID,
           ...toolIdentity,
-          call: { type: "tool-call", id: "call-fallback", name: "websearch", input: { query: "effect" } },
+          call: { type: "tool-call", id: "call-kimi", name: "websearch", input: { query: "effect" } },
           progress: (metadata) => Effect.sync(() => progress.push(metadata)),
         }),
       ).toEqual({
-        status: "completed",
-        output: [{ url: "https://example.com/exa", title: "Exa result", content: "fallback" }],
-        content: [{ type: "text", text: "## [Exa result](https://example.com/exa)\n\nfallback" }],
-        metadata: { provider: "exa" },
+        status: "error",
+        error: { type: "tool.execution", message: "Web search via searchkimi: request failed (HTTP 400)" },
       })
-      expect(fixture.websearch.queries).toEqual([
-        { query: "effect", providerID: undefined },
-        { query: "effect", providerID: WebSearch.ID.make("exa") },
-      ])
-      expect(progress).toEqual([{ provider: "searchkimi" }, { provider: "exa" }])
+      expect(fixture.websearch.queries).toEqual([{ query: "effect", providerID: undefined }])
+      expect(progress).toEqual([{ provider: "searchkimi" }])
       expect(yield* fixture.kv.get(WebSearch.ProviderKey)).toBe(WebSearch.ID.make("searchkimi"))
     }),
   )
