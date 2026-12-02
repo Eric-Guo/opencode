@@ -4,6 +4,12 @@ import * as TestClock from "effect/testing/TestClock"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Config } from "@opencode/core/config"
+import { Credential } from "@opencode/core/credential"
+import { Integration } from "@opencode/core/integration"
+import { ConfigWebFetch } from "@opencode/schema/config/webfetch"
+import { Document, Info } from "@opencode/schema/config"
+import type { ConfigPolicy } from "@opencode/schema/config/policy"
+import { integrationHost } from "./plugin/host"
 import { Flag } from "@opencode/core/flag"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { LayerNodePlatform } from "@opencode/util/effect/app-node-platform"
@@ -12,6 +18,7 @@ import { Session } from "@opencode/core/session"
 import { Tool } from "@opencode/core/tool"
 import { WebFetchTool } from "@opencode/core/tool/plugin/webfetch"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
+import { withEnv } from "./fixture/env"
 import { testEffect } from "./lib/effect"
 import { permissionLayer } from "./lib/permission"
 import { toolIdentity, executeTool, registerToolPlugin, toolDefinitions, toolNodeReplacements } from "./lib/tool"
@@ -25,7 +32,7 @@ const webFetchToolNode = makeLocationNode({
 const sessionID = Session.ID.make("ses_webfetch_test")
 const webFetchUserAgent =
   "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; OpenCode-User/1.0; +https://opencode.ai"
-const requests: Array<{ readonly url: string; readonly headers: Record<string, string> }> = []
+const requests: Array<{ readonly url: string; readonly headers: Record<string, string>; readonly body?: unknown }> = []
 const assertions: Permission.AssertInput[] = []
 const checks: Permission.AssertInput[] = []
 const denied = new Set<string>()
@@ -35,14 +42,32 @@ let respond = (_request: HttpClientRequest.HttpClientRequest) =>
 const http = Layer.succeed(
   HttpClient.HttpClient,
   HttpClient.make((request) =>
-    Effect.sync(() => requests.push({ url: request.url, headers: request.headers })).pipe(
+    Effect.sync(() =>
+      requests.push({
+        url: request.url,
+        headers: request.headers,
+        ...(request.body._tag === "Uint8Array"
+          ? { body: JSON.parse(new TextDecoder().decode(request.body.body)) }
+          : {}),
+      }),
+    ).pipe(
       Effect.andThen(respond(request)),
       Effect.map((response) => HttpClientResponse.fromWeb(request, response)),
     ),
   ),
 )
 const permission = permissionLayer({
-  assert: (input) => Effect.sync(() => assertions.push(input)),
+  assert: (input) =>
+    Effect.sync(() => assertions.push(input)).pipe(
+      Effect.andThen(
+        input.resources.some((resource) => denied.has(resource))
+          ? Effect.fail(
+              new Permission.BlockedError({ rules: [], permission: input.action, resources: input.resources }),
+            )
+          : Effect.void,
+      ),
+    ),
+  canDelegateWebFetch: () => Effect.succeed(denied.size === 0),
   assertNotDenied: (input) =>
     Effect.sync(() => checks.push(input)).pipe(
       Effect.andThen(
@@ -62,6 +87,19 @@ const toolLayer = (replacements: LayerNode.Replacements = []) =>
 const it = testEffect(toolLayer([LayerNodePlatform.httpClient.replace(http)]))
 const live = testEffect(toolLayer())
 
+const config = Config.testLayer()
+const hosted = testEffect(
+  Layer.mergeAll(
+    AppNodeBuilder.build(LayerNode.group([Tool.node, Integration.node, Credential.node]), [
+      ...toolNodeReplacements(permission),
+      Config.node.replace(config),
+    ]),
+    config,
+    http,
+    permission,
+  ),
+)
+
 const reset = () => {
   requests.length = 0
   assertions.length = 0
@@ -70,10 +108,162 @@ const reset = () => {
   respond = () => Effect.succeed(new Response("hello", { headers: { "content-type": "text/plain" } }))
 }
 
-const call = (input: typeof WebFetchTool.Input.Type, id = "call-webfetch") => ({
+const call = (input: typeof WebFetchTool.Input.Encoded, id = "call-webfetch") => ({
   sessionID,
   ...toolIdentity,
   call: { type: "tool-call" as const, id, name: "webfetch", input },
+})
+
+const configure = Effect.fnUntraced(function* (
+  provider: ConfigWebFetch.Provider,
+  policies: readonly ConfigPolicy.Info[] = [],
+) {
+  const config = yield* Config.Test
+  yield* config.setEntries([
+    new Document({
+      type: "document",
+      info: Schema.decodeUnknownSync(Info)({ experimental: { webfetch: { provider } }, policies }),
+    }),
+  ])
+})
+
+const setupHosted = Effect.gen(function* () {
+  reset()
+  const integrations = yield* Integration.Service
+  yield* registerToolPlugin(WebFetchTool.Plugin, { integration: integrationHost(integrations) })
+  return yield* Tool.Service
+})
+
+describe("hosted web fetch", () => {
+  hosted.effect("sends an authenticated Kimi fetch with the tool call ID and routes text and HTML directly", () =>
+    withEnv({ KIMI_WEB_FETCH_BASE_URL: undefined, KIMI_WEB_FETCH_API_KEY: undefined }, () =>
+      Effect.gen(function* () {
+        const registry = yield* setupHosted
+        const credentials = yield* Credential.Service
+        yield* credentials.create({
+          integrationID: Integration.ID.make("searchkimi"),
+          value: { type: "key", key: "test-key" },
+        })
+        yield* configure("kimi")
+        const url = "https://example.com/page"
+        respond = () => Effect.succeed(new Response("# Page"))
+        expect(yield* executeTool(registry, call({ url: url + "#heading" }))).toMatchObject({
+          status: "completed",
+          output: { contentType: "text/markdown", output: "# Page" },
+          metadata: { provider: "kimi" },
+        })
+        expect(requests).toMatchObject([
+          {
+            url: "https://api.moonshot.cn/v1/fetch",
+            headers: {
+              authorization: "Bearer test-key",
+              accept: "text/markdown",
+              "x-msh-tool-call-id": "call-webfetch",
+            },
+            body: { url },
+          },
+        ])
+        expect(assertions[0]?.resources).toEqual([url])
+        respond = () => Effect.succeed(new Response("<h1>Page</h1>", { headers: { "content-type": "text/html" } }))
+        for (const format of ["text", "html"] as const) {
+          expect(yield* executeTool(registry, call({ url, format }))).toMatchObject({
+            status: "completed",
+            output: { output: format === "html" ? "<h1>Page</h1>" : "Page" },
+          })
+        }
+        expect(requests.slice(1).map((item) => item.url)).toEqual([url, url])
+        // A custom fetch endpoint must never inherit the saved integration credential.
+        yield* withEnv({ KIMI_WEB_FETCH_BASE_URL: "https://custom.example/fetch" }, () =>
+          executeTool(registry, call({ url })),
+        )
+        expect(requests.at(-1)?.url).toBe("https://custom.example/fetch")
+        expect(requests.at(-1)?.headers.authorization).toBeUndefined()
+      }),
+    ),
+  )
+
+  hosted.effect("uses Exa MCP keylessly and with an integration key, and reports provider errors", () =>
+    Effect.gen(function* () {
+      const registry = yield* setupHosted
+      yield* configure("exa")
+      const url = "https://example.com/page"
+      const fetch = () => executeTool(registry, call({ url, format: "markdown" }))
+      const result = { jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "# Page" }] } }
+      respond = () => Effect.succeed(new Response(`data: ${JSON.stringify(result)}\n\n`))
+      expect(yield* fetch()).toMatchObject({
+        status: "completed",
+        output: { output: "# Page" },
+        metadata: { provider: "exa" },
+      })
+      expect(requests[0]?.headers["x-api-key"]).toBeUndefined()
+      const credentials = yield* Credential.Service
+      yield* credentials.create({
+        integrationID: Integration.ID.make("exa"),
+        value: { type: "key", key: "exa-key", metadata: { orgID: "example" } },
+      })
+      respond = () =>
+        Effect.succeed(
+          Response.json({ ...result, result: { isError: true, content: [{ type: "text", text: "Quota exceeded" }] } }),
+        )
+      expect(yield* fetch()).toMatchObject({
+        status: "error",
+        error: { message: "Exa web fetch failed: Quota exceeded" },
+      })
+      expect(requests[1]).toMatchObject({
+        url: "https://mcp.exa.ai/mcp",
+        headers: { "x-api-key": "exa-key" },
+        body: {
+          method: "tools/call",
+          params: { name: "web_fetch_exa", arguments: { urls: [url], maxCharacters: 5_000_000 } },
+        },
+      })
+      yield* configure("exa", [{ action: "integration.use", effect: "deny", resource: "exa#example" }])
+      expect(yield* fetch()).toMatchObject({
+        status: "error",
+        error: { message: expect.stringContaining("denied by policy") },
+      })
+      expect(requests).toHaveLength(2)
+    }),
+  )
+
+  hosted.effect("checks both the URL and redirect constraints before contacting a hosted provider", () =>
+    Effect.gen(function* () {
+      const registry = yield* setupHosted
+      yield* configure("exa")
+      const url = "https://example.com/page"
+      denied.add(url)
+      expect(yield* executeTool(registry, call({ url, format: "markdown" }))).toMatchObject({
+        status: "error",
+        error: { message: "Permission denied: webfetch" },
+      })
+      expect(yield* executeTool(registry, call({ url: url + "/other", format: "markdown" }))).toMatchObject({
+        status: "error",
+        error: { message: expect.stringContaining("Select Direct") },
+      })
+      expect(requests).toHaveLength(0)
+    }),
+  )
+
+  hosted.effect("reports the selected provider on HTTP errors, oversized responses, and timeouts", () =>
+    Effect.gen(function* () {
+      const registry = yield* setupHosted
+      yield* configure("exa")
+      const fetch = () => executeTool(registry, call({ url: "https://example.com", format: "markdown", timeout: 1 }))
+      respond = () => Effect.succeed(new Response("", { status: 401 }))
+      expect(yield* fetch()).toMatchObject({ status: "error", error: { message: "Exa web fetch failed: HTTP 401" } })
+      respond = () =>
+        Effect.succeed(new Response("", { headers: { "content-length": String(WebFetchTool.MAX_RESPONSE_BYTES + 1) } }))
+      expect(yield* fetch()).toMatchObject({ status: "error", error: { message: expect.stringContaining("exceeded") } })
+      respond = () => Effect.never
+      const fiber = yield* fetch().pipe(Effect.forkChild({ startImmediately: true }))
+      yield* TestClock.adjust(Duration.seconds(1))
+      expect(yield* Fiber.join(fiber)).toMatchObject({
+        status: "error",
+        error: { message: expect.stringMatching(/Exa web fetch failed: .*timed out/i) },
+      })
+      expect(requests).toHaveLength(3)
+    }),
+  )
 })
 
 describe("WebFetchTool helpers", () => {

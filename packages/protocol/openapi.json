@@ -26106,6 +26106,24 @@
       "Config.ExperimentalPatch": {
         "type": "object",
         "properties": {
+          "webfetch": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string",
+                    "enum": ["direct", "kimi", "exa"]
+                  }
+                },
+                "required": ["provider"],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "image_generate": {
             "anyOf": [
               {
@@ -26543,6 +26561,17 @@
           "experimental": {
             "type": "object",
             "properties": {
+              "webfetch": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string",
+                    "enum": ["direct", "kimi", "exa"]
+                  }
+                },
+                "required": ["provider"],
+                "additionalProperties": false
+              },
               "portable_shell_scanner": {
                 "type": "boolean"
               },

@@ -2811,6 +2811,7 @@ export type ConfigEntry =
           }
         }
         experimental?: {
+          webfetch?: { provider: "direct" | "kimi" | "exa" }
           portable_shell_scanner?: boolean
           codemode_vm?: boolean
           all_flags?: boolean
@@ -6237,6 +6238,7 @@ export type ExperimentalConfigUpdateInput = {
   readonly target?: "global" | "user" | undefined
   readonly experimental?:
     | {
+        readonly webfetch?: { readonly provider: "direct" | "kimi" | "exa" } | null
         readonly image_generate?:
           | boolean
           | {
