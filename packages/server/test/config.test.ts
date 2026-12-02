@@ -61,6 +61,61 @@ it.live("saves and resets image defaults without replacing unrelated JSONC setti
   }),
 )
 
+it.live("patches and clears the user fetch provider independently of web search", () =>
+  Effect.gen(function* () {
+    const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("config-webfetch-")))
+    const file = Bun.file(path.join(tmp.path, "opencode.jsonc"))
+    const server = yield* startServer(tmp.path, tmp.path)
+    const update = new URL("/api/experimental/config", server.base)
+    update.searchParams.set("location[directory]", tmp.path)
+    update.searchParams.set("target", "user")
+
+    const save = (provider: string | null) =>
+      Effect.promise(() =>
+        fetch(update, {
+          method: "PATCH",
+          headers: { ...server.headers, "content-type": "application/json" },
+          body: JSON.stringify({ experimental: { webfetch: provider === null ? null : { provider } } }),
+        }),
+      )
+
+    expect((yield* save(null)).status).toBe(204)
+    yield* Effect.promise(() =>
+      Bun.write(
+        file,
+        `{
+      "websearch": { "provider": "tavily" },
+      "experimental": {
+        "part_rows": false,
+        "webfetch": {
+          // page extraction
+          "provider": "exa"
+        }
+      }
+    }`,
+      ),
+    )
+    expect((yield* save("kimi")).status).toBe(204)
+    expect(yield* Effect.promise(() => file.text())).toContain("// page extraction")
+
+    const url = new URL("/api/config", server.base)
+    url.searchParams.set("location[directory]", tmp.path)
+    const read = Effect.promise(async () => (await fetch(url, { headers: server.headers })).json()).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(Schema.Array(Config.Entry))),
+      Effect.map((entries) => entries.findLast((entry) => entry.type === "document" && entry.path === file.name)),
+    )
+    expect(yield* read).toMatchObject({
+      info: { websearch: { provider: "tavily" }, experimental: { webfetch: { provider: "kimi" }, part_rows: false } },
+    })
+    expect((yield* save("unknown")).status).toBe(400)
+    expect((yield* save(null)).status).toBe(204)
+    expect(yield* read).toMatchObject({
+      info: { websearch: { provider: "tavily" }, experimental: { part_rows: false } },
+    })
+    expect(yield* Effect.promise(() => file.text())).not.toContain('"webfetch"')
+  }),
+)
+
 it.live("saves user search selection through config.update and returns fresh ordered sources", () =>
   Effect.gen(function* () {
     const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("config-search-")))

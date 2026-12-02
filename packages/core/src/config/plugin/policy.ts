@@ -6,6 +6,7 @@ import { Bus } from "../../bus.js"
 import { Config } from "../../config.js"
 import { Credential } from "../../credential.js"
 import { ManagedPolicy } from "../../managed-policy.js"
+import { KimiService } from "../../plugin/websearch/kimi-service.js"
 import { State } from "../../state.js"
 import { WebSearch } from "../../websearch.js"
 import { ConfigIntegration } from "../integration.js"
@@ -45,11 +46,18 @@ export const Plugin = define({
       ),
       Effect.forkScoped({ startImmediately: true }),
     )
-    const integrationDenied = (statements: ReturnType<typeof policies>, integrationID: string) =>
+    const integrationDenied = (
+      statements: ReturnType<typeof policies>,
+      integrationID: string,
+      useStoredAccount = true,
+    ) =>
       ManagedPolicy.decision(
         statements,
         "integration.use",
-        ManagedPolicy.integrationResource(integrationID, current.accounts.get(integrationID)),
+        ManagedPolicy.integrationResource(
+          integrationID,
+          useStoredAccount ? current.accounts.get(integrationID) : undefined,
+        ),
       ) === "deny"
     const runSync = Effect.runSyncWith(yield* Effect.context())
     yield* ctx.provider.transform((providers) => {
@@ -77,7 +85,7 @@ export const Plugin = define({
       for (const provider of editor.list()) {
         if (
           ManagedPolicy.decision(statements, "websearch.use", provider.id) === "deny" ||
-          integrationDenied(statements, provider.id)
+          integrationDenied(statements, provider.id, provider.id !== "searchkimi" || !KimiService.override("search"))
         )
           editor.remove(provider.id)
       }
