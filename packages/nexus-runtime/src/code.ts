@@ -149,7 +149,7 @@ export async function runCode(
     pending.set(key, entry)
     return { operation_key: key }
   }
-  const wait = (value: unknown) => {
+  const wait = async (value: unknown) => {
     const input = Schema.decodeUnknownSync(Schema.Struct({ operation_key: Schema.String }))(value)
     const entry = pending.get(input.operation_key)
     if (!entry) throw new Error("Unknown operation: " + input.operation_key)
@@ -184,7 +184,7 @@ export async function runCode(
         globals: {
           nexus: {
             start,
-            wait: Extension.async(wait),
+            wait,
             ...Object.fromEntries(
               ["model", "ask", "steps", "replace", "cancel", "join", "background"].map((kind) => [
                 kind,
