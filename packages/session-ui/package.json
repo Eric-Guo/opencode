@@ -55,7 +55,8 @@
     "./tools/mcp-app-view": "./src/tools/mcp-app-view.tsx",
     "./tools/shell-output": "./src/tools/shell-output.ts",
     "./v2/*.css": "./src/v2/components/*.css",
-    "./v2/*": "./src/v2/components/*.tsx"
+    "./v2/*": "./src/v2/components/*.tsx",
+    "./presentation": "./src/presentation.ts"
   },
   "scripts": {
     "typecheck": "bun check --no-script -b",
