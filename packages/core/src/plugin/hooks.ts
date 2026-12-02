@@ -33,10 +33,12 @@ interface Failures extends Record<keyof Domains, unknown> {
 }
 
 type Callback<Event, Error> = (event: Event) => Effect.Effect<void, Error>
-type Entry = { readonly callback: Function; readonly options?: ModelHookOptions }
+type Entry = { readonly callback: Function; readonly filter?: string }
 
-const eventProviderID = (event: unknown) => {
-  if (typeof event !== "object" || event === null || !("model" in event)) return undefined
+const eventFilter = (domain: keyof Domains, event: unknown) => {
+  if (typeof event !== "object" || event === null) return undefined
+  if (domain === "permission" && "action" in event) return event.action
+  if (!("model" in event)) return undefined
   const model = event.model
   if (typeof model !== "object" || model === null || !("providerID" in model)) return undefined
   return typeof model.providerID === "string" ? model.providerID : undefined
@@ -46,13 +48,13 @@ export interface Interface {
   readonly has: <Domain extends keyof Domains>(
     domain: Domain,
     name: keyof Domains[Domain] & keyof Failures[Domain],
-    providerID?: string,
+    filter?: string,
   ) => Effect.Effect<boolean>
   readonly register: <Domain extends keyof Domains, Name extends keyof Domains[Domain] & keyof Failures[Domain]>(
     domain: Domain,
     name: Name,
     callback: Callback<Domains[Domain][Name], Failures[Domain][Name]>,
-    options?: ModelHookOptions,
+    options?: Domain extends "permission" ? { readonly action: string } : ModelHookOptions,
   ) => Effect.Effect<State.Registration, never, Scope.Scope>
   readonly trigger: <Domain extends keyof Domains, Name extends keyof Domains[Domain] & keyof Failures[Domain]>(
     domain: Domain,
@@ -74,7 +76,8 @@ const layer = Layer.effect(
         const scope = yield* Scope.Scope
         const id = key(domain, name)
         let active = true
-        const entry = { callback, options }
+        const filter = options && ("action" in options ? options.action : options.providerID)
+        const entry = { callback, filter }
         callbacks.set(id, [...(callbacks.get(id) ?? []), entry])
         const dispose = Effect.sync(() => {
           if (!active) return
@@ -90,18 +93,16 @@ const layer = Layer.effect(
 
     const trigger: Interface["trigger"] = Effect.fnUntraced(function* (domain, name, event) {
       for (const entry of callbacks.get(key(domain, name)) ?? []) {
-        if (entry.options?.providerID !== undefined && entry.options.providerID !== eventProviderID(event)) continue
+        if (entry.filter !== undefined && entry.filter !== eventFilter(domain, event)) continue
         const result: Effect.Effect<void, Failures[typeof domain][typeof name]> = entry.callback(event)
         yield* result
       }
       return event
     })
 
-    const has: Interface["has"] = (domain, name, providerID) =>
+    const has: Interface["has"] = (domain, name, filter) =>
       Effect.sync(() =>
-        (callbacks.get(key(domain, name)) ?? []).some(
-          (entry) => entry.options?.providerID === undefined || entry.options.providerID === providerID,
-        ),
+        (callbacks.get(key(domain, name)) ?? []).some((entry) => entry.filter === undefined || entry.filter === filter),
       )
 
     return Service.of({ has, register, trigger })

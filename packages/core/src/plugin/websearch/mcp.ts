@@ -54,6 +54,7 @@ export const call = <F extends Schema.Struct.Fields, R extends Schema.Struct.Fie
   schema: { readonly input: Schema.Struct<F>; readonly output: Schema.Struct<R> },
   value: Schema.Struct.Type<F>,
   headers: Record<string, string> = {},
+  limits: { maximumBytes: number; timeoutSeconds: number } = { maximumBytes: MAX_RESPONSE_BYTES, timeoutSeconds: 25 },
 ) =>
   Effect.gen(function* () {
     const request = yield* HttpClientRequest.post(url).pipe(
@@ -77,8 +78,8 @@ export const call = <F extends Schema.Struct.Fields, R extends Schema.Struct.Fie
       const response = yield* HttpClient.withScope(HttpClient.filterStatusOk(http)).execute(request)
       const body = yield* collectBoundedResponseBody(
         response,
-        MAX_RESPONSE_BYTES,
-        () => new Error(`${tool} response exceeded ${MAX_RESPONSE_BYTES} bytes`),
+        limits.maximumBytes,
+        () => new Error(`${tool} response exceeded ${limits.maximumBytes} bytes`),
       )
       const text = body.toString("utf8")
       const status = yield* parseResponse(text, ToolStatus)
@@ -91,7 +92,7 @@ export const call = <F extends Schema.Struct.Fields, R extends Schema.Struct.Fie
     }).pipe(
       Effect.scoped,
       Effect.timeoutOrElse({
-        duration: Duration.seconds(25),
+        duration: Duration.seconds(limits.timeoutSeconds),
         orElse: () => Effect.fail(new Error(`${tool} request timed out`)),
       }),
     )
