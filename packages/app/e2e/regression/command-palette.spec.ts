@@ -6,7 +6,7 @@ import {
   openPaletteWorkspace,
   paletteSession,
 } from "../utils/command-palette"
-import { REMOTE_SERVER, SERVER } from "../utils/app"
+import { holdRoute, REMOTE_SERVER, SERVER } from "../utils/app"
 import { mockRemoteServer, mockWorkspace } from "../utils/workspace"
 
 test.use({ serviceWorkers: "block", permissions: ["clipboard-read", "clipboard-write"] })
@@ -32,18 +32,20 @@ test("copies the session ID while file and session searches are still pending", 
 
 test("home commands do not wait for session search", async ({ page }) => {
   const { dialog, input } = await openCommandPalette(page, true)
-  const release = Promise.withResolvers<void>()
-  await page.route("**/api/session?*", async (route) => {
-    await release.promise
-    await route.fallback()
+  const sessionSearch = await holdRoute(page, /\/api\/session\?.*search=open(?:\+|%20)settings(?:&|$)/)
+
+  const settings = dialog.getByRole("option").filter({
+    has: page.locator(".command-palette-title", { hasText: /^Open settings$/ }),
   })
+
   await input.fill("open settings")
-  await expect(dialog.getByRole("option")).toHaveText([/^Open settings/, /^Open settings in new window/])
-  await expect(dialog.getByRole("option").first()).toHaveAttribute("aria-selected", "true")
+  await sessionSearch.arrived
+  await expect(dialog.locator(".command-palette-title")).toHaveText(["Open settings", "Open settings in new window"])
+  await expect(settings).toHaveAttribute("aria-selected", "true")
   await input.press("Enter")
   await expect(page).toHaveURL("/settings")
   await expect(page.getByTestId("settings-screen").getByRole("tab", { name: "Preferences", exact: true })).toBeVisible()
-  release.resolve()
+  sessionSearch.release()
 })
 
 test("finds a setting and opens Settings with its row in view and highlighted", async ({ page }) => {
@@ -276,17 +278,21 @@ test("Search commands lists only commands and runs the chosen one", async ({ pag
   const { dialog, input } = await openCommandPalette(page, true)
   await input.fill("search commands")
   await dialog.getByRole("option", { name: /^Search commands/ }).click()
-  const search = page.getByRole("dialog").getByRole("combobox")
+
+  const search = dialog.getByRole("combobox")
+
+  const settings = dialog.getByRole("option").filter({
+    has: page.locator(".command-palette-title", { hasText: /^Open settings$/ }),
+  })
+
   await expect(search).toHaveAttribute("placeholder", "Search commands")
   await expect(search).toBeFocused()
-  await expect(page.getByRole("dialog").getByRole("option", { name: /^Open settings/ }).first()).toBeVisible()
+  await expect(settings).toBeVisible()
   await search.fill("Palette fixture")
-  await expect(page.getByRole("dialog").getByText("No results found", { exact: true })).toBeVisible()
+  await expect(dialog.getByText("No results found", { exact: true })).toBeVisible()
   await search.fill("open settings")
-  await expect(page.getByRole("dialog").getByRole("option")).toHaveText([
-    /^Open settings/,
-    /^Open settings in new window/,
-  ])
+  await expect(dialog.locator(".command-palette-title")).toHaveText(["Open settings", "Open settings in new window"])
+  await expect(settings).toHaveAttribute("aria-selected", "true")
   await search.press("Enter")
   await expect(page).toHaveURL("/settings")
 })
