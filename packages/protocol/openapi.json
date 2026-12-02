@@ -26507,8 +26507,7 @@
                   "model": {
                     "anyOf": [
                       {
-                        "type": "string",
-                        "pattern": "^[^/#]+\\/[^#]+(?:#[^#]+)?$"
+                        "$ref": "#/components/schemas/Config.ModelShort"
                       },
                       {
                         "type": "object",
@@ -27465,20 +27464,6 @@
               }
             ]
           },
-          "websearch": {
-            "anyOf": [
-              {
-                "type": "boolean",
-                "enum": [false]
-              },
-              {
-                "$ref": "#/components/schemas/ConfigWebSearch.InfoEncoded"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "agents": {
             "type": "object",
             "properties": {
@@ -27500,6 +27485,20 @@
               }
             },
             "additionalProperties": false
+          },
+          "websearch": {
+            "anyOf": [
+              {
+                "type": "boolean",
+                "enum": [false]
+              },
+              {
+                "$ref": "#/components/schemas/ConfigWebSearch.InfoEncoded"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
