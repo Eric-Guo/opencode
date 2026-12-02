@@ -9,6 +9,7 @@ import { WebSearchParallel } from "@opencode/core/plugin/websearch/parallel"
 import { SearchKimi } from "@opencode/core/plugin/websearch/searchkimi"
 import { WebSearchTavily } from "@opencode/core/plugin/websearch/tavily"
 import { WebSearchTinyFish } from "@opencode/core/plugin/websearch/tinyfish"
+import { withEnv } from "../fixture/env"
 import { host, integrationHost, webSearchHost } from "./host"
 import {
   requests,
@@ -54,7 +55,6 @@ describe("built-in web search providers", () => {
       }),
     )
   })
-
   ;[WebSearchExa.Plugin, WebSearchParallel.Plugin, WebSearchFirecrawl.Plugin, WebSearchTinyFish.Plugin].forEach(
     (plugin) => {
       it.effect(`reports MCP tool errors from ${plugin.id} instead of empty results`, () =>
@@ -69,7 +69,9 @@ describe("built-in web search providers", () => {
           )
           const integrations = yield* Integration.Service
           const websearch = yield* WebSearch.Service
-          yield* plugin.effect(host({ integration: integrationHost(integrations), websearch: webSearchHost(websearch) }))
+          yield* plugin.effect(
+            host({ integration: integrationHost(integrations), websearch: webSearchHost(websearch) }),
+          )
           const [provider] = yield* websearch.providers()
           const error = yield* websearch.query({ query: "limited", providerID: provider?.id }).pipe(Effect.flip)
           expect(error).toBeInstanceOf(WebSearch.RequestError)
@@ -393,94 +395,93 @@ describe("built-in web search providers", () => {
       expect(requests[3]?.headers["x-tinyfish-access-mode"]).toBeUndefined()
     }),
   )
-  it.effect("registers SearchKimi and uses its tool call id for search", () =>
+
+  it.effect("posts one links search and forwards the caller's tool call ID", () =>
+    withEnv({ KIMI_WEB_SEARCH_BASE_URL: undefined, KIMI_WEB_SEARCH_API_KEY: undefined }, () =>
+      Effect.gen(function* () {
+        resetWebSearchFixture(
+          JSON.stringify({
+            search_results: [
+              { title: "Effect", url: "https://effect.website", snippet: "Documentation", date: "2026-07-25" },
+              { url: "https://example.com", date: "unknown" },
+              { title: "Missing its link" },
+            ],
+          }),
+        )
+        const integrations = yield* Integration.Service
+        const websearch = yield* WebSearch.Service
+        yield* SearchKimi.Plugin.effect(
+          host({ integration: integrationHost(integrations), websearch: webSearchHost(websearch) }),
+        )
+        expect(yield* integrations.get(Integration.ID.make("searchkimi"))).toMatchObject({
+          id: "searchkimi",
+          methods: [{ type: "key" }, { type: "env", names: ["KIMI_API_KEY"] }],
+        })
+        yield* integrations.connection.key({ integrationID: Integration.ID.make("searchkimi"), key: "sk-kimi-test" })
+
+        const response = yield* websearch.query(
+          { query: "effect typescript", providerID: WebSearch.ID.make("searchkimi") },
+          { toolCallID: "call_searchkimi" },
+        )
+        expect(response.results).toEqual([
+          {
+            url: "https://effect.website",
+            title: "Effect",
+            content: "Documentation",
+            time: { published: Date.parse("2026-07-25") },
+          },
+          { url: "https://example.com", time: {} },
+        ])
+        expect(requests).toEqual([
+          {
+            url: "https://api.kimi.com/coding/v1/search",
+            headers: expect.objectContaining({
+              authorization: "Bearer sk-kimi-test",
+              "x-msh-tool-call-id": "call_searchkimi",
+            }),
+            body: { text_query: "effect typescript", search_mode: "links" },
+          },
+        ])
+
+        resetWebSearchFixture("Bad request", 400)
+        const failure = yield* websearch
+          .query({ query: "invalid", providerID: WebSearch.ID.make("searchkimi") })
+          .pipe(Effect.flip)
+        expect(failure.message).toBe("Web search via searchkimi: request failed (HTTP 400)")
+        expect(requests.map((request) => request.url)).toEqual(["https://api.kimi.com/coding/v1/search"])
+        expect(signals[0]?.aborted).toBe(true)
+      }),
+    ),
+  )
+
+  it.effect("sends only the service key to an overridden Kimi endpoint", () =>
     Effect.gen(function* () {
-      resetWebSearchFixture([
-        JSON.stringify({
-          choices: [
-            {
-              message: {
-                tool_calls: [{ id: "call_searchkimi" }],
-              },
-            },
-          ],
-        }),
-        JSON.stringify({
-          search_results: [
-            {
-              title: "Effect",
-              url: "https://effect.website",
-              snippet: "Effect documentation",
-              content: "Typed functional programming in TypeScript",
-              date: "2026-07-25T00:00:00.000Z",
-            },
-          ],
-        }),
-      ])
+      resetWebSearchFixture(JSON.stringify({ search_results: [] }))
       const integrations = yield* Integration.Service
       const websearch = yield* WebSearch.Service
       yield* SearchKimi.Plugin.effect(
         host({ integration: integrationHost(integrations), websearch: webSearchHost(websearch) }),
       )
+      yield* integrations.connection.key({ integrationID: Integration.ID.make("searchkimi"), key: "stored" })
 
-      expect(yield* integrations.get(Integration.ID.make("searchkimi"))).toMatchObject({
-        id: "searchkimi",
-        name: "SearchKimi",
-        methods: [{ type: "key" }, { type: "env", names: ["KIMI_API_KEY"] }],
-      })
-      yield* integrations.connection.key({
-        integrationID: Integration.ID.make("searchkimi"),
-        key: "kimi-secret",
-      })
-      expect(
-        yield* websearch.query({ query: "effect typescript", providerID: WebSearch.ID.make("searchkimi") }),
-      ).toEqual(
-        new WebSearch.Response({
-          providerID: WebSearch.ID.make("searchkimi"),
-          results: [
-            {
-              url: "https://effect.website",
-              title: "Effect",
-              content: "Effect documentation\n\nTyped functional programming in TypeScript",
-              time: { published: Date.parse("2026-07-25T00:00:00.000Z") },
-            },
-          ],
-        }),
-      )
-      expect(requests).toEqual([
-        {
-          url: SearchKimi.chatEndpoint,
-          headers: expect.objectContaining({ authorization: "Bearer kimi-secret", "user-agent": "KimiCLI/1.48.0" }),
-          body: {
-            model: "kimi-for-coding",
-            stream: false,
-            parallel_tool_calls: false,
-            tool_choice: { type: "builtin_function", function: { name: "$web_search" } },
-            thinking: { type: "disabled" },
-            tools: [{ type: "builtin_function", function: { name: "$web_search" } }],
-            messages: [
-              {
-                role: "user",
-                content:
-                  "Use the $web_search tool to search the web for the following query. Do not add commentary. Query:\neffect typescript",
-              },
-            ],
-          },
-        },
-        {
-          url: SearchKimi.endpoint,
-          headers: expect.objectContaining({
-            authorization: "Bearer kimi-secret",
-            "x-msh-tool-call-id": "call_searchkimi",
-          }),
-          body: {
-            text_query: "effect typescript",
-            enable_page_crawling: false,
-            timeout_seconds: 120,
-            limit: 20,
-          },
-        },
+      const query = () => websearch.query({ query: "override", providerID: WebSearch.ID.make("searchkimi") })
+      const endpoint = "https://search.example.com"
+      yield* withEnv({ KIMI_WEB_SEARCH_BASE_URL: endpoint, KIMI_WEB_SEARCH_API_KEY: undefined }, query)
+      yield* withEnv({ KIMI_WEB_SEARCH_BASE_URL: endpoint, KIMI_WEB_SEARCH_API_KEY: "sk-kimi-custom" }, query)
+      yield* withEnv({ KIMI_WEB_SEARCH_BASE_URL: undefined, KIMI_WEB_SEARCH_API_KEY: "override" }, query)
+      yield* withEnv({ KIMI_WEB_SEARCH_BASE_URL: undefined, KIMI_WEB_SEARCH_API_KEY: "sk-kimi-override" }, query)
+
+      expect(requests.map((request) => request.url)).toEqual([
+        endpoint,
+        endpoint,
+        "https://api.moonshot.cn/v1/search",
+        "https://api.kimi.com/coding/v1/search",
       ])
+      expect(requests[0]?.headers.authorization).toBeUndefined()
+      expect(requests[1]?.headers.authorization).toBe("Bearer sk-kimi-custom")
+      expect(requests[2]?.headers.authorization).toBe("Bearer override")
+      expect(requests[3]?.headers.authorization).toBe("Bearer sk-kimi-override")
+      expect(requests.every((request) => !("x-msh-tool-call-id" in request.headers))).toBe(true)
     }),
   )
 })
