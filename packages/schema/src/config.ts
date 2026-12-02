@@ -138,6 +138,7 @@ const AgentPatch = Schema.Struct({
 export const ExperimentalPatch = Schema.Struct({
   mcp_apps: Schema.NullOr(Schema.Boolean).pipe(optional),
   env_secrets: Schema.NullOr(Schema.Boolean).pipe(optional),
+  webfetch: Schema.NullOr(ConfigExperimental.Info.fields.webfetch).pipe(optional),
   image_generate: Schema.NullOr(ConfigExperimental.Info.fields.image_generate).pipe(optional),
 }).annotate({ identifier: "Config.ExperimentalPatch" })
 export interface ExperimentalPatch extends Schema.Schema.Type<typeof ExperimentalPatch> {}
