@@ -127,6 +127,7 @@ export const UpdateTarget = Schema.Literals(["global", "user"])
 export type UpdateTarget = typeof UpdateTarget.Type
 
 export const ExperimentalPatch = Schema.Struct({
+  webfetch: Schema.NullOr(ConfigExperimental.Info.fields.webfetch).pipe(optional),
   image_generate: Schema.NullOr(ConfigExperimental.Info.fields.image_generate).pipe(optional),
 }).annotate({ identifier: "Config.ExperimentalPatch" })
 export interface ExperimentalPatch extends Schema.Schema.Type<typeof ExperimentalPatch> {}

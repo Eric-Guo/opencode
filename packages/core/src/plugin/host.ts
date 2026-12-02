@@ -502,7 +502,7 @@ export const makeFactory = Effect.fn("PluginHost.makeFactory")(function* (plugin
         }),
     },
     permission: {
-      hook: (name, callback) => hooks.register("permission", name, callback),
+      hook: (name, callback, options) => hooks.register("permission", name, callback, options),
       list: (input) => permission.forSession(input.sessionID),
       get: sessionPermission,
       reply: (input) =>
