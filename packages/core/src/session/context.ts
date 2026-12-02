@@ -9,6 +9,8 @@ import { CodeModeAgents } from "../codemode/agents.js"
 import { CodeModeApi } from "../codemode/api.js"
 import { CodeModeInstructions } from "../codemode/instructions.js"
 import { CodeModeTool } from "../codemode/tool.js"
+import { Config } from "../config.js"
+import { ConfigWebFetch } from "../config/webfetch.js"
 import { Database } from "../database/database.js"
 import { Environment } from "../environment/index.js"
 import { FileAccess } from "../file-access.js"
@@ -92,6 +94,7 @@ const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const agents = yield* Agent.Service
+    const config = yield* Config.Service
     const builtins = yield* InstructionBuiltIns.Service
     const model = yield* Model.Service
     const db = (yield* Database.Service).db
@@ -201,7 +204,12 @@ const layer = Layer.effect(
         ).pipe(Context.add(Location.Service, location)),
         agents: Context.make(CodeModeAgents.Service, agentRunner),
         // An agent that can't run `execute` (such as explore) keeps every tool direct, so give it the flag-off policy.
-        tools: modelTools({ model: policyModel, websearch: hasWebSearch, fullCodeMode: mode.full }),
+        tools: modelTools({
+          model: policyModel,
+          websearch: hasWebSearch,
+          webfetch: ConfigWebFetch.selected(yield* config.entries()),
+          fullCodeMode: mode.full,
+        }),
       })
       const cwd = yield* sessionCwd.current(session.id)
       const loaded = yield* Effect.all(
@@ -288,6 +296,7 @@ export const node = makeLocationNode({
     Agent.node,
     CodeModeAgents.node,
     CodeModeApi.node,
+    Config.node,
     Model.node,
     Database.node,
     Environment.node,

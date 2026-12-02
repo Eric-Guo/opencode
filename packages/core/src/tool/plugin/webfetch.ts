@@ -5,6 +5,11 @@ import { ToolFailure } from "@opencode/ai/effect"
 import { Duration, Effect, Schema } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { Parser } from "htmlparser2"
+import { Config } from "../../config.js"
+import { ConfigWebFetch } from "../../config/webfetch.js"
+import { ManagedPolicy } from "../../managed-policy.js"
+import { HostedWebFetch } from "../../plugin/webfetch.js"
+import { toolFailure } from "../runtime.js"
 import { Mime } from "../../mime.js"
 import { Permission } from "../../permission.js"
 import { convertHTMLToMarkdown, MAX_MARKDOWN_BYTES } from "../html-markdown.js"
@@ -15,7 +20,7 @@ export const MAX_RESPONSE_BYTES = MAX_MARKDOWN_BYTES
 export const DEFAULT_TIMEOUT_SECONDS = 30
 export const MAX_TIMEOUT_SECONDS = 120
 
-export const description = `Fetch content from an HTTP or HTTPS URL and return it as text, markdown, or HTML. Markdown is the default.
+export const description = `Fetch content from an HTTP or HTTPS URL and return it as text, markdown, or HTML. Markdown is the default and uses the configured fetch provider. Explicit text or HTML fetches the source URL directly.
 
 Use a more targeted tool when one is available. This tool is read-only. Large text results may be replaced with a preview while the complete output is retained in managed storage.`
 
@@ -128,6 +133,7 @@ export const Plugin = {
   effect: Effect.fn("WebFetchTool.Plugin")(function* (ctx: Context) {
     const http = yield* HttpClient.HttpClient
     const permission = yield* Permission.Service
+    const config = yield* Config.Service
 
     yield* ctx.tool
       .transform((editor) =>
@@ -155,6 +161,45 @@ export const Plugin = {
                 ...Permission.invocation(context),
               })
 
+              const entries = input.format === "markdown" ? yield* config.entries() : []
+              const provider = ConfigWebFetch.selected(entries)
+              const timeoutSeconds = input.timeout ?? DEFAULT_TIMEOUT_SECONDS
+              if (provider !== "direct") {
+                const label = provider === "kimi" ? "Kimi" : "Exa"
+                if (!(yield* permission.canDelegateWebFetch(context)))
+                  return yield* Effect.fail(
+                    new Error(
+                      `Select Direct for web fetch: ${label} cannot check redirect destinations against your URL permissions`,
+                    ),
+                  )
+
+                yield* context.progress({ provider })
+                const output = yield* HostedWebFetch.fetch(ctx, http, provider, {
+                  url,
+                  callID: context.id,
+                  timeoutSeconds,
+                  policies: ManagedPolicy.statements(entries),
+                }).pipe(
+                  Effect.scoped,
+                  Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+                  Effect.timeoutOrElse({
+                    duration: Duration.seconds(timeoutSeconds),
+                    orElse: () => Effect.fail(new Error("Request timed out")),
+                  }),
+                  Effect.mapError((error) => {
+                    const message =
+                      HttpClientError.isHttpClientError(error) && error.response
+                        ? `HTTP ${error.response.status}`
+                        : error instanceof Error
+                          ? error.message
+                          : "Request failed"
+                    return new ToolFailure({ message: `${label} web fetch failed: ${message}`, metadata: { provider } })
+                  }),
+                )
+                const contentType = "text/markdown"
+                return { output: { contentType, output }, content: output, metadata: { contentType, provider } }
+              }
+
               const { body, contentType } = yield* Effect.gen(function* () {
                 const check = (next: string) =>
                   permission.assertNotDenied({
@@ -175,7 +220,7 @@ export const Plugin = {
                 return { body: yield* collectBody(response), contentType }
               }).pipe(
                 Effect.timeoutOrElse({
-                  duration: Duration.seconds(input.timeout ?? DEFAULT_TIMEOUT_SECONDS),
+                  duration: Duration.seconds(timeoutSeconds),
                   orElse: () => Effect.fail(new Error("Request timed out")),
                 }),
               )
@@ -185,7 +230,7 @@ export const Plugin = {
                 catch: (error) => error,
               })
               return { output: { contentType, output }, content: output, metadata: { contentType } }
-            }).pipe(Effect.mapError((error) => new ToolFailure({ message: `Unable to fetch ${input.url}`, error }))),
+            }).pipe(Effect.mapError(toolFailure(`Unable to fetch ${input.url}`))),
         }),
       )
       .pipe(Effect.orDie)

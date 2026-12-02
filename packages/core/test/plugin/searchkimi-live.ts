@@ -20,11 +20,6 @@ import { host, integrationHost, webSearchHost } from "./host"
 import { imagePassthrough } from "../lib/image"
 import { permissionLayer } from "../lib/permission"
 import { executeTool, registerToolPlugin, toolIdentity } from "../lib/tool"
-import { readFileSync } from "node:fs"
-
-const toml = readFileSync(`${process.env.HOME}/.kimi-code/config.toml`, "utf8")
-const section = toml.split("[services.moonshot_search]")[1]!
-const apiKey = section.match(/api_key\s*=\s*"([^"]+)"/)![1]
 
 const webSearchToolNode = makeLocationNode({
   name: "test/websearch-tool-plugin",
@@ -39,7 +34,15 @@ const webSearchToolNode = makeLocationNode({
 
 const layer = Layer.mergeAll(
   AppNodeBuilder.build(
-    LayerNode.group([Integration.node, Credential.node, Bus.node, Form.node, WebSearch.node, Tool.node, webSearchToolNode]),
+    LayerNode.group([
+      Integration.node,
+      Credential.node,
+      Bus.node,
+      Form.node,
+      WebSearch.node,
+      Tool.node,
+      webSearchToolNode,
+    ]),
     [
       Config.node.replace(Config.testLayer()),
       Permission.node.replace(permissionLayer({ assert: () => Effect.void })),
@@ -55,25 +58,22 @@ const program = Effect.gen(function* () {
   yield* SearchKimi.Plugin.effect(
     host({ integration: integrationHost(integrations), websearch: webSearchHost(websearch) }),
   )
-  yield* integrations.connection.key({
-    integrationID: Integration.ID.make("searchkimi"),
-    key: apiKey,
-  })
-  yield* websearch.select(WebSearch.ID.make("searchkimi"))
+  yield* websearch.transform((editor) => editor.default.set(WebSearch.ID.make("searchkimi")))
 
   const registry = yield* Tool.Service
   const result = yield* executeTool(registry, {
     sessionID: Session.ID.make("ses_searchkimi_live"),
     ...toolIdentity,
-    call: { type: "tool-call", id: "call-live", name: "websearch", input: { query: "过纯中" } },
+    call: {
+      type: "tool-call",
+      id: "call-live",
+      name: "websearch",
+      input: { query: "Effect TypeScript documentation" },
+    },
   })
-  console.log("STATUS:", result.status)
-  if (result.error) console.log("ERROR:", JSON.stringify(result.error))
-  console.log("CONTENT:", JSON.stringify(result.content)?.slice(0, 3000))
-  console.log("HAS [object Object]:", JSON.stringify(result).includes("[object Object]"))
+  if (result.status !== "completed") return yield* Effect.fail(new Error(result.error?.message ?? "Search failed"))
+  if (!Array.isArray(result.output) || !result.output.length) return yield* Effect.fail(new Error("No search results"))
+  console.log(`Kimi search returned ${result.output.length} results`)
 })
 
-Effect.runPromise(Effect.scoped(program).pipe(Effect.provide(layer))).catch((error) => {
-  console.error("FAILED:", error)
-  process.exit(1)
-})
+await Effect.runPromise(Effect.scoped(program).pipe(Effect.provide(layer)))
