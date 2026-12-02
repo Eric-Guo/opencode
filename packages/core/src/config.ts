@@ -663,6 +663,15 @@ function applyPatch(text: string, patch: Patch) {
   if (patch.experimental?.image_generate !== undefined) {
     text = editConfigJson(text, ["experimental", "image_generate"], patch.experimental.image_generate ?? undefined)
   }
+
+  if (patch.experimental?.webfetch !== undefined) {
+    const fetch = patch.experimental.webfetch
+    if (fetch) text = editConfigJson(text, ["experimental", "webfetch", "provider"], fetch.provider)
+    if (fetch === null && isRecord(input.experimental) && "webfetch" in input.experimental) {
+      text = editConfigJson(text, ["experimental", "webfetch"], undefined)
+    }
+  }
+
   if (patch.shell !== undefined) text = editConfigJson(text, ["shell"], patch.shell ?? undefined)
   if (patch.websearch !== undefined) {
     text =
