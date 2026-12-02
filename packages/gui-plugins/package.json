@@ -13,7 +13,8 @@
     "./main": "./src/main.ts",
     "./schemes": "./src/schemes.ts",
     "./terminal": "./src/terminal/index.ts",
-    "./debug/options": "./src/debug/options.ts"
+    "./debug/options": "./src/debug/options.ts",
+    "./microsoft-office/preview": "./src/microsoft-office/preview.tsx"
   },
   "scripts": {
     "typecheck": "bun check --no-script -b",
