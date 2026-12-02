@@ -20,8 +20,9 @@ import {
   type Selection,
   type SelectionLimits,
 } from "@betteroffice/xlsx/headless"
-import { createKeyed, createLatest, usePlugin } from "@opencode/plugin/gui"
+import { createKeyed, createLatest } from "@opencode/plugin/gui"
 import type { FileViewerProps } from "@opencode/plugin/gui/file"
+import { useOfficeHost } from "./preview-context"
 import { externalUrl } from "./links"
 import { paper } from "./paper"
 import { columnName, contains, coverMerges, hiddenAt, lastCell, settleMerges, skipHidden } from "./sheet-cells"
@@ -98,7 +99,7 @@ const readerBlock = { rows: 10, cols: 5 }
 
 /** A read-only Excel workbook with a tab per visible sheet. */
 export default function OfficeSpreadsheet(props: FileViewerProps) {
-  const ctx = usePlugin()
+  const host = useOfficeHost()
 
   const viewer = createOfficeWorker<SheetMethods, Opened>({
     bytes: () => props.bytes,
@@ -110,7 +111,7 @@ export default function OfficeSpreadsheet(props: FileViewerProps) {
 
       return {
         value: { client, tabs: opened.tabs, layout: opened.layout },
-        details: [ctx.plural("sheets", opened.tabs.length)],
+        details: [host.plural("sheets", opened.tabs.length)],
       }
     },
     onDetails: (details) => props.onDetails(details),
@@ -136,7 +137,7 @@ export default function OfficeSpreadsheet(props: FileViewerProps) {
 
 /** One opened workbook: its sheet tabs and the grid of the sheet on show. A reloaded file mounts a new one. */
 function SpreadsheetWorkbook(props: { opened: Opened }) {
-  const ctx = usePlugin()
+  const host = useOfficeHost()
   const panel = createUniqueId()
 
   // The sheet on show, and the tab the user picked while its sheet opens in the worker.
@@ -166,7 +167,7 @@ function SpreadsheetWorkbook(props: { opened: Opened }) {
       return
     }
 
-    showToast({ title: ctx.t("sheet.openFailed") })
+    showToast({ title: host.t("sheet.openFailed") })
   }
 
   const requestShow = (attempt: number, sheet: number, timeoutMs: number) => {
@@ -258,7 +259,7 @@ function SpreadsheetWorkbook(props: { opened: Opened }) {
       <Show when={props.opened.tabs.length > 1}>
         <div
           role="tablist"
-          aria-label={ctx.t("sheet.tabs")}
+          aria-label={host.t("sheet.tabs")}
           class="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-t border-v2-border-border-muted px-2"
           onKeyDown={roam}
         >
@@ -296,7 +297,7 @@ function SpreadsheetGrid(props: {
   target: CellAddr | undefined
   onNavigate: (sheet: string, cell: CellAddr) => void
 }) {
-  const ctx = usePlugin()
+  const host = useOfficeHost()
   const id = createUniqueId()
   const controller = new AbortController()
   let scroller: HTMLDivElement | undefined
@@ -916,7 +917,7 @@ function SpreadsheetGrid(props: {
 
     const url = sheetLinkUrl(link)
 
-    if (url) return ctx.system.openExternal(url)
+    if (url) return host.openExternal(url)
 
     const target = link.location ? parseHyperlinkLocation(link.location, name()) : null
 
@@ -1025,17 +1026,17 @@ function SpreadsheetGrid(props: {
     }
 
     if ((clipped.bottom - clipped.top + 1) * (clipped.right - clipped.left + 1) > copyLimit)
-      return showToast({ title: ctx.t("sheet.copyTooLarge") })
+      return showToast({ title: host.t("sheet.copyTooLarge") })
 
     const failed = () => {
-      if (!controller.signal.aborted) showToast({ title: ctx.t("sheet.copyFailed") })
+      if (!controller.signal.aborted) showToast({ title: host.t("sheet.copyFailed") })
     }
 
     void props.client.call("copy", { sheet: sheet(), range: clipped }, { signal: controller.signal }).then(
       (text) => {
         if (text === undefined) return failed()
 
-        return ctx.system.copy(text).catch(failed)
+        return host.copy(text).catch(failed)
       },
       (error: Error) => {
         // A withdrawn copy or a stopped worker is quiet: the viewer reports a stopped worker itself.
@@ -1123,7 +1124,7 @@ function SpreadsheetGrid(props: {
           role="status"
           class="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-md bg-v2-background-bg-base px-3 py-1.5 text-12-regular text-v2-text-text-muted shadow-[var(--v2-elevation-raised)]"
         >
-          {ctx.t("sheet.paintFailed")}
+          {host.t("sheet.paintFailed")}
         </div>
       </Show>
     </div>
