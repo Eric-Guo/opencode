@@ -135,16 +135,30 @@ authority, so use narrow rules in [Permissions](/permissions).
 ### Webfetch
 
 `webfetch` retrieves one HTTP or HTTPS URL as `markdown`, `text`, or `html`.
-Markdown is the default; `timeout` accepts up to 120 seconds.
+Markdown is the default. The optional `timeout` accepts up to 120 seconds.
 
 ```text
 Fetch https://example.com/docs as markdown.
 ```
 
-It accepts textual responses such as HTML, plain text, JSON, and XML, but not
-images or other binary downloads. Large output can be shortened while the full
-text is retained in managed storage. Permission: `webfetch` with the requested
-URL as its resource.
+Direct HTTP is the default provider. To send URLs to Kimi or Exa for Markdown
+extraction, choose a provider in desktop settings or in `opencode.jsonc`.
+
+```jsonc
+{
+  "experimental": { "webfetch": { "provider": "kimi" } }
+}
+```
+
+Use `"direct"`, `"kimi"`, or `"exa"`. Plain text and HTML requests always use
+Direct. In Full Code Mode, selecting Kimi or Exa adds the `webfetch` tool for
+extraction alongside the built-in HTTP `fetch()` function. A failed extraction
+reports the selected provider's error.
+
+Direct accepts textual responses such as HTML, plain text, JSON, and XML.
+The `webfetch` permission applies to the requested URL. Use Direct when a
+permission rule requires inspecting redirects. Large outputs can be shortened
+while the full text is retained in managed storage.
 
 ### Websearch
 
