@@ -1,4 +1,6 @@
-import { gunzipSync } from "node:zlib"
+import { createHash } from "node:crypto"
+import { promisify } from "node:util"
+import { constants, gzip, gunzipSync } from "node:zlib"
 import { Cause, Clock, Context, Duration, Effect, Layer, Option, Result, Schedule, Schema, Semaphore } from "effect"
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { ConfigProvider } from "@opencode/schema/config/provider"
@@ -197,9 +199,11 @@ const Subscription = Schema.Struct({
 })
 const decodeSubscription = Schema.decodeUnknownOption(Subscription)
 
-type CatalogSource = { data: { gzip: string } | { text: string } | { value: Record<string, unknown> } }
+const compress = promisify(gzip)
 
-// Decode the shared original catalog only when a provider source is requested.
+type CatalogSource = { data: { gzip: Uint8Array } | { value: Record<string, unknown> } }
+
+// Keep one compressed catalog for all providers. The first source lookup replaces it with the parsed JSON.
 const providerSources = new WeakMap<Snapshot, { catalog: CatalogSource; key: string }>()
 
 export function source(snapshot: Snapshot) {
@@ -207,10 +211,8 @@ export function source(snapshot: Snapshot) {
   if (!entry) return
 
   if ("gzip" in entry.catalog.data) {
-    entry.catalog.data = { text: gunzipSync(decodeBase64(entry.catalog.data.gzip)).toString("utf8") }
-  }
-  if ("text" in entry.catalog.data) {
-    entry.catalog.data = { value: Schema.decodeUnknownSync(CatalogJson)(entry.catalog.data.text) }
+    const text = gunzipSync(entry.catalog.data.gzip).toString("utf8")
+    entry.catalog.data = { value: Schema.decodeUnknownSync(CatalogJson)(text) }
   }
 
   return entry.catalog.data.value[entry.key]
@@ -250,7 +252,8 @@ const normalize = Effect.fnUntraced(function* (
   text = JSON.stringify(catalog),
   dateCosts?: DateCost[],
 ) {
-  const original: CatalogSource = { data: { text } }
+  const bytes = yield* Effect.promise(() => compress(text, { level: constants.Z_BEST_SPEED }))
+  const original: CatalogSource = { data: { gzip: bytes } }
   const failed: { readonly model: string; readonly issue: unknown }[] = []
   const unknown = new Set<string>()
   const today = utcDay()
@@ -947,7 +950,7 @@ function promoted(experimental: Model.Info["experimental"], promotion: Model.Pro
 }
 
 function applyDateCosts(snapshots: readonly Snapshot[], overrides: readonly DateCost[], today: string) {
-  if (bundledCache.raw?.snapshots === snapshots && bundledCache.day === today && bundledCache.value)
+  if (bundledCache?.catalog.snapshots === snapshots && bundledCache.day === today)
     return bundledCache.value
   if (overrides.length === 0) return snapshots
   const byProvider = new Map<string, Map<string, DateCost["cases"][number]>>()
@@ -990,22 +993,22 @@ export const decodeCompiledSnapshot = (compiled: CompiledSnapshot, today = utcDa
 // the loader with a pre-normalized and gzipped payload, while deferred Node builds
 // read the raw snapshot asset on demand. Cache per isolate until UTC day rollover
 // so date-scoped promo prices stay current across runtimes sharing an isolate.
-const bundledCache: { day?: string; value?: readonly Snapshot[]; digest?: string; raw?: CatalogSnapshot } = {}
+let bundledCache: { day: string; value: readonly Snapshot[]; digest?: string; catalog: CatalogSnapshot } | undefined
 const bundledSnapshot = Effect.gen(function* () {
   const day = utcDay()
-  if (bundledCache.day === day && bundledCache.value) return bundledCache.value
+  if (bundledCache?.day === day) return bundledCache.value
 
   const value = yield* Effect.try(load)
-  const raw = typeof value === "string" ? yield* decodeSnapshotForCompile(value) : undefined
-  const snapshots = raw
-    ? applyDateCosts(raw.snapshots, raw.dateCosts, day)
-    : yield* decodeCompiledSnapshot(value as CompiledSnapshot, day)
-  Object.assign(bundledCache, { day, value: snapshots, raw, digest: typeof value === "string" ? bodyDigest(value) : undefined })
+  const catalog = typeof value === "string"
+    ? yield* decodeSnapshotForCompile(value)
+    : { snapshots: yield* decodeCompiledSnapshot(value, day), dateCosts: [] }
+  const snapshots = applyDateCosts(catalog.snapshots, catalog.dateCosts, day)
+  bundledCache = { day, value: snapshots, catalog, digest: typeof value === "string" ? bodyDigest(value) : undefined }
   return snapshots
 })
 
 const fetchedCatalog = Effect.fnUntraced(function* (text: string, digest: string) {
-  if (bundledCache.digest === digest && bundledCache.raw) return bundledCache.raw
+  if (bundledCache?.digest === digest) return bundledCache.catalog
   const catalog = yield* decodeCatalog(text)
   if (Object.keys(catalog).length > 0) return yield* compileCatalog(catalog, text)
 })
@@ -1015,7 +1018,24 @@ const fetchedCatalog = Effect.fnUntraced(function* (text: string, digest: string
 const cacheKey = (source: string) =>
   source === defaultSource ? "models-dev:v7:catalog" : `models-dev:v7:catalog:${Hash.fast(source)}`
 
-export const bodyDigest = (text: string) => Hash.sha256(text)
+const digestChunkSize = 64 * 1024
+
+export function bodyDigest(text: string) {
+  if (text.length <= digestChunkSize) return Hash.sha256(text)
+
+  // On macOS, hashing the whole string can leave a catalog-sized UTF-8 allocation resident after the hash returns.
+  const hash = createHash("sha256")
+  const encoder = new TextEncoder()
+  const bytes = new Uint8Array(digestChunkSize)
+  let offset = 0
+  while (offset < text.length) {
+    // Include the next code unit so a pair spanning the slice boundary stays intact.
+    const chunk = encoder.encodeInto(text.slice(offset, offset + digestChunkSize + 1), bytes)
+    hash.update(bytes.subarray(0, chunk.written))
+    offset += chunk.read
+  }
+  return hash.digest("hex")
+}
 
 const metaEntry = (updatedAt: number, version: string, digest?: string, etag?: string): typeof CacheMeta.Type => ({
   updatedAt,
@@ -1092,9 +1112,9 @@ export const layer = (options?: Options) =>
         }
         const snapshots = applyDateCosts(parsed, cached.value.dateCosts, utcDay())
         if (cached.value.source) {
-          const { gzip, keys } = cached.value.source
-          const catalog: CatalogSource = { data: { gzip } }
-          snapshots.forEach((snapshot, index) => providerSources.set(snapshot, { catalog, key: keys[index] }))
+          const original = cached.value.source
+          const catalog: CatalogSource = { data: { gzip: decodeBase64(original.gzip) } }
+          snapshots.forEach((snapshot, index) => providerSources.set(snapshot, { catalog, key: original.keys[index] }))
         }
         return { snapshots, meta: cached.value }
       })
@@ -1137,8 +1157,7 @@ export const layer = (options?: Options) =>
       // (Durable Object SQLite caps values below the full catalog size); a boot
       // without a cache hit just refetches.
       const writeCache = Effect.fn("ModelsDev.writeCache")(function* (
-        snapshots: readonly Snapshot[],
-        dateCosts: readonly DateCost[],
+        catalog: CatalogSnapshot,
         etag: string | undefined,
         digest: string,
         text: string,
@@ -1146,13 +1165,18 @@ export const layer = (options?: Options) =>
         const entry = metaEntry(yield* Clock.currentTimeMillis, app.version, digest, etag)
         const ok = yield* tryKV(
           "Failed to cache models.dev catalog",
-          Effect.tryPromise(() => Promise.all([gzipText(JSON.stringify(snapshots)), gzipText(text)])).pipe(
-            Effect.flatMap(([base, gzip]) =>
+          Effect.tryPromise(async () => {
+            const data = providerSources.get(catalog.snapshots[0])?.catalog.data
+            const base = await gzipText(JSON.stringify(catalog.snapshots))
+            const gzip = data && "gzip" in data ? bytesToBase64(data.gzip) : await gzipText(text)
+            return { base, gzip }
+          }).pipe(
+            Effect.flatMap(({ base, gzip }) =>
               kv.set(key, {
                 ...entry,
                 base,
-                dateCosts,
-                source: { gzip, keys: snapshots.map((snapshot) => providerSources.get(snapshot)!.key) },
+                dateCosts: catalog.dateCosts,
+                source: { gzip, keys: catalog.snapshots.map((snapshot) => providerSources.get(snapshot)!.key) },
               }),
             ),
             Effect.andThen(kv.set(metaKey, entry)),
@@ -1185,7 +1209,7 @@ export const layer = (options?: Options) =>
             const digest = bodyDigest(response.text)
             const catalog = yield* fetchedCatalog(response.text, digest)
             if (!catalog) return []
-            yield* writeCache(catalog.snapshots, catalog.dateCosts, response.etag, digest, response.text)
+            yield* writeCache(catalog, response.etag, digest, response.text)
             return applyDateCosts(catalog.snapshots, catalog.dateCosts, utcDay())
           }),
         )
@@ -1232,7 +1256,7 @@ export const layer = (options?: Options) =>
                 yield* Effect.logWarning("Ignored empty models.dev catalog")
                 return
               }
-              yield* writeCache(catalog.snapshots, catalog.dateCosts, response.etag, digest, response.text)
+              yield* writeCache(catalog, response.etag, digest, response.text)
               memory.pending = catalog
               yield* invalidate
               yield* bus.publish(ModelsDev.Event.Refreshed, {}, { global: true })

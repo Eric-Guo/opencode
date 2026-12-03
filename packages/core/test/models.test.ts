@@ -1,6 +1,7 @@
 import { gzipSync } from "node:zlib"
 import { describe, expect, setSystemTime, test } from "bun:test"
 import { Money } from "@opencode/schema/money"
+import { Hash } from "@opencode/util/hash"
 import { Effect, Exit, Fiber, Layer, Ref, Scope, Stream, Tracer } from "effect"
 import { TestClock } from "effect/testing"
 import { HttpClient, HttpClientResponse } from "effect/http"
@@ -22,6 +23,13 @@ import { it } from "./lib/effect"
 
 const cacheKey = "models-dev:v7:catalog"
 const metaKey = `${cacheKey}:meta`
+
+test("model catalog digests match one-shot UTF-8 hashing across chunk boundaries", () => {
+  const prefix = "a".repeat(64 * 1024 - 1)
+  for (const text of ["", prefix, prefix + "b", prefix + "😀" + "模型".repeat(32 * 1024), prefix + "\ud800x"]) {
+    expect(bodyDigest(text)).toBe(Hash.sha256(text))
+  }
+})
 
 test("normalizes permissive interleaved values to compatibility", () => {
   expect(Model.compatibility("reasoning_text")).toEqual({ reasoningField: "reasoning_text" })
@@ -234,9 +242,9 @@ const makeCache = (): MockCache => ({ values: new Map(), reads: [] })
 
 const gzipBase64 = (value: unknown) => gzipSync(JSON.stringify(value)).toString("base64")
 
-const writeCache = (cache: MockCache, data: object, updatedAt = Date.now()) => {
+const writeCache = Effect.fnUntraced(function* (cache: MockCache, data: object, updatedAt = Date.now()) {
   const text = JSON.stringify(data)
-  const { snapshots, dateCosts } = Effect.runSync(ModelsDev.decodeSnapshotForCompile(text))
+  const { snapshots, dateCosts } = yield* ModelsDev.decodeSnapshotForCompile(text)
   cache.values.set(cacheKey, {
     updatedAt,
     digest: bodyDigest(text),
@@ -244,7 +252,7 @@ const writeCache = (cache: MockCache, data: object, updatedAt = Date.now()) => {
     base: gzipBase64(snapshots),
     dateCosts,
   })
-}
+})
 
 const provided = <A, E>(
   state: Ref.Ref<MockState>,
@@ -290,7 +298,7 @@ describe("ModelsDev Service", () => {
           sdk: { aisdk: "@ai-sdk/azure", opencodeai },
         },
       })
-      writeCache(cache, {
+      yield* writeCache(cache, {
         acme: {
           ...fixture.acme,
           models: {
@@ -383,7 +391,7 @@ describe("ModelsDev Service", () => {
   it.live("keeps non-chat models with their type, maps MIME modalities, and skips malformed models", () =>
     Effect.gen(function* () {
       const cache = makeCache()
-      writeCache(cache, {
+      yield* writeCache(cache, {
         acme: {
           ...fixture.acme,
           models: {
@@ -435,7 +443,7 @@ describe("ModelsDev Service", () => {
   it.live("maps per-token text prices, context tiers, and mode multipliers onto cost", () =>
     Effect.gen(function* () {
       const cache = makeCache()
-      writeCache(cache, {
+      yield* writeCache(cache, {
         acme: {
           ...fixture.acme,
           models: {
@@ -966,7 +974,7 @@ describe("ModelsDev Service", () => {
         capabilities: { tools: { supported: false }, reasoning: { supported: false } },
         api,
       })
-      writeCache(cache, {
+      yield* writeCache(cache, {
         acme: {
           id: "acme",
           name: "Acme",
@@ -987,7 +995,7 @@ describe("ModelsDev Service", () => {
   it.live("skips API entries and modes it can't read and keeps the model", () =>
     Effect.gen(function* () {
       const cache = makeCache()
-      writeCache(cache, {
+      yield* writeCache(cache, {
         acme: {
           id: "acme",
           name: "Acme",
@@ -1031,7 +1039,7 @@ describe("ModelsDev Service", () => {
   it.live("reads a models.dev v1 catalog by converting it to v2", () =>
     Effect.gen(function* () {
       const cache = makeCache()
-      writeCache(cache, {
+      yield* writeCache(cache, {
         acme: {
           id: "acme",
           name: "Acme",
@@ -1153,11 +1161,14 @@ describe("ModelsDev Service", () => {
         Effect.gen(function* () {
           const svc = yield* ModelsDev.Service
           const bundled = yield* svc.get()
+          const source = ModelsDev.source(bundled[0])
+          expect(source).toBeDefined()
           expect((yield* Ref.get(state)).calls).toEqual([])
 
           yield* svc.refresh(true)
           const refreshed = yield* svc.get()
-          expect(refreshed === bundled).toBe(true)
+          expect(refreshed).toBe(bundled)
+          expect(ModelsDev.source(refreshed[0])).toBe(source)
 
           return refreshed
         }),
@@ -1239,7 +1250,7 @@ describe("ModelsDev Service", () => {
   it.live("get() caches across calls (later KV writes are ignored until invalidate)", () =>
     Effect.gen(function* () {
       const cache = makeCache()
-      writeCache(cache, fixture)
+      yield* writeCache(cache, fixture)
       const state = yield* Ref.make(initialState)
       const first = yield* provided(
         state,
@@ -1247,7 +1258,7 @@ describe("ModelsDev Service", () => {
         Effect.gen(function* () {
           const svc = yield* ModelsDev.Service
           const a = yield* svc.get()
-          writeCache(cache, fixture2)
+          yield* writeCache(cache, fixture2)
           const b = yield* svc.get()
           return { a, b }
         }),
@@ -1260,7 +1271,7 @@ describe("ModelsDev Service", () => {
   it.live("refresh(true) fetches via HttpClient and updates the cache", () =>
     Effect.gen(function* () {
       const cache = makeCache()
-      writeCache(cache, fixture)
+      yield* writeCache(cache, fixture)
       const state = yield* Ref.make({ ...initialState, body: JSON.stringify(fixture2) })
       const result = yield* provided(
         state,
@@ -1290,7 +1301,7 @@ describe("ModelsDev Service", () => {
   it.live("refresh(false) skips fetch when the KV entry is fresh", () =>
     Effect.gen(function* () {
       const cache = makeCache()
-      writeCache(cache, fixture, Date.now() - 1000)
+      yield* writeCache(cache, fixture, Date.now() - 1000)
       const state = yield* Ref.make({ ...initialState, body: JSON.stringify(fixture2) })
       yield* provided(
         state,
@@ -1307,7 +1318,7 @@ describe("ModelsDev Service", () => {
       const cache = makeCache()
       const updatedAt = Date.now()
       const body = JSON.stringify(fixture)
-      writeCache(cache, fixture, updatedAt)
+      yield* writeCache(cache, fixture, updatedAt)
       const state = yield* Ref.make({ ...initialState, body: JSON.stringify(fixture2) })
       yield* provided(
         state,
@@ -1331,7 +1342,7 @@ describe("ModelsDev Service", () => {
   it.live("refresh(false) fetches when the KV entry is stale", () =>
     Effect.gen(function* () {
       const cache = makeCache()
-      writeCache(cache, fixture, Date.now() - 10 * 60 * 1000)
+      yield* writeCache(cache, fixture, Date.now() - 10 * 60 * 1000)
       const state = yield* Ref.make({ ...initialState, body: JSON.stringify(fixture2) })
       const after = yield* provided(
         state,
@@ -1369,7 +1380,7 @@ describe("ModelsDev Service", () => {
   it.live("refresh publishes Refreshed globally across locations", () =>
     Effect.gen(function* () {
       const cache = makeCache()
-      writeCache(cache, fixture, Date.now() - 10 * 60 * 1000)
+      yield* writeCache(cache, fixture, Date.now() - 10 * 60 * 1000)
       const state = yield* Ref.make({ ...initialState, body: JSON.stringify(fixture2) })
       yield* provided(
         state,
@@ -1414,7 +1425,7 @@ describe("ModelsDev Service", () => {
   it.live("refresh(false) stays quiet when the fetched body matches the cached digest", () =>
     Effect.gen(function* () {
       const cache = makeCache()
-      writeCache(cache, fixture, Date.now() - 10 * 60 * 1000)
+      yield* writeCache(cache, fixture, Date.now() - 10 * 60 * 1000)
       const body = cache.values.get(cacheKey)
       // The server serves a byte-identical body, so the refresh still hits
       // the network but must only record the check time, not publish Refreshed.
@@ -1546,7 +1557,7 @@ describe("ModelsDev Service", () => {
   it.live("refresh(false) republishes once for legacy cache entries without a digest", () =>
     Effect.gen(function* () {
       const cache = makeCache()
-      const { snapshots, dateCosts } = Effect.runSync(ModelsDev.decodeSnapshotForCompile(JSON.stringify(fixture)))
+      const { snapshots, dateCosts } = yield* ModelsDev.decodeSnapshotForCompile(JSON.stringify(fixture))
       cache.values.set(cacheKey, {
         updatedAt: Date.now() - 10 * 60 * 1000,
         version: "unknown",
@@ -1583,7 +1594,7 @@ describe("ModelsDev Service", () => {
   it.live("refresh swallows HTTP errors and leaves cache intact", () =>
     Effect.gen(function* () {
       const cache = makeCache()
-      writeCache(cache, fixture)
+      yield* writeCache(cache, fixture)
       const state = yield* Ref.make({ ...initialState, status: 500, body: "boom" })
       const result = yield* provided(
         state,
@@ -1710,7 +1721,7 @@ describe("ModelsDev Service", () => {
   it.effect("refresh() ignores an empty catalog and skips If-None-Match without a digest", () =>
     Effect.gen(function* () {
       const cache = makeCache()
-      writeCache(cache, fixture, 0)
+      yield* writeCache(cache, fixture, 0)
       const state = yield* Ref.make<MockState>({ ...initialState, body: "{}" })
 
       yield* Effect.gen(function* () {
