@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { Money } from "@opencode/schema/money"
+import { Hash } from "@opencode/util/hash"
 import { Effect, Exit, Fiber, Layer, Ref, Scope, Stream, Tracer } from "effect"
 import { TestClock } from "effect/testing"
 import { HttpClient, HttpClientResponse } from "effect/http"
@@ -21,6 +22,13 @@ import { it } from "./lib/effect"
 
 const cacheKey = "models-dev:v4:catalog"
 const metaKey = `${cacheKey}:meta`
+
+test("model catalog digests match one-shot UTF-8 hashing across chunk boundaries", () => {
+  const prefix = "a".repeat(64 * 1024 - 1)
+  for (const text of ["", prefix, prefix + "b", prefix + "😀" + "模型".repeat(32 * 1024), prefix + "\ud800x"]) {
+    expect(bodyDigest(text)).toBe(Hash.sha256(text))
+  }
+})
 
 test("normalizes permissive interleaved values to compatibility", () => {
   expect(Model.compatibility("reasoning_text")).toEqual({ reasoningField: "reasoning_text" })
@@ -966,11 +974,14 @@ describe("ModelsDev Service", () => {
         Effect.gen(function* () {
           const svc = yield* ModelsDev.Service
           const bundled = yield* svc.get()
+          const source = ModelsDev.source(bundled[0])
+          expect(source).toBeDefined()
           expect((yield* Ref.get(state)).calls).toEqual([])
 
           yield* svc.refresh(true)
           const refreshed = yield* svc.get()
-          expect(refreshed === bundled).toBe(true)
+          expect(refreshed).toBe(bundled)
+          expect(ModelsDev.source(refreshed[0])).toBe(source)
 
           return refreshed
         }),
