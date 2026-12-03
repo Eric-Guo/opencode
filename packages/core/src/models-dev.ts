@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto"
+import { promisify } from "node:util"
+import { constants, gzip, gunzipSync } from "node:zlib"
 import { Cause, Clock, Context, Duration, Effect, Layer, Option, Result, Schedule, Schema, Semaphore } from "effect"
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { ConfigProvider } from "@opencode/schema/config/provider"
@@ -190,17 +193,20 @@ const Subscription = Schema.Struct({
 })
 const decodeSubscription = Schema.decodeUnknownOption(Subscription)
 
-type CatalogSource = { data: { text: string } | { value: Record<string, unknown> } }
+const compress = promisify(gzip)
 
-// Share the original JSON with cache validation; decode only when source() is used.
+type CatalogSource = { data: { gzip: Uint8Array } | { value: Record<string, unknown> } }
+
+// Keep one compressed catalog for all providers. The first source lookup replaces it with the parsed JSON.
 const providerSources = new WeakMap<Snapshot, { catalog: CatalogSource; key: string }>()
 
 export function source(snapshot: Snapshot) {
   const entry = providerSources.get(snapshot)
   if (!entry) return
 
-  if ("text" in entry.catalog.data) {
-    entry.catalog.data = { value: Schema.decodeUnknownSync(CatalogJson)(entry.catalog.data.text) }
+  if ("gzip" in entry.catalog.data) {
+    const text = gunzipSync(entry.catalog.data.gzip).toString("utf8")
+    entry.catalog.data = { value: Schema.decodeUnknownSync(CatalogJson)(text) }
   }
 
   return entry.catalog.data.value[entry.key]
@@ -241,10 +247,11 @@ const normalize = Effect.fnUntraced(function* (
   text = JSON.stringify(catalog),
   dateCosts?: DateCost[],
 ) {
-  const bundled = bundledCatalog(text, speeds)
-  if (bundled) return bundled.snapshot
+  const bundled = bundledCache.values.get(speeds)
+  if (bundled?.digest && bundled.digest === bodyDigest(text)) return bundled.snapshots
 
-  const original: CatalogSource = { data: { text } }
+  const bytes = yield* Effect.promise(() => compress(text, { level: constants.Z_BEST_SPEED }))
+  const original: CatalogSource = { data: { gzip: bytes } }
   const failed: { readonly model: string; readonly issue: unknown }[] = []
   const unknown = new Set<string>()
   const today = utcDay()
@@ -859,42 +866,51 @@ export const decodeCompiledSnapshot = (compiled: CompiledSnapshot, speeds = fals
 // read the raw snapshot asset on demand. Cached once per flag value per isolate
 // (invalidated on UTC day rollover for date-scoped promo prices) because one
 // isolate can host many runtimes (Cloudflare colocates Durable Object instances).
-const bundledCache: { day?: string; readonly values: Map<boolean, readonly Snapshot[]> } = { values: new Map() }
-const bundledSnapshot = (speeds: boolean) =>
-  Effect.suspend(() => {
-    const day = utcDay()
-    if (bundledCache.day !== day) {
-      bundledCache.day = day
-      bundledCache.values.clear()
-    }
-    const cached = bundledCache.values.get(speeds)
-    if (cached) return Effect.succeed(cached)
-    return Effect.try(load).pipe(
-      Effect.flatMap((value) =>
-        typeof value === "string" ? decodeSnapshot(value, speeds) : decodeCompiledSnapshot(value, speeds, day),
-      ),
-      Effect.tap((snapshot) => Effect.sync(() => bundledCache.values.set(speeds, snapshot))),
-    )
-  })
+const bundledCache: {
+  day?: string
+  readonly values: Map<boolean, { snapshots: readonly Snapshot[]; digest?: string }>
+} = { values: new Map() }
 
-function bundledCatalog(text: string, speeds = false) {
+const bundledSnapshot = Effect.fnUntraced(function* (speeds: boolean) {
+  const day = utcDay()
+  if (bundledCache.day !== day) {
+    bundledCache.day = day
+    bundledCache.values.clear()
+  }
   const cached = bundledCache.values.get(speeds)
-  if (!cached) return
+  if (cached) return cached.snapshots
 
-  const data = providerSources.get(cached[0])?.catalog.data
-  if (!data || !("text" in data) || data.text !== text) return
-
-  // A refresh can fetch the bundled body unchanged. Reuse its definitions and
-  // original text rather than retaining another complete catalog.
-  return { text: data.text, snapshot: cached }
-}
+  const value = yield* Effect.try(load)
+  const snapshots = yield* typeof value === "string"
+    ? decodeSnapshot(value, speeds)
+    : decodeCompiledSnapshot(value, speeds, day)
+  bundledCache.values.set(speeds, { snapshots, digest: typeof value === "string" ? bodyDigest(value) : undefined })
+  return snapshots
+})
 
 // Versioned so an entry cached for another catalog query is never read: v1 was the v1 API, v2 had no realtime models,
 // v3 no embedding or transcription models.
 const cacheKey = (source: string) =>
   source === defaultSource ? "models-dev:v4:catalog" : `models-dev:v4:catalog:${Hash.fast(source)}`
 
-export const bodyDigest = (text: string) => Hash.sha256(text)
+const digestChunkSize = 64 * 1024
+
+export function bodyDigest(text: string) {
+  if (text.length <= digestChunkSize) return Hash.sha256(text)
+
+  // On macOS, hashing the whole string can leave a catalog-sized UTF-8 allocation resident after the hash returns.
+  const hash = createHash("sha256")
+  const encoder = new TextEncoder()
+  const bytes = new Uint8Array(digestChunkSize)
+  let offset = 0
+  while (offset < text.length) {
+    // Include the next code unit so a pair spanning the slice boundary stays intact.
+    const chunk = encoder.encodeInto(text.slice(offset, offset + digestChunkSize + 1), bytes)
+    hash.update(bytes.subarray(0, chunk.written))
+    offset += chunk.read
+  }
+  return hash.digest("hex")
+}
 
 const metaEntry = (updatedAt: number, digest?: string, etag?: string): typeof CacheMeta.Type => ({
   updatedAt,
@@ -926,7 +942,7 @@ export const layer = (options?: Options) =>
       const metaKey = `${key}:meta`
       const ttl = Duration.minutes(5)
       const lock = Semaphore.makeUnsafe(1)
-      let validatedBody: string | undefined
+      let validatedDigest: string | undefined
       // Free the multi-MB rows cached under earlier keys.
       yield* Effect.forEach(
         ["models-dev:", "models-dev:v2:", "models-dev:v3:"].map((prefix) => key.replace("models-dev:v4:", prefix)),
@@ -948,13 +964,13 @@ export const layer = (options?: Options) =>
         const value = yield* kv.get(key)
         const cached = Schema.decodeUnknownOption(Cache)(value)
         if (Option.isSome(cached)) {
-          // Compare the actual JSON so corrupted data cannot reuse valid metadata. The same
-          // text backs source(), avoiding both a second parsed catalog and repeated hashing.
-          if (cached.value.body === validatedBody) return { ...cached.value, body: validatedBody, catalog: undefined }
+          // Hash the body itself: KV metadata can still describe a previously valid body.
+          const digest = bodyDigest(cached.value.body)
+          if (digest === validatedDigest) return { ...cached.value, catalog: undefined }
 
           const catalog = Schema.decodeUnknownOption(CatalogJson)(cached.value.body)
           if (Option.isSome(catalog)) {
-            validatedBody = cached.value.body
+            validatedDigest = digest
             return { ...cached.value, catalog: catalog.value }
           }
         }
@@ -1013,7 +1029,7 @@ export const layer = (options?: Options) =>
           kv.set(key, { updatedAt: entry.updatedAt, digest, body: text }).pipe(Effect.andThen(kv.set(metaKey, entry))),
         )
         memory.meta = ok ? undefined : entry
-        validatedBody = bundledCatalog(text)?.text ?? text
+        validatedDigest = digest
       })
 
       const fetchAndWrite = Effect.fn("ModelsDev.fetchAndWrite")(function* () {
