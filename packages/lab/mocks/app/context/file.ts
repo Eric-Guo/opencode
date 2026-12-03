@@ -24,6 +24,8 @@ export function selectionFromLines(selection?: SelectedLineRange): FileSelection
 
 const pool = ["src/session/timeline.tsx", "src/session/composer.tsx", "src/composer/composer.tsx", "README.md"]
 
+export const FileContext = createContext<ReturnType<typeof useFile>>()
+
 export function useFile() {
   return {
     tab(path: string) {
