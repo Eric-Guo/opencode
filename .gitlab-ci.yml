@@ -84,7 +84,17 @@ check:
   variables:
     # lint:changed needs the MR diff base even when it predates the shallow checkout.
     GIT_DEPTH: "0"
+    WINDOWS_PACKAGE_VERSION: !reference [build, variables, OPENCODE_VERSION]
   script:
+    - |
+      node -e '
+        const expected = require("./packages/desktop/package.json").version;
+        const actual = process.env.WINDOWS_PACKAGE_VERSION;
+        if (actual !== expected) {
+          console.error(`Windows build OPENCODE_VERSION (${actual ?? "unset"}) must match packages/desktop/package.json (${expected}).`);
+          process.exit(1);
+        }
+      '
     - bun run check
     - |
       if [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then
@@ -187,7 +197,7 @@ build:
   variables:
     GIT_SUBMODULE_STRATEGY: none
     OPENCODE_TARGET: windows-x64
-    OPENCODE_VERSION: "2.4.2"
+    OPENCODE_VERSION: "2.4.3"
     OPENCODE_DESKTOP_EXTENSION: "$CI_PROJECT_DIR/packages/desktop-tab"
   before_script:
     - !reference [default, before_script]
