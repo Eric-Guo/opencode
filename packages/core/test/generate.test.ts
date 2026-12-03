@@ -312,6 +312,8 @@ testEffect(Layer.empty).effect("attributes each stateless completion without cre
   }),
 )
 
+const decisionModels = await decisionCatalog()
+
 describe("image and decision generation", () => {
   const catalog = [
     Info.make({
@@ -344,7 +346,7 @@ describe("image and decision generation", () => {
       package: "@opencode/ai/providers/openai-compatible/decisions",
     }),
   ].concat(
-    decisionCatalog(),
+    decisionModels,
     (() => {
       const gemini = Info.make({
         ...Info.default(Provider.ID.make("google"), ID.make("gemini-3.1-flash-image")),
@@ -779,7 +781,7 @@ describe("image and decision generation", () => {
 })
 
 // Decision models decoded from models.dev data the way the catalog is, so `media_input` flows from the source.
-function decisionCatalog() {
+async function decisionCatalog() {
   const model = (id: string, compatibility?: Record<string, string>) => ({
     id,
     type: "decision",
@@ -797,7 +799,7 @@ function decisionCatalog() {
       },
     },
   })
-  const snapshot = Effect.runSync(
+  const snapshot = await Effect.runPromise(
     ModelsDev.decodeSnapshot(
       JSON.stringify({
         "decide-host": {
