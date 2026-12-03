@@ -1,6 +1,6 @@
 import path from "node:path"
 import { expect, test } from "bun:test"
-import { Duration, Effect, Fiber, Layer, Stream } from "effect"
+import { Deferred, Duration, Effect, Fiber, Layer, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import type { VideoStatus } from "@opencode/ai/effect"
 import { Database } from "@opencode/core/database/database"
@@ -35,9 +35,9 @@ const provider = () => ({
   status: new Map<string, VideoStatus>(),
   cancelled: [] as string[],
 })
-type State = ReturnType<typeof provider>
+type State = ReturnType<typeof provider> & { readonly beforeStatus?: Effect.Effect<void> }
 
-const app = (dir: string, state: State) =>
+const app = (dir: string, state: State, replacements: LayerNode.Replacements = []) =>
   AppNodeBuilder.build(
     LayerNode.group([VideoGeneration.node, BlobStore.node, Database.node, KV.node, LocationServiceMap.node]),
     [
@@ -56,7 +56,10 @@ const app = (dir: string, state: State) =>
               decisions: () => Effect.die("unused"),
               video: {
                 start: () => Effect.sync(() => ({ id: `remote_${++state.submitted}` })),
-                status: (_, remote) => Effect.sync(() => state.status.get(remote) ?? { status: "running" }),
+                status: (_, remote) =>
+                  (state.beforeStatus ?? Effect.void).pipe(
+                    Effect.map(() => state.status.get(remote) ?? { status: "running" }),
+                  ),
                 result: () =>
                   Effect.succeed([
                     { mime: "video/mp4", stream: Stream.make(mp4) },
@@ -69,6 +72,7 @@ const app = (dir: string, state: State) =>
           deps: [],
         }),
       ),
+      ...replacements,
     ],
   )
 
@@ -153,6 +157,61 @@ it.effect("waits for a job to finish and cancels a running one", () =>
         _tag: "VideoGeneration.NotFoundError",
       })
     }).pipe(Effect.provide(app(dir, state)))
+  }),
+)
+
+it.effect("does not poll a video that finished after the scheduler scanned it", () =>
+  Effect.gen(function* () {
+    const dir = (yield* tmpdirScoped("opencode-generation-")).path
+    const releaseStatus = yield* Deferred.make<void>()
+    const scanPaused = yield* Deferred.make<void>()
+    const releaseScan = yield* Deferred.make<void>()
+    const nextScan = yield* Deferred.make<void>()
+    let polls = 0
+    const state = {
+      ...provider(),
+      beforeStatus: Effect.suspend(() => {
+        polls++
+        return polls === 1 ? Deferred.await(releaseStatus) : Effect.void
+      }),
+    }
+    state.status.set("remote_1", { status: "completed" })
+
+    const pauseScan = KV.node.replace(
+      KV.node.mapLayer((base) =>
+        Layer.effect(
+          KV.Service,
+          Effect.map(KV.Service, (kv) =>
+            KV.Service.of({
+              ...kv,
+              scan: (options) =>
+                kv.scan(options).pipe(
+                  Effect.tap(() =>
+                    Effect.gen(function* () {
+                      if (options.prefix !== "video:" || polls === 0) return
+                      // Hold the next snapshot while the in-flight check records completion.
+                      if (yield* Deferred.succeed(scanPaused, undefined)) return yield* Deferred.await(releaseScan)
+                      yield* Deferred.succeed(nextScan, undefined)
+                    }),
+                  ),
+                ),
+            }),
+          ),
+        ).pipe(Layer.provide(base)),
+      ),
+    )
+
+    yield* Effect.gen(function* () {
+      const generations = yield* VideoGeneration.Service
+      const job = yield* generations.start({ model, prompt: "a cat" })
+      yield* advance(() => Deferred.isDoneUnsafe(scanPaused))
+      yield* Deferred.succeed(releaseStatus, undefined)
+      yield* eventually(generations.get(job.id), (job) => job.status === "completed")
+
+      yield* Deferred.succeed(releaseScan, undefined)
+      yield* advance(() => Deferred.isDoneUnsafe(nextScan))
+      expect(polls).toBe(1)
+    }).pipe(Effect.provide(app(dir, state, [pauseScan])))
   }),
 )
 
