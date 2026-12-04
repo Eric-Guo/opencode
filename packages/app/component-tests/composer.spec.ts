@@ -519,14 +519,12 @@ test("keeps command selection on the keyboard until the pointer moves", async ({
 
   const input = component.getByRole("textbox", { name: "Prompt", exact: true })
 
-  const menu = component.locator('[data-component="composer-suggestions"]')
-
+  const menu = component.getByRole("listbox", { name: "Commands", exact: true })
   const testCommand = menu.getByRole("option", { name: "/test", exact: true })
-
   const review = menu.getByRole("option", { name: "/review", exact: true })
 
   await page.evaluate(() => document.fonts.ready.then(() => undefined))
-  await expect(testCommand).toHaveAttribute("data-active", "")
+  await expect(testCommand).toHaveAttribute("aria-selected", "true")
 
   const box = await review.boundingBox()
 
@@ -536,16 +534,16 @@ test("keeps command selection on the keyboard until the pointer moves", async ({
   await expect(menu).toHaveCount(0)
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
   await input.fill("/")
-  await expect(testCommand).toHaveAttribute("data-active", "")
+  await expect(testCommand).toHaveAttribute("aria-selected", "true")
   await expect(review).toHaveCSS("background-color", "rgba(0, 0, 0, 0)")
 
   // Layout changes can deliver pointer events without any actual mouse movement.
   await review.dispatchEvent("pointermove", { movementX: 0, movementY: 0 })
-  await expect(testCommand).toHaveAttribute("data-active", "")
+  await expect(testCommand).toHaveAttribute("aria-selected", "true")
 
   await page.mouse.move(box.x + box.width / 2 + 2, box.y + box.height / 2)
-  await expect(review).toHaveAttribute("data-active", "")
-  await expect(testCommand).not.toHaveAttribute("data-active")
+  await expect(review).toHaveAttribute("aria-selected", "true")
+  await expect(testCommand).toHaveAttribute("aria-selected", "false")
 })
 
 test("grows suggestions while preserving visible timeline context", async ({ mount }) => {
