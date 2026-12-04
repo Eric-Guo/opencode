@@ -1,8 +1,8 @@
 import { expect, test, type Page } from "@playwright/test"
-import type { ConfigEntry, OpenCodeEvent, SessionMessageInfo, WorktreeDirectory } from "@opencode/client/promise"
+import type { ConfigEntry, OpenCodeEvent, WorktreeDirectory } from "@opencode/client/promise"
 import { isMac, NO_PROVIDER, REMOTE_SERVER, SERVER, holdRoute, project, seed, session, sessionHref } from "../utils/app"
 import { openWithDirection } from "../utils/direction"
-import { mockMissingLocation, mockOpenCodeServer } from "../utils/mock-server"
+import { mockMissingLocation, mockOpenCodeServer, type MockServerConfig } from "../utils/mock-server"
 import { mockRemoteServer, mockWorkspace, openSession, openSettings, type WorkspaceInput } from "../utils/workspace"
 import { CONSOLE_URL, consoleGateway, consoleSignIn } from "../utils/console"
 import { recordNotifications } from "../utils/notifications"
@@ -331,7 +331,7 @@ for (const direction of ["ltr", "rtl"] as const) {
         { id: childID, parentID: id, title: "Inspect capsule" },
       ],
       sessionStatus: { [id]: { type: "busy" }, [childID]: { type: "busy" } },
-      pageMessages: (): { items: SessionMessageInfo[] } => ({
+      pageMessages: (): ReturnType<MockServerConfig["pageMessages"]> => ({
         items: [
           { id: "msg_activity_user", type: "user", text: "Inspect the activity capsule", time: { created: 1 } },
           {
