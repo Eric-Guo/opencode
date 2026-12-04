@@ -1,6 +1,8 @@
 import { expect, type Page, type Request } from "@playwright/test"
-import type { SessionMessageInfo } from "@opencode/client/promise"
+import type { Project, SessionMessageInfo } from "@opencode/client/promise"
 import { base64Encode, checksum } from "@opencode/util/encode"
+import { Predicate, type Schema } from "effect"
+import type { MockProject, MockSession } from "./mock-server"
 
 // The mocked default server. Production builds connect to their own origin, so CI points this at the app.
 export const SERVER = `http://${process.env.PLAYWRIGHT_SERVER_HOST ?? "127.0.0.1"}:${process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"}`
@@ -43,6 +45,8 @@ export type TabSeed =
   | { session: string; server?: string }
   | { draft: string; directory: string; server?: string }
 
+type SettingsSeed = Readonly<Record<string, Schema.Json | undefined>>
+
 export type SeedInput = {
   servers?: (string | { url: string; name?: string })[]
   // Project IDs this client has used, which Home lists. Key `local` is the default server; other keys are origins.
@@ -52,12 +56,12 @@ export type SeedInput = {
   // A string is a session ID on the default server.
   tabs?: TabSeed[]
   // Keyed by session ID on the default server.
-  panes?: Record<string, Record<string, unknown>>
-  settings?: Record<string, unknown>
+  panes?: Record<string, Schema.JsonObject>
+  settings?: SettingsSeed
   locale?: string
   theme?: { id: string; scheme: "light" | "dark" }
   // Any other storage key. Strings are written as is, other values as JSON.
-  storage?: Record<string, unknown>
+  storage?: Schema.JsonObject
 }
 
 const seeds = { next: 0 }
@@ -72,14 +76,17 @@ export async function seed(page: Page, input: SeedInput) {
       if (sessionStorage.getItem(marker)) return
       sessionStorage.setItem(marker, "1")
 
-      const plain = (value: unknown): value is Record<string, unknown> =>
-        !!value && typeof value === "object" && !Array.isArray(value)
+      // Playwright serializes this function, so its JSON object check must live inside the callback.
+      const plain = (value: Schema.Json | undefined): value is Schema.JsonObject =>
+        value != null && Object.getPrototypeOf(value) === Object.prototype
 
       entries.forEach(([key, value, merge]) => {
-        const current: unknown = merge ? JSON.parse(localStorage.getItem(key) ?? "null") : undefined
+        const current: Schema.Json = merge ? JSON.parse(localStorage.getItem(key) ?? "null") : null
 
         if (!plain(current)) return localStorage.setItem(key, value)
-        const next: Record<string, unknown> = JSON.parse(value)
+        const next: Schema.Json = JSON.parse(value)
+
+        if (!plain(next)) return localStorage.setItem(key, value)
 
         const merged = Object.entries({ ...current, ...next }).map(([field, item]) => {
           const before = current[field]
@@ -96,56 +103,58 @@ export async function seed(page: Page, input: SeedInput) {
 }
 
 function storageEntries(input: SeedInput): [string, string, boolean][] {
-  const server = {
-    ...(input.usedProjects ? { usedProjectIDs: input.usedProjects } : {}),
-    ...(input.legacyProjects ? { projects: input.legacyProjects } : {}),
-    ...(input.servers
-      ? {
-          list: input.servers.map((item) =>
-            typeof item === "string" ? item : { type: "http", displayName: item.name, http: { url: item.url } },
-          ),
-        }
-      : {}),
+  const server: Record<string, Schema.Json> = {}
+
+  if (input.usedProjects) server.usedProjectIDs = input.usedProjects
+
+  if (input.legacyProjects) server.projects = input.legacyProjects
+
+  if (input.servers) {
+    server.list = input.servers.map((item) => {
+      if (Predicate.isString(item)) return item
+      const entry = { type: "http", http: { url: item.url } }
+
+      return item.name === undefined ? entry : { ...entry, displayName: item.name }
+    })
   }
 
-  const values: Record<string, unknown> = {
-    ...(Object.keys(server).length ? { "opencode.global.dat:server": server } : {}),
-    ...(input.tabs ? { "opencode.window.browser.dat:tabs": input.tabs.map(tabEntry) } : {}),
-    ...(input.panes
-      ? {
-          "opencode.window.browser.dat:tabs.panes": Object.fromEntries(
-            Object.entries(input.panes).map(([sessionID, pane]) => [tabKey(sessionID), pane]),
-          ),
-        }
-      : {}),
-    ...(input.settings ? { "settings.v3": input.settings } : {}),
-    ...(input.locale ? { "opencode.global.dat:language": { locale: input.locale } } : {}),
-    ...(input.theme ? { "opencode-theme-id": input.theme.id, "opencode-color-scheme": input.theme.scheme } : {}),
-    ...input.storage,
+  const values: Record<string, Schema.Json | SettingsSeed> = {}
+
+  if (Object.keys(server).length) values["opencode.global.dat:server"] = server
+
+  if (input.tabs) values["opencode.window.browser.dat:tabs"] = input.tabs.map(tabEntry)
+
+  if (input.panes) {
+    values["opencode.window.browser.dat:tabs.panes"] = Object.fromEntries(
+      Object.entries(input.panes).map(([sessionID, pane]) => [tabKey(sessionID), pane]),
+    )
   }
 
-  return Object.entries(values).map(([key, value]) => [
+  if (input.settings) values["settings.v3"] = input.settings
+
+  if (input.locale) values["opencode.global.dat:language"] = { locale: input.locale }
+
+  if (input.theme) {
+    values["opencode-theme-id"] = input.theme.id
+    values["opencode-color-scheme"] = input.theme.scheme
+  }
+
+  return Object.entries({ ...values, ...input.storage }).map(([key, value]) => [
     key,
-    // SAFETY: storage accepts raw strings and JSON values; strings must remain byte-for-byte while objects may merge.
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof
-    typeof value === "string" ? value : JSON.stringify(value),
-    // SAFETY: only JSON objects support the harness's shallow storage merge; scalars and arrays replace previous values.
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof
-    !!value && typeof value === "object" && !Array.isArray(value),
+    Predicate.isString(value) ? value : JSON.stringify(value),
+    Predicate.isObject(value),
   ])
 }
 
-function tabEntry(tab: TabSeed) {
-  // SAFETY: TabSeed explicitly permits a bare session ID as well as structured session/draft entries.
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof
-  if (typeof tab === "string") return { type: "session", server: SERVER, sessionId: tab }
+function tabEntry(tab: TabSeed): Schema.JsonObject {
+  if (Predicate.isString(tab)) return { type: "session", server: SERVER, sessionId: tab }
 
   if ("session" in tab) return { type: "session", server: tab.server ?? SERVER, sessionId: tab.session }
 
   return { type: "draft", draftID: tab.draft, server: tab.server ?? SERVER, directory: tab.directory }
 }
 
-export function project(input: { id: string; directory: string; name?: string } & Record<string, unknown>) {
+export function project(input: Omit<MockProject, "time"> & { directory: string; time?: Project["time"] }) {
   const { directory, ...rest } = input
 
   return {
@@ -154,18 +163,13 @@ export function project(input: { id: string; directory: string; name?: string } 
     name: directory.split(/[\\/]/).at(-1),
     vcs: "git",
     time: { created: T0, updated: T0, active: T0 },
-    sandboxes: [] as string[],
+    sandboxes: Array<string>(),
     myTodo: { project_id: 1, project_name: "Test PLM project", work_package_id: 42 },
     ...rest,
   }
 }
 
-export function session(
-  input: { id: string; directory: string; title?: string; projectID?: string; created?: number } & Record<
-    string,
-    unknown
-  >,
-) {
+export function session(input: MockSession & { directory: string }) {
   const { created = T0, ...rest } = input
 
   return {
@@ -177,7 +181,7 @@ export function session(
   }
 }
 
-export type ModelSeed = { id: string; name: string } & Record<string, unknown>
+export type ModelSeed = Schema.JsonObject & { id: string; name: string }
 
 // A connected `opencode` provider whose first model is the default.
 export function provider(...models: ModelSeed[]) {
