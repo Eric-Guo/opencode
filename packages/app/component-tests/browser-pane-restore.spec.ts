@@ -223,11 +223,14 @@ test.beforeEach(async ({ mount, page }) => {
       pruneKeys: layoutKeys.pruneSessionKeys,
     })
   }, modules)
+
+  // The fixture starts on Alpha. Register it before a test switches to Beta.
+  const root = page.getByTestId("browser-region-fixture")
+  await expect(root.getByText("Registrations: 1", { exact: true })).toBeVisible()
 })
 
 test("routes an exact HTML file to the pane and reports an unavailable pane instead of opening a file preview", async ({ page }) => {
   const root = page.getByTestId("browser-region-fixture")
-  await expect(root.getByText("Registrations: 1", { exact: true })).toBeVisible()
   const open = root.getByRole("button", { name: "Open workspace HTML" })
   await open.click()
   await expect(root.getByText("file:///repo/report.html", { exact: true })).toBeVisible()
@@ -240,7 +243,6 @@ test("routes an exact HTML file to the pane and reports an unavailable pane inst
 test("closes a blank browser tab from its address field without closing the session", async ({ page }) => {
   const root = page.getByTestId("browser-region-fixture")
   const outside = root.getByRole("button", { name: "Beta", exact: true })
-  await expect(root.getByText("Registrations: 1", { exact: true })).toBeVisible()
   await outside.click()
   await expect(root.getByText("Registrations: 2", { exact: true })).toBeVisible()
   await root.getByRole("button", { name: "Blank page", exact: true }).click()
@@ -267,7 +269,6 @@ test("closes a blank browser tab from its address field without closing the sess
 test("toggles the element picker from the shortcut only inside the browser pane", async ({ page }) => {
   const root = page.getByTestId("browser-region-fixture")
   const outside = root.getByRole("button", { name: "Beta", exact: true })
-  await expect(root.getByText("Registrations: 1", { exact: true })).toBeVisible()
   await outside.click()
   await expect(root.getByText("Registrations: 2", { exact: true })).toBeVisible()
 
@@ -311,7 +312,6 @@ test("keeps in-page shortcuts in the editor and forwards toolbar, review and clo
     .frameLocator('iframe[title="Browser page"]')
     .getByRole("textbox", { name: "Editor page input", exact: true })
 
-  await expect(root.getByText("Registrations: 1", { exact: true })).toBeVisible()
   await root.getByRole("button", { name: "Beta", exact: true }).click()
   await expect(root.getByText("Registrations: 2", { exact: true })).toBeVisible()
   await root.getByRole("button", { name: "First inventory", exact: true }).click()
@@ -372,7 +372,6 @@ test(
     const composer = root.getByRole("textbox", { name: "Composer", exact: true })
     const side = root.getByTestId("side-state")
 
-    await expect(root.getByText("Registrations: 1", { exact: true })).toBeVisible()
     await root.getByRole("button", { name: "Beta", exact: true }).click()
     await expect(root.getByText("Registrations: 2", { exact: true })).toBeVisible()
     await root.getByRole("button", { name: "Blank page", exact: true }).click()
@@ -400,7 +399,6 @@ test("⌘T inside the browser pane opens the side panel's New tab, and a session
   const opens = root.getByTestId("browser-opens")
   const sessions = root.getByTestId("new-sessions")
   const newTabs = root.getByTestId("side-new-tabs")
-  await expect(root.getByText("Registrations: 1", { exact: true })).toBeVisible()
   await outside.click()
   await expect(root.getByText("Registrations: 2", { exact: true })).toBeVisible()
   await root.getByRole("button", { name: "First inventory", exact: true }).click()
@@ -451,7 +449,6 @@ test("the side panel's New tab opens what its address field names in a browser t
   const panel = page.locator("#review-panel")
   const field = root.getByTestId("side-new-tab-view").getByRole("combobox", { name: "Browser address", exact: true })
   const opens = root.getByTestId("browser-opens")
-  await expect(root.getByText("Registrations: 1", { exact: true })).toBeVisible()
   await root.getByRole("button", { name: "Beta", exact: true }).click()
   await root.getByRole("button", { name: "First inventory", exact: true }).click()
   await expect(root.getByTestId("selected")).toHaveText(/^browser:/)
@@ -482,7 +479,6 @@ test("⌘T and ⌘W follow focus: side tabs inside the side panel, session tabs 
   const sessions = root.getByTestId("new-sessions")
   const opens = root.getByTestId("browser-opens")
   const newTab = root.getByTestId("side-new-tab")
-  await expect(root.getByText("Registrations: 1", { exact: true })).toBeVisible()
   await outside.click()
   await root.getByRole("button", { name: "First inventory", exact: true }).click()
   await expect(root.getByTestId("selected")).toHaveText(/^browser:/)
@@ -534,7 +530,6 @@ test("⌘L selects the browser address from the page and the pane, and nowhere e
         input.selectionEnd === input.value.length,
     )
 
-  await expect(root.getByText("Registrations: 1", { exact: true })).toBeVisible()
   await outside.click()
   await root.getByRole("button", { name: "First inventory", exact: true }).click()
   await expect(root.getByTestId("selected")).toHaveText(/^browser:/)
@@ -563,7 +558,6 @@ test("reloads the browser tab with ⌘R inside the pane and leaves it to the win
   const outside = root.getByRole("button", { name: "Beta", exact: true })
   const address = root.locator("#browser-panel").getByRole("combobox", { name: "Browser address", exact: true })
   const reloads = root.getByTestId("browser-reloads")
-  await expect(root.getByText("Registrations: 1", { exact: true })).toBeVisible()
   await outside.click()
   await expect(root.getByText("Registrations: 2", { exact: true })).toBeVisible()
   await root.getByRole("button", { name: "First inventory", exact: true }).click()
@@ -597,7 +591,6 @@ test("keeps blank browser tabs when adding tabs and selecting another panel", as
   const root = page.getByTestId("browser-region-fixture")
   const mac = await page.evaluate(() => /Mac|iPhone|iPad|iPod/.test(navigator.platform))
   const address = root.locator("#browser-panel").getByRole("combobox", { name: "Browser address", exact: true })
-  await expect(root.getByText("Registrations: 1", { exact: true })).toBeVisible()
   await root.getByRole("button", { name: "Beta", exact: true }).click()
   await expect(root.getByText("Registrations: 2", { exact: true })).toBeVisible()
   await root.getByRole("button", { name: "Blank page", exact: true }).click()
@@ -622,7 +615,6 @@ test("a new tab request that opened no blank tab leaves a later blank page's add
   const mac = await page.evaluate(() => /Mac|iPhone|iPad|iPod/.test(navigator.platform))
   const address = root.locator("#browser-panel").getByRole("combobox", { name: "Browser address", exact: true })
   const composer = root.getByRole("textbox", { name: "Composer", exact: true })
-  await expect(root.getByText("Registrations: 1", { exact: true })).toBeVisible()
   await root.getByRole("button", { name: "Beta", exact: true }).click()
   await root.getByRole("button", { name: "First inventory", exact: true }).click()
   await expect(root.getByRole("tab", { name: "Preview", exact: true })).toHaveAttribute("aria-selected", "true")
@@ -655,7 +647,6 @@ test("reopens a closed browser tab with ⌘⇧T after the side panel and a sessi
       [target, mac] as const,
     )
 
-  await expect(root.getByText("Registrations: 1", { exact: true })).toBeVisible()
   await outside.click()
   await expect(root.getByText("Registrations: 2", { exact: true })).toBeVisible()
   await root.getByRole("button", { name: "First inventory", exact: true }).click()
@@ -686,7 +677,6 @@ test("selects side tabs with ⌘1–9 and ⇧⌘[ ] inside the side panel and se
   const panel = page.locator("#review-panel")
   const editor = page.frameLocator('iframe[title="Browser page"]').getByRole("textbox", { name: "Editor page input" })
   const selected = root.getByTestId("selected")
-  await expect(root.getByText("Registrations: 1", { exact: true })).toBeVisible()
   await outside.click()
   await root.getByRole("button", { name: "First inventory", exact: true }).click()
   await expect(selected).toHaveText(/^browser:/)
@@ -717,7 +707,6 @@ test("selects side tabs with ⌘1–9 and ⇧⌘[ ] inside the side panel and se
 test("keeps a restored browser tab with no saved page selected and undrawn until the desktop's first inventory", async ({ page }) => {
   const root = page.getByTestId("browser-region-fixture")
   const tabs = root.getByRole("tab")
-  await expect(root.getByText("Registrations: 1", { exact: true })).toBeVisible()
   await expect(tabs).toHaveText(["alpha.ts"])
 
   // Beta was left on its browser tab, which the desktop has not reported yet and no earlier run saved a title for.
@@ -1211,7 +1200,6 @@ test(
   async ({ page }) => {
     const root = page.getByTestId("browser-region-fixture")
     const tabs = root.getByRole("tab")
-    await expect(root.getByText("Registrations: 1", { exact: true })).toBeVisible()
     await root.getByRole("button", { name: "Beta", exact: true }).click()
     await expect(root.getByText("Registrations: 2", { exact: true })).toBeVisible()
     await root.getByRole("button", { name: "First inventory", exact: true }).click()
@@ -1236,7 +1224,6 @@ test(
     const root = page.getByTestId("browser-region-fixture")
     const reloads = root.getByTestId("browser-reloads")
     const reviews = root.getByTestId("review-toggles")
-    await expect(root.getByText("Registrations: 1", { exact: true })).toBeVisible()
     await root.getByRole("button", { name: "Beta", exact: true }).click()
     await expect(root.getByText("Registrations: 2", { exact: true })).toBeVisible()
     await root.getByRole("button", { name: "First inventory", exact: true }).click()
