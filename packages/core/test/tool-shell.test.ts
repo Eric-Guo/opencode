@@ -1139,9 +1139,11 @@ describe("ShellTool", () => {
           const result = yield* runScript(registry, "call-durable-start-failure", {
             code: `try { return await tools.shell(${JSON.stringify({ command: helloCommand, workdir })}) } catch (error) { return error.message }`,
           })
-          // The program sees the same unwrapped failure a direct call gives the model.
+          // The program sees the same command and cause a direct call gives the model.
           expect(result.status).toBe("completed")
-          expect(result.output.output).toBe(`Working directory does not exist: ${workdir}`)
+          expect(result.output.output).toBe(
+            `Unable to execute command: ${helloCommand}: Working directory does not exist: ${workdir}`,
+          )
           // A start failure after execute.before still settles through execute.after with the tool's error.
           expect(failures).toEqual([
             {
