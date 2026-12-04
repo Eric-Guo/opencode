@@ -78,7 +78,6 @@ describe("ModelResolver", () => {
     }),
   )
 
-
   it.effect("uses the image provider's session adapter for language generation", () =>
     Effect.gen(function* () {
       const resolved = yield* ModelResolver.fromCatalogModel(
@@ -90,7 +89,7 @@ describe("ModelResolver", () => {
       )
       const request = yield* compileRequest(ai.request({ model: resolved, prompt: "A koi pond" }))
 
-      expect(resolved.api.transport.id).toBe("openai-images")
+      expect(Api.record(resolved.api).transport.id).toBe("openai-images")
       expect(request.body).toMatchObject({ prompt: "A koi pond", model: { id: "gpt-image-1-mini" } })
     }),
   )

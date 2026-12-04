@@ -1497,7 +1497,7 @@ describe("Gemini route", () => {
 
   it.effect("preserves thoughtSignature from a final empty text chunk", () =>
     Effect.gen(function* () {
-      const response = yield* AI.generate(request).pipe(
+      const response = yield* ai.generate(request).pipe(
         Effect.provide(
           fixedResponse(
             sseEvents(
