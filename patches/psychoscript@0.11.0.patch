@@ -19,7 +19,7 @@ index e89620b..19698c2 100644
      /** Turns what a plain host function (one inside a result, or among the globals) returned into a value, a Promise or `HostWork`. */
      readonly adapt?: ((value: unknown, call: Call) => unknown) | undefined;
 diff --git a/dist/runtime/execute.js b/dist/runtime/execute.js
-index d959cb5..c6b498c 100644
+index 8f816a6..c36b344 100644
 --- a/dist/runtime/execute.js
 +++ b/dist/runtime/execute.js
 @@ -205,6 +205,7 @@ const instantiate = (setup, run, bindings) => {
@@ -59,7 +59,7 @@ index d959cb5..c6b498c 100644
                  warnings: [
                      {
                          kind: "TimeoutExceeded",
-@@ -672,6 +673,6 @@ const boundOutput = (result, maxOutputBytes) => {
+@@ -673,6 +674,6 @@ const boundOutput = (result, maxOutputBytes) => {
      const warningsPart = keptWarnings.length > 0 ? { warnings: keptWarnings } : {};
      const logsPart = kept.length > 0 ? { logs: kept } : {};
      return result.ok
