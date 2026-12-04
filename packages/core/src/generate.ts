@@ -243,7 +243,7 @@ export const layer = Layer.effect(
           n: input.n,
           aspect: input.aspect,
           resolution: input.resolution,
-          providerOptions: {
+          native: {
             ...input.providerOptions,
             ...(input.mask ? { mask: Media.base64(input.mask.data, input.mask.mime) } : {}),
           },
