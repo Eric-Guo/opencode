@@ -346,6 +346,8 @@ test.describe("question dock keys", () => {
   })
 
   test("refits a wrapped custom answer when the dock narrows and widens", async ({ page }) => {
+    // The custom-answer checkmark takes up space as it animates in on focus.
+    await page.emulateMedia({ reducedMotion: "reduce" })
     await page.setViewportSize({ width: 1440, height: 1000 })
     await mockServer(page, {
       forms: [includeForm("frm_question_resize")],
