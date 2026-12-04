@@ -66,12 +66,16 @@ export function currentToolFailed(tool: SessionMessageAssistantTool) {
 }
 
 export function shellMessageMetadata(message: SessionMessageShell): Schema.JsonObject {
-  return {
+  const metadata: Schema.MutableJsonObject = {
     shellID: message.shellID,
     status: message.status,
-    ...(message.exit === undefined ? {} : { exit: message.exit }),
-    ...(message.output && { truncated: message.output.truncated }),
   }
+
+  if (message.exit !== undefined) metadata.exit = message.exit
+
+  if (message.output) metadata.truncated = message.output.truncated
+
+  return metadata
 }
 
 export function shellResultFailed(metadata: Schema.JsonObject) {
