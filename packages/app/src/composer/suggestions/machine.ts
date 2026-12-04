@@ -429,13 +429,16 @@ function suggestionSelected(
           : replaceTrigger(current, "/", `${item.label} `),
     })
   } else {
-    commands.push({
-      type: "mention.add",
-      item,
-      ...(item.kind === "skill" && item.label.startsWith("/")
-        ? { range: { start: 0, end: state.popover.type === "command-menu" ? 0 : current.length } }
-        : {}),
-    })
+    const command = { type: "mention.add" as const, item }
+
+    if (item.kind === "skill" && item.label.startsWith("/")) {
+      commands.push({
+        ...command,
+        range: { start: 0, end: state.popover.type === "command-menu" ? 0 : current.length },
+      })
+    } else {
+      commands.push(command)
+    }
   }
 
   commands.push({ type: "focus.editor" })
