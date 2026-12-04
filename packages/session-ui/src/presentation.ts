@@ -1,4 +1,5 @@
 import { Effect, flow, Option, Predicate, Schema, SchemaGetter } from "effect"
+import type { SessionMessageUser } from "@opencode/client/promise"
 import type { SessionUserComment } from "./actions"
 import type { SessionUserPresentation } from "./timeline/session-timeline"
 
@@ -129,4 +130,14 @@ export function parseCommentNote(text: string) {
         : undefined,
     comment: match[6],
   } satisfies PromptComment
+}
+
+export function readTimelineUserPresentation(message: Pick<SessionMessageUser, "metadata" | "text">) {
+  const presentation = readPromptPresentation(message.metadata)
+
+  if (presentation) return presentation
+
+  const comment = parseCommentNote(message.text)
+
+  return comment ? { comments: [comment] } : undefined
 }

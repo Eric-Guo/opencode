@@ -35,6 +35,8 @@ import {
   type TurnThinkingPlacement,
 } from "./turn-phase-machine"
 
+export { createDisplayTimelineMessages } from "./display-messages"
+
 export { TimelineRow, type PartGroup, type PartRef, type TimelineRowMap, type TurnPhase }
 
 export type ReasoningMode = "hidden" | "compact" | "full"
