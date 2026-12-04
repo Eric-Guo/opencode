@@ -1,19 +1,31 @@
 import { describe, expect, test } from "bun:test"
 import { Schema } from "effect"
 import type { RpcMessage } from "effect/rpc"
-import { createDesktopApi } from "../src/desktop-renderer"
+import { bootstrapDesktopApi } from "../src/desktop-bootstrap"
+import type { DesktopAPIWithFileApplications } from "../src/desktop-renderer"
 
 describe("desktop message-port transport", () => {
   test("initializes against the desktop host's structured-clone protocol", async () => {
-    const events = new EventTarget()
+    // Bun's MessageEvent accepts a MessagePort as its source. Use one as the page event target.
+    const page = new MessageChannel()
+    const events: MessagePort & {
+      electron: { getPathForFile(file: File): string }
+      api?: DesktopAPIWithFileApplications
+    } = Object.assign(page.port1, { electron: { getPathForFile: () => "" } })
     const { port1: host, port2: renderer } = new MessageChannel()
     const received = Promise.withResolvers<unknown>()
     host.addEventListener("message", (event) => received.resolve(event.data), { once: true })
     host.start()
 
     try {
-      const api = createDesktopApi(Promise.resolve(renderer), events, { fileApplications: true })
-      const initialized = api.awaitInitialization!()
+      const bootstrapped = bootstrapDesktopApi(events, { fileApplications: true })
+      events.dispatchEvent(new MessageEvent("message", { source: events, data: "desktop-rpc-port", ports: [renderer] }))
+      await bootstrapped
+
+      const api = events.api
+      if (!api) throw new Error("The desktop adapter was not installed")
+
+      const initialized = api.awaitInitialization()
       // Disposing the runtime also rejects pending calls if a transport assertion fails.
       void initialized.catch(() => undefined)
       const request = (await received.promise) as RpcMessage.RequestEncoded
@@ -123,6 +135,23 @@ describe("desktop message-port transport", () => {
       events.dispatchEvent(new Event("pagehide"))
       host.close()
       renderer.close()
+      page.port1.close()
+      page.port2.close()
     }
+  })
+
+  test.each([
+    { name: "standalone browser", electron: undefined, api: undefined },
+    {
+      name: "injected API",
+      electron: { getPathForFile: () => "" },
+      api: { awaitInitialization: async () => ({ url: "http://localhost:4096" }) },
+    },
+  ])("leaves the $name startup API intact", async ({ electron, api }) => {
+    const page = Object.assign(new EventTarget(), { electron, api })
+
+    await bootstrapDesktopApi(page)
+
+    expect(page.api).toBe(api)
   })
 })
