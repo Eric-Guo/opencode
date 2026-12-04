@@ -1,5 +1,12 @@
 import { expect, test } from "../../lab/playwright/test"
 
+test("uses per-message presentation before falling back to the presentation map", async ({ mount }) => {
+  const timeline = await mount("current-session-timeline-rows--user-presentation")
+  await expect(timeline.getByText("Resolved prompt", { exact: true })).toBeVisible()
+  await expect(timeline.getByText("Fallback map entry", { exact: true })).toBeVisible()
+  await expect(timeline.getByText("Unused map entry", { exact: true })).toHaveCount(0)
+})
+
 test("spaces an error between a shell result and expanded updates", async ({ mount }) => {
   const timeline = await mount("current-session-error-spacing--error-and-updates")
   const shell = timeline.locator('[data-component="bash-output"]')
