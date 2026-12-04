@@ -1,5 +1,6 @@
 import { For, createMemo } from "solid-js"
 import { createStore } from "solid-js/store"
+import type { SessionMessageUser } from "@opencode/client/promise"
 import type { SessionDocument } from "../document"
 import type { SessionUserActions } from "../actions"
 import { useData } from "../context"
@@ -12,6 +13,8 @@ export type { SessionUserPresentation } from "./session-timeline-row"
 export type SessionTimelineProps = {
   document: SessionDocument
   presentation?: Record<string, SessionUserPresentation | undefined>
+  /** Resolve presentation for a rendered user message, falling back to `presentation` when absent. */
+  presentationFor?: (message: SessionMessageUser) => SessionUserPresentation | undefined
   actions?: SessionUserActions
   reasoningMode?: ReasoningMode
   shellToolDefaultOpen?: boolean
@@ -41,7 +44,7 @@ export function SessionTimeline(props: SessionTimelineProps) {
     sessionID: () => props.document.sessionID,
     status: () => props.document.status,
     projection,
-    presentation: (message) => props.presentation?.[message.id],
+    presentation: (message) => props.presentationFor?.(message) ?? props.presentation?.[message.id],
     actions: props.actions,
     reasoningMode: () => props.reasoningMode ?? "compact",
     shellToolDefaultOpen: () => props.shellToolDefaultOpen ?? false,
