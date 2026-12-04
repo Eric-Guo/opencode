@@ -5,7 +5,7 @@ import { CodeMode, Namespace, Tool } from "@opencode/codemode"
 import type {
   Content,
   Context as ToolContext,
-  Error,
+  Durable as DurableExecute,
   Info,
   Metadata,
   Namespace as ToolNamespace,
@@ -13,14 +13,7 @@ import type {
 } from "@opencode/schema/tool"
 import { Identifier } from "@opencode/schema/identifier"
 import { TextBoundary } from "@opencode/util/text-boundary"
-import {
-  CallID,
-  durable as durableExecute,
-  type Durable as DurableExecute,
-  durablePhases,
-  Error as ToolError,
-  isIdempotent,
-} from "@opencode/schema/tool"
+import { CallID, durable, durablePhases, Error, isIdempotent } from "@opencode/schema/tool"
 import { Clock, Context, Deferred, Effect, Exit, Fiber, Option, Ref, Schema, Scope, Semaphore } from "effect"
 import { App } from "../app.js"
 import { toSessionError } from "../session/to-session-error.js"
@@ -289,7 +282,7 @@ const fingerprint = Effect.map(Effect.serviceOption(App.Service), (app) =>
 )
 
 const lost = (runID: string) =>
-  new ToolError({ message: `Script ${runID} was lost: its saved state is gone or from another OpenCode build.` })
+  new Error({ message: `Script ${runID} was lost: its saved state is gone or from another OpenCode build.` })
 
 /**
  * Saves a running execute call to the snapshot store and ends it here without cancelling its work, so a later `wait`
@@ -363,18 +356,18 @@ export const create = (
   /** What runs agent() and llm() with `mode.agents`. */
   agents?: Context.Context<Agents>,
   /** The registry's runner for durable tools; without it, calling one fails. */
-  durable?: Durable,
+  durableRunner?: Durable,
 ) => {
   // Stops the inner durable work a saved run still had in flight, as its own abort would: through the registry runner,
   // so the tool's cancel runs with the call's ID and span. A failure is dropped, since the run is gone either way.
   const cancelSaved = (state: RunState, context: ToolContext) => {
-    if (durable === undefined) return Effect.void
+    if (durableRunner === undefined) return Effect.void
     return Effect.forEach(
       Object.values(state.durable),
       (call) => {
         const tool = inventory.tools.get(call.name)
         if (call.data === undefined || tool === undefined) return Effect.void
-        return durable
+        return durableRunner
           .cancel(call.name, tool, call.data, { ...context, codemode: true })
           .pipe(Effect.provideService(Parent, context.id), Effect.ignoreCause)
       },
@@ -475,7 +468,7 @@ export const create = (
                 return resultValue(executed)
               }),
             durable:
-              durable === undefined
+              durableRunner === undefined
                 ? undefined
                 : {
                     // The call's output-file index, input and name are taken when it starts, and the data its start
@@ -485,7 +478,7 @@ export const create = (
                         const index = yield* Ref.getAndUpdate(callIndex, (index) => index + 1)
                         const call = { index, input: jsonClone(input), name }
                         durableCalls.set(key, call)
-                        return yield* durable.start(name, tool, input, durableContext).pipe(
+                        return yield* durableRunner.start(name, tool, input, durableContext).pipe(
                           Effect.tap((data) => Effect.sync(() => durableCalls.set(key, { ...call, data }))),
                           Effect.tapError(() => Effect.sync(() => durableCalls.delete(key))),
                           Effect.provideService(Parent, context.id),
@@ -498,7 +491,7 @@ export const create = (
                       Effect.gen(function* () {
                         const started = durableCalls.get(key)
                         const index = started?.index ?? (yield* Ref.getAndUpdate(callIndex, (index) => index + 1))
-                        const waited = yield* durable.wait(name, tool, data, durableContext).pipe(
+                        const waited = yield* durableRunner.wait(name, tool, data, durableContext).pipe(
                           Effect.provideService(Parent, context.id),
                           Effect.mapError(
                             (error) => new ToolFailure({ message: toSessionError(error).message, error }),
@@ -508,7 +501,7 @@ export const create = (
                         return resultValue(waited)
                       }),
                     cancel: (name, tool, data) =>
-                      durable.cancel(name, tool, data, durableContext).pipe(Effect.provideService(Parent, context.id)),
+                      durableRunner.cancel(name, tool, data, durableContext).pipe(Effect.provideService(Parent, context.id)),
                   },
             hooks: durableHooks(progressHooks(record, keys), (call, result) =>
               Effect.gen(function* () {
@@ -597,7 +590,7 @@ export const create = (
     )
 
   // Start runs the program in this process; wait settles it, or resumes it from its snapshot in a fresh process.
-  const phases: DurableExecute<CodeMode.Input, typeof ExecuteOutput, RunData> = durableExecute({
+  const phases: DurableExecute<CodeMode.Input, typeof ExecuteOutput, RunData> = durable({
     start: ({ code }: CodeMode.Input, context) =>
       Effect.gen(function* () {
         const runID = `cmr_${Identifier.ascending()}`
