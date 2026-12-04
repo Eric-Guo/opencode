@@ -1746,10 +1746,12 @@ test(
       })
 
       await until(() => host.status("acme") === "active")
+
       const order = host
         .options()
         .map((option: { name: string }) => option.name)
         .filter((name: string) => ["Mercury", "Midnight", "Monokai"].includes(name))
+
       host.select("acme:midnight")
       await until(() => root.dataset.theme === "acme:midnight")
 
