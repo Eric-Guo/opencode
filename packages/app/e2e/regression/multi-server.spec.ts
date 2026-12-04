@@ -292,7 +292,7 @@ test("adding a new server sets its own inbox cutoff so its older sessions do not
   await expect(rows).toHaveText([/Local existing session/])
 
   // Add the remote server through Settings → Server.
-  await page.keyboard.press("Control+,")
+  await page.keyboard.press("ControlOrMeta+,")
   const settings = page.getByTestId("settings-screen")
   await settings.getByRole("tab", { name: /^Servers?$/ }).click()
   await settings.getByRole("button", { name: "Add server" }).click()

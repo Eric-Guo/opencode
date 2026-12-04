@@ -1272,7 +1272,7 @@ test("Markdown and DOCX sheets stay aligned when switching at wide and narrow pr
 
   // Wait for each document to open before the next link, so a later click cannot cancel a pending open.
   await page.getByRole("link", { name: "Markdown", exact: true }).click()
-  await expect(panel.getByRole("tab", { name: "notes.md", exact: true })).toBeVisible()
+  await expect(panel.getByRole("tab", { name: "notes.md", exact: true })).toHaveAttribute("aria-selected", "true")
   await expect(markdown.getByRole("heading", { name: "Document spacing", exact: true })).toBeVisible()
   await page.getByRole("link", { name: "Word", exact: true }).click()
   await expect(toolbar.getByText("sample.docx", { exact: true })).toBeVisible()
