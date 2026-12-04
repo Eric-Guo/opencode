@@ -1,8 +1,12 @@
 import { expect, test } from "bun:test"
-import { Predicate, Schema } from "effect"
+import { Data, Predicate, Schema } from "effect"
 import type { RpcMessage } from "effect/rpc"
 import { createDesktopApi } from "@opencode/thape/desktop-renderer"
 import { FilesReadClipboardImage, FilesReadPickedFile } from "./files"
+
+const reply = Data.taggedEnum<
+  RpcMessage.ResponseExitEncoded | Extract<RpcMessage.ResponseExitEncoded["exit"], { _tag: "Success" }>
+>()
 
 test.each(["host", "legacy"] as const)("agent renderers accept %s file and clipboard replies", async (version) => {
   const { port1, port2 } = new MessageChannel()
@@ -30,11 +34,7 @@ test.each(["host", "legacy"] as const)("agent renderers accept %s file and clipb
 
     if (!Predicate.isTagged(message, "Request")) return
 
-    port1.postMessage({
-      _tag: "Exit",
-      requestId: message.id,
-      exit: { _tag: "Success", value: replies.get(message.tag) },
-    } satisfies RpcMessage.ResponseExitEncoded)
+    port1.postMessage(reply.Exit({ requestId: message.id, exit: reply.Success({ value: replies.get(message.tag) }) }))
   }
 
   try {
