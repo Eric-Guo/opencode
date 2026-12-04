@@ -48,6 +48,7 @@ describe("New timeline projection", () => {
         .flatMap((row) =>
           Predicate.isTagged(row, "AssistantPart") && row.group.type === "part" ? [row.group.ref.partID] : [],
         )
+
       dispose()
 
       return ids
