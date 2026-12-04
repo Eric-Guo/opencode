@@ -1,4 +1,4 @@
-import { Effect, Option, Predicate, Schema, SchemaGetter } from "effect"
+import { Effect, flow, Option, Predicate, Schema, SchemaGetter } from "effect"
 import type { SessionUserComment } from "./actions"
 import type { SessionUserPresentation } from "./timeline/session-timeline"
 
@@ -74,42 +74,38 @@ const readPresentation = Schema.decodeUnknownOption(
   }),
 )
 
-export function readCommentMetadata(value: unknown) {
-  return Option.getOrUndefined(readMetadata(value))?.opencodeComment
-}
+export const readCommentMetadata = flow(readMetadata, Option.getOrUndefined, (metadata) => metadata?.opencodeComment)
 
-export function readPromptPresentation(value: unknown) {
-  const presentation = Option.getOrUndefined(readPresentation(value))
-
+export const readPromptPresentation = flow(readPresentation, Option.getOrUndefined, (presentation) => {
   if (!presentation) return
 
   const references = presentation.attachments?.flatMap((item) => Option.toArray(readReference(item)))
 
   return {
     displayText: presentation.displayText,
-    comments: presentation.comments.flatMap((comment) => Option.toArray(readComment(comment))),
+    comments: presentation.comments.flatMap((value): SessionUserComment[] => {
+      switch (Predicate.hasProperty(value, "type") ? value.type : undefined) {
+        case "quote":
+          return Option.toArray(readQuote(value))
+        case "note":
+          return Option.toArray(readNote(value))
+        case "browser":
+          // The saved label and comment survive after the tab that owned the element has closed.
+          return Option.toArray(
+            Option.map(readBrowser(value), (item) => ({
+              type: "note" as const,
+              label: item.element.label,
+              icon: "select-element",
+              comment: item.comment,
+            })),
+          )
+        default:
+          return Option.toArray(readFile(value))
+      }
+    }),
     ...(references && { references }),
   } satisfies SessionUserPresentation
-}
-
-function readComment(value: unknown): Option.Option<SessionUserComment> {
-  switch (Predicate.hasProperty(value, "type") ? value.type : undefined) {
-    case "quote":
-      return readQuote(value)
-    case "note":
-      return readNote(value)
-    case "browser":
-      // The saved label and comment survive after the tab that owned the element has closed.
-      return Option.map(readBrowser(value), (item) => ({
-        type: "note" as const,
-        label: item.element.label,
-        icon: "select-element",
-        comment: item.comment,
-      }))
-    default:
-      return readFile(value)
-  }
-}
+})
 
 export function parseCommentNote(text: string) {
   const match = text.match(
