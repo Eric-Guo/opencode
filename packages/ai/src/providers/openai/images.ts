@@ -56,7 +56,7 @@ export const languageModel: ProviderPackage.Definition<Settings & { readonly pro
           model: image,
           prompt,
           images: content.flatMap((part) => (part.type === "media" ? [part.media] : [])),
-          providerOptions: request.providerOptions,
+          native: request.native,
           http: request.http,
         }
       }),
