@@ -1,6 +1,6 @@
 import { describe, expect } from "bun:test"
 import { Effect } from "effect"
-import { AI, LLM, Media, Message } from "../../src/effect.js"
+import { ai, LLM, Media, Message } from "../../src/effect.js"
 import { openrouter } from "../../src/providers/openrouter.js"
 import { compileRequest } from "../../src/route/client.js"
 import { it } from "../lib/effect.js"
@@ -133,7 +133,7 @@ describe("OpenRouter generated images", () => {
 
   it.effect("retains image URLs without treating them as base64", () =>
     Effect.gen(function* () {
-      const response = yield* AI.generate(LLM.request({ model, prompt: "Draw a dinosaur." })).pipe(
+      const response = yield* ai.generate({ model, prompt: "Draw a dinosaur." }).pipe(
         Effect.provide(
           fixedResponse(
             sseEvents({
@@ -163,7 +163,7 @@ describe("OpenRouter generated images", () => {
 
   it.effect("rejects images received after the finish reason", () =>
     Effect.gen(function* () {
-      const error = yield* AI.generate(LLM.request({ model, prompt: "Draw a dinosaur." })).pipe(
+      const error = yield* ai.generate({ model, prompt: "Draw a dinosaur." }).pipe(
         Effect.provide(
           fixedResponse(
             sseEvents(
