@@ -47,7 +47,7 @@ for (const fixture of [
           system: "Agent instructions must not become the image prompt",
           messages: [Message.user("Earlier request"), Message.assistant("Earlier reply"), Message.user("A koi pond")],
           generation: { maxTokens: 100, temperature: 0.2 },
-          providerOptions: { quality: "high", output_format: fixture.format },
+          native: { quality: "high", output_format: fixture.format },
           http: { headers: { "x-request": "yes" } },
         }).pipe(Stream.runCollect)
 
