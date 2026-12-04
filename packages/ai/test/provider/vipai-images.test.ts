@@ -56,7 +56,7 @@ describe("VIPAI Images", () => {
         images: [source, source, source],
         aspect: "3:2",
         resolution: "4K",
-        providerOptions: { mask: source, style: "cinematic" },
+        native: { mask: source, style: "cinematic" },
       })
       .pipe(
         Effect.tap((result) => Effect.sync(() => expect(result.images).toHaveLength(1))),
@@ -101,7 +101,7 @@ describe("VIPAI Images", () => {
       ],
       ([size, quality, expectedSize, expectedQuality]) =>
         ai.image
-          .generate({ model: painter(), prompt: "edit", images: [source], providerOptions: { size, quality } })
+          .generate({ model: painter(), prompt: "edit", images: [source], native: { size, quality } })
           .pipe(
             Effect.provide(
               AI.layer.pipe(
@@ -139,7 +139,7 @@ describe("VIPAI Images", () => {
               aspect: shape.aspect,
               resolution: shape.resolution,
               images: editing ? [source] : undefined,
-              providerOptions: { quality: "high" },
+              native: { quality: "high" },
             })
             .pipe(
               Effect.tap((result) => Effect.sync(() => expect(result.images).toHaveLength(1))),
@@ -177,12 +177,12 @@ describe("VIPAI Images", () => {
     Effect.forEach(
       [
         { model: painter("gemini-3-pro-image-preview"), n: 2 },
-        { model: painter("gemini-3-pro-image-preview"), providerOptions: { quality: "medium" } },
-        { model: painter(), providerOptions: { mask: source } },
+        { model: painter("gemini-3-pro-image-preview"), native: { quality: "medium" } },
+        { model: painter(), native: { mask: source } },
         { model: painter(), images: [source, source] },
-        { model: painter(), images: [source], providerOptions: { style: "vivid" } },
-        { model: painter(), resolution: "2K", providerOptions: { size: "1024x1024" } },
-        { model: painter(), aspect: "3:4", providerOptions: { size: "1024x1024" } },
+        { model: painter(), images: [source], native: { style: "vivid" } },
+        { model: painter(), resolution: "2K", native: { size: "1024x1024" } },
+        { model: painter(), aspect: "3:4", native: { size: "1024x1024" } },
       ],
       (input) =>
         ai.image.generate({ ...input, prompt: "invalid" }).pipe(
@@ -269,7 +269,7 @@ describe("Google image migration", () => {
         prompt: "edit",
         images: [source, source],
         resolution: "4K",
-        providerOptions: { mask: source, style: "warm" },
+        native: { mask: source, style: "warm" },
       })
       .pipe(
         Effect.tap((result) => Effect.sync(() => expect(result.images).toHaveLength(1))),
