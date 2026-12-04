@@ -238,6 +238,7 @@ export function createServerTransport(input: {
 }): ServerTransport {
   // Snapshot values so a reactive plugin endpoint cannot hide a change before the stream resyncs.
   const state = { http: { url: input.http.url, password: input.http.password } }
+
   const queue = createRequestQueue({
     fetch: input.fetch ?? globalThis.fetch,
     prefix: () => serverPathPrefix(state.http.url),
