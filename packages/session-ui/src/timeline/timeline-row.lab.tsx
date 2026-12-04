@@ -71,6 +71,35 @@ export const StreamingReasoningAndText = {
   ),
 }
 
+export const UserPresentation = {
+  render: () => {
+    const document: SessionDocument = {
+      sessionID: CURRENT_SESSION_ID,
+      status: { type: "idle" },
+      diffs: [],
+      messages: [
+        { id: "msg_resolved", type: "user", text: "Original prompt", time: { created: LAB_TIME } },
+        { id: "msg_fallback", type: "user", text: "Original fallback prompt", time: { created: LAB_TIME + 1 } },
+      ],
+    }
+
+    return (
+      <CurrentSessionProviders document={document}>
+        <SessionTimeline
+          document={document}
+          presentation={{
+            msg_resolved: { displayText: "Unused map entry" },
+            msg_fallback: { displayText: "Fallback map entry" },
+          }}
+          presentationFor={(message) =>
+            message.id === "msg_resolved" ? { displayText: message.text.replace("Original", "Resolved") } : undefined
+          }
+        />
+      </CurrentSessionProviders>
+    )
+  },
+}
+
 export const ResponseSpeed = {
   args: { measured: true, steered: false },
   render: (args: { measured: boolean; steered: boolean }) => (
