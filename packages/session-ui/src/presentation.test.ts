@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test"
-import { parseCommentNote, readCommentMetadata, readPromptPresentation } from "./presentation"
+import {
+  parseCommentNote,
+  readCommentMetadata,
+  readPromptPresentation,
+  readTimelineUserPresentation,
+} from "./presentation"
 
 describe("comment presentation metadata", () => {
   test("recovers valid comments and optional fields without mutating metadata", () => {
@@ -135,4 +140,15 @@ test("recovers file selections saved as plain text in older messages", () => {
     comment: "change this",
   })
   expect(parseCommentNote("ordinary user text")).toBeUndefined()
+})
+
+test("prefers stored timeline presentation and recovers legacy notes when metadata is absent or invalid", () => {
+  const text = "The user made the following comment regarding this file of a.ts: change this"
+  const metadata = { displayText: "Visible prompt", comments: [] }
+  const legacy = { comments: [{ path: "a.ts", selection: undefined, comment: "change this" }] }
+
+  expect(readTimelineUserPresentation({ text, metadata })).toEqual(metadata)
+  expect(readTimelineUserPresentation({ text })).toEqual(legacy)
+  expect(readTimelineUserPresentation({ text, metadata: { comments: [] } })).toEqual(legacy)
+  expect(readTimelineUserPresentation({ text: "Ordinary prompt" })).toBeUndefined()
 })
