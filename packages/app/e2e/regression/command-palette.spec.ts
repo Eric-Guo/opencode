@@ -833,6 +833,7 @@ test("titlebar session search shrinks with results while its field stays anchore
 test("command palette finds and opens a session by ID across servers from Home and from a session", async ({
   page,
 }) => {
+  await page.clock.install()
   const remoteID = "ses_dc99b02a4ffewLjRLvd2CpSsmr"
   await mockRemoteServer(page, {
     name: "Remote",
@@ -860,14 +861,18 @@ test("command palette finds and opens a session by ID across servers from Home a
   const remoteOption = dialog.getByRole("option", { name: /Remote server session/ })
   await expect(remoteOption).toHaveAttribute("aria-selected", "true")
   await expect(remoteOption).toContainText("· Remote")
+
+  // Keep the Home dialog in its exit phase while the session palette opens.
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000)
   await input.press("Enter")
   await expect(dialog).toHaveCount(0)
-  await expect(page.getByRole("heading", { name: "Remote server session", exact: true })).toBeVisible()
+  await expect(page.getByRole("heading", { name: "Remote server session", exact: true, includeHidden: true })).toBeVisible()
   await expect(page.locator('[data-component="composer-editor"]')).toBeEditable()
 
   await page.keyboard.press(shortcut)
-  await expect(input).toBeFocused()
   await expect(input).toHaveAttribute("placeholder", "Search files, commands, and sessions")
+  await page.clock.resume()
+  await expect(input).toBeFocused()
   await input.fill(paletteSession.id)
   const localOption = dialog.getByRole("option", { name: /Palette fixture session/ })
   await expect(localOption).toHaveAttribute("aria-selected", "true")
