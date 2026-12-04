@@ -3270,7 +3270,7 @@ test("the inbox lists unread results in Recent by when they settled, and reading
       ...Array.from({ length: 6 }, (_, index) => ({
         id: `ses_unread_${index}`,
         title: `Unread result ${index}`,
-        outcome: index === 0 ? "failed" : "succeeded",
+        outcome: index === 0 ? ("failed" as const) : ("succeeded" as const),
         time: { created: T0, updated: T0 + 2 * index + 1, idle: T0 + 2 * index + 1 },
       })),
       ...Array.from({ length: 6 }, (_, index) => ({
