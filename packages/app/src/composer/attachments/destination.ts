@@ -45,6 +45,7 @@ export function useAttachmentDestination(controls: Accessor<ComposerControls>) {
       )
 
       if (Option.isNone(response)) throw new Error("Upload failed")
+
       return response.value.data.path
     },
   })

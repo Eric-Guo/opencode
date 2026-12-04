@@ -128,6 +128,7 @@ export function createEarlyWindow() {
   // The renderer boots while the main bundle and layers load, instead of after them. Everything the
   // page needs before its first request is wired here; the IPC port arrives once the layers are up.
   registerRendererProtocol(path.join(root, "out/renderer"))
+
   // Extensions create their own renderer views when the full window is adopted.
   if (!entry.loaded) return
 

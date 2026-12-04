@@ -50,6 +50,7 @@ for (const selection of ["missing", "unselected", "selected"] as const) {
       pageMessages: () => ({ items: [] }),
       onPrompt: (input) => prompts.push(input),
     })
+
     await page.route("**/api/project", (route) =>
       route.fulfill({ json: selection === "missing" && sessions.length === 0 ? [] : [project], headers }),
     )
