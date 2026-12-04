@@ -19,7 +19,7 @@ type Request = ImageRequest<ImageModel<Options>>
 
 // VIPAI's multipart image/image1/... convention differs from OpenAI's image[].
 const fromRequest = Effect.fn("VIPAIImages.fromRequest")(function* (request: Request) {
-  const options = yield* Schema.decodeUnknownEffect(Options)(request.providerOptions ?? {}).pipe(
+  const options = yield* Schema.decodeUnknownEffect(Options)(request.native ?? {}).pipe(
     Effect.mapError((cause) => ProviderShared.invalidRequest("Invalid VIPAI image options", cause)),
   )
   const images = request.images ?? []
