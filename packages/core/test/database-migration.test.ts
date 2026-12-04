@@ -1062,7 +1062,7 @@ function previousV2Database(db: EffectDrizzleSqlite.EffectSQLiteDatabase) {
     yield* DatabaseMigration.apply(db)
     // Recreate the pre-split table layout without copying production migrations.
     yield* db.run(sql`PRAGMA foreign_keys = ON`)
-    yield* Effect.forEach(["project", "workspace", "parent", "time_suspended"], (name) =>
+    yield* Effect.forEach(["project", "workspace", "parent_time_updated", "time_suspended"], (name) =>
       db.run(sql`DROP INDEX ${sql.identifier("session_v2_" + name + "_idx")}`),
     )
     yield* db.run(sql`ALTER TABLE session_v2 RENAME TO session`)
