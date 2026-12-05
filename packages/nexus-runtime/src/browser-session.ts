@@ -48,41 +48,55 @@ const Remote = Schema.Struct({
 })
 
 /** A private Chromium pipe, shared by this extension's tabs; no public debugging socket. */
-async function launch(executable: string) {
+async function launch(executable: string, signal: AbortSignal) {
+  signal.throwIfAborted()
   const profile = await mkdtemp(join(tmpdir(), "opencode-nexus-browser-"))
-  const chrome = spawn(
-    executable,
-    [
-      "--headless",
-      "--disable-background-networking",
-      "--disable-sync",
-      "--no-first-run",
-      "--no-startup-window",
-      "--remote-debugging-pipe",
-      "--user-data-dir=" + profile,
-    ],
-    {
-      stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"],
-      env: {
-        PATH: process.env.PATH,
-        HOME: process.env.HOME,
-        TMPDIR: process.env.TMPDIR,
-        SystemRoot: process.env.SystemRoot,
-      },
-    },
-  )
+  const chrome = await Promise.resolve()
+    .then(() =>
+      spawn(
+        executable,
+        [
+          "--headless",
+          "--disable-background-networking",
+          "--disable-sync",
+          "--no-first-run",
+          "--no-startup-window",
+          "--remote-debugging-pipe",
+          "--user-data-dir=" + profile,
+        ],
+        {
+          stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"],
+          env: {
+            PATH: process.env.PATH,
+            HOME: process.env.HOME,
+            TMPDIR: process.env.TMPDIR,
+            SystemRoot: process.env.SystemRoot,
+          },
+        },
+      ),
+    )
+    .catch(async (error: unknown) => {
+      await rm(profile, { recursive: true, force: true })
+      throw error
+    })
+  const exited = new Promise<void>((resolve) => chrome.once("close", resolve))
+  const close = async () => {
+    if (chrome.exitCode === null && chrome.signalCode === null) chrome.kill()
+    await abortable(exited, AbortSignal.timeout(3000)).catch(() => chrome.kill("SIGKILL"))
+    await exited
+    await rm(profile, { recursive: true, force: true })
+  }
   await new Promise<void>((resolve, reject) => {
     chrome.once("spawn", resolve)
     chrome.once("error", reject)
   }).catch(async (error: unknown) => {
-    await rm(profile, { recursive: true, force: true })
+    await close()
     throw error
   })
   const input = chrome.stdio[3]
   const output = chrome.stdio[4]
   if (!(input instanceof Writable) || !(output instanceof Readable)) {
-    chrome.kill()
-    await rm(profile, { recursive: true, force: true })
+    await close()
     throw new Error("Chromium debugging pipe unavailable.")
   }
   const callbacks = new Map<number, { method: string; resolve(value: JsonObject): void; reject(reason: Error): void }>()
@@ -98,12 +112,7 @@ async function launch(executable: string) {
   })
   chrome.on("error", fail)
   input.on("error", fail)
-  const exited = new Promise<void>((resolve) =>
-    chrome.once("close", () => {
-      fail(new Error("Chromium closed. " + state.stderr))
-      resolve()
-    }),
-  )
+  chrome.once("close", () => fail(new Error("Chromium closed. " + state.stderr)))
   output.setEncoding("utf8").on("data", (chunk: string) => {
     state.buffer += chunk
     if (state.buffer.length > 32 * 1024 * 1024) {
@@ -134,16 +143,12 @@ async function launch(executable: string) {
       callbacks.set(id, { method, resolve, reject })
       input.write(JSON.stringify({ id, method, params, sessionId }) + "\0")
     })
-  const close = async () => {
-    if (chrome.exitCode === null && !state.closed) chrome.kill()
-    await abortable(exited, AbortSignal.timeout(3000)).catch(() => chrome.kill("SIGKILL"))
-    await exited
-    await rm(profile, { recursive: true, force: true })
-  }
-  await abortable(command("Browser.getVersion"), AbortSignal.timeout(60000)).catch(async (error: unknown) => {
-    await close()
-    throw error
-  })
+  await abortable(command("Browser.getVersion"), AbortSignal.any([signal, AbortSignal.timeout(60000)])).catch(
+    async (error: unknown) => {
+      await close()
+      throw error
+    },
+  )
   return { command, listeners, close, alive: () => !state.closed && chrome.exitCode === null && !chrome.killed }
 }
 
@@ -204,8 +209,16 @@ export class BrowserSession {
   /** Run before publishing tools; an ordinary session still starts only on first use. */
   async check() {
     this.signal.throwIfAborted()
-    const driver = await launch(this.executable)
-    await driver.close()
+    await launch(this.executable, this.signal)
+      .then((driver) => driver.close())
+      .catch((error: unknown) => {
+        this.signal.throwIfAborted()
+        const reason = error instanceof Error ? error.message : String(error)
+        throw new Error(
+          `Install Chromium or configure its executable with OPENCODE_NEXUS_CHROMIUM. Could not start ${this.executable}: ${reason}`,
+          { cause: error },
+        )
+      })
     this.signal.throwIfAborted()
   }
 
@@ -328,7 +341,7 @@ export class BrowserSession {
       if (driver.alive()) return driver
       await this.stop(driver)
     }
-    const starting = launch(this.executable)
+    const starting = launch(this.executable, this.signal)
     this.driver = starting
     this.last = this.now()
     return starting
@@ -567,7 +580,10 @@ export async function snapshot(
       const url = node.role?.value === "link" && node.properties?.find((entry) => entry.name === "url")?.value.value
       const href = typeof url === "string" && /^https?:\/\//.test(url) && url.length <= 2048 ? url : undefined
 
-      if (visible && (!query || node.name?.value.toLowerCase().includes(query) || href?.toLowerCase().includes(query))) {
+      if (
+        visible &&
+        (!query || node.name?.value.toLowerCase().includes(query) || href?.toLowerCase().includes(query))
+      ) {
         const ref = node.backendDOMNodeId ? `e${revision}_${refs.size + 1}` : undefined
         if (ref && node.backendDOMNodeId) refs.set(ref, { node: node.backendDOMNodeId, session })
         lines.push(

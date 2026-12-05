@@ -216,7 +216,10 @@ export async function builtinExtensions(
           return
         }
 
-        if (!configuration.executable) throw new Error("Configure a Chromium executable before enabling Browser.")
+        if (!configuration.executable)
+          throw new Error(
+            "Install Chromium and configure its executable in Browser settings or OPENCODE_NEXUS_CHROMIUM.",
+          )
 
         const { browserTools } = await import("./browser")
         const { BrowserSession } = await import("./browser-session")

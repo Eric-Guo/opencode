@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { tmpdir } from "node:os"
-import { mkdtemp, readdir, rm } from "node:fs/promises"
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { JsonObject } from "@cybros/agent"
 import { browserTools } from "../src/browser"
@@ -13,7 +13,7 @@ test("Browser readiness rejects an absent executable before any tool is publishe
   const owner = new AbortController()
   const browser = new BrowserSession("/opencode-fixture/missing-chromium", owner.signal)
   try {
-    await expect(browser.check()).rejects.toThrow("ENOENT")
+    await expect(browser.check()).rejects.toThrow(/Install Chromium.*OPENCODE_NEXUS_CHROMIUM.*ENOENT/s)
     expect(
       await browserTools("/opencode-fixture/missing-chromium", owner.signal, browser)[1].execute(
         {},
@@ -32,6 +32,36 @@ test("Browser readiness rejects an absent executable before any tool is publishe
     await browser.close()
   }
 })
+
+// The fixture reports the exact temporary profile given to the Chromium subprocess.
+test.skipIf(process.platform === "win32")(
+  "Browser readiness removes the profile after a failed pipe startup",
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), "nexus-browser-startup-"))
+    const executable = join(directory, "chromium")
+    const owner = new AbortController()
+    const browser = new BrowserSession(executable, owner.signal)
+    try {
+      await writeFile(
+        executable,
+        [
+          "#!/bin/sh",
+          'for arg; do case "$arg" in --user-data-dir=*) printf "%s" "${arg#*=}" > "$0.profile";; esac; done',
+          'echo "fixture startup refused" >&2',
+          "exit 1",
+          "",
+        ].join("\n"),
+        { mode: 0o700 },
+      )
+      await expect(browser.check()).rejects.toThrow(/Install Chromium.*fixture startup refused/s)
+      await expect(stat(await readFile(executable + ".profile", "utf8"))).rejects.toHaveProperty("code", "ENOENT")
+    } finally {
+      owner.abort()
+      await browser.close()
+      await rm(directory, { recursive: true, force: true })
+    }
+  },
+)
 
 test.skipIf(!chromium)("A browser tool deadline returns an error and replaces only its tab", async () => {
   const owner = new AbortController()
@@ -203,7 +233,12 @@ test.skipIf(!chromium)(
         { type: "resource_link", name: expect.stringMatching(/^browser-[a-f0-9]{16}\.png$/) },
       ])
       expect(await readdir(artifacts)).toHaveLength(1)
-      expect(shot.structured_content).toMatchObject({ full_page: false, mime: "image/png", width: expect.any(Number), height: expect.any(Number) })
+      expect(shot.structured_content).toMatchObject({
+        full_page: false,
+        mime: "image/png",
+        width: expect.any(Number),
+        height: expect.any(Number),
+      })
 
       const limited = await run("browser_snapshot", { max_lines: 1 })
       expect(limited.structured_content).toMatchObject({ truncated: true })
