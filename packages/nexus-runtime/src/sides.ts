@@ -29,6 +29,15 @@ export const sideLeads = {
 }
 export const sideReadTools = ["read", "grep", "ls", "find", "read_process", "memory_read"]
 
+export type SideOpening = {
+  key: string
+  parent?: string
+  workspace?: string
+  tools?: "read" | "write"
+  code_mode?: boolean
+  subagent?: boolean
+}
+
 /** Nexus owns the fork and reference history; this runtime owns its reusable side and posture. */
 export class SideConversations {
   private readonly gates = new Map<string, Promise<unknown>>()
@@ -51,10 +60,7 @@ export class SideConversations {
     return { ready: !this.issue, issues: this.issue ? [this.issue] : [] }
   }
 
-  async open(
-    input: { key: string; parent?: string; workspace?: string; tools?: "read" | "write" },
-    options: RequestOptions = {},
-  ) {
+  async open(input: SideOpening, options: RequestOptions = {}) {
     const hosts = this.hooks.hosts()
     const selected = input.parent
       ? hosts.find(
@@ -76,6 +82,9 @@ export class SideConversations {
     if (!document.side && !selected) throw new Error("Open or attach the parent conversation first.")
     if (!document.side && channelBound(document))
       throw new Error("Side is unavailable for channel-owned conversations.")
+    const modes = input.code_mode !== undefined || input.subagent !== undefined
+    if (modes && document.answering_user_public_id !== this.owner)
+      throw new Error("Conversation modes belong to the answering agent.")
     const parent = policy?.parent ?? document.public_id
     const key = workspace + ":" + parent
     const pending = (this.gates.get(key) ?? Promise.resolve())
@@ -89,6 +98,11 @@ export class SideConversations {
           ...state!,
           tools: input.tools ?? "write",
         }))
+        if (modes)
+          await this.modeDocument(workspace, opened.public_id).change((current) => ({
+            code_mode: input.code_mode ?? current?.code_mode ?? true,
+            subagent: input.subagent ?? current?.subagent ?? true,
+          }))
         this.hooks.adopt(workspace, opened.public_id)
         return {
           conversation: opened,
@@ -123,15 +137,17 @@ export class SideConversations {
     }))
   }
 
-  async modes(workspace: string, conversation: string) {
-    return (
-      (await new StoreDocument(
-        this.client.workspace(workspace).conversation(conversation).storeEntries,
-        "opencode",
-        "modes",
-        Schema.decodeUnknownSync(Opening.fields.modes),
-      ).read()) ?? { code_mode: true, subagent: true }
+  private modeDocument(workspace: string, conversation: string) {
+    return new StoreDocument(
+      this.client.workspace(workspace).conversation(conversation).storeEntries,
+      "opencode",
+      "modes",
+      Schema.decodeUnknownSync(Opening.fields.modes),
     )
+  }
+
+  async modes(workspace: string, conversation: string) {
+    return (await this.modeDocument(workspace, conversation).read()) ?? { code_mode: true, subagent: true }
   }
 
   async watch(signal: AbortSignal) {
@@ -280,12 +296,7 @@ export class SideConversations {
           ...(captured.model ? { model: captured.model } : {}),
         },
     )
-    await new StoreDocument(
-      this.client.workspace(workspace).conversation(side.public_id).storeEntries,
-      "opencode",
-      "modes",
-      Schema.decodeUnknownSync(Opening.fields.modes),
-    ).change((state) => state ?? captured.modes)
+    await this.modeDocument(workspace, side.public_id).change((state) => state ?? captured.modes)
     if (side.default_runner?.executor_public_id)
       await this.hooks.copyEnvironment(
         workspace,

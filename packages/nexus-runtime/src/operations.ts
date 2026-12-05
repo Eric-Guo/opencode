@@ -53,6 +53,18 @@ export const RunsOperation = Schema.Struct({
   status: Schema.optional(Schema.String),
 })
 
+export const SideOperation = Schema.Struct({
+  action: Schema.Literal("side"),
+  ...Workspace,
+  conversation: Schema.optional(Schema.NonEmptyString),
+  ...Key,
+  tools: Schema.optional(Schema.Literals(["read", "write"])),
+  text: Schema.optional(Schema.String),
+  approval: Schema.optional(Schema.Literals(["bypass", "ask", "rules"])),
+  code_mode: Schema.optional(Schema.Boolean),
+  subagent: Schema.optional(Schema.Boolean),
+})
+
 export const Operation = Schema.Union([
   SkillOperation,
   Schema.Struct({ action: Schema.Literals(["identity", "rules"]) }),
@@ -314,13 +326,7 @@ export const Operation = Schema.Union([
   }),
   Schema.Struct({ action: Schema.Literal("result"), ...Conversation, input: Schema.optional(Schema.NonEmptyString) }),
   Schema.Struct({ action: Schema.Literal("events"), ...Conversation, ...Page }),
-  Schema.Struct({
-    action: Schema.Literal("side"),
-    workspace: Schema.optional(Schema.NonEmptyString),
-    conversation: Schema.optional(Schema.NonEmptyString),
-    ...Key,
-    tools: Schema.optional(Schema.Literals(["read", "write"])),
-  }),
+  SideOperation,
   Schema.Struct({
     action: Schema.Literal("cost"),
     ...Conversation,
@@ -1092,8 +1098,9 @@ export class Operations {
 
     if (input.action === "side")
       return this.application.openSide(
-        { key: input.key, parent: input.conversation, workspace: selected, tools: input.tools },
+        { ...input, parent: input.conversation, workspace: selected },
         options,
+        this.member,
       )
 
     if ("conversation" in input) {

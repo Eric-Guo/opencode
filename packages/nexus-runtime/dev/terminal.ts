@@ -117,7 +117,7 @@ export const developmentHelp = `Nexus development controls (source checkout only
   turns CONVERSATION [--after POSITION] [--limit COUNT] [--json]
   variant CONVERSATION TURN [VARIANT --conceal|--restore] | activate CONVERSATION TURN VARIANT
   rewind CONVERSATION TURN | regenerate CONVERSATION TURN [--keep-checkpoints]
-  side CONVERSATION [--tools read|write]
+  side CONVERSATION [TEXT] [--tools read|write] [--approval bypass|ask|rules]
   fetch UPLOAD [--thumbnail|--preview] | call_tool RUNNER TOOL [INPUT_JSON]
   prompt show [SLOT] | prompt preview CONVERSATION [--prompt TEXT --var KEY=VALUE]
   skills | skills push DIRECTORY | skills show NAME | skills rm NAME [--scope agent|workspace]
@@ -709,7 +709,16 @@ export async function runDevelopment(args: readonly string[], terminal: Developm
   }
   if (parsed.verb === "side") {
     const id = parsed.args[0] ? await conversation(parsed.args[0]) : undefined
-    print(await call("side", { conversation: id, key: key(), tools: parsed.text("tools") }))
+    print(
+      await call("side", {
+        conversation: id,
+        key: key(),
+        tools: parsed.text("tools"),
+        text: parsed.args.length > 1 ? parsed.args.slice(1).join(" ") : undefined,
+        approval: parsed.text("approval"),
+        code_mode: parsed.values["code-mode"],
+      }),
+    )
     return 0
   }
   if (["variant", "activate", "rewind", "regenerate"].includes(parsed.verb)) {
