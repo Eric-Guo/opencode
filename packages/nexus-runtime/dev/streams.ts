@@ -1,5 +1,12 @@
 import { setTimeout } from "node:timers/promises"
-import { TranscriptAccumulator, type Event, type JsonObject, type JsonValue, type ProgressFrame, type TranscriptItem } from "@cybros/agent"
+import {
+  TranscriptAccumulator,
+  type Event,
+  type JsonObject,
+  type JsonValue,
+  type ProgressFrame,
+  type TranscriptItem,
+} from "@cybros/agent"
 import { Schema } from "effect"
 import { ownsTranscript, type TranscriptIdentity } from "../src/execution"
 import type { NexusApplication } from "../src/application"
@@ -129,10 +136,17 @@ export class DevelopmentStreams {
     }
   }
 
-  private async follow(target: string | typeof DirectReply.Type, live: boolean) {
+  async attachRun(workspace: string, run: string) {
+    const follower = await this.follow(run, true, workspace)
+    follower.attached = true
+    return { workspace, run, attached: true }
+  }
+
+  private async follow(target: string | typeof DirectReply.Type, live: boolean, selected?: string) {
     const application = this.application()
-    const workspace = await application.identity.workspace
     const run = typeof target === "string" ? target : null
+    const workspace =
+      selected ?? (run ? this.followers.get(run)?.workspace : undefined) ?? application.identity.workspace
     const turn =
       typeof target === "string"
         ? (await application.client.workspace(workspace).run(target).fetch({ signal: this.signal })).turn
