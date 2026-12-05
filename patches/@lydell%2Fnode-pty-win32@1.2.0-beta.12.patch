@@ -1,0 +1,34 @@
+diff --git a/lib/windowsTerminal.js b/lib/windowsTerminal.js
+--- a/lib/windowsTerminal.js
++++ b/lib/windowsTerminal.js
+@@ -51 +51 @@
+-        _this._agent = new windowsPtyAgent_1.WindowsPtyAgent(file, args, parsedEnv, cwd, _this._cols, _this._rows, false, opt.useConptyDll, opt.conptyInheritCursor);
++        _this._agent = new windowsPtyAgent_1.WindowsPtyAgent(file, args, parsedEnv, cwd, _this._cols, _this._rows, false, opt.useConptyDll, opt.conptyInheritCursor, opt.encoding === null);
+diff --git a/lib/windowsPtyAgent.js b/lib/windowsPtyAgent.js
+--- a/lib/windowsPtyAgent.js
++++ b/lib/windowsPtyAgent.js
+@@ -26 +26 @@
+-    function WindowsPtyAgent(file, args, env, cwd, cols, rows, debug, _useConptyDll, conptyInheritCursor) {
++    function WindowsPtyAgent(file, args, env, cwd, cols, rows, debug, _useConptyDll, conptyInheritCursor, rawOutput) {
+@@ -49 +49 @@
+-        this._outSocket.setEncoding('utf8');
++        if (!rawOutput) this._outSocket.setEncoding('utf8');
+@@ -54 +54 @@
+-        this._conoutSocketWorker = new windowsConoutConnection_1.ConoutConnection(term.conout, this._useConptyDll);
++        this._conoutSocketWorker = new windowsConoutConnection_1.ConoutConnection(term.conout, this._useConptyDll, rawOutput);
+diff --git a/lib/windowsConoutConnection.js b/lib/windowsConoutConnection.js
+--- a/lib/windowsConoutConnection.js
++++ b/lib/windowsConoutConnection.js
+@@ -66 +66 @@
+-    function ConoutConnection(_conoutPipeName, _useConptyDll) {
++    function ConoutConnection(_conoutPipeName, _useConptyDll, rawOutput) {
+@@ -73 +73,2 @@
+-            conoutPipeName: _conoutPipeName
++            conoutPipeName: _conoutPipeName,
++            rawOutput: rawOutput
+diff --git a/lib/worker/conoutSocketWorker.js b/lib/worker/conoutSocketWorker.js
+--- a/lib/worker/conoutSocketWorker.js
++++ b/lib/worker/conoutSocketWorker.js
+@@ -11 +11 @@
+-conoutSocket.setEncoding('utf8');
++if (!worker_threads_1.workerData.rawOutput) conoutSocket.setEncoding('utf8');
