@@ -45,6 +45,102 @@ test("complete checkpoints deduplicate runs and restore binary files, modes, sym
   }
 })
 
+test("two checkpoint processes share a run baseline and serialize restore undo publication", async () => {
+  const fixture = await realpath(await mkdtemp(join(tmpdir(), "nexus-tree-process-")))
+  const root = join(fixture, "project")
+  const directory = join(fixture, "history")
+  const path = join(root, "file")
+  const history = new CheckpointStore(directory, root)
+  await mkdir(root)
+
+  try {
+    await writeFile(path, "first")
+    const first = await history.capture("target-one", "first", signal)
+    await writeFile(path, "second")
+    const second = await history.capture("target-two", "second", signal)
+    await writeFile(path, "current")
+
+    const script = `
+      import { CheckpointStore } from "../src/checkpoint-store"
+      const [directory, root, task, hash] = process.argv.slice(1)
+      const store = new CheckpointStore(directory, root)
+      const input = Bun.stdin.stream().getReader()
+      process.send("ready")
+      await input.read()
+      const baseline = await store.capture("shared", task, new AbortController().signal)
+      process.send("captured")
+      await input.read()
+      const result = await store.restore(hash, "shared", task, new AbortController().signal)
+      console.log(JSON.stringify({ baseline: baseline.hash, result }))
+    `
+    const workers = [first, second].map((target, index) => {
+      const ready = Promise.withResolvers<void>()
+      const captured = Promise.withResolvers<void>()
+      const child = Bun.spawn([process.execPath, "-e", script, directory, root, String(index), target.hash], {
+        cwd: import.meta.dir,
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+        ipc(message) {
+          if (message === "ready") ready.resolve()
+          if (message === "captured") captured.resolve()
+        },
+      })
+      const stderr = new Response(child.stderr).text()
+      const stdout = new Response(child.stdout).json()
+      void stdout.catch(() => {})
+      const exited = child.exited.then(async (code) => {
+        expect(await stderr).toBe("")
+        expect(code).toBe(0)
+      })
+      void exited.catch(() => {})
+      return {
+        child,
+        ready: Promise.race([ready.promise, exited]),
+        captured: Promise.race([captured.promise, exited]),
+        exited,
+        stdout,
+      }
+    })
+    try {
+      await Promise.all(workers.map((worker) => worker.ready))
+      workers.forEach((worker) => {
+        worker.child.stdin.write("capture\n")
+        worker.child.stdin.flush()
+      })
+      await Promise.all(workers.map((worker) => worker.captured))
+      workers.forEach((worker) => worker.child.stdin.end())
+      await Promise.all(workers.map((worker) => worker.exited))
+
+      const records = await history.records("shared")
+      expect(records).toHaveLength(3)
+      const [baseline, undo, next] = records
+      expect(undo.hash).toBe(baseline.hash)
+      expect(next.hash).toBe(undo.task_key === "0" ? first.hash : second.hash)
+      expect(await readFile(path, "utf8")).toBe(next.task_key === "0" ? "first" : "second")
+      const results: unknown[] = await Promise.all(workers.map((worker) => worker.stdout))
+      expect(results).toEqual(
+        [0, 1].map((index) => ({
+          baseline: baseline.hash,
+          result: expect.objectContaining({
+            metadata: {
+              checkpoint: {
+                hash: undo.task_key === String(index) ? undo.hash : next.hash,
+                store: history.id,
+              },
+            },
+          }),
+        })),
+      )
+    } finally {
+      workers.forEach((worker) => worker.child.kill())
+      await Promise.allSettled(workers.map((worker) => worker.exited))
+    }
+  } finally {
+    await rm(fixture, { recursive: true, force: true })
+  }
+})
+
 test("capture honors ignore/protected roots and refuses uncaptured restore obstructions without losing undo", async () => {
   const fixture = await realpath(await mkdtemp(join(tmpdir(), "nexus-tree-")))
   const root = join(fixture, "project")

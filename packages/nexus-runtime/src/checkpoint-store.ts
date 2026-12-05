@@ -1,3 +1,4 @@
+import { Flock } from "@opencode/util/flock"
 import { fileDiff } from "@opencode/core/tool/plugin/file-diff"
 import type { CommitTask, JsonObject } from "@cybros/agent"
 import { createHash } from "node:crypto"
@@ -57,7 +58,6 @@ export class CaptureLimit extends Error {
     super("Checkpoint tree exceeds the capture budget.")
   }
 }
-const queues = new Map<string, Promise<void>>()
 
 /** Complete, content-addressed trees independent of the project's Git index and object database. */
 export class CheckpointStore {
@@ -624,34 +624,26 @@ export class CheckpointStore {
     await walk(join(this.root, path))
   }
 
-  private operation<T>(signal: AbortSignal, action: (db: DatabaseSync, check: () => void) => Promise<T>): Promise<T> {
-    const operation = (queues.get(this.path) ?? Promise.resolve()).then(async () => {
+  private async operation<T>(signal: AbortSignal, action: (db: DatabaseSync, check: () => void) => Promise<T>) {
+    signal.throwIfAborted()
+    const directory = dirname(this.path)
+    await mkdir(directory, { recursive: true, mode: 0o700 })
+    await using _ = await Flock.acquire("checkpoints", { dir: directory, signal })
+    const db = new DatabaseSync(this.path)
+    const deadline = Date.now() + (this.options.captureTimeoutMs ?? 30000)
+    const check = () => {
       signal.throwIfAborted()
-      await mkdir(dirname(this.path), { recursive: true, mode: 0o700 })
-      const db = new DatabaseSync(this.path)
-      const deadline = Date.now() + (this.options.captureTimeoutMs ?? 30000)
-      const check = () => {
-        signal.throwIfAborted()
-        if (Date.now() > deadline) throw new Error("Checkpoint capture timed out.")
-      }
-      try {
-        db.exec(
-          "PRAGMA busy_timeout = 30000; CREATE TABLE IF NOT EXISTS blobs(hash TEXT PRIMARY KEY, data BLOB NOT NULL, compressed INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS trees(hash TEXT PRIMARY KEY, manifest TEXT NOT NULL); CREATE TABLE IF NOT EXISTS records(run TEXT NOT NULL, ordinal INTEGER NOT NULL, hash TEXT NOT NULL REFERENCES trees(hash), created_at INTEGER NOT NULL, message TEXT NOT NULL, PRIMARY KEY(run, ordinal)); CREATE INDEX IF NOT EXISTS records_age ON records(created_at); CREATE TABLE IF NOT EXISTS working(singleton INTEGER PRIMARY KEY CHECK(singleton = 1), entries TEXT NOT NULL)",
-        )
-        return await action(db, check)
-      } finally {
-        db.close()
-      }
-    })
-    const completed = operation.then(
-      () => {},
-      () => {},
-    )
-    queues.set(this.path, completed)
-    void completed.then(() => {
-      if (queues.get(this.path) === completed) queues.delete(this.path)
-    })
-    return operation
+      if (Date.now() > deadline) throw new Error("Checkpoint capture timed out.")
+    }
+
+    try {
+      db.exec(
+        "PRAGMA busy_timeout = 30000; CREATE TABLE IF NOT EXISTS blobs(hash TEXT PRIMARY KEY, data BLOB NOT NULL, compressed INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS trees(hash TEXT PRIMARY KEY, manifest TEXT NOT NULL); CREATE TABLE IF NOT EXISTS records(run TEXT NOT NULL, ordinal INTEGER NOT NULL, hash TEXT NOT NULL REFERENCES trees(hash), created_at INTEGER NOT NULL, message TEXT NOT NULL, PRIMARY KEY(run, ordinal)); CREATE INDEX IF NOT EXISTS records_age ON records(created_at); CREATE TABLE IF NOT EXISTS working(singleton INTEGER PRIMARY KEY CHECK(singleton = 1), entries TEXT NOT NULL)",
+      )
+      return await action(db, check)
+    } finally {
+      db.close()
+    }
   }
 }
 
