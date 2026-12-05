@@ -28,8 +28,7 @@ export async function terminalSession(
 
   const pty = await host.pty(context.directory)
   const window = new OutputWindow()
-  const shell: { id?: Parameters<typeof pty.remove>[0]; ended: boolean; size: { cols: number; rows: number } } = {
-    ended: false,
+  const shell: { id?: Parameters<typeof pty.remove>[0]; endedAt?: number; size: { cols: number; rows: number } } = {
     size: { cols: 80, rows: 24 },
   }
   const permission = new RealtimeLease()
@@ -59,7 +58,7 @@ export async function terminalSession(
   let inherited: RealtimeOptions["servers"]
 
   try {
-    while (!signal.aborted && !shell.ended) {
+    while (!signal.aborted && shell.endedAt === undefined) {
       if (permission.closed) {
         window.clear()
         await setTimeout(250, undefined, { signal })
@@ -116,7 +115,8 @@ export async function terminalSession(
       let connected = false
       let deadline = performance.now() + 10000
 
-      while (!signal.aborted && !shell.ended) {
+      // Keep the peer alive briefly so its next resume can acknowledge the final rendered block.
+      while (!signal.aborted && (shell.endedAt === undefined || performance.now() - shell.endedAt < 2000)) {
         const snapshot = permission.snapshot
 
         if (snapshot?.connection_id === id && snapshot.answer_sdp && !connected) {
@@ -146,7 +146,7 @@ export async function terminalSession(
           }
 
           if (!resumed) throw new Error("Terminal input arrived before resume.")
-          if (!allowed()) continue
+          if (!allowed() || shell.endedAt !== undefined) continue
           if (frame.type === "resize") {
             shell.size = { cols: frame.cols, rows: frame.rows }
             if (shell.id)
@@ -188,7 +188,7 @@ export async function terminalSession(
             pty.attach(info.id, {
               onData: (data) => window.append(Buffer.from(data), allowed()),
               onEnd: () => {
-                shell.ended = true
+                shell.endedAt = performance.now()
               },
             }),
             { signal },
@@ -201,6 +201,7 @@ export async function terminalSession(
         if (packet.ready && cursor !== undefined && allowed()) {
           const frame = window.frame(cursor)
 
+          if (!frame && shell.endedAt !== undefined) break
           if (frame && peer.send(JSON.stringify(frame))) cursor = undefined
         }
 

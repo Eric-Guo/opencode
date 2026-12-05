@@ -314,15 +314,28 @@ async function readModelEvents(
 export class RunOutput {
   private text = ""
   private variant?: string
+  private reportingStatus = false
 
   constructor(
     private readonly options: {
       format: "text" | "json" | "stream-json"
       print: boolean
+      terminal?: boolean
       write(text: string): void
       error(text: string): void
     },
   ) {}
+
+  start() {
+    this.reportingStatus = this.options.terminal === true && this.options.format === "text" && !this.options.print
+    if (this.reportingStatus) this.options.write("\x1b]7501;state=working:app=opencode\x1b\\")
+  }
+
+  finish(state: "done" | "idle" | "error") {
+    if (!this.reportingStatus) return
+    this.reportingStatus = false
+    this.options.write(`\x1b]7501;state=${state}:app=opencode\x1b\\`)
+  }
 
   accept(event: NexusRun.Event) {
     if (this.options.format === "stream-json" || (this.options.format === "json" && event.type === "result"))
@@ -387,7 +400,10 @@ export class RunOutput {
       }
       if (event.is_error && event.reason) this.options.error("opencode nexus run: " + event.reason + "\n")
     }
-    return typeof event.exit_status === "number" ? event.exit_status : 1
+    const exit = typeof event.exit_status === "number" ? event.exit_status : 1
+
+    this.finish(event.subtype === "canceled" ? "idle" : exit === 0 ? "done" : "error")
+    return exit
   }
 
   private snapshot(text: string) {

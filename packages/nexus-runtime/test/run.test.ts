@@ -346,3 +346,45 @@ test("one-shot output reconciles live deltas with durable snapshots and keeps JS
     { type: "result", result: null, reason: "unknown_model", exit_status: 1 },
   ])
 })
+
+test("one-shot program status brackets human-readable TTY output and leaves automation output unchanged", async () => {
+  const { RunOutput } = await import("../src/run")
+  for (const options of [
+    { terminal: true, format: "text", print: false },
+    { terminal: false, format: "text", print: false },
+    { terminal: true, format: "text", print: true },
+    { terminal: true, format: "json", print: false },
+    { terminal: true, format: "stream-json", print: false },
+  ] as const) {
+    const chunks: string[] = []
+    const output = new RunOutput({ ...options, write: (text) => chunks.push(text), error: () => {} })
+    output.start()
+    output.accept({ type: "result", result: "Hello", exit_status: 0 })
+    output.finish("idle")
+    if (options.terminal && options.format === "text" && !options.print) {
+      expect(chunks.join("")).toBe(
+        "\x1b]7501;state=working:app=opencode\x1b\\Hello\n\x1b]7501;state=done:app=opencode\x1b\\",
+      )
+      continue
+    }
+
+    expect(chunks.join("")).not.toContain("\x1b]7501")
+  }
+})
+
+test("an externally canceled run retires as idle and preserves its result exit status", async () => {
+  const { RunOutput } = await import("../src/run")
+  const chunks: string[] = []
+  const output = new RunOutput({
+    format: "text",
+    print: false,
+    terminal: true,
+    write: (text) => chunks.push(text),
+    error: () => {},
+  })
+  output.start()
+
+  expect(output.accept({ type: "result", subtype: "canceled", result: null, exit_status: 1 })).toBe(1)
+  output.finish("error")
+  expect(chunks.join("")).toBe("\x1b]7501;state=working:app=opencode\x1b\\\n\x1b]7501;state=idle:app=opencode\x1b\\")
+})

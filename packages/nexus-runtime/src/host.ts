@@ -6,6 +6,7 @@ import { Pty } from "@opencode/core/pty"
 import { FileSystem } from "@opencode/core/filesystem"
 import { Environment } from "@opencode/core/environment/index"
 import { Shell } from "@opencode/core/shell"
+import { ShellSelect } from "@opencode/core/shell/select"
 import { ShellResult } from "@opencode/core/shell/result"
 import { LocationServiceMap } from "@opencode/core/location-services"
 import { AbsolutePath, PositiveInt } from "@opencode/schema/schema"
@@ -156,7 +157,26 @@ export function hostTools(locations: typeof LocationServiceMap.Service.Service, 
       return Effect.runPromise(
         Effect.gen(function* () {
           const pty = yield* Pty.Service
-          return pty
+          const shell = yield* ShellSelect.Service
+
+          return {
+            ...pty,
+            create: (input: Parameters<typeof pty.create>[0]) =>
+              Effect.gen(function* () {
+                const command = input.command || (yield* shell.resolve({ priority: "config" }))
+                if (ShellSelect.name(command) !== "bash") return yield* pty.create({ ...input, command })
+
+                const inherited = input.env?.PROMPT_COMMAND ?? process.env.PROMPT_COMMAND
+                // Let the inherited command observe the preceding command's status first.
+                const marker = `printf '\\033]133;A\\007'`
+
+                return yield* pty.create({
+                  ...input,
+                  command,
+                  env: { ...input.env, PROMPT_COMMAND: inherited ? inherited + "\n" + marker : marker },
+                })
+              }),
+          }
         }).pipe(Effect.provide(locations.get({ directory: AbsolutePath.make(directory) }))),
       )
     },
