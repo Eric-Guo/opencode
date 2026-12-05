@@ -23,9 +23,112 @@ export default Runtime.handler(
         }, reportError)
       })
     }
-    const server = yield* ServerConnection.resolve({ mismatch: "ignore" })
-    const nexus = OpenCode.make({ baseUrl: server.endpoint.url, headers: Service.headers(server.endpoint) })
-      .experimental.nexus
+    const connect = ServerConnection.resolve({ mismatch: "ignore" }).pipe(
+      Effect.map(
+        (server) =>
+          OpenCode.make({ baseUrl: server.endpoint.url, headers: Service.headers(server.endpoint) }).experimental.nexus,
+      ),
+    )
+    if (input.action === "run") {
+      const { RunOutput } = yield* Effect.promise(() => import("@opencode/nexus-runtime/run"))
+      return yield* Effect.gen(function* () {
+        const stop = new AbortController()
+        const output = new RunOutput({
+          format: input.outputFormat,
+          print: input.print,
+          terminal: process.stdout.isTTY,
+          write: (text) => {
+            process.stdout.write(text)
+          },
+          error: (text) => {
+            process.stderr.write(text)
+          },
+        })
+        let exit = 1
+        const interrupt = (status: 130 | 143) => {
+          if (stop.signal.aborted) return
+          exit = status
+          process.exitCode = status
+          output.finish("idle")
+          stop.abort()
+        }
+        const sigint = () => interrupt(130)
+        const sigterm = () => interrupt(143)
+        process.prependOnceListener("SIGINT", sigint)
+        process.prependOnceListener("SIGTERM", sigterm)
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            process.removeListener("SIGINT", sigint)
+            process.removeListener("SIGTERM", sigterm)
+            process.exitCode = exit
+            output.finish(stop.signal.aborted ? "idle" : exit === 0 ? "done" : "error")
+          }),
+        )
+        output.start()
+        const nexus = yield* connect
+        yield* Effect.tryPromise(async (signal) => {
+          const requestSignal = AbortSignal.any([signal, stop.signal])
+          try {
+            const prompt = Option.getOrUndefined(input.prompt) ?? (await Bun.stdin.text())
+            const attachments = await Promise.all(
+              input.attach.map(async (path) => {
+                const file = Bun.file(resolve(path))
+                const result = await nexus.manage(
+                  {
+                    payload: {
+                      action: "extension.call",
+                      name: "application.upload",
+                      input: {
+                        name: basename(path),
+                        mime: file.type,
+                        content: Buffer.from(await file.arrayBuffer()).toString("base64"),
+                      },
+                    },
+                  },
+                  { signal: requestSignal },
+                )
+                return Schema.decodeUnknownSync(Schema.Struct({ public_id: Schema.String }))(result).public_id
+              }),
+            )
+            for await (const event of nexus.run(
+              {
+                key: crypto.randomUUID(),
+                prompt,
+                workspace: Option.getOrUndefined(input.workspace),
+                model: Option.getOrUndefined(input.model),
+                runner: Option.getOrUndefined(input.runner),
+                agent: Option.getOrUndefined(input.agent),
+                directory: Option.getOrUndefined(input.directory),
+                instructions: Option.getOrUndefined(input.instructions),
+                attachments,
+                code_mode: Option.getOrUndefined(input.codeMode),
+                timeout_ms: Option.map(input.timeout, (seconds) => seconds * 1000).pipe(Option.getOrUndefined),
+                until: Option.isSome(input.until)
+                  ? { command: input.until.value, attempts: Option.getOrUndefined(input.attempts) }
+                  : undefined,
+              },
+              { signal: requestSignal },
+            )) {
+              if (stop.signal.aborted) break
+              exit = output.accept(event) ?? exit
+            }
+          } catch (error) {
+            const interrupted = stop.signal.aborted
+            exit =
+              output.accept({
+                type: "result",
+                subtype: interrupted ? "canceled" : "failed",
+                is_error: true,
+                exit_status: interrupted ? exit : 1,
+                status: "failed",
+                reason: error instanceof Error ? error.message : "Run failed.",
+                result: null,
+              }) ?? 1
+          }
+        })
+      }).pipe(Effect.scoped)
+    }
+    const nexus = yield* connect
     if (input.action === "persona") {
       return yield* Effect.tryPromise(async () => {
         const { runPersona } = await import("@opencode/nexus-runtime/persona")
@@ -57,81 +160,6 @@ export default Runtime.handler(
               payload: command as Parameters<typeof nexus.manage>[0]["payload"],
             }),
         ).then((result) => process.stdout.write(result + "\n"), reportError)
-      })
-    }
-    if (input.action === "run") {
-      return yield* Effect.tryPromise(async () => {
-        const stop = new AbortController()
-        const interrupt = () => stop.abort()
-        const { RunOutput } = await import("@opencode/nexus-runtime/run")
-        const output = new RunOutput({
-          format: input.outputFormat,
-          print: input.print,
-          write: (text) => {
-            process.stdout.write(text)
-          },
-          error: (text) => {
-            process.stderr.write(text)
-          },
-        })
-        process.once("SIGINT", interrupt)
-        process.once("SIGTERM", interrupt)
-        try {
-          const prompt = Option.getOrUndefined(input.prompt) ?? (await Bun.stdin.text())
-          const attachments = await Promise.all(
-            input.attach.map(async (path) => {
-              const file = Bun.file(resolve(path))
-              const result = await nexus.manage({
-                payload: {
-                  action: "extension.call",
-                  name: "application.upload",
-                  input: {
-                    name: basename(path),
-                    mime: file.type,
-                    content: Buffer.from(await file.arrayBuffer()).toString("base64"),
-                  },
-                },
-              })
-              return Schema.decodeUnknownSync(Schema.Struct({ public_id: Schema.String }))(result).public_id
-            }),
-          )
-          for await (const event of nexus.run(
-            {
-              key: crypto.randomUUID(),
-              prompt,
-              workspace: Option.getOrUndefined(input.workspace),
-              model: Option.getOrUndefined(input.model),
-              runner: Option.getOrUndefined(input.runner),
-              agent: Option.getOrUndefined(input.agent),
-              directory: Option.getOrUndefined(input.directory),
-              instructions: Option.getOrUndefined(input.instructions),
-              attachments,
-              code_mode: Option.getOrUndefined(input.codeMode),
-              timeout_ms: Option.map(input.timeout, (seconds) => seconds * 1000).pipe(Option.getOrUndefined),
-              until: Option.isSome(input.until)
-                ? { command: input.until.value, attempts: Option.getOrUndefined(input.attempts) }
-                : undefined,
-            },
-            { signal: stop.signal },
-          )) {
-            const exit = output.accept(event)
-            if (exit !== undefined) process.exitCode = exit
-          }
-        } catch (error) {
-          process.exitCode = output.accept({
-            type: "result",
-            subtype: stop.signal.aborted ? "canceled" : "failed",
-            is_error: true,
-            exit_status: stop.signal.aborted ? 130 : 1,
-            status: "failed",
-            reason: error instanceof Error ? error.message : "Run failed.",
-            result: null,
-          })
-        } finally {
-          process.removeListener("SIGINT", interrupt)
-          process.removeListener("SIGTERM", interrupt)
-          if (stop.signal.aborted) process.exitCode = 130
-        }
       })
     }
     if (input.action === "settings") {
