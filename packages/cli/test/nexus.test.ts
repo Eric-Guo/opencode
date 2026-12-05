@@ -2,6 +2,9 @@ import { NodeServices } from "@effect/platform-node"
 import { expect, test } from "bun:test"
 import { Effect, Option } from "effect"
 import { Command } from "effect/cli"
+import { join } from "node:path"
+import { Service } from "@opencode/client/effect/service"
+import { OPENCODE_VERSION } from "../src/version"
 import { Commands } from "../src/commands/commands"
 
 test("Nexus production commands parse one-shot policy and API-key stdin without requiring a prompt", async () => {
@@ -86,3 +89,75 @@ test("jobs, web-fetch and persona preserve their positional arguments and flags"
     ["persona", "set", ["-"], false],
   ])
 })
+
+// Bun's real PTY API is only available on POSIX.
+test.skipIf(process.platform === "win32")(
+  "Nexus run retires the TTY program status and preserves the SIGINT and SIGTERM exit codes",
+  async () => {
+    const { isolatedEnv } = await import("./fixture/environment")
+    const { tmpdir } = await import("./fixture/tmpdir")
+    await using home = await tmpdir()
+    const provenance = await Effect.runPromise(Service.provenance)
+    for (const scenario of [
+      { signal: "SIGINT", code: 130 },
+      { signal: "SIGTERM", code: 143 },
+    ] as const) {
+      const requested = Promise.withResolvers<void>()
+      const server = Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        fetch(request) {
+          if (new URL(request.url).pathname === "/api/experimental/nexus/run") {
+            requested.resolve()
+            return new Response(new ReadableStream(), { headers: { "content-type": "text/event-stream" } })
+          }
+
+          return Response.json({ version: OPENCODE_VERSION, pid: process.pid, urls: [], paths: { tmp: home.path } })
+        },
+      })
+      await Bun.write(
+        join(home.path, "state", "opencode", "service-local.json"),
+        JSON.stringify({
+          id: "nexus-cli-test",
+          version: OPENCODE_VERSION,
+          url: server.url.href,
+          pid: process.pid,
+          provenance,
+        }),
+      )
+      const finished = Promise.withResolvers<void>()
+      const decoder = new TextDecoder()
+      let output = ""
+      await using terminal = new Bun.Terminal({
+        data: (_terminal, bytes) => {
+          output += decoder.decode(bytes, { stream: true })
+          if (output.includes("\x1b]7501;state=idle:app=opencode\x1b\\")) finished.resolve()
+        },
+      })
+      const child = Bun.spawn([process.execPath, "run", "src/index.ts", "nexus", "run", "hello"], {
+        cwd: import.meta.dir + "/..",
+        env: isolatedEnv(home.path),
+        terminal,
+      })
+
+      try {
+        await Promise.race([
+          requested.promise,
+          child.exited.then((code) => {
+            throw new Error(`CLI exited with ${code} before streaming: ${output}`)
+          }),
+        ])
+        child.kill(scenario.signal)
+        expect(await child.exited).toBe(scenario.code)
+        await finished.promise
+        expect(output.match(/\x1b\]7501;state=[^\x1b]+\x1b\\/g)).toEqual([
+          "\x1b]7501;state=working:app=opencode\x1b\\",
+          "\x1b]7501;state=idle:app=opencode\x1b\\",
+        ])
+      } finally {
+        child.kill()
+        server.stop(true)
+      }
+    }
+  },
+)
