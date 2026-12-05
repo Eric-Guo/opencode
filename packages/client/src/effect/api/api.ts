@@ -4174,6 +4174,94 @@ export type ExperimentalNexusManageInput = {
         readonly method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
         readonly body?: Schema.Json | undefined
         readonly key?: string | undefined
+        readonly headers?: { readonly [x: string]: string } | undefined
+        readonly timeout?: number | undefined
+        readonly response?: boolean | undefined
+      }
+    | {
+        readonly action: "platform.command"
+        readonly principal: string
+        readonly operation:
+          | { readonly action: "provider.list" }
+          | { readonly action: "provider.configuration"; readonly id: string }
+          | {
+              readonly action: "provider.lane"
+              readonly id: string
+              readonly expected_lock_version: number | null
+              readonly enabled: boolean
+            }
+          | { readonly action: "provider.key.install"; readonly id: string; readonly api_key: string }
+          | { readonly action: "provider.key.remove"; readonly id: string }
+          | { readonly action: "provider.authorization.start"; readonly id: string }
+          | { readonly action: "provider.authorization.clear"; readonly id: string }
+          | { readonly action: "provider.authorization.session"; readonly id: string; readonly session: string }
+          | {
+              readonly action: "provider.definition.set"
+              readonly id: string
+              readonly expected_lock_version: number | null
+              readonly definition: { readonly [x: string]: Schema.Json }
+            }
+          | {
+              readonly action: "provider.definition.reset"
+              readonly id: string
+              readonly expected_lock_version: number | null
+            }
+          | {
+              readonly action: "provider.models.discover"
+              readonly id: string
+              readonly expected_lock_version: number | null
+            }
+          | {
+              readonly action: "provider.model.set"
+              readonly id: string
+              readonly expected_lock_version: number | null
+              readonly model: string
+              readonly definition: { readonly [x: string]: Schema.Json }
+            }
+          | {
+              readonly action: "provider.model.reset"
+              readonly id: string
+              readonly expected_lock_version: number | null
+              readonly model: string
+            }
+          | {
+              readonly action: "provider.model.remove"
+              readonly id: string
+              readonly expected_lock_version: number | null
+              readonly model: string
+            }
+          | {
+              readonly action: "provider.model.visibility"
+              readonly id: string
+              readonly expected_lock_version: number | null
+              readonly model: string
+              readonly visible: boolean
+            }
+          | {
+              readonly action: "provider.model.availability"
+              readonly id: string
+              readonly expected_lock_version: number | null
+              readonly model: string
+              readonly available: boolean
+            }
+          | {
+              readonly action: "provider.model.test"
+              readonly id: string
+              readonly expected_lock_version: number | null
+              readonly model: string
+            }
+          | { readonly action: "deployment.get" }
+          | { readonly action: "deployment.release.check"; readonly tag?: string | undefined; readonly backup: boolean }
+          | {
+              readonly action: "deployment.upgrade"
+              readonly key: string
+              readonly candidate: {
+                readonly release: string
+                readonly images: ReadonlyArray<{ readonly name: string; readonly reference: string }>
+              }
+              readonly backup: boolean
+            }
+          | { readonly action: "deployment.log"; readonly id: string; readonly cursor?: string | undefined }
       }
     | { readonly action: "login.device" }
     | {
