@@ -274,6 +274,7 @@ test("Until restart recovery proves the original materialization and scans past 
     turn_public_id: "turn",
     status: "running",
   }
+  const malformed = { ...candidate, public_id: "invalid-run", conversation_public_id: "invalid-conversation" }
   const state = { original: "unrelated", appended: 0 }
   const cursors: (string | null)[] = []
   const fixture = storeFixture(async (request) => {
@@ -282,10 +283,25 @@ test("Until restart recovery proves the original materialization and scans past 
     if (path.endsWith("/run_candidates")) {
       cursors.push(url.searchParams.get("after"))
       return Response.json({
-        runs: url.searchParams.has("after") ? [candidate] : [],
+        runs: url.searchParams.has("after") ? [malformed, candidate] : [],
         pagination: { next_after: url.searchParams.has("after") ? null : "next" },
       })
     }
+    if (path.endsWith("/invalid-conversation/store_entries"))
+      return Response.json({
+        store_entries: [
+          {
+            namespace: "opencode.nexus",
+            key: "until",
+            public_id: "invalid-policy",
+            lock_version: 0,
+            created_at: "2026-01-01T00:00:00Z",
+            updated_at: "2026-01-01T00:00:00Z",
+            value: { owner: "owner", conversation: "invalid-conversation", policy: { ...policy, seed: {} }, run: null },
+          },
+        ],
+        pagination: { next_after: null },
+      })
     if (path.endsWith("/runs/run")) return Response.json({ run })
     if (path.endsWith("/tasks/check-1")) return Response.json({ task: { ...row, ...row.task } })
     if (path.endsWith("/turns/turn"))
