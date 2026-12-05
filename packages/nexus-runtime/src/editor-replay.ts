@@ -94,6 +94,15 @@ export async function readEditorHistory(
         const page = await workspace
           .run(variant.run_public_id)
           .transcript({ before: cursor.before, limit: 100 }, { signal })
+          .catch(() => {
+            signal.throwIfAborted()
+            return undefined
+          })
+
+        if (!page) {
+          rounds.length = 0
+          break
+        }
 
         rounds.unshift(page.rounds)
         if (!page.has_older || typeof page.next_before !== "string" || page.next_before === cursor.before) break

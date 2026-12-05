@@ -241,7 +241,8 @@ export class AcpChild {
         const uri = "nexus://uploads/" + attachment.id
         const size = attachment.upload.byte_size
 
-        if (attachment.upload.content_type !== "application/pdf") throw new Error("Attachment " + uri + " is not a PDF.")
+        if (attachment.upload.content_type !== "application/pdf")
+          throw new Error("Attachment " + uri + " is not a PDF.")
         if (size < 1 || size > 16 * 1024 * 1024)
           throw new Error("Attachment " + uri + " must be a nonempty PDF of at most 16 MiB.")
 
@@ -252,7 +253,10 @@ export class AcpChild {
           bytes.set(chunk, offset)
           offset += chunk.byteLength
         }
-        blocks.push({ type: "resource", resource: { uri, mimeType: "application/pdf", blob: bytes.toString("base64") } })
+        blocks.push({
+          type: "resource",
+          resource: { uri, mimeType: "application/pdf", blob: bytes.toString("base64") },
+        })
       }
     }
     signal.throwIfAborted()
@@ -301,7 +305,8 @@ export class AcpChild {
           await this.close(true)
           return {
             ...this.reply(call, { stopReason: "cancelled" }),
-            text: 'ACP agent "' + this.agent.name + '" timed out; its process group was terminated.\n' + this.answer(call),
+            text:
+              'ACP agent "' + this.agent.name + '" timed out; its process group was terminated.\n' + this.answer(call),
             stop: "timed_out",
             error: true,
           }
@@ -358,8 +363,9 @@ export class AcpChild {
     const update = notification.update
     if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") {
       const chunk =
-        (call.message != null && call.message !== update.messageId && call.text && !call.text.endsWith("\n") ? "\n" : "") +
-        update.content.text
+        (call.message != null && call.message !== update.messageId && call.text && !call.text.endsWith("\n")
+          ? "\n"
+          : "") + update.content.text
 
       call.message = update.messageId
       if (!call.truncated) {
@@ -381,19 +387,13 @@ export class AcpChild {
       call.session.tools.set(update.toolCallId, tracked)
       if (update.sessionUpdate === "tool_call") call.calls++
       call.tail = TextBoundary.tail(
-        call.tail +
-        "\n" +
-        [tracked.kind, tracked.title, tracked.status].filter(Boolean).join(": ") +
-        "\n",
+        call.tail + "\n" + [tracked.kind, tracked.title, tracked.status].filter(Boolean).join(": ") + "\n",
         65536,
       )
     }
     if (update.sessionUpdate === "plan")
       call.tail = TextBoundary.tail(
-        call.tail +
-        "\n" +
-        update.entries.map((entry) => entry.status + ": " + entry.content).join("\n") +
-        "\n",
+        call.tail + "\n" + update.entries.map((entry) => entry.status + ": " + entry.content).join("\n") + "\n",
         65536,
       )
     if (update.sessionUpdate === "usage_update")
@@ -463,7 +463,7 @@ export class AcpChild {
         this.ended.resolve()
         return
       }
-      if (!force && this.connection && !this.connection.signal.aborted && !this.busy)
+      if (!force && this.connection && !this.connection.signal.aborted)
         await Promise.allSettled(
           [...this.sessions.values()].map((session) =>
             within(
@@ -474,7 +474,8 @@ export class AcpChild {
         )
       this.connection?.close()
       this.process.stdin?.end()
-      this.signal(force ? "SIGKILL" : "SIGTERM")
+      if (force) this.signal("SIGKILL")
+      else await within(this.ended.promise, AbortSignal.timeout(500)).catch(() => this.signal("SIGTERM"))
       await within(this.ended.promise, AbortSignal.timeout(1500)).catch(async () => {
         this.signal("SIGKILL")
         await within(this.ended.promise, AbortSignal.timeout(1500)).catch(() => {})

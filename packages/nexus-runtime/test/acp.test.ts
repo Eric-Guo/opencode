@@ -358,6 +358,33 @@ test("canceling while an approval is pending cannot grant a delayed allow-once a
   }
 })
 
+test("host release closes every remote ACP session before retiring its child", async () => {
+  const fixture = await acpFixture()
+  const client = new AcpClient({ peer: fixture.row() }, { storage: fixture.storage })
+  try {
+    const tool = client.tool()!
+    expect((await tool.execute({ agent: "peer", prompt: "first" }, fixture.context())).is_error).toBe(false)
+    expect((await tool.execute({ agent: "peer", prompt: "second" }, fixture.context())).is_error).toBe(false)
+    await client.release("workspace", "conversation")
+    expect(
+      fixture.events
+        .filter((event) => event.event === "close")
+        .map((event) => event.session)
+        .sort(),
+    ).toEqual(
+      fixture.events
+        .filter((event) => event.event === "prompt")
+        .map((event) => event.session)
+        .sort(),
+    )
+    expect(fixture.events.filter((event) => event.event === "close")).toHaveLength(2)
+    expect(await client.command({ action: "acp.sessions" })).toEqual([])
+  } finally {
+    await client.close()
+    await fixture.close()
+  }
+})
+
 test("releasing a child during initialization cannot publish a late session or retire its replacement", async () => {
   const fixture = await acpFixture()
   const client = new AcpClient({ peer: fixture.row({ env: { STARTUP_GATE: "1" } }) }, { storage: fixture.storage })
@@ -383,10 +410,7 @@ test("releasing a child during initialization cannot publish a late session or r
 test("configured secrets are redacted from replies and JSONL capture keys and values", async () => {
   const fixture = await acpFixture()
   const secret = 'fixture-"credential"\\value\nsecond line'
-  const client = new AcpClient(
-    { peer: fixture.row({ env: { DEMO_PASSWD: secret } }) },
-    { storage: fixture.storage },
-  )
+  const client = new AcpClient({ peer: fixture.row({ env: { DEMO_PASSWD: secret } }) }, { storage: fixture.storage })
   const published: string[] = []
   const progress: string[] = []
   try {

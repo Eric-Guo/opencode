@@ -34,87 +34,96 @@ const turns: JsonObject[] = [
   },
 ]
 
-test("ACP replays paginated history by role, emits one Side context and skips summaries", async () => {
-  const transcripts: string[] = []
-  await using fixture = await editorFixture((request) => {
-    const url = new URL(request.url)
-    const id = url.pathname.split("/").at(-1)
+test.each([false, true])(
+  "ACP replays history by role and preserves messages after transcript failure (%s)",
+  async (broken) => {
+    const transcripts: string[] = []
+    await using fixture = await editorFixture((request) => {
+      const url = new URL(request.url)
+      const id = url.pathname.split("/").at(-1)
 
-    if (id === "history") {
-      if (Number(url.searchParams.get("limit")) > 50)
-        return Response.json({ error: { code: "parameter_invalid", message: "limit is invalid" } }, { status: 400 })
+      if (id === "history") {
+        if (Number(url.searchParams.get("limit")) > 50)
+          return Response.json({ error: { code: "parameter_invalid", message: "limit is invalid" } }, { status: 400 })
 
-      return Response.json({
-        conversation: { public_id: "conversation", title: null },
-        turns: (url.searchParams.has("before_position") ? turns.slice(0, 2) : turns.slice(2)).map((turn) => ({
-          status: "completed",
-          created_at: "now",
-          truncated: false,
-          ...turn,
-        })),
-        pagination: { has_older: !url.searchParams.has("before_position"), before_position: 3, has_newer: false },
-        truncated: false,
-      })
-    }
-    const turn = turns.find((turn) => turn.public_id === id)
-
-    if (turn)
-      return Response.json({
-        turn: {
-          status: "completed",
-          visibility: "visible",
-          created_at: "now",
-          answering_user_public_id: "main",
-          ...turn,
-          active_variant: {
-            public_id: "variant-" + id,
-            source: "run",
+        return Response.json({
+          conversation: { public_id: "conversation", title: null },
+          turns: (url.searchParams.has("before_position") ? turns.slice(0, 2) : turns.slice(2)).map((turn) => ({
             status: "completed",
-            active: true,
-            run_public_id: id === "reference" ? "parent" : null,
-          },
-        },
-      })
-    if (url.pathname.endsWith("/fields/prompt") || url.pathname.endsWith("/fields/content")) {
-      const field = url.pathname.endsWith("prompt") ? "Prompt" : "Answer"
-      return Response.json({
-        conversation_public_id: "conversation",
-        turn_public_id: "reply",
-        variant_public_id: "variant-reply",
-        field: field.toLowerCase(),
-        inherited: false,
-        text: url.searchParams.has("after") ? " complete" : field,
-        pagination: { next_after: url.searchParams.has("after") ? null : "next" },
-      })
-    }
-    if (url.pathname.endsWith("/transcript")) transcripts.push(url.pathname)
-  })
+            created_at: "now",
+            truncated: false,
+            ...turn,
+          })),
+          pagination: { has_older: !url.searchParams.has("before_position"), before_position: 3, has_newer: false },
+          truncated: false,
+        })
+      }
+      const turn = turns.find((turn) => turn.public_id === id)
 
-  await fixture.attach()
-  expect(
-    fixture.updates.flatMap(({ update }) =>
-      update.sessionUpdate === "agent_message_chunk" || update.sessionUpdate === "user_message_chunk"
-        ? [{ type: update.sessionUpdate, id: update.messageId, content: update.content }]
-        : [],
-    ),
-  ).toEqual([
-    {
-      type: "user_message_chunk",
-      id: "reference:reference",
-      content: {
-        type: "text",
-        text: "Parent conversation reference snapshot (context only):\n\nFrozen parent context",
+      if (turn)
+        return Response.json({
+          turn: {
+            status: "completed",
+            visibility: "visible",
+            created_at: "now",
+            answering_user_public_id: "main",
+            ...turn,
+            active_variant: {
+              public_id: "variant-" + id,
+              source: "run",
+              status: "completed",
+              active: true,
+              run_public_id: id === "reference" ? "parent" : broken && id === "inherited" ? "partial-run" : null,
+            },
+          },
+        })
+      if (url.pathname.endsWith("/fields/prompt") || url.pathname.endsWith("/fields/content")) {
+        const field = url.pathname.endsWith("prompt") ? "Prompt" : "Answer"
+        return Response.json({
+          conversation_public_id: "conversation",
+          turn_public_id: "reply",
+          variant_public_id: "variant-reply",
+          field: field.toLowerCase(),
+          inherited: false,
+          text: url.searchParams.has("after") ? " complete" : field,
+          pagination: { next_after: url.searchParams.has("after") ? null : "next" },
+        })
+      }
+      if (url.pathname.endsWith("/transcript")) {
+        transcripts.push(url.pathname)
+        if (url.searchParams.has("before")) return Response.json({ error: { code: "gone" } }, { status: 404 })
+        return Response.json({ rounds: [], pagination: { has_older: true, next_before: "older" } })
+      }
+    })
+
+    await fixture.attach()
+    expect(
+      fixture.updates.flatMap(({ update }) =>
+        update.sessionUpdate === "agent_message_chunk" || update.sessionUpdate === "user_message_chunk"
+          ? [{ type: update.sessionUpdate, id: update.messageId, content: update.content }]
+          : [],
+      ),
+    ).toEqual([
+      {
+        type: "user_message_chunk",
+        id: "reference:reference",
+        content: {
+          type: "text",
+          text: "Parent conversation reference snapshot (context only):\n\nFrozen parent context",
+        },
       },
-    },
-    { type: "user_message_chunk", id: "inherited:0", content: { type: "text", text: "Inherited prompt" } },
-    { type: "agent_message_chunk", id: "inherited:0", content: { type: "text", text: "Inherited answer" } },
-    { type: "user_message_chunk", id: "message:0", content: { type: "text", text: "Human message" } },
-    { type: "user_message_chunk", id: "reply:0", content: { type: "text", text: "Prompt complete" } },
-    { type: "agent_message_chunk", id: "reply:0", content: { type: "text", text: "Answer complete" } },
-  ])
-  expect(transcripts).toEqual([])
-  expect(fixture.requests.some((request) => request.endsWith("/turns/summary"))).toBe(false)
-})
+      { type: "user_message_chunk", id: "inherited:0", content: { type: "text", text: "Inherited prompt" } },
+      { type: "agent_message_chunk", id: "inherited:0", content: { type: "text", text: "Inherited answer" } },
+      { type: "user_message_chunk", id: "message:0", content: { type: "text", text: "Human message" } },
+      { type: "user_message_chunk", id: "reply:0", content: { type: "text", text: "Prompt complete" } },
+      { type: "agent_message_chunk", id: "reply:0", content: { type: "text", text: "Answer complete" } },
+    ])
+    expect(transcripts).toEqual(
+      broken ? Array(2).fill("/agent_api/v1/workspaces/workspace/runs/partial-run/transcript") : [],
+    )
+    expect(fixture.requests.some((request) => request.endsWith("/turns/summary"))).toBe(false)
+  },
+)
 
 test.each(["session/load", "session/resume"] as const)(
   "ACP %s never adopts an inherited execution or reference",
