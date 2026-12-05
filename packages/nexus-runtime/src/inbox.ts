@@ -1,7 +1,7 @@
-import { type Client, type ConversationSummary } from "@cybros/agent"
+import type { Client, ConversationSummary, RequestOptions } from "@cybros/agent"
 import { Schema } from "effect"
-import { personalDeskSurface } from "./channels"
 import { changeDocument, StoreDocument } from "./document"
+import { isPersonalDesk } from "./personal-desk"
 
 export const inboxNamespace = "rho.inbox"
 export const indefinite = "indefinite"
@@ -31,8 +31,9 @@ export type InboxItem = {
   title: string
   is_personal_desk: boolean
   has_automation: boolean
+  run_public_id?: string
   run_status?: string
-  reason: "awaiting_decision" | "execution_failed" | "working" | "automation_enabled" | "ready"
+  reason: "awaiting_human" | "approval_required" | "execution_failed" | "working" | "automation_enabled" | "ready"
   last_activity_at: string
   snoozed_until?: string
   read_at?: string
@@ -57,7 +58,7 @@ export type CompleteResult =
   | { outcome: "returned_to_running"; conversation_public_id: string; inbox_entry: InboxEntry }
   | { outcome: "archived"; conversation_public_id: string }
 
-type ActiveRun = { status?: string }
+export type InboxRun = { run_public_id?: string; status: string; turn_status?: string; attention?: string }
 
 /**
  * Whose-Turn Task Inbox (`needs_you`, `running`, `snoozed`, `done`): conversations waiting on a
@@ -73,45 +74,48 @@ export class Inbox {
     private readonly skillDrafts: () => Promise<number> = () => Promise.resolve(0),
   ) {}
 
-  async partition(input: {
-    client: Client
-    workspace_public_id: string
-    active_runs?: Record<string, ActiveRun>
-    desk_public_id?: string
-  }): Promise<InboxPartition> {
+  async partition(
+    input: {
+      client: Client
+      workspace_public_id: string
+      active_runs?: Record<string, InboxRun>
+      desk_public_id?: string
+    },
+    options?: RequestOptions,
+  ): Promise<InboxPartition> {
     const activeRuns = input.active_runs ?? {}
     const workspace = input.client.workspace(input.workspace_public_id)
-    const state = await this.readState(input.workspace_public_id)
-    const activePage = (await workspace.conversations.list({ limit: 100 })).items
-    const archivedPage = (await workspace.conversations.archived({ limit: 40 })).items
-    const scheduledConversationIds = new Set(
-      (await workspace.schedules.list({ limit: 100 })).items
-        .filter((schedule) => schedule.status === "active")
-        .map((schedule) => schedule.conversation_public_id)
-        .filter((id): id is string => id !== null),
-    )
+    const [state, activePage, archivedPage, schedules] = await Promise.all([
+      this.readState(input.workspace_public_id),
+      workspace.conversations.list({ limit: 100 }, options),
+      workspace.conversations.archived({ limit: 40 }, options),
+      workspace.schedules.list({ status: "active", limit: 100 }, options),
+    ])
+    const active = activePage.items.filter((conversation) => !conversation.side && !subagent(conversation))
+    const attention = await attentionRuns(workspace, active, options)
+    const scheduledConversationIds = new Set(schedules.items.map((schedule) => schedule.conversation_public_id))
 
     const sections: InboxSections = { needs_you: [], running: [], snoozed: [], done: [] }
     let deskRow: InboxItem | null = null
     const now = this.clock()
 
-    for (const conversation of activePage) {
-      if (conversation.side || subagent(conversation)) continue
-
+    for (const conversation of active) {
       const meta = state.entries[conversation.public_id] ?? {}
-      const run = activeRuns[conversation.public_id]
+      const run = attention.get(conversation.public_id) ?? activeRuns[conversation.public_id]
+      const door = workspace.conversation(conversation.public_id)
       const hasLiveSubscription =
-        activePage.length <= 40 &&
-        (await workspace.conversation(conversation.public_id).threadSubscriptions.list()).some(
-          (subscription) => subscription.stopped_at === null,
-        )
-      const hasAutomation = scheduledConversationIds.has(conversation.public_id) || hasLiveSubscription
+        activePage.items.length <= 40 &&
+        (await door.threadSubscriptions.list(options)).some((subscription) => subscription.stopped_at === null)
+      const hasAutomation =
+        hasLiveSubscription ||
+        scheduledConversationIds.has(conversation.public_id) ||
+        (!!schedules.next_after && (await activeSchedule(door, options)))
       const isDesk = conversation.public_id === input.desk_public_id
       const item = projectItem({ conversation, meta, run, hasAutomation, isDesk })
 
       if (isDesk) deskRow = item
 
-      const section = classify({ conversation, meta, run, hasAutomation, isDesk, now })
+      const section = classify({ conversation, meta, reason: item.reason, hasAutomation, isDesk, now })
       if (section) sections[section].push(item)
     }
 
@@ -121,7 +125,7 @@ export class Inbox {
 
       return keyA < keyB ? -1 : keyA > keyB ? 1 : 0
     })
-    for (const conversation of archivedPage) {
+    for (const conversation of archivedPage.items) {
       if (conversation.side || subagent(conversation)) continue
 
       sections.done.push({
@@ -181,16 +185,15 @@ export class Inbox {
     return this.mutateEntry(input.workspace_public_id, conversationId, (entry) => ({ ...entry, read_at: stamp }))
   }
 
-  async complete(input: {
-    client: Client
-    workspace_public_id: string
-    conversation_public_id: string
-  }): Promise<CompleteResult> {
+  async complete(
+    input: { client: Client; workspace_public_id: string; conversation_public_id: string },
+    options?: RequestOptions,
+  ): Promise<CompleteResult> {
     const conversationId = requiredId(input.conversation_public_id, "conversation_public_id")
-    const workspace = input.client.workspace(input.workspace_public_id)
-    const conversation = await workspace.conversation(conversationId).fetch()
+    const door = input.client.workspace(input.workspace_public_id).conversation(conversationId)
+    const conversation = await door.fetch(options)
 
-    if (conversation.metadata["opencode.surface"] === personalDeskSurface) {
+    if (isPersonalDesk(conversation)) {
       const entry = await this.markRead({
         workspace_public_id: input.workspace_public_id,
         conversation_public_id: conversationId,
@@ -200,10 +203,8 @@ export class Inbox {
       return { outcome: "marked_read", conversation_public_id: conversationId, inbox_entry: entry }
     }
 
-    const hasLiveSchedule = (await workspace.schedules.list({ limit: 100 })).items.some(
-      (schedule) => schedule.status === "active" && schedule.conversation_public_id === conversationId,
-    )
-    const hasLiveSubscription = (await workspace.conversation(conversationId).threadSubscriptions.list()).some(
+    const hasLiveSchedule = await activeSchedule(door, options)
+    const hasLiveSubscription = (await door.threadSubscriptions.list(options)).some(
       (subscription) => subscription.stopped_at === null,
     )
 
@@ -226,7 +227,7 @@ export class Inbox {
       delete next.snoozed_at
       return next
     })
-    const archived = await workspace.conversation(conversationId).archive()
+    const archived = await door.archive(options)
 
     return { outcome: "archived", conversation_public_id: archived.public_id }
   }
@@ -262,6 +263,45 @@ export class Inbox {
   }
 }
 
+async function activeSchedule(
+  conversation: ReturnType<ReturnType<Client["workspace"]>["conversation"]>,
+  options?: RequestOptions,
+) {
+  return (await conversation.schedules.list({ status: "active", limit: 1 }, options)).items.length > 0
+}
+
+async function attentionRuns(
+  workspace: ReturnType<Client["workspace"]>,
+  conversations: readonly ConversationSummary[],
+  options?: RequestOptions,
+) {
+  const remaining = new Set(conversations.map((conversation) => conversation.public_id))
+  const runs = new Map<string, InboxRun>()
+  let after: string | undefined
+
+  while (remaining.size) {
+    const page = await workspace.runs.list(
+      { kind: "conversation", attention: "any", order: "desc", limit: 100, after },
+      options,
+    )
+
+    for (const run of page.items) {
+      const id = run.turn?.conversation_public_id
+
+      if (!id || !remaining.delete(id)) continue
+      runs.set(id, {
+        run_public_id: run.public_id,
+        status: run.status,
+        turn_status: run.turn?.status,
+        attention: run.attention?.reason,
+      })
+    }
+    if (!page.next_after) break
+    after = page.next_after
+  }
+  return runs
+}
+
 // Mirrors the Ruby SDK's Conversation#busy? and #subagent? derivations.
 function busy(conversation: ConversationSummary): boolean {
   return conversation.active_turn_public_id !== null
@@ -274,12 +314,11 @@ function subagent(conversation: ConversationSummary): boolean {
 function classify(input: {
   conversation: ConversationSummary
   meta: InboxEntry
-  run: ActiveRun | undefined
+  reason: InboxItem["reason"]
   hasAutomation: boolean
   isDesk: boolean
   now: Date
 }): "needs_you" | "running" | "snoozed" | null {
-  const status = input.run?.status ?? ""
   const activityAt = parseTime(input.conversation.last_activity_at ?? input.conversation.created_at)
   const readAt = parseTime(input.meta.read_at)
   const unread = activityAt !== null && (readAt === null || activityAt.getTime() > readAt.getTime())
@@ -297,9 +336,8 @@ function classify(input: {
     if (due !== null && due.getTime() > input.now.getTime()) return "snoozed"
   }
 
-  if (status === "needs_attention" || status === "failed" || status === "uncertain") return "needs_you"
-  if (["running", "pending", "queued", "waiting", "paused"].includes(status) || busy(input.conversation))
-    return "running"
+  if (["awaiting_human", "approval_required", "execution_failed"].includes(input.reason)) return "needs_you"
+  if (input.reason === "working") return "running"
   if (input.isDesk) return unread ? "needs_you" : null
   if (input.hasAutomation) return unread ? "needs_you" : "running"
   return "needs_you"
@@ -308,7 +346,7 @@ function classify(input: {
 function projectItem(input: {
   conversation: ConversationSummary
   meta: InboxEntry
-  run: ActiveRun | undefined
+  run: InboxRun | undefined
   hasAutomation: boolean
   isDesk: boolean
 }): InboxItem {
@@ -320,18 +358,28 @@ function projectItem(input: {
     title: input.conversation.title ?? (input.isDesk ? "Personal Desk" : "Untitled task"),
     is_personal_desk: input.isDesk,
     has_automation: input.hasAutomation,
+    ...(input.run?.run_public_id ? { run_public_id: input.run.run_public_id } : {}),
     ...(status === "" ? {} : { run_status: status }),
-    reason: reasonFor(status, input.conversation, input.hasAutomation),
+    reason: reasonFor(input.run, input.conversation, input.hasAutomation),
     last_activity_at: input.conversation.last_activity_at ?? input.conversation.created_at,
     ...(input.meta.snoozed_until === undefined ? {} : { snoozed_until: input.meta.snoozed_until }),
     ...(input.meta.read_at === undefined ? {} : { read_at: input.meta.read_at }),
   }
 }
 
-function reasonFor(status: string, conversation: ConversationSummary, hasAutomation: boolean): InboxItem["reason"] {
-  if (status === "needs_attention") return "awaiting_decision"
-  if (status === "failed" || status === "uncertain") return "execution_failed"
-  if (["running", "pending", "queued", "waiting"].includes(status) || busy(conversation)) return "working"
+function reasonFor(
+  run: InboxRun | undefined,
+  conversation: ConversationSummary,
+  hasAutomation: boolean,
+): InboxItem["reason"] {
+  const status = run?.status ?? ""
+  const attention = run?.attention
+
+  if (attention === "awaiting_human" || attention === "approval_required") return attention
+  if (attention || ["needs_attention", "failed", "uncertain"].includes(status) || run?.turn_status === "failed")
+    return "execution_failed"
+  if (["running", "pending", "queued", "waiting", "paused", "canceling"].includes(status) || busy(conversation))
+    return "working"
   if (hasAutomation) return "automation_enabled"
   return "ready"
 }

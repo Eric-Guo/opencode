@@ -261,8 +261,12 @@ function superagentFixture() {
         }),
       })
     }
-    if (path.endsWith("/schedules") && request.method === "GET")
-      return Response.json({ schedules, pagination: { next_after: null } })
+    if (path.endsWith("/schedules") && request.method === "GET") {
+      const conversation = path.includes("/conversations/") ? path.split("/").at(-2) : undefined
+      const rows = conversation ? schedules.filter((row) => row.conversation_public_id === conversation) : schedules
+
+      return Response.json({ schedules: rows, pagination: { next_after: null } })
+    }
 
     if (path.endsWith("/memory_context") && request.method === "POST") {
       const id = path.split("/").at(-2)!
@@ -305,6 +309,8 @@ function superagentFixture() {
 
       return Response.json({ run: runRow({ public_id: id }) })
     }
+    if (path.endsWith("/runs") && request.method === "GET")
+      return Response.json({ runs: [], pagination: { next_after: null } })
 
     if (path.endsWith("/outbox_messages/claim") && request.method === "POST") {
       const input = (await request.json()) as { claim: JsonObject }
@@ -525,7 +531,11 @@ test("inbox partitions followed runs, automation and snoozed conversations", asy
 
     expect(first.inbox.personal_desk).toMatchObject({ public_id: deskId, is_personal_desk: true })
     expect(first.inbox.sections.running.map((row) => row.public_id)).toEqual(["conv-running"])
-    expect(first.inbox.sections.running[0]).toMatchObject({ run_status: "running", reason: "working" })
+    expect(first.inbox.sections.running[0]).toMatchObject({
+      run_public_id: "run-1",
+      run_status: "running",
+      reason: "working",
+    })
     expect(first.inbox.sections.needs_you.map((row) => row.public_id).sort()).toEqual(
       [deskId, "conv-auto", "conv-idle"].sort(),
     )
@@ -1043,9 +1053,9 @@ test("routines list and mutate event and time kinds", async () => {
     })) as { removed: JsonObject }
 
     expect(removed.removed.public_id).toBe(ruleId)
-    await expect(
-      app.operations.command({ action: "routines.rm", kind: "event", public_id: ruleId }),
-    ).rejects.toThrow("No event routine with public id " + ruleId)
+    await expect(app.operations.command({ action: "routines.rm", kind: "event", public_id: ruleId })).rejects.toThrow(
+      "No event routine with public id " + ruleId,
+    )
     await expect(app.operations.command({ action: "routines.create", kind: "time" })).rejects.toThrow()
   } finally {
     fixture.server.stop(true)
