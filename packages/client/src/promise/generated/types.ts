@@ -5776,6 +5776,7 @@ export type ExperimentalNexusExtensionsOutput = Array<{
   agents?: Array<string>
   requires?: Array<string>
   source?: JsonValue
+  active_source?: JsonValue
   webui?: { version: string; entry: string }
 }>
 
