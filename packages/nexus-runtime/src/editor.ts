@@ -13,6 +13,7 @@ import {
 } from "@agentclientprotocol/sdk"
 import {
   Client,
+  Unauthorized,
   type ExecutionDecision,
   type InputExecution,
   type JsonObject,
@@ -39,6 +40,7 @@ type Session = {
   codeAvailable: boolean
   own: boolean
   local: boolean
+  port?: EditorPort
   mountedMcp: boolean
   last?: { execution: InputExecution; transcript: EditorTranscript }
   question?: { decision: ExecutionDecision; execution: InputExecution; transcript: EditorTranscript }
@@ -101,14 +103,12 @@ export async function editor(stream: Stream, status: Status, token: string, opti
   }
   const sessions = new Map<string, Session>()
   const pending = new Map<string, AbortController>()
-  const state: { authenticated: boolean; capabilities: ClientCapabilities; models: Model[] } = {
-    authenticated: false,
+  const state: { capabilities: ClientCapabilities; models: Model[] } = {
     capabilities: {},
     models: [],
   }
   const bridge = await editorBridge()
   const authenticate = async (signal: AbortSignal, peer?: AgentContext, requestId: string | number | null = null) => {
-    if (state.authenticated) return
     if (options.authentication) {
       nexus.status =
         peer && !token
@@ -118,12 +118,15 @@ export async function editor(stream: Stream, status: Status, token: string, opti
     }
     if (nexus.status.state !== "ready" || !nexus.identity)
       throw RequestError.authRequired({ authMethods: ["nexus"] }, "Connect OpenCode to Nexus with authenticate.")
-    if ((await nexus.client.profile.fetch({ signal })).member.kind !== "human")
-      throw RequestError.authRequired(undefined, "A Human member token is required.")
+    const profile = await nexus.client.profile.fetch({ signal }).catch((error: unknown) => {
+      if (error instanceof Unauthorized)
+        throw RequestError.authRequired({ authMethods: ["nexus"] }, "Authenticate with Nexus again.")
+      throw error
+    })
+    if (profile.member.kind !== "human") throw RequestError.authRequired(undefined, "A Human member token is required.")
 
     await nexus.workspace.fetch({ signal })
     state.models = await nexus.client.models.list({ workload: "text_generation" }, { signal })
-    state.authenticated = true
   }
 
   const requireSession = (id: string) => {
@@ -252,8 +255,9 @@ export async function editor(stream: Stream, status: Status, token: string, opti
           await transcript.settle(snapshot.content ?? "")
           if (["failed", "timed_out", "uncertain"].includes(snapshot.status ?? "") || snapshot.failure_reason)
             throw new RequestError(-32603, snapshot.failure_reason ?? "Nexus execution failed", {
-              run: snapshot.execution.run_public_id,
-              reason: snapshot.failure_reason_key,
+              run_public_id: snapshot.execution.run_public_id,
+              turn: snapshot.execution.turn_public_id,
+              failure_reason_key: snapshot.failure_reason_key,
             })
 
           return { stopReason: snapshot.status === "canceled" ? ("cancelled" as const) : ("end_turn" as const) }
@@ -409,20 +413,21 @@ export async function editor(stream: Stream, status: Status, token: string, opti
     }
   }
   const background = new Set<Promise<void>>()
-  const restoreQuestion = (id: string, session: Session, peer: AgentContext) => {
+  const restoreQuestion = async (id: string, session: Session, peer: AgentContext) => {
     const question = session.question
 
     if (!question) return
+    if (pending.has(id) || !state.capabilities.elicitation?.form)
+      return question.transcript.question(question.decision.detail.prompt ?? "Answer requested.")
 
     const owner = new AbortController()
 
     pending.set(id, owner)
-    // Start after the load/resume response, so an editor may first display the restored session.
+    // Start after the load response, so an editor may first display the restored session.
     const task = setTimeout(0, undefined, { signal: owner.signal })
       .then(async () => {
-        const text = state.capabilities.elicitation?.form
-          ? (await follow(id, session, question.execution, question.transcript, peer, owner.signal)).question
-          : (question.decision.detail.prompt ?? "Answer requested.")
+        const result = await follow(id, session, question.execution, question.transcript, peer, owner.signal)
+        const text = result.question
 
         if (text === undefined || owner.signal.aborted || pending.get(id) !== owner) return
 
@@ -488,8 +493,6 @@ export async function editor(stream: Stream, status: Status, token: string, opti
     signal: AbortSignal,
     replay: boolean,
   ) => {
-    if (pending.has(id)) throw RequestError.invalidRequest(undefined, "The editor session is busy.")
-
     const conversation = await nexus.workspace.conversation(id).fetch({ signal })
 
     if (conversation.archived_at) throw RequestError.resourceNotFound(id)
@@ -497,9 +500,8 @@ export async function editor(stream: Stream, status: Status, token: string, opti
     const own = conversation.answering_user_public_id === nexus.identity?.agent
     const local = conversation.default_runner?.executor_public_id === nexus.identity?.runner
     const roots = local ? await localEditorRoots(paths) : paths
-    await (local
-      ? options.setEnvironment?.(id, bridge.attach(id, roots, peer, state.capabilities))
-      : options.bindRoots?.(id, roots))
+    const port = local ? bridge.attach(id, roots, peer, state.capabilities) : undefined
+    await (port ? options.setEnvironment?.(id, port) : options.bindRoots?.(id, roots))
     const policy = own
       ? await options.modePolicy?.(id)
       : { available: false, code_mode_available: false, code_mode: false }
@@ -513,6 +515,7 @@ export async function editor(stream: Stream, status: Status, token: string, opti
       roots,
       own,
       local,
+      port,
       codeAvailable:
         own && (policy ? policy.available === true && policy.code_mode_available === true : !!options.setCodeMode),
       mode: saved === "bypass" || saved === "rules" ? saved : "ask",
@@ -526,31 +529,24 @@ export async function editor(stream: Stream, status: Status, token: string, opti
       mountedMcp: !!mcp || sessions.get(id)?.mountedMcp === true,
     }
 
-    sessions.set(id, session)
-    remember(
-      id,
-      session,
-      replay
-        ? await readEditorHistory(nexus.workspace, id, signal, { peer, root: roots[0] })
-        : conversation.active_turn_public_id
-          ? await nexus.workspace
-              .conversation(id)
-              .turns.fetch(conversation.active_turn_public_id, undefined, { signal })
-          : undefined,
-      peer,
-    )
-    if (session.last) {
-      const decision = (await session.last.execution.decisions({ signal })).find((decision) => decision.kind === "ask")
-
-      if (decision)
-        session.question = {
-          decision,
-          ...session.last,
+    // A live prompt retains the Session object that owns its follow and pending question.
+    const previous = sessions.get(id)
+    const attached = previous && pending.has(id) ? Object.assign(previous, session) : session
+    sessions.set(id, attached)
+    if (replay) {
+      remember(id, attached, await readEditorHistory(nexus.workspace, id, signal, { peer, root: roots[0] }), peer)
+      if (attached.last) {
+        const decision = (await attached.last.execution.decisions({ signal })).find(
+          (decision) => decision.kind === "ask",
+        )
+        if (decision) {
+          attached.question = { decision, ...attached.last }
+          await restoreQuestion(id, attached, peer)
         }
+      }
     }
 
-    void announceCommands(id, session, peer, connection.signal).catch(() => {})
-    restoreQuestion(id, session, peer)
+    void announceCommands(id, attached, peer, connection.signal).catch(() => {})
     return {
       modes: { currentModeId: session.mode, availableModes: modes },
       configOptions: config(session),
@@ -780,7 +776,11 @@ export async function editor(stream: Stream, status: Status, token: string, opti
           return { stopReason: "end_turn" as const }
         }
         if (command === "retry" || command === "abandon") {
-          if (!session.last) remember(id, session, await readEditorHistory(nexus.workspace, id, signal), ctx.client)
+          if (!session.last) {
+            const active = (await chat.fetch({ signal })).active_turn_public_id
+            if (active) remember(id, session, await chat.turns.fetch(active, undefined, { signal }), ctx.client)
+            if (!session.last) remember(id, session, await readEditorHistory(nexus.workspace, id, signal), ctx.client)
+          }
 
           const snapshot = await session.last?.execution.recover({ signal }).then(executionSnapshot)
           const runID = snapshot?.execution.run_public_id
@@ -809,6 +809,8 @@ export async function editor(stream: Stream, status: Status, token: string, opti
               ? question.execution
               : await (async () => {
                   if (!options.submit) throw new Error("The editor requires shared application admission.")
+
+                  if (session.port) await options.setEnvironment?.(id, session.port)
 
                   const input = await options.submit(
                     {

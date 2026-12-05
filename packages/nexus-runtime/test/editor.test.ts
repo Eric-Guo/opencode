@@ -13,6 +13,51 @@ import { storeFixture } from "./fixture/store"
 import { conversationFixture } from "./fixture/conversation"
 import { editorFixture } from "./fixture/editor"
 
+test("each new editor prompt reasserts the local filesystem port and setup rechecks the Human", async () => {
+  let installed: { url: string; token: string } | undefined
+  let revoked = false
+  let content: unknown
+  await using fixture = await editorFixture(
+    (request) => {
+      const path = new URL(request.url).pathname
+      if (path.endsWith("/profile") && revoked)
+        return Response.json({ error: { code: "unauthorized" } }, { status: 401 })
+      if (path.endsWith("/conversations/conversation"))
+        return Response.json({
+          conversation: conversationFixture({
+            default_runner: { executor_public_id: "runner", presence: "connected" },
+          }),
+        })
+    },
+    {
+      async setEnvironment(_id, binding) {
+        if (binding) installed = binding
+      },
+      async submit() {
+        if (!installed) throw new Error("Missing filesystem binding")
+        const response = await fetch(installed.url + "/read", {
+          method: "POST",
+          headers: { authorization: "Bearer " + installed.token, "content-type": "application/json" },
+          body: JSON.stringify({ session: "conversation", path: "file" }),
+        })
+        content = await response.json()
+        throw new Error("end fixture admission")
+      },
+    },
+    client().onRequest("fs/read_text_file", () => ({ content: "unsaved editor text" })),
+  )
+  await fixture.peer.agent.request("initialize", {
+    protocolVersion: 1,
+    clientCapabilities: { fs: { readTextFile: true } },
+  })
+  await fixture.attach("session/resume")
+  installed = undefined
+  await expect(fixture.prompt("open my buffer")).rejects.toBeDefined()
+  expect(content).toEqual({ content: "unsaved editor text" })
+  revoked = true
+  await expect(fixture.attach("session/resume")).rejects.toMatchObject({ code: -32000 })
+})
+
 test("ACP reports a blocked admission as invalid parameters with the kernel reason", async () => {
   await using fixture = await editorFixture(
     (request) => {
@@ -38,6 +83,67 @@ test("ACP reports a blocked admission as invalid parameters with the kernel reas
   await expect(fixture.prompt("Hello")).rejects.toMatchObject({
     code: -32602,
     message: expect.stringContaining("unknown_model"),
+  })
+})
+
+test("terminal editor failures carry the run, turn and Nexus failure reason key", async () => {
+  await using fixture = await editorFixture(
+    (request) => {
+      const path = new URL(request.url).pathname
+      if (path.endsWith("/events"))
+        return Response.json({
+          events: [
+            {
+              type: "input_materialized",
+              sequence: 1,
+              cursor: "cursor",
+              public_id: "event",
+              resource: { type: "conversation", public_id: "conversation" },
+              occurred_at: "2026-11-18T00:00:00Z",
+              payload: {
+                input_public_id: "input",
+                turn_public_id: "turn",
+                variant_public_id: "variant",
+                run_public_id: "run",
+              },
+            },
+          ],
+          pagination: { next_after: null, watermark: 1 },
+        })
+      if (path.endsWith("/variants"))
+        return Response.json({
+          turn: { public_id: "turn" },
+          variants: [
+            {
+              public_id: "variant",
+              source: "run",
+              status: "failed",
+              active: true,
+              run_public_id: "run",
+              content: null,
+            },
+          ],
+        })
+      if (path.endsWith("/runs/run"))
+        return Response.json({
+          run: {
+            public_id: "run",
+            status: "completed",
+            tasks: [],
+            turn: { status: "failed", failure_reason: "Model failed", failure_reason_key: "model_failed" },
+          },
+        })
+    },
+    { submit: async () => "input" },
+  )
+  await fixture.attach("session/resume")
+  await expect(fixture.prompt("Hello")).rejects.toMatchObject({
+    code: -32603,
+    data: {
+      run_public_id: "run",
+      turn: "turn",
+      failure_reason_key: "model_failed",
+    },
   })
 })
 
@@ -89,7 +195,7 @@ test("ACP restores history, persists mode changes, resumes without replay and cl
   const liveStep = Promise.withResolvers<void>()
   const elicited = Promise.withResolvers<void>()
   const answer = Promise.withResolvers<{ action: "cancel" }>()
-  const questionShown = Promise.withResolvers<void>()
+  let questionShown = Promise.withResolvers<void>()
   const catalog = Promise.withResolvers<void>()
   let announced = Promise.withResolvers<void>()
   const pdf = {
@@ -348,6 +454,7 @@ test("ACP restores history, persists mode changes, resumes without replay and cl
       if (
         params.update.sessionUpdate === "agent_message_chunk" &&
         params.update.content.type === "text" &&
+        question.loaded &&
         params.update.content.text === "Continue?"
       )
         questionShown.resolve()
@@ -420,7 +527,9 @@ test("ACP restores history, persists mode changes, resumes without replay and cl
       "user_message_chunk",
       ...Array.from({ length: 4 }, () => ["tool_call", "tool_call_update"] as const).flat(),
       "agent_message_chunk",
+      "agent_message_chunk",
     ])
+    expect(updates.at(-1)?.update).toMatchObject({ content: { text: expect.stringContaining("Continue?") } })
     await announced.promise
     expect(updates.at(-1)?.update.sessionUpdate).toBe("available_commands_update")
     expect(updates[1].update).toMatchObject({
@@ -456,7 +565,11 @@ test("ACP restores history, persists mode changes, resumes without replay and cl
     await peer.agent.request("session/close", { sessionId: "conversation" })
     await peer.agent.request("initialize", { protocolVersion: 1, clientCapabilities: { elicitation: { form: {} } } })
     question.restored = true
+    const beforeResume = calls.length
     await peer.agent.request("session/resume", { sessionId: "conversation", cwd: directory })
+    const decisionsBeforeLoad = calls.slice(beforeResume).filter((route) => route.endsWith("/tasks/ask"))
+    expect(decisionsBeforeLoad).toHaveLength(0)
+    await peer.agent.request("session/load", { sessionId: "conversation", cwd: directory, mcpServers: [] })
     question.loaded = true
     await Promise.all([elicited.promise, liveText.promise, liveStep.promise])
     expect(JSON.stringify(updates)).not.toContain("Foreign")
@@ -467,6 +580,15 @@ test("ACP restores history, persists mode changes, resumes without replay and cl
         prompt: [{ type: "text", text: "Concurrent prompt" }],
       }),
     ).rejects.toMatchObject({ code: -32600, message: expect.stringContaining("The editor session is busy.") })
+    await peer.agent.request("session/load", { sessionId: "conversation", cwd: directory, mcpServers: [] })
+    await questionShown.promise
+    await expect(
+      peer.agent.request("session/prompt", {
+        sessionId: "conversation",
+        prompt: [{ type: "text", text: "Still busy" }],
+      }),
+    ).rejects.toMatchObject({ code: -32600 })
+    questionShown = Promise.withResolvers<void>()
     answer.resolve({ action: "cancel" })
     await questionShown.promise
     await expect(

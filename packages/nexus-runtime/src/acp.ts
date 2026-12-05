@@ -161,7 +161,7 @@ export class AcpClient {
     const owner = JSON.stringify([workspace, conversation])
 
     await Promise.all(
-      [...this.children.values()].filter((child) => child.owner === owner).map((child) => this.retire(child, true)),
+      [...this.children.values()].filter((child) => child.owner === owner).map((child) => this.retire(child)),
     )
   }
 
