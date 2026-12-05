@@ -352,7 +352,7 @@ export class MemoryReview {
       return
     const conversation = await this.conversation.fetch()
     const bindings = await this.conversation.memory(state.speaker ?? undefined).bindings()
-    if (!sameCapture(variant.memory_context, bindings)) return
+    if (!sameCapture(variant.memory_context, bindings, conversation.memory_context)) return
     const destination = bindings.bindings.find((binding) => binding.name === state.path?.split("/")[0])
     if (
       !destination ||
@@ -601,10 +601,24 @@ function contextSnapshot(conversation: Conversation, memory: MemoryBindings) {
   }
 }
 
-function sameCapture(context: JsonObject, resolved: MemoryBindings) {
+function sameCapture(context: JsonObject, resolved: MemoryBindings, configured: Conversation["memory_context"]) {
   const captured = Schema.decodeUnknownSync(capturedContext)(context).bindings
+  const bindings = Schema.decodeUnknownOption(
+    Schema.Struct({
+      bindings: Schema.Array(Schema.Struct({ name: Schema.String, source: Json })),
+    }),
+  )(configured)
+  const unbound =
+    bindings._tag === "Some"
+      ? bindings.value.bindings.filter((row) => row.source.scope === "speaker" && row.source.speaker_public_id == null)
+      : []
   const selected = captured.filter(
-    (binding) => !(binding.source.scope === "speaker" && !resolved.bindings.some((row) => row.name === binding.name)),
+    (binding) =>
+      !(
+        binding.source.scope === "speaker" &&
+        !resolved.bindings.some((row) => row.name === binding.name) &&
+        (configured === null || unbound.some((row) => row.name === binding.name))
+      ),
   )
   return (
     selected.length === resolved.bindings.length &&
