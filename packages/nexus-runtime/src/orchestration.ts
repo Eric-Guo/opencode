@@ -9,7 +9,7 @@ export type Orchestration = {
   run(program: {
     code: string
     params?: JsonValue
-  }): Promise<{ content: JsonObject[]; structured_content: JsonValue; metadata?: JsonObject }>
+  }): Promise<{ content: JsonObject[]; structured_content?: JsonValue; metadata?: JsonObject }>
 }
 
 /** Constructed at the claim boundary; extensions receive capabilities without transport credentials. */

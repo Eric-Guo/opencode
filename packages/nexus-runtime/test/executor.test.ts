@@ -496,6 +496,47 @@ test("Code Mode prints one native child result and retains structured false with
   }
 })
 
+test("Code Mode commits an explicit null but omits absent structured output", async () => {
+  const fixture = await executorFixture()
+  const runner = inbox(fixture, [])
+  fixture.add("run", "absent", "code", { tool_input: { code: 'text("visible")' } })
+  fixture.add("run", "null", "code", { tool_input: { code: "return null" } })
+  fixture.control.route = async (request) => {
+    if (!new URL(request.url).pathname.endsWith("/operations")) return
+    return Response.json({
+      operations: {
+        context: {
+          tools: [
+            {
+              function: { name: "code", parameters: { $id: "urn:opencode:nexus:codemode:1" } },
+              canonical: "code",
+            },
+          ],
+          model_defaults: {},
+          environment: null,
+        },
+        trace: [],
+        position: 0,
+        next_after: null,
+      },
+    })
+  }
+  try {
+    await runner.sweep()
+    await runner.drain()
+    const committed = new Map(fixture.commits.map((entry) => [entry.task, entry.body]))
+    expect(committed.get("absent")).toMatchObject({
+      outcome: "completed",
+      content: [{ type: "text", text: "visible" }],
+    })
+    expect(committed.get("absent")).not.toHaveProperty("structured_content")
+    expect(committed.get("null")).toMatchObject({ outcome: "completed", structured_content: null })
+  } finally {
+    await runner.close()
+    await fixture.close()
+  }
+})
+
 test("transient and quiet claim failures release admission, while lost executor authority stops further claims", async () => {
   const fixture = await executorFixture()
   const executed: string[] = []

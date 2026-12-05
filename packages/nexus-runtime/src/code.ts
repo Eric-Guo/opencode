@@ -236,11 +236,10 @@ export async function runCode(
     )
     if (state.failure) throw state.failure
     if (!result.ok) throw new Error(result.error.kind + ": " + result.error.message)
+    const value = result.valueAbsent ? state.selected : Schema.decodeUnknownSync(Schema.MutableJson)(result.value)
     const output = {
       content,
-      structured_content: result.valueAbsent
-        ? (state.selected ?? null)
-        : Schema.decodeUnknownSync(Schema.MutableJson)(result.value),
+      ...(value === undefined ? {} : { structured_content: value }),
       ...(result.truncated || result.warnings?.length
         ? {
             metadata: {
