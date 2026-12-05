@@ -10,7 +10,7 @@ import { packageProcess } from "../src/host"
 import { createConnection } from "node:net"
 import { Schema } from "effect"
 
-test("managed versions stay inert until activation, rollback restores configuration, and failed candidates preserve the selection", async () => {
+test("managed versions stay inert until activation, rollback restores configuration, and failed candidates retain the running predecessor", async () => {
   const root = await mkdtemp(join(tmpdir(), "nexus-packages-"))
   const source = join(root, "source")
   const configuration = new Configuration(join(root, "settings.json"))
@@ -98,20 +98,24 @@ test("managed versions stay inert until activation, rollback restores configurat
     expect(await manager.command("fixture.read", {})).toBe("original")
     await Bun.write(join(source, "extension.ts"), 'throw new Error("candidate failed")')
     const broken = await packages.install(source)
-    await expect(command({ action: "package.activate", name: broken.name, version: broken.version })).rejects.toThrow(
-      "candidate failed",
-    )
+    expect(await command({ action: "package.activate", name: broken.name, version: broken.version })).toMatchObject({
+      saved: true,
+      applied: false,
+      published: false,
+      selected: broken.version,
+      active: first.version,
+      warning: expect.stringMatching(/saved.*could not be applied/i),
+    })
     expect(await manager.command("fixture.read", {})).toBe("original")
     const restored = new Configuration(join(root, "settings.json"))
     await restored.restore()
-    expect(restored.saved("fixture")?.source?.version).toBe(first.version)
+    expect(restored.saved("fixture")?.source?.version).toBe(broken.version)
     expect(restored.saved("fixture")?.configuration).toEqual({ message: "original" })
     await Bun.write(join(source, "nexus-extension.json"), JSON.stringify({ ...manifest, state_schema: "v2" }))
     const incompatible = await packages.install(source)
     await expect(
       command({ action: "package.activate", name: incompatible.name, version: incompatible.version }),
     ).rejects.toThrow("business-state recovery")
-    await command({ action: "package.disable", name: "fixture" })
     await manager.close()
     const next = new ExtensionManager(
       restored,
@@ -121,8 +125,73 @@ test("managed versions stay inert until activation, rollback restores configurat
       async () => {},
     )
     await next.start()
-    expect(next.list()[0].active).toBe(false)
+    expect(next.list()[0]).toMatchObject({
+      enabled: true,
+      active: false,
+      diagnostics: [expect.stringContaining("candidate failed")],
+    })
     await next.close()
+  } finally {
+    await manager.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("announcement failure keeps the saved candidate running and restores it on restart", async () => {
+  const root = await mkdtemp(join(tmpdir(), "nexus-package-announcement-"))
+  const configuration = new Configuration(join(root, "settings.json"))
+  const packages = new Packages(root, configuration)
+  const signal = new AbortController().signal
+  const savedAtAnnouncement: unknown[] = []
+  const manager = new ExtensionManager(configuration, [], root, signal, async () => {
+    const disk = new Configuration(join(root, "settings.json"))
+    await disk.restore()
+    savedAtAnnouncement.push(disk.saved("fixture")?.source?.version)
+    throw new Error("announcement refused")
+  })
+
+  try {
+    const source = join(root, "source")
+    await mkdir(source)
+    await Bun.write(join(source, "nexus-extension.json"), JSON.stringify({ name: "fixture", id: "fixture" }))
+    await Bun.write(
+      join(source, "extension.ts"),
+      'export function register(api) { api.registerCommand("fixture.read", () => "current") }',
+    )
+    await manager.start()
+    const installed = await packages.install(source)
+
+    expect(await packages.command({ action: "package.activate", name: installed.name }, manager, signal)).toMatchObject(
+      {
+        saved: true,
+        applied: true,
+        published: false,
+        active: installed.version,
+        warning: "Applied locally; platform announcement failed: announcement refused",
+      },
+    )
+    expect(savedAtAnnouncement).toEqual([installed.version])
+    expect(await manager.command("fixture.read", {})).toBe("current")
+    expect(await packages.command({ action: "package.list" }, manager, signal)).toMatchObject({
+      packages: [{ selected: true, active: true }],
+    })
+
+    await manager.close()
+    const restored = new Configuration(join(root, "settings.json"))
+    await restored.restore()
+    const startup = new ExtensionManager(
+      restored,
+      await new Packages(root, restored).sources(),
+      root,
+      signal,
+      async () => {},
+    )
+    try {
+      await startup.start()
+      expect(await startup.command("fixture.read", {})).toBe("current")
+    } finally {
+      await startup.close()
+    }
   } finally {
     await manager.close()
     await rm(root, { recursive: true, force: true })

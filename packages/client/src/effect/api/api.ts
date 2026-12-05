@@ -3514,6 +3514,7 @@ export type ExperimentalNexusExtensionsOutput = ReadonlyArray<{
   readonly agents?: ReadonlyArray<string> | undefined
   readonly requires?: ReadonlyArray<string> | undefined
   readonly source?: Schema.Json | undefined
+  readonly active_source?: Schema.Json | undefined
   readonly webui?: { readonly version: string; readonly entry: string } | undefined
 }>
 export type ExperimentalNexusExtensionsOperation<E = never> = () => Effect.Effect<ExperimentalNexusExtensionsOutput, E>

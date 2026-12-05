@@ -461,9 +461,9 @@ test("staged startup, backgrounds, agents, commands and MCP registrars share pub
         },
         { enabled: true, configuration: descriptor.defaults, source: { kind: "package" } },
       ),
-    ).rejects.toThrow("registrar")
-    await manager
-      .replace(
+    ).resolves.toMatchObject({ saved: true, applied: false, warning: expect.stringContaining("registrar") })
+    await expect(
+      manager.replace(
         {
           descriptor,
           register(api) {
@@ -474,13 +474,8 @@ test("staged startup, backgrounds, agents, commands and MCP registrars share pub
           },
         },
         { enabled: true, configuration: descriptor.defaults, source: { kind: "package" } },
-      )
-      .then(
-        () => {
-          throw new Error("expected failure")
-        },
-        () => {},
-      )
+      ),
+    ).resolves.toMatchObject({ saved: true, applied: false, warning: expect.stringContaining("startup failed") })
     expect(manager.agents().map((agent) => agent.name)).toEqual(["room"])
     await manager.change({ id: descriptor.id, enabled: false })
     await stopped.promise

@@ -74,7 +74,7 @@ export class Packages {
   async command(value: unknown, manager: ExtensionManager, signal: AbortSignal) {
     const command = Schema.decodeUnknownSync(Command)(value)
     const operation = this.queue.then(async () => {
-      if (command.action === "package.list") return this.list()
+      if (command.action === "package.list") return this.list(manager)
       if (command.action === "package.install") return this.install(command.path)
       if (command.action === "package.check") return this.check(command.name, command.version, signal)
       if (command.action === "package.activate")
@@ -82,7 +82,15 @@ export class Packages {
       const current = this.selected().find((row) => row.source.name === command.name)
 
       if (!current) throw new Error("No selected package: " + command.name)
-      if (command.action === "package.disable") return manager.change({ id: current.id, enabled: false })
+      if (command.action === "package.disable") {
+        const result = await manager.disablePackage(current.id)
+        return {
+          ...result,
+          enabled: false,
+          selected: current.source.version,
+          active: manager.activeSource(current.id)?.version ?? null,
+        }
+      }
       if (!current.source.previous) throw new Error("This package has no previous version.")
       const previous = current.source.previous
       const manifest = await this.manifest(previous.name, previous.version)
@@ -93,8 +101,7 @@ export class Packages {
       )
         throw new Error("Rollback requires configuration matching the selected version.")
       this.compatible(current.source, previous)
-      await dependencies(manifest.directory, manifest.document.dependencies ?? {})
-      return manager.replace(await this.module(manifest), {
+      return this.select(manager, await this.module(manifest), {
         enabled: true,
         configuration: { ...manifest.descriptor.defaults, ...previous.configuration },
         source: { kind: "package", ...previous, previous: this.snapshot(current.id, current.source) },
@@ -135,7 +142,7 @@ export class Packages {
     )
   }
 
-  async list() {
+  async list(manager?: ExtensionManager) {
     const selected = this.selected()
     const names = await readdir(this.root).catch((error: unknown) => {
       if (missing(error)) return []
@@ -162,6 +169,7 @@ export class Packages {
                   dependencies: manifest.document.dependencies ?? {},
                   configuration_version: manifest.descriptor.configuration_version,
                   selected: chosen,
+                  active: manager?.activeSource(manifest.descriptor.id)?.version === version,
                   enabled: chosen && this.configuration.selection(manifest.descriptor).enabled,
                   previous: current?.source.previous?.name === name && current.source.previous.version === version,
                 }
@@ -266,16 +274,29 @@ export class Packages {
       configuration: overrides,
     }
     if (current) this.compatible(current.source, selection)
-    await dependencies(manifest.directory, manifest.document.dependencies ?? {})
     const previous =
       current && current.source.version !== version
         ? this.snapshot(current.id, current.source)
         : current?.source.previous
-    return manager.replace(candidate, {
+    return this.select(manager, candidate, {
       enabled: true,
       configuration: { ...manifest.descriptor.defaults, ...overrides },
       source: { kind: "package", ...selection, ...(previous ? { previous } : {}) },
     })
+  }
+
+  private async select(
+    manager: ExtensionManager,
+    module: ExtensionModule,
+    selection: { enabled: boolean; configuration: Record<string, Schema.Json>; source: typeof Source.Type },
+  ) {
+    const result = await manager.replace(module, selection)
+    return {
+      ...result,
+      enabled: selection.enabled,
+      selected: selection.source.version,
+      active: manager.activeSource(module.descriptor.id)?.version ?? null,
+    }
   }
 
   private snapshot(id: string, source: typeof Source.Type) {
