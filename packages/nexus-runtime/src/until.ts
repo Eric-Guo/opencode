@@ -53,19 +53,29 @@ const work = new Set(["model_task", "tool_task", "delegation_task"])
 const started = (task: Task) => !terminal.has(task.status) && task.status !== "waiting"
 const attemptOf = (key: string) => Number(/^(?:check|hold)-(\d+)$/.exec(key)?.[1] ?? 0)
 
+const ExecutorContexts = Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.MutableJson))
+const EnvironmentRoot = Schema.Struct({ root: Schema.NonEmptyString })
+
 export function untilPolicy(input: unknown): UntilPolicy {
-  const value = Schema.decodeUnknownSync(Policy)(input)
-  const contexts = Schema.decodeUnknownSync(
-    Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.MutableJson)),
-  )(value.seed.executor_contexts)
+  const policy = validPolicy(input)
+  if (!policy) throw new Error("Invalid durable acceptance-check policy.")
+  return policy
+}
+
+function validPolicy(input: unknown): UntilPolicy | undefined {
+  const parsed = Schema.decodeUnknownOption(Policy)(input)
+  if (parsed._tag === "None") return
+  const value = parsed.value
+  const parsedContexts = Schema.decodeUnknownOption(ExecutorContexts)(value.seed.executor_contexts)
+  if (parsedContexts._tag === "None") return
+  const contexts = parsedContexts.value
   const context = contexts[value.runner]
   const environment = context?.["opencode.environment"] ?? context?.["rho.environment"]
-  const root =
-    environment === undefined
-      ? context?.["opencode.directory"]
-      : Schema.decodeUnknownSync(Schema.Struct({ root: Schema.NonEmptyString }))(environment).root
-  if (!value.command.trim() || typeof root !== "string" || !root)
-    throw new Error("Invalid durable acceptance-check policy.")
+  if (!value.command.trim()) return
+  if (environment === undefined) {
+    const directory = context?.["opencode.directory"]
+    if (typeof directory !== "string" || !directory) return
+  } else if (Schema.decodeUnknownOption(EnvironmentRoot)(environment)._tag === "None") return
   return { ...value, seed: { ...value.seed, executor_contexts: contexts } }
 }
 
@@ -292,7 +302,8 @@ export class Until {
       return
     const workspace = this.client.workspace(candidate.workspace_public_id)
     const context = workspace.run(candidate.public_id)
-    const policy = untilPolicy(note.policy)
+    const policy = validPolicy(note.policy)
+    if (!policy) return
     if (note.run === null) {
       const run = await context.fetch({ signal })
       if (
