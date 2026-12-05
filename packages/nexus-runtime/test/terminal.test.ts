@@ -1,7 +1,17 @@
 import { expect } from "bun:test"
-import { Effect, Layer } from "effect"
+import { Context, Effect, Layer } from "effect"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNode } from "@opencode/util/effect/layer-node"
+import { join } from "node:path"
+import { Database } from "@opencode/core/database/database"
+import { LocationServiceMap } from "@opencode/core/location-services"
+import { Session } from "@opencode/core/session"
+import { ShellSelect } from "@opencode/core/shell/select"
+import { Global } from "@opencode/util/global"
+import { tempGlobalLayer } from "../../core/test/fixture/global"
+import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
+import { offlineModels } from "../../core/test/fixture/models"
+import { hostTools } from "../src/host"
 import { Bus } from "@opencode/core/bus"
 import { Location } from "@opencode/core/location"
 import { Pty } from "@opencode/core/pty"
@@ -23,114 +33,187 @@ const it = testEffect(
 const terminalTest = process.platform === "win32" ? it.live.skip : it.live
 
 // Real PTY and ICE/DTLS/SCTP prove the handler's ownership and byte-stream wiring together.
-terminalTest(
-  "a claim terminal starts after viewer resume and releases its real PTY on cancellation",
-  () =>
-    Effect.gen(function* () {
-      const pty = yield* Pty.Service
+for (const canceled of [true, false])
+  terminalTest(
+    canceled
+      ? "a claim terminal starts after viewer resume and releases its real PTY on cancellation"
+      : "a claim terminal sends and drains its last output before reporting shell exit",
+    () =>
+      Effect.gen(function* () {
+        const pty = yield* Pty.Service
 
-      yield* Effect.promise(async () => {
-        const owner = new AbortController()
-        const offered = Promise.withResolvers<string>()
-        const viewer = await RealtimePeer.create()
-        const state: { value: TaskRealtime } = {
-          value: {
-            status: "active",
-            reason: null,
-            connection_id: null,
-            offer_sdp: null,
-            ice_servers: null,
-            answer_sdp: null,
-            max_age_ms: 1000,
-          },
-        }
-        const work = terminalTools(tmpdir(), owner.signal, { pty: async () => pty })[0]!.execute(
-          {},
-          {
-            workspace: "workspace",
-            conversation: null,
-            run: "run",
-            task: "terminal",
-            directory: tmpdir(),
-            signal: owner.signal,
-            realtime: {
-              read: async () => state.value,
-              offer: async (input) => {
-                expect(input.connection_id).toMatch(
-                  /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
-                )
-                state.value = { ...state.value, connection_id: input.connection_id, offer_sdp: input.sdp }
-                offered.resolve(input.sdp)
-                return state.value
+        yield* Effect.promise(async () => {
+          const owner = new AbortController()
+          const offered = Promise.withResolvers<string>()
+          const viewer = await RealtimePeer.create()
+          const state: { value: TaskRealtime } = {
+            value: {
+              status: "active",
+              reason: null,
+              connection_id: null,
+              offer_sdp: null,
+              ice_servers: null,
+              answer_sdp: null,
+              max_age_ms: 1000,
+            },
+          }
+          const work = terminalTools(tmpdir(), owner.signal, { pty: async () => pty })[0]!.execute(
+            {},
+            {
+              workspace: "workspace",
+              conversation: null,
+              run: "run",
+              task: "terminal",
+              directory: tmpdir(),
+              signal: owner.signal,
+              realtime: {
+                read: async () => state.value,
+                offer: async (input) => {
+                  expect(input.connection_id).toMatch(
+                    /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+                  )
+                  state.value = { ...state.value, connection_id: input.connection_id, offer_sdp: input.sdp }
+                  offered.resolve(input.sdp)
+                  return state.value
+                },
               },
             },
-          },
-        )
-
-        void work.catch(() => {})
-
-        try {
-          expect(await Effect.runPromise(pty.list())).toEqual([])
-          const answer = await viewer.answer(await offered.promise)
-
-          state.value = { ...state.value, answer_sdp: answer }
-
-          const deadline = AbortSignal.timeout(10000)
-
-          while (!viewer.poll(1000).ready) {
-            deadline.throwIfAborted()
-            await Bun.sleep(5)
-          }
-
-          viewer.send(JSON.stringify({ type: "resume", offset: 0 }))
-
-          while (!(await Effect.runPromise(pty.list())).length) {
-            deadline.throwIfAborted()
-            await Bun.sleep(5)
-          }
-
-          viewer.send(
-            JSON.stringify({
-              type: "input",
-              id: 1,
-              data: Buffer.from("printf 'NEXUS_%s_OK\\n' TERMINAL\n").toString("base64"),
-            }),
           )
 
-          let output = ""
-          let cursor = 0
+          void work.catch(() => {})
 
-          while (!output.includes("NEXUS_TERMINAL_OK")) {
-            deadline.throwIfAborted()
-            viewer.send(JSON.stringify({ type: "resume", offset: cursor }))
+          try {
+            expect(await Effect.runPromise(pty.list())).toEqual([])
+            const answer = await viewer.answer(await offered.promise)
 
-            for (const bytes of viewer.poll(1000).data) {
-              const frame = JSON.parse(bytes.toString()) as { type: string; offset: number; data: string; to: number }
+            state.value = { ...state.value, answer_sdp: answer }
 
-              if (frame.type === "gap") cursor = frame.to
-              if (frame.type === "output") {
-                const data = Buffer.from(frame.data, "base64")
+            const deadline = AbortSignal.timeout(10000)
 
-                output += data.toString()
-                cursor = frame.offset + data.length
-              }
+            while (!viewer.poll(1000).ready) {
+              deadline.throwIfAborted()
+              await Bun.sleep(5)
             }
 
-            await Bun.sleep(10)
-          }
+            viewer.send(JSON.stringify({ type: "resume", offset: 0 }))
 
-          expect(output).toContain("NEXUS_TERMINAL_OK")
-          owner.abort()
-          await expect(work).rejects.toThrow()
-          expect(await Effect.runPromise(pty.list())).toEqual([])
-        } finally {
-          owner.abort()
-          await work.catch(() => {})
-          await viewer.close()
-        }
-      })
-    }),
-  15000,
+            while (!(await Effect.runPromise(pty.list())).length) {
+              deadline.throwIfAborted()
+              await Bun.sleep(5)
+            }
+
+            const command = "printf 'NEXUS_%s_OK\\n' TERMINAL" + (canceled ? "\n" : "; exit\n")
+            viewer.send(
+              JSON.stringify({
+                type: "input",
+                id: 1,
+                data: Buffer.from(command).toString("base64"),
+              }),
+            )
+
+            let output = ""
+            let cursor = 0
+
+            while (!output.includes("NEXUS_TERMINAL_OK")) {
+              deadline.throwIfAborted()
+              viewer.send(JSON.stringify({ type: "resume", offset: cursor }))
+
+              for (const bytes of viewer.poll(1000).data) {
+                const frame = JSON.parse(bytes.toString()) as { type: string; offset: number; data: string; to: number }
+
+                if (frame.type === "gap") cursor = frame.to
+                if (frame.type === "output") {
+                  const data = Buffer.from(frame.data, "base64")
+
+                  output += data.toString()
+                  cursor = frame.offset + data.length
+                }
+              }
+
+              await Bun.sleep(10)
+            }
+
+            expect(output).toContain("NEXUS_TERMINAL_OK")
+            if (canceled) {
+              owner.abort()
+              await expect(work).rejects.toThrow()
+            }
+            if (!canceled) {
+              viewer.send(JSON.stringify({ type: "resume", offset: cursor }))
+              await expect(work).resolves.toEqual({ content: "Terminal exited." })
+            }
+            expect(await Effect.runPromise(pty.list())).toEqual([])
+          } finally {
+            owner.abort()
+            await work.catch(() => {})
+            await viewer.close()
+          }
+        })
+      }),
+    15000,
+  )
+
+const hostTest = testEffect(
+  AppNodeBuilder.build(LayerNode.group([Database.node, Session.node, LocationServiceMap.node]), [
+    Global.node.replace(tempGlobalLayer),
+    offlineModels,
+  ]),
+)
+const shellTest = process.platform === "win32" ? hostTest.live.skip : hostTest.live
+
+shellTest("Nexus terminals keep the location's login shell and add a repeating marker only for Bash", () =>
+  Effect.gen(function* () {
+    const directory = AbsolutePath.make((yield* tmpdirScoped()).path)
+    const locations = yield* LocationServiceMap.Service
+    const sessions = yield* Session.Service
+    const services = yield* locations.contextEffect(Location.Ref.make({ directory }))
+    const shell = Context.get(services, ShellSelect.Service)
+    const host = hostTools(locations, sessions)
+    const pty = yield* Effect.promise(() => host.pty(directory))
+
+    yield* Effect.promise(() => Bun.write(join(directory, ".bash_profile"), "printf '%s' NEXUS_LOGIN_PROFILE\n"))
+    for (const command of ["/bin/bash", "/bin/sh"]) {
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* shell.transform((editor) => editor.configure(command))
+          const bash = command === "/bin/bash"
+          const info = yield* Effect.acquireRelease(
+            pty.create({
+              cwd: directory,
+              title: "Nexus",
+              env: {
+                HOME: directory,
+                PS1: "NEXUS-PROMPT> ",
+                PROMPT_COMMAND: bash ? "printf '%s' NEXUS_INHERITED" : "",
+              },
+            }),
+            (info) => pty.remove(info.id).pipe(Effect.orDie),
+          )
+          expect(info.command).toBe(command)
+          expect(info.args).toEqual(["-l"])
+
+          let output = ""
+          const ended = Promise.withResolvers<void>()
+          const attachment = yield* pty.attach(info.id, {
+            onData: (text) => {
+              output += text
+            },
+            onEnd: () => ended.resolve(),
+          })
+          output = attachment.replay
+          attachment.activate()
+          yield* pty.write(info.id, "true\nexit\n")
+          yield* Effect.promise(() => ended.promise)
+
+          if (bash) {
+            expect(output).toContain("NEXUS_LOGIN_PROFILE")
+            expect(output.match(/NEXUS_INHERITED\x1b\]133;A\x07/g)).toHaveLength(2)
+          }
+          if (!bash) expect(output).not.toContain("\x1b]133;A\x07")
+        }),
+      )
+    }
+  }),
 )
 
 // A real STUN binding responder proves the inherited deployment server is actually used for gathering.
@@ -140,8 +223,7 @@ async function stunResponder() {
     port: 0,
     socket: {
       data(socket, message, port, address) {
-        if (message.length < 20 || message.readUInt16BE(0) !== 0x0001 || message.readUInt32BE(4) !== 0x2112a442)
-          return
+        if (message.length < 20 || message.readUInt16BE(0) !== 0x0001 || message.readUInt32BE(4) !== 0x2112a442) return
 
         const response = Buffer.alloc(32)
 
