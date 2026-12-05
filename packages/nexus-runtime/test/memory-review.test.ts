@@ -55,6 +55,9 @@ function fixture() {
   }
   const state = {
     document: null as JsonObject | null,
+    configured: null as JsonObject | null,
+    exposed: [binding],
+
     lost: false,
     completed: false,
     writes: 0,
@@ -65,7 +68,7 @@ function fixture() {
     const path = new URL(request.url).pathname
     if (path.includes("/store_entries")) return
     if (path.endsWith("/memory") && request.method === "GET")
-      return Response.json({ memory_context: { bindings: [binding] } })
+      return Response.json({ memory_context: { bindings: state.exposed } })
     if (path.endsWith("/memory/show"))
       return state.document
         ? Response.json({ memory: state.document })
@@ -139,7 +142,10 @@ function fixture() {
       return Response.json({ turns: [turn], pagination: { before_position: null, after_position: null } })
     if (path.endsWith("/conversations/conversation"))
       return Response.json({
-        conversation: conversationFixture({ memory_context: null, effective_memory_context: { bindings: [binding] } }),
+        conversation: conversationFixture({
+          memory_context: state.configured,
+          effective_memory_context: { bindings: state.exposed },
+        }),
       })
     return Response.json({ error: { code: "not_found", message: path } }, { status: 404 })
   })
@@ -221,4 +227,45 @@ test("review output bounds include source references and count UTF-8 bytes", () 
   expect(renderReview({ content: "notes", summary: "😀".repeat(193) }, source)).toBeUndefined()
   expect(renderReview({ content: "secret\0", summary: "" }, source)).toBeUndefined()
   expect(renderReview({ content: "notes\n", summary: "" }, source)).toBe("notes\n")
+})
+
+test.each(["bound", "relative"])("reviewing conversation memory after a %s Speaker disappears", async (speaker) => {
+  const value = fixture()
+  const review = new MemoryReview(value.client, "workspace", "conversation")
+  const source: JsonObject =
+    speaker === "bound" ? { scope: "speaker", speaker_public_id: "human" } : { scope: "speaker" }
+  const destination = {
+    ...value.binding,
+    name: "conversation",
+    source: { scope: "conversation" },
+    scope: "conversation",
+  }
+  value.state.exposed = [destination]
+  value.state.configured = { bindings: [{ name: "speaker", source, access: "read_write" }] }
+  value.turn.active_variant.memory_context.bindings = [
+    {
+      ...value.turn.active_variant.memory_context.bindings[0],
+      source: { scope: "speaker", ...(speaker === "bound" ? { speaker_public_id: "human" } : {}) },
+    },
+    {
+      name: destination.name,
+      source: destination.source,
+      access: destination.access,
+      capture: {
+        collection_public_id: destination.collection_public_id,
+        owner_public_id: destination.owner_public_id,
+        scope: destination.scope,
+        speaker_public_id: destination.speaker_public_id,
+      },
+    },
+  ]
+
+  try {
+    await review.enable("conversation/review.md", undefined, -1)
+    const turn = await value.client.workspace("workspace").conversation("conversation").turns.fetch("turn")
+    await review.settled(turn)
+    expect(value.state.forks).toHaveLength(speaker === "relative" ? 1 : 0)
+  } finally {
+    value.server.stop(true)
+  }
 })
