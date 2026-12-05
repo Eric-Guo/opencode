@@ -1,3 +1,4 @@
+import { Channels } from "./channels"
 import { TURN_POSITION_CEILING } from "./history"
 import { executionSnapshot } from "./execution"
 import type {
@@ -80,6 +81,7 @@ export class NexusApplication {
   readonly operations: Operations
   readonly presets: Presets
   readonly bots: Bots
+  readonly channels: Channels
   readonly memoryReviews: MemoryReviews
   readonly until: Until
   readonly lifecycle: TurnLifecycle
@@ -119,6 +121,7 @@ export class NexusApplication {
     this.environments = new Environments(member, identity)
     this.runners = new Runners(member, identity.runner)
     this.workspaces = new Workspaces(member)
+    this.channels = new Channels(member.profile.storeEntries)
     this.operations = new Operations(member, this, identity)
     this.admissions = new InputAdmissions(
       member,
@@ -151,6 +154,8 @@ export class NexusApplication {
       event,
       this.admissions,
       (model) => this.defaults().hints?.(model) ?? "",
+      this.channels,
+      () => identity.workspace,
     )
     this.memoryReviews = new MemoryReviews(member, identity.agent, event)
     this.until = new Until(member, identity.agent, () => this.defaults().bash_timeout_seconds ?? 120)

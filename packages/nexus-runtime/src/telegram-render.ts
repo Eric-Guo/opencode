@@ -1,11 +1,12 @@
 import { Lexer, type MarkedToken, type Token } from "marked"
 import { decodeHTML } from "entities"
+import { telegramTextLimit } from "./telegram-api"
 
 type Tag = readonly [string, string]
 type Span = { text: string; tags: readonly Tag[] }
 
 /** Split visible Unicode text, keeping every HTML chunk balanced and its plain fallback identical. */
-export function telegramRender(source: string, limit = 4096, plain = false) {
+export function telegramRender(source: string, limit = telegramTextLimit, plain = false) {
   if (limit < 32) throw new Error("Telegram chunk size must be at least 32.")
   const spans: Span[] = []
   const append = (text: string, tags: readonly Tag[] = []) => {

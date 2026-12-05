@@ -84,14 +84,24 @@ export async function builtinExtensions(
       },
       async register(api) {
         const { TelegramIngress } = await import("./telegram-ingress")
-        const ingress = new TelegramIngress(api.configuration, {
-          application: api.application,
-          signal: api.signal,
-          configure: api.configure,
-        })
+        const create = (application = api.application) =>
+          new TelegramIngress(api.configuration, { application, signal: api.signal, configure: api.configure })
+        let ingress = create()
 
-        api.on("member.connected", () => {
-          void ingress.run()
+        api.on("member.connected", async () => {
+          const previous = ingress
+          const application = api.application()
+          const connected = create(() => application)
+
+          ingress = connected
+          await previous.close()
+          if (ingress === connected) void connected.run()
+        })
+        api.on("member.disconnected", async () => {
+          const previous = ingress
+
+          ingress = create()
+          await previous.close()
         })
         api.on("conversation.binding", (value) => {
           const binding = Schema.decodeUnknownSync(

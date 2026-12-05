@@ -85,8 +85,10 @@ export async function telegramBytes(response: Response, limit: number) {
   }
 }
 
+export const telegramTextLimit = 4096
+
 /** Telegram limits text by UTF-16 units; never split a surrogate pair. */
-export function telegramChunks(text: string, limit = 4096) {
+export function telegramChunks(text: string, limit = telegramTextLimit) {
   const chunks: string[] = []
   let current = ""
   for (const point of text) {

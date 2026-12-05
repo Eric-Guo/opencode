@@ -142,6 +142,13 @@ function superagentFixture() {
 
     if (path.includes("/store_entries")) return undefined
 
+    if (path.endsWith("/profile"))
+      return Response.json({
+        member: { public_id: "main", handle: "@main", kind: "agent", role: "member" },
+        credential: { plane: "member" },
+        measured_at: new Date().toISOString(),
+      })
+
     if (path.endsWith("/ingress_speakers") && request.method === "POST") {
       const input = (await request.json()) as { ingress_speaker: JsonObject }
 
@@ -230,7 +237,10 @@ function superagentFixture() {
       const id = parts.at(-3)!
       const subscription = parts.at(-1)!
 
-      subscriptions.set(id, (subscriptions.get(id) ?? []).filter((row) => row.public_id !== subscription))
+      subscriptions.set(
+        id,
+        (subscriptions.get(id) ?? []).filter((row) => row.public_id !== subscription),
+      )
       calls.deletedSubscriptions.push(subscription)
       return new Response(null, { status: 204 })
     }
@@ -435,7 +445,11 @@ test("personal_desk ensures the workspace desk with the resolved owner speaker",
     })
     expect(calls.created[4]?.default_runner_executor_public_id).toBeNull()
 
-    await app.operations.command({ action: "personal_desk", workspace: "plain", default_runner_executor_public_id: "runner-3" })
+    await app.operations.command({
+      action: "personal_desk",
+      workspace: "plain",
+      default_runner_executor_public_id: "runner-3",
+    })
     expect(calls.created[5]?.default_runner_executor_public_id).toBeNull()
   } finally {
     fixture.server.stop(true)
@@ -597,9 +611,9 @@ test("channels operations cover overview, sources, attention, ingest and outbox"
       accept_mode: "observe",
       allowed_senders: ["alice"],
     })
-    await expect(
-      app.operations.command({ action: "channels.source", source_key: "Bad!", name: "x" }),
-    ).rejects.toThrow("source_key must match [a-z0-9][a-z0-9:._-]{0,63}")
+    await expect(app.operations.command({ action: "channels.source", source_key: "Bad!", name: "x" })).rejects.toThrow(
+      "source_key must match [a-z0-9][a-z0-9:._-]{0,63}",
+    )
 
     const attention = (await app.operations.command({
       action: "channels.attention",
@@ -611,9 +625,9 @@ test("channels operations cover overview, sources, attention, ingest and outbox"
       quiet_hours: { enabled: true, start: "21:00", end: "07:00", time_zone: "UTC" },
       daily_proactive_limit: 3,
     })
-    await expect(
-      app.operations.command({ action: "channels.attention", daily_proactive_limit: 0 }),
-    ).rejects.toThrow("daily_proactive_limit must be between 1 and 100")
+    await expect(app.operations.command({ action: "channels.attention", daily_proactive_limit: 0 })).rejects.toThrow(
+      "daily_proactive_limit must be between 1 and 100",
+    )
 
     await app.operations.command({
       action: "routines.create",
@@ -767,7 +781,12 @@ test("subscriptions and handback mirror the thread coordination routes", async (
     expect(subscriptions.get("conv-ticket")).toEqual([])
 
     await expect(
-      app.operations.command({ action: "subscriptions.rm", conversation: "conv-ticket", source_key: "github", thread_key: "pr-1" }),
+      app.operations.command({
+        action: "subscriptions.rm",
+        conversation: "conv-ticket",
+        source_key: "github",
+        thread_key: "pr-1",
+      }),
     ).rejects.toThrow("No matching thread subscription")
 
     await app.operations.command({
@@ -785,9 +804,9 @@ test("subscriptions and handback mirror the thread coordination routes", async (
 
     expect(byId).toEqual({ deleted: { public_id: "sub-2" } })
 
-    await expect(
-      app.operations.command({ action: "triggers.handback", reason: "Out of scope" }),
-    ).rejects.toThrow("trigger_public_id (or external_id/source_key+thread_key) and reason are required")
+    await expect(app.operations.command({ action: "triggers.handback", reason: "Out of scope" })).rejects.toThrow(
+      "trigger_public_id (or external_id/source_key+thread_key) and reason are required",
+    )
 
     await app.operations.command({
       action: "channels.source",
@@ -1256,7 +1275,10 @@ test("channel_dispatch and propose_skill serve the agent through the operations 
 
     expect(unknown).toMatchObject({ is_error: true, content: "unknown channel_dispatch action: explode" })
 
-    const subscribed = await dispatch.execute({ action: "subscribe", source_key: "github", thread_key: "pr-1" }, context)
+    const subscribed = await dispatch.execute(
+      { action: "subscribe", source_key: "github", thread_key: "pr-1" },
+      context,
+    )
 
     expect(subscribed.is_error).toBeUndefined()
     expect(calls.subscriptions.at(-1)).toEqual({ source_key: "github", thread_key: "pr-1", mode: "active" })

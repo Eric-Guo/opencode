@@ -15,6 +15,7 @@ test("Bot identities retain settings and recover switches without redirecting ac
   const fault = { loseConversation: false, loseInput: false, refuseDeclaration: true }
   const inputs: JsonObject[] = []
   const declarations: JsonObject[] = []
+  const triggers: JsonObject[] = []
   const fixture = storeFixture(async (request) => {
     const path = new URL(request.url).pathname
 
@@ -22,6 +23,29 @@ test("Bot identities retain settings and recover switches without redirecting ac
 
     calls.push(request.method + " " + path)
 
+    if (path.endsWith("/profile"))
+      return Response.json({
+        member: { public_id: "main", handle: "@main", kind: "agent", role: "member" },
+        credential: { plane: "member" },
+        measured_at: new Date().toISOString(),
+      })
+    if (path.endsWith("/triggers")) {
+      const { trigger } = (await request.json()) as { trigger: JsonObject }
+
+      triggers.push(trigger)
+      return Response.json({
+        outcome: "stored",
+        trigger: {
+          ...trigger,
+          public_id: "trigger",
+          actor_id: trigger.actor_id ?? null,
+          disposition: {},
+          created_at: new Date().toISOString(),
+        },
+        fanned_out_conversation_public_ids: [],
+        routed_conversation_public_id: trigger.router_conversation_public_id ?? null,
+      })
+    }
     if (path.endsWith("/inputs") && request.method === "POST") {
       const input = (await request.json()) as { input: JsonObject }
       inputs.push(input.input)
@@ -176,6 +200,7 @@ test("Bot identities retain settings and recover switches without redirecting ac
     expect(conversations.size).toBe(0)
     await bots.command({ action: "bot.read", id })
     expect(conversations.size).toBe(0)
+    await expect(bots.channelConversation("bot-assistant", "other")).rejects.toThrow("different Home Workspace")
     const first = (await bots.command({ action: "bot.current", id, key: "first" })) as {
       selected: { public_id: string }
       replayed: boolean
@@ -183,6 +208,30 @@ test("Bot identities retain settings and recover switches without redirecting ac
 
     expect(first.replayed).toBe(false)
     expect(conversations.size).toBe(1)
+    await expect(bots.channelConversation(id, "other")).rejects.toThrow("active in another workspace")
+
+    const source = { action: "channels.source", source_key: "github", name: "GitHub" }
+    const trigger = {
+      action: "channels.ingest",
+      source_key: "github",
+      text: "A channel event",
+      external_id: "event",
+      thread_key: "thread",
+      model: "provider/model",
+    }
+
+    await application.operations.command({ ...source, target: "unknown" })
+    await application.operations.command(trigger)
+    expect(triggers).toHaveLength(1)
+    expect(triggers[0]?.router_conversation_public_id).toBeUndefined()
+    await expect(application.operations.command({ ...trigger, addressed: true })).rejects.toThrow("Unknown editable")
+    expect(triggers).toHaveLength(1)
+    for (const target of ["bot-assistant", id]) {
+      await application.operations.command({ ...source, target })
+      expect(await application.operations.command({ ...trigger, addressed: true })).toMatchObject({
+        routed_conversation_public_id: first.selected.public_id,
+      })
+    }
     expect(conversations.get(first.selected.public_id)?.memory_context).toEqual({
       bindings: [
         { name: "conversation", source: { scope: "conversation" }, access: "read_write" },
@@ -294,7 +343,9 @@ test("Bot identities retain settings and recover switches without redirecting ac
     const moved = await restarted.command(move)
 
     expect(moved).toMatchObject({ selected: { workspace_public_id: "workspace-next" }, replayed: true })
-    expect([...conversations.values()].find((row) => row.workspace_public_id === "workspace-next")?.memory_context).toEqual({
+    expect(
+      [...conversations.values()].find((row) => row.workspace_public_id === "workspace-next")?.memory_context,
+    ).toEqual({
       bindings: [
         { name: "conversation", source: { scope: "conversation" }, access: "read_write" },
         { name: "speaker", source: { scope: "speaker" }, access: "read_write" },
@@ -320,11 +371,15 @@ test("personal is a synthetic owner Bot without a profile agent row", async () =
   const created: JsonObject[] = []
   const inputs: JsonObject[] = []
   const lists: Record<string, string>[] = []
+  let deletedWorkspace: string | undefined
   const fixture = storeFixture(async (request) => {
     const url = new URL(request.url)
     const path = url.pathname
 
     if (path.includes("/store_entries")) return
+
+    if (deletedWorkspace && path.match(/\/workspaces\/([^/]+)/)?.[1] === deletedWorkspace)
+      return Response.json({ error: { code: "not_found" } }, { status: 404 })
 
     if (path.endsWith("/profile"))
       return Response.json({
@@ -332,6 +387,13 @@ test("personal is a synthetic owner Bot without a profile agent row", async () =
         credential: { plane: "member" },
         measured_at: new Date().toISOString(),
       })
+    if (path.endsWith("/profile/ingress_speakers")) {
+      const body = (await request.json()) as { ingress_speaker: JsonObject }
+
+      return Response.json({
+        ingress_speaker: { ...body.ingress_speaker, public_id: "owner-speaker", kind: "ingress" },
+      })
+    }
     if (path.endsWith("/profile/agents")) return Response.json({ agents: [] })
     if (path.endsWith("/tools")) return Response.json({ tools: [] })
     if (path.endsWith("/workspaces"))
@@ -393,10 +455,20 @@ test("personal is a synthetic owner Bot without a profile agent row", async () =
       inputs.push(input.input)
       return Response.json({ input: inputFixture(input.input) }, { status: 202 })
     }
-    const id = path.split("/").at(path.endsWith("/archive") || path.endsWith("/unarchive") ? -2 : -1)!
+    const id = path
+      .split("/")
+      .at(path.endsWith("/archive") || path.endsWith("/unarchive") || path.endsWith("/memory_context") ? -2 : -1)!
     const conversation = conversations.get(id)
 
     if (conversation) {
+      if (path.endsWith("/memory_context")) {
+        const input = (await request.json()) as { memory_context: JsonObject }
+        conversation.memory_context = input.memory_context
+      }
+      if (request.method === "PATCH") {
+        const input = (await request.json()) as { conversation: JsonObject }
+        Object.assign(conversation, input.conversation)
+      }
       if (path.endsWith("/archive")) conversation.archived_at = new Date().toISOString()
       if (path.endsWith("/unarchive")) conversation.archived_at = null
       return Response.json({ conversation })
@@ -424,10 +496,12 @@ test("personal is a synthetic owner Bot without a profile agent row", async () =
     })
     await expect(bots.command({ action: "bot.remove", id: "personal" })).rejects.toThrow("Personal Agent")
 
+    const web = await bots.personalDesk("workspace", "runner")
     const opened = (await bots.command({ action: "bot.current", id: "personal", key: "open" })) as {
       selected: { public_id: string; workspace_public_id: string }
     }
 
+    expect(opened.selected.public_id).toBe(web.public_id)
     expect(opened.selected.workspace_public_id).toBe("workspace")
     expect(created).toHaveLength(1)
     expect(created[0]).toMatchObject({
@@ -437,7 +511,7 @@ test("personal is a synthetic owner Bot without a profile agent row", async () =
       memory_context: {
         bindings: [
           { name: "conversation", source: { scope: "conversation" }, access: "read_write" },
-          { name: "speaker", source: { scope: "speaker" }, access: "read_write" },
+          { name: "speaker", source: { scope: "speaker", speaker_public_id: "owner-speaker" }, access: "read_write" },
           { name: "agent", source: { scope: "agent" }, access: "read_write" },
           { name: "workspace", source: { scope: "workspace" }, access: "read_write" },
         ],
@@ -488,7 +562,13 @@ test("personal is a synthetic owner Bot without a profile agent row", async () =
       }),
     )
     await expect(
-      bots.command({ action: "bot.resume", id: "personal", key: "foreign", workspace: "workspace", conversation: foreign }),
+      bots.command({
+        action: "bot.resume",
+        id: "personal",
+        key: "foreign",
+        workspace: "workspace",
+        conversation: foreign,
+      }),
     ).rejects.toThrow("root conversation")
 
     const resumed = await bots.command({
@@ -501,6 +581,16 @@ test("personal is a synthetic owner Bot without a profile agent row", async () =
 
     expect(resumed).toMatchObject({ selected: { public_id: earlier, workspace_public_id: "workspace" } })
     expect(conversations.get(opened.selected.public_id)?.archived_at).toBeString()
+    expect((await bots.personalDesk("workspace")).public_id).toBe(earlier)
+
+    deletedWorkspace = "workspace"
+    const switchHome = { action: "bot.workspace" as const, id: "personal", key: "move", workspace: "replacement" }
+    const moved = await bots.command(switchHome)
+    const desk = await bots.personalDesk("replacement")
+    const selected = { public_id: desk.public_id, workspace_public_id: "replacement" }
+
+    expect(moved).toMatchObject({ selected, replayed: false })
+    expect(await bots.command(switchHome)).toMatchObject({ current: selected, selected, replayed: true })
   } finally {
     fixture.server.stop(true)
   }

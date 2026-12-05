@@ -13,7 +13,6 @@ import {
 } from "@cybros/agent"
 import type { Nexus } from "@opencode/schema/nexus"
 import type { NexusApplication } from "./application"
-import { Channels } from "./channels"
 import { StoreDocument } from "./document"
 import { TelegramSettings, type TelegramBinding } from "./telegram-settings"
 import { TelegramRawUpdate, TelegramUpdate } from "./telegram-update"
@@ -24,6 +23,7 @@ import {
   TelegramUncertain,
   telegramChunks,
   telegramBytes,
+  telegramTextLimit,
 } from "./telegram-api"
 import { telegramConversationCommand, telegramSessionSwitch, telegramTrackConversations } from "./telegram-commands"
 import { conversationMemory } from "./memory-commands"
@@ -78,6 +78,7 @@ export class TelegramIngress {
   private readonly issues = new Map<string, string>()
   private readonly progress = new TelegramProgress((id) => this.transport(id))
   private running?: Promise<void>
+  private unregisterOutbox?: () => void
   private identitySlot = Promise.resolve()
   private readonly menus = new Set<string>()
 
@@ -95,7 +96,10 @@ export class TelegramIngress {
   }
 
   run() {
-    Channels.registerAdapter("telegram", (message) => this.deliverOutbox(message))
+    if (this.running) return this.running
+    this.unregisterOutbox = this.application().channels.registerAdapter("telegram", (message) =>
+      this.deliverOutbox(message),
+    )
     this.running ??= Promise.all([
       ...Object.entries(this.settings.connections)
         .filter(([, row]) => row.enabled && row.token)
@@ -122,7 +126,7 @@ export class TelegramIngress {
   }
 
   async close() {
-    Channels.unregisterAdapter("telegram")
+    this.unregisterOutbox?.()
     this.stopped.abort()
     await this.running
   }
@@ -131,22 +135,7 @@ export class TelegramIngress {
   private async pumpOutbox() {
     while (!this.signal.aborted) {
       try {
-        const client = this.application().client
-        const workspaces = await client.workspaces.list({ limit: 20 }, { signal: this.signal })
-        const channels = new Channels(client.profile.storeEntries)
-
-        for (const workspace of workspaces.items) {
-          for (const [id, row] of Object.entries(this.settings.connections)) {
-            if (!row.enabled || !row.token) continue
-            await channels.drainOutbox({
-              client,
-              workspace_public_id: workspace.public_id,
-              channel_key: "telegram:" + id,
-              limit: 10,
-              lease_seconds: 30,
-            })
-          }
-        }
+        await this.drainOutbox()
       } catch {
         if (this.signal.aborted) break
       }
@@ -154,8 +143,36 @@ export class TelegramIngress {
     }
   }
 
+  async drainOutbox() {
+    const { client, workspaces, channels } = this.application()
+    const keys = Object.entries(this.settings.connections)
+      .filter(([, row]) => row.enabled && row.token)
+      .map(([id]) => "telegram:" + id)
+
+    if (keys.length === 1) keys.push("telegram")
+    for (const workspace of await workspaces.list({ signal: this.signal })) {
+      for (const channel_key of keys) {
+        await channels
+          .drainOutbox({
+            client,
+            workspace_public_id: workspace.public_id,
+            channel_key,
+            limit: 10,
+            lease_seconds: 30,
+          })
+          .catch((error: unknown) => {
+            if (!(error instanceof APIError) || ![403, 404].includes(error.status)) throw error
+          })
+      }
+    }
+  }
+
   /** Proactive outbox delivery shares the connection budget; the verdict contract mirrors rho's adapter. */
-  async deliverOutbox(message: OutboxMessage): Promise<"sent" | "uncertain" | ["dropped", string] | ["failed", string]> {
+  async deliverOutbox(
+    message: OutboxMessage,
+  ): Promise<"sent" | "uncertain" | ["dropped", string] | ["failed", string]> {
+    if (message.body.length > telegramTextLimit) return ["dropped", "channel_ignored"]
+
     const separator = message.channel_key.indexOf(":")
     const prefix = separator === -1 ? message.channel_key : message.channel_key.slice(0, separator)
 
@@ -207,7 +224,7 @@ export class TelegramIngress {
         return ["failed", description]
       }
       if (error instanceof TelegramUncertain) return "uncertain"
-      return ["failed", "telegram_unavailable"]
+      return "uncertain"
     }
   }
 

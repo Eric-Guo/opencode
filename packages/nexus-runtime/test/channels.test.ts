@@ -25,7 +25,7 @@ function outboxRow(fields: JsonObject): JsonObject {
   }
 }
 
-function channelFixture(fault?: (request: Request) => Response | undefined) {
+function channelFixture(fault?: (request: Request) => Promise<Response | undefined> | Response | undefined) {
   const calls = {
     triggers: [] as JsonObject[],
     created: [] as JsonObject[],
@@ -40,7 +40,7 @@ function channelFixture(fault?: (request: Request) => Response | undefined) {
   const state = { fannedOut: [] as string[], claimable: [] as JsonObject[] }
 
   const fixture = storeFixture(async (request) => {
-    const injected = fault?.(request)
+    const injected = await fault?.(request)
 
     if (injected) return injected
 
@@ -369,6 +369,7 @@ test("outbox respects quiet hours, daily budget and uncertain adapter non-retry"
     expect(calls.settlements).toEqual([
       ["m1", { action: "sent" }],
       ["m2", { action: "dropped", reason: "channel_gone" }],
+      ["m3", { action: "dropped", reason: "delivery_uncertain" }],
     ])
     expect(calls.claims[0]).toEqual({ limit: 20, lease_seconds: 30 })
   } finally {
@@ -647,33 +648,57 @@ test("ingest filters disabled, off-mode, unlisted bots and unmatched sources", a
   }
 })
 
-test("resolve_trigger_public_id accepts UUIDs and looks up recent triggers", async () => {
-  const { fixture } = channelFixture()
+test("trigger lookup scopes latest and unique external IDs to the workspace", async () => {
+  const { fixture, state } = channelFixture()
   const channels = new Channels(fixture.client.profile.storeEntries)
+  const workspace_public_id = "ws-1"
+  const input = {
+    client: fixture.client,
+    workspace_public_id,
+    source_key: "github",
+    external_id: "evt-42",
+    thread_key: "pr-7",
+    text: "@rho look",
+    actor_id: "alice",
+    addressed: true,
+  }
 
   try {
-    expect(await channels.resolveTriggerPublicId({})).toBeNull()
-
-    await channels.ingest({
-      client: fixture.client,
-      workspace_public_id: "ws-1",
-      source_key: "github",
-      external_id: "evt-42",
-      thread_key: "pr-7",
-      text: "@rho look",
-      actor_id: "alice",
-      addressed: true,
-    })
+    expect(await channels.resolveTriggerPublicId({ workspace_public_id })).toBeNull()
+    await channels.ingest(input)
+    await channels.ingest({ ...input, workspace_public_id: "ws-2" })
+    await channels.ingest({ ...input, source_key: "other" })
 
     const uuid = "550e8400-e29b-41d4-a716-446655440000"
 
-    expect(await channels.resolveTriggerPublicId({ trigger_public_id: uuid })).toBe(uuid)
-    expect(await channels.resolveTriggerPublicId({ external_id: "evt-42" })).toBe("trig-1")
-    expect(await channels.resolveTriggerPublicId({ external_id: "evt-42", source_key: "other" })).toBe("trig-1")
-    expect(await channels.resolveTriggerPublicId({ trigger_public_id: "evt-42" })).toBe("trig-1")
-    expect(await channels.resolveTriggerPublicId({ source_key: "github", thread_key: "pr-7" })).toBe("trig-1")
-    expect(await channels.resolveTriggerPublicId({})).toBe("trig-1")
-    expect(await channels.resolveTriggerPublicId({ trigger_public_id: "latest" })).toBe("trig-1")
+    expect(await channels.resolveTriggerPublicId({ workspace_public_id, trigger_public_id: uuid })).toBe(uuid)
+    expect(await channels.resolveTriggerPublicId({ workspace_public_id, external_id: "evt-42" })).toBeNull()
+    expect(
+      await channels.resolveTriggerPublicId({ workspace_public_id, external_id: "evt-42", source_key: " github " }),
+    ).toBe("trig-1")
+    expect(
+      await channels.resolveTriggerPublicId({ workspace_public_id, trigger_public_id: "evt-42", source_key: "other" }),
+    ).toBe("trig-3")
+    expect(
+      await channels.resolveTriggerPublicId({ workspace_public_id, source_key: "github", thread_key: "pr-7" }),
+    ).toBe("trig-1")
+    expect(
+      await channels.resolveTriggerPublicId({
+        workspace_public_id,
+        trigger_public_id: "absent",
+        source_key: "github",
+        thread_key: "pr-7",
+      }),
+    ).toBeNull()
+    expect(await channels.resolveTriggerPublicId({ workspace_public_id })).toBeNull()
+    expect(await channels.resolveTriggerPublicId({ workspace_public_id, trigger_public_id: "latest" })).toBe("trig-3")
+    expect(await channels.resolveTriggerPublicId({ workspace_public_id: "ws-2", trigger_public_id: "latest" })).toBe(
+      "trig-2",
+    )
+
+    state.fannedOut = ["ticket"]
+    await channels.ingest({ ...input, external_id: "follow-up", addressed: false })
+    expect(await channels.resolveTriggerPublicId({ workspace_public_id, external_id: "follow-up" })).toBe("trig-4")
   } finally {
     fixture.server.stop(true)
   }
@@ -727,7 +752,7 @@ test("ensure_personal_desk reuses, repairs and recreates the desk", async () => 
         mode: "index",
       },
     })
-    expect(calls.idempotencyKeys[0]).toStartWith("personal-desk:ws-1:")
+    expect(calls.idempotencyKeys[0]).toBe("personal-desk:ws-1:initial")
 
     const again = await channels.ensurePersonalDesk({ client: fixture.client, workspace_public_id: "ws-1" })
 
@@ -759,6 +784,7 @@ test("ensure_personal_desk reuses, repairs and recreates the desk", async () => 
 
     expect(recreated.public_id).not.toBe(first.public_id)
     expect(calls.created).toHaveLength(2)
+    expect(calls.idempotencyKeys[1]).toBe("personal-desk:ws-1:" + first.public_id)
 
     conversations.delete(recreated.public_id)
 
@@ -906,12 +932,12 @@ test("drain settles failed verdicts, unexpected outcomes and missing adapters", 
     expect(calls.claims[0]).toEqual({ channel_key: "telegram", limit: 5, lease_seconds: 10 })
     expect(drained).toEqual([
       { public_id: "m1", outcome: "failed", error: "provider timeout" },
-      { public_id: "m2", outcome: "failed" },
+      { public_id: "m2", outcome: "uncertain" },
       { public_id: "m3", outcome: "no_adapter" },
     ])
     expect(calls.settlements).toEqual([
       ["m1", { action: "failed", error: "provider timeout" }],
-      ["m2", { action: "failed", error: "unexpected_adapter_outcome" }],
+      ["m2", { action: "dropped", reason: "delivery_uncertain" }],
     ])
   } finally {
     fixture.server.stop(true)
@@ -946,6 +972,147 @@ test("conflicting store writes retry the mutation until it lands", async () => {
     const overview = await channels.overview()
 
     expect(overview.sources.map((row) => row.source_key).sort()).toEqual(["github", "telegram"])
+  } finally {
+    fixture.server.stop(true)
+  }
+})
+
+test("a source mode edit preserves the allowlists from the winning Store revision", async () => {
+  const editing = Promise.withResolvers<void>()
+  const proceed = Promise.withResolvers<void>()
+  let pause = false
+  const { fixture } = channelFixture(async (request) => {
+    if (pause && request.method === "PATCH" && new URL(request.url).pathname.includes("/store_entries/")) {
+      pause = false
+      editing.resolve()
+      await proceed.promise
+    }
+  })
+  const first = new Channels(fixture.client.profile.storeEntries)
+  const second = new Channels(fixture.client.profile.storeEntries)
+  const source = { source_key: "webhook", name: "Webhook" }
+
+  try {
+    await first.upsertSource({ ...source, allowed_senders: ["old"], allowed_bots: ["old-bot"] })
+    pause = true
+
+    const mode = first.upsertSource({ ...source, accept_mode: "auto" })
+
+    await editing.promise
+    await second.upsertSource({ ...source, allowed_senders: ["new"], allowed_bots: ["new-bot"] })
+    proceed.resolve()
+
+    expect(await mode).toMatchObject({ accept_mode: "auto", allowed_senders: ["new"], allowed_bots: ["new-bot"] })
+    expect(await first.upsertSource({ ...source, allowed_senders: [] })).toMatchObject({
+      allowed_senders: [],
+      allowed_bots: ["new-bot"],
+    })
+  } finally {
+    fixture.server.stop(true)
+  }
+})
+
+test("invalid quiet-hours zones fail on save and evaluation, and Telegram enqueue measures UTF-16", async () => {
+  const { fixture, calls } = channelFixture()
+  const channels = new Channels(fixture.client.profile.storeEntries, () => new Date("2026-03-08T07:30:00Z"))
+  const reply = { client: fixture.client, workspace_public_id: "ws-1", channel_key: "telegram", thread_key: "42" }
+
+  try {
+    for (const time_zone of ["Mars/Olympus", "+01:00"])
+      await expect(channels.updateAttentionPolicy({ quiet_hours: { time_zone } })).rejects.toThrow("IANA time zone")
+    await channels.updateAttentionPolicy({
+      quiet_hours: { time_zone: "America/New_York", enabled: true, start: "22:00", end: "04:00" },
+    })
+    expect(await channels.enqueueReply({ ...reply, body: "DST transition", proactive: true })).toEqual({
+      queued: false,
+      suppressed_reason: "quiet_hours",
+    })
+    await expect(channels.enqueueReply({ ...reply, body: "😀".repeat(2048) + "x" })).rejects.toThrow(
+      "4096 UTF-16 units",
+    )
+    expect(await channels.enqueueReply({ ...reply, body: "😀".repeat(2048) })).toMatchObject({ queued: true })
+    expect(calls.outbox).toHaveLength(1)
+
+    const [entry] = fixture.entries.values()
+    const value = entry.value as JsonObject
+    const policy = value.attention_policy as JsonObject
+
+    await fixture.client.profile.storeEntries.update(entry.public_id, {
+      lock_version: entry.lock_version,
+      value: {
+        ...value,
+        attention_policy: { ...policy, quiet_hours: { ...(policy.quiet_hours as JsonObject), time_zone: "bad" } },
+      },
+    })
+    await expect(channels.enqueueReply({ ...reply, body: "Do not send", proactive: true })).rejects.toThrow(
+      "IANA time zone",
+    )
+    expect(calls.outbox).toHaveLength(1)
+  } finally {
+    fixture.server.stop(true)
+  }
+})
+
+test("outbox replays a saved terminal settlement after acknowledgement loss without another external send", async () => {
+  let lose = true
+  const { fixture, calls, state } = channelFixture((request) => {
+    if (lose && new URL(request.url).pathname.endsWith("/settlement")) {
+      lose = false
+      return Response.json({ error: { code: "response_lost" } }, { status: 503 })
+    }
+  })
+  const first = new Channels(fixture.client.profile.storeEntries)
+  const fresh = new Channels(fixture.client.profile.storeEntries)
+  const drain = { client: fixture.client, workspace_public_id: "ws-1" }
+  let sent = 0
+
+  first.registerAdapter("telegram", () => {
+    sent++
+    return "sent"
+  })
+
+  try {
+    state.claimable = [outboxRow({ public_id: "m1" })]
+    await expect(first.drainOutbox(drain)).rejects.toThrow()
+    expect(await fresh.drainOutbox({ ...drain, workspace_public_id: "ws-2" })).toEqual([])
+    expect(await fresh.drainOutbox(drain)).toEqual([{ public_id: "m1", outcome: "sent" }])
+    expect(calls.settlements).toEqual([["m1", { action: "sent" }]])
+    expect(sent).toBe(1)
+  } finally {
+    fixture.server.stop(true)
+  }
+})
+
+test("outbox drops a reclaimed in-flight send and supersedes its original receipt", async () => {
+  const { fixture, calls, state } = channelFixture()
+  const first = new Channels(fixture.client.profile.storeEntries)
+  const fresh = new Channels(fixture.client.profile.storeEntries)
+  const drain = { client: fixture.client, workspace_public_id: "ws-1" }
+  const started = Promise.withResolvers<void>()
+  const finished = Promise.withResolvers<string>()
+  let sent = 0
+
+  first.registerAdapter("telegram", () => {
+    sent++
+    started.resolve()
+    return finished.promise
+  })
+  fresh.registerAdapter("telegram", () => {
+    sent++
+    return "sent"
+  })
+
+  try {
+    state.claimable = [outboxRow({ public_id: "m1", attempts_count: 1 })]
+    const inflight = first.drainOutbox(drain)
+
+    await started.promise
+    state.claimable = [outboxRow({ public_id: "m1", attempts_count: 2 })]
+    expect(await fresh.drainOutbox(drain)).toEqual([{ public_id: "m1", outcome: "uncertain" }])
+    finished.resolve("sent")
+    expect(await inflight).toEqual([{ public_id: "m1", outcome: "superseded" }])
+    expect(calls.settlements).toEqual([["m1", { action: "dropped", reason: "delivery_uncertain" }]])
+    expect(sent).toBe(1)
   } finally {
     fixture.server.stop(true)
   }

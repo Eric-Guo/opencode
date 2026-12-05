@@ -22,7 +22,6 @@ import { Channels } from "./channels"
 import { Inbox } from "./inbox"
 import { preparePrompt, Routines, wakeForDoes } from "./routines"
 import { SkillDrafts } from "./skill-drafts"
-import { ownerSpeaker } from "./speakers"
 import { personalBot } from "./bots"
 import type { NexusApplication } from "./application"
 
@@ -522,7 +521,7 @@ export class Operations {
   ) {}
 
   private get channels() {
-    return new Channels(this.member.profile.storeEntries)
+    return this.member === this.application.client ? this.application.channels : new Channels(this.member.profile.storeEntries)
   }
 
   private get inbox() {
@@ -800,18 +799,18 @@ export class Operations {
     if (input.action === "runs") return this.runs(input, [], options)
 
     if (input.action === "personal_desk") {
+      if (this.member !== this.application.client && (await this.member.workspaces.fetch(selected, options)).state !== "active")
+        throw new Error("Select an active workspace before opening its Personal Desk.")
       const runner =
         input.attach_runner === true
           ? (input.default_runner_executor_public_id ?? this.identity.runner).trim() || undefined
           : undefined
+      const conversation = await this.application.bots.personalDesk(selected, runner, options)
 
       return {
-        conversation: await this.channels.ensurePersonalDesk({
-          client: this.member,
-          workspace_public_id: selected,
-          default_runner_executor_public_id: runner,
-          owner_speaker_public_id: await ownerSpeaker(this.member, this.identity.agent, options),
-        }),
+        conversation: this.member === this.application.client
+          ? conversation
+          : await workspace.conversation(conversation.public_id).fetch(options),
       }
     }
     if (input.action === "inbox") {
@@ -854,7 +853,9 @@ export class Operations {
         workspace.outboxMessages.list({ limit: 30 }, options),
       ])
 
-      return { channels: { ...overview, outbox_messages: outbox } }
+      return {
+        channels: { ...overview, active_adapters: this.application.channels.registeredPrefixes(), outbox_messages: outbox },
+      }
     }
     if (input.action === "channels.source") return { source: await this.channels.upsertSource(input) }
     if (input.action === "channels.source.rm") return { removed: await this.channels.removeSource(input.source_key) }
@@ -874,7 +875,7 @@ export class Operations {
         delivery_mode: input.delivery_mode,
         payload: input.payload,
         model: input.model ?? (await this.application.prepare()).model ?? undefined,
-        owner_speaker_public_id: await ownerSpeaker(this.member, this.identity.agent, options),
+        route: (target) => this.application.bots.channelConversation(target, selected, options),
       })
     if (input.action === "channels.outbox.enqueue")
       return this.channels.enqueueReply({
@@ -891,7 +892,7 @@ export class Operations {
       })
     if (input.action === "channels.outbox.drain")
       return {
-        settlements: await this.channels.drainOutbox({
+        settlements: await this.application.channels.drainOutbox({
           client: this.member,
           workspace_public_id: selected,
           channel_key: input.channel_key,
@@ -925,6 +926,7 @@ export class Operations {
     if (input.action === "triggers.handback") {
       const reason = input.reason.trim()
       const trigger = await this.channels.resolveTriggerPublicId({
+        workspace_public_id: selected,
         trigger_public_id: input.trigger,
         source_key: input.source_key,
         thread_key: input.thread_key,
@@ -936,11 +938,7 @@ export class Operations {
           "conversation_public_id, trigger_public_id (or external_id/source_key+thread_key) and reason are required",
         )
 
-      const desk = await this.channels.ensurePersonalDesk({
-        client: this.member,
-        workspace_public_id: selected,
-        owner_speaker_public_id: await ownerSpeaker(this.member, this.identity.agent, options),
-      })
+      const router = input.router ?? (await this.application.bots.personalDesk(selected, undefined, options)).public_id
 
       return {
         handback: await workspace.triggers.handback(
@@ -948,7 +946,7 @@ export class Operations {
           {
             conversation_public_id: input.conversation,
             reason,
-            router_conversation_public_id: input.router ?? desk.public_id,
+            router_conversation_public_id: router,
             model: input.model ?? (await this.application.prepare()).model ?? undefined,
           },
           options,
