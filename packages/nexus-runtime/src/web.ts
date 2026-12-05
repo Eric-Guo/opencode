@@ -276,7 +276,11 @@ export async function webFetch(
           const heading = shorten(initial.href, 512) + " answered " + status + (phrase ? " " + phrase : "")
           const excerpt = challenge
             ? ""
-            : decode(status >= 400 ? bytes.subarray(0, 512) : bytes, response.headers["content-type"] ?? "", false).trim()
+            : decode(
+                status >= 400 ? bytes.subarray(0, 512) : bytes,
+                response.headers["content-type"] ?? "",
+                false,
+              ).trim()
           const hint = challenge
             ? "The site returned a browser verification page. Open the page with browser_navigate and report any verification the site requires."
             : ""
@@ -291,6 +295,7 @@ export async function webFetch(
         const rendered = await renderWebContent(bytes, response.headers["content-type"] ?? "", publish, {
           ...options,
           url: url.href,
+          signal: active,
         })
         const heading = `${shorten(url.href, 512)} — ${status} ${details.content_type}; ${formatSize(bytes.length)} fetched${rendered.rendered_bytes ? `, rendered the first ${formatSize(rendered.rendered_bytes)} of ${formatSize(bytes.length)}` : ""}${rendered.markdown_bytes !== undefined ? `, ${formatSize(rendered.markdown_bytes)} markdown` : ""}${hop ? ` (${hop} redirect${hop === 1 ? "" : "s"})` : ""}${rendered.title ? `; title: ${shorten(rendered.title, 256)}` : ""}`
 
@@ -360,7 +365,7 @@ export async function renderWebContent(
   bytes: Buffer<ArrayBuffer>,
   contentType: string,
   publish: RunnerContext["publish"],
-  options: { artifacts?: string; url?: string; raw?: boolean } = {},
+  options: { artifacts?: string; url?: string; raw?: boolean; signal?: AbortSignal } = {},
 ): Promise<
   Omit<CommitTask, "claim_token"> & {
     title?: string
@@ -369,6 +374,14 @@ export async function renderWebContent(
     encoding?: "base64"
   }
 > {
+  const upload = async (blob: Blob, name: string) => {
+    try {
+      return await publish?.(blob, name)
+    } catch {
+      options.signal?.throwIfAborted()
+      return undefined
+    }
+  }
   const type = contentType.split(";")[0].trim().toLowerCase()
   const html = type === "text/html" || type === "application/xhtml+xml"
   if (!html && !type.startsWith("text/") && !/(?:[/+](?:json|xml)|\/javascript)$/.test(type)) {
@@ -381,10 +394,11 @@ export async function renderWebContent(
         ? "." + subtype
         : ".bin"
     const name = "web-" + createHash("sha256").update(bytes).digest("hex").slice(0, 16) + extension
-    if (!publish) throw new Error("Web capture requires an upload context.")
     const path = await capture(bytes, name, options.artifacts)
-    const file = await publish(new Blob([bytes], { type: type || "application/octet-stream" }), name)
-    return { content: [{ type: "text", text: `${formatSize(bytes.length)} saved to ${path ?? name}` }, file] }
+    const file = await upload(new Blob([bytes], { type: type || "application/octet-stream" }), name)
+    const text =
+      path || file ? `${formatSize(bytes.length)} saved to ${path ?? name}` : `${formatSize(bytes.length)} fetched`
+    return { content: file ? [{ type: "text", text }, file] : text }
   }
 
   const body = decode(html ? bytes.subarray(0, 1048576) : bytes, contentType, html)
@@ -402,13 +416,17 @@ export async function renderWebContent(
   if (!limits) return { content: output.text, structured_content: details, ...metadata }
 
   const name = "web-" + createHash("sha256").update(text).digest("hex").slice(0, 16) + ".md"
-  if (!publish) throw new Error("Web capture requires an upload context.")
   const path = await capture(Buffer.from(text), name, options.artifacts)
-  const file = await publish(new Blob([text], { type: html ? "text/markdown" : type }), name)
+  const file = await upload(new Blob([text], { type: html ? "text/markdown" : type }), name)
   const footer = limits.first_line_exceeds_limit
     ? `[Line 1 is ${formatSize(limits.total_bytes)}, exceeds 50.0KB limit. Full output: ${path ?? name}]`
     : `\n\n[Showing lines 1-${limits.output_lines} of ${limits.total_lines}${limits.truncated_by === "bytes" ? " (50.0KB limit)" : ""}. Full output: ${path ?? name}]`
-  return { content: [{ type: "text", text: output.text + footer }, file], structured_content: details, ...metadata }
+  const content = output.text + footer
+  return {
+    content: file ? [{ type: "text", text: content }, file] : content,
+    structured_content: details,
+    ...metadata,
+  }
 }
 
 async function markdown(body: string, url?: URL) {

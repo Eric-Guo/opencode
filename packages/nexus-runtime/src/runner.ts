@@ -403,6 +403,14 @@ export async function runClaim(
         size: file.byte_size,
       }
     }
+    const publishPath = async (path: string, type: string) => {
+      try {
+        return await publish(await openAsBlob(path, { type }), basename(path))
+      } catch {
+        signal.throwIfAborted()
+        return undefined
+      }
+    }
     const progress = claimToken
       ? claimProgress(
           (text) =>
@@ -559,7 +567,7 @@ export async function runClaim(
     }
     if (row.tool_name === "web_fetch") {
       if (typeof row.tool_input.url !== "string") throw new ToolInputError("Expected a URL.")
-      return await webFetch(row.tool_input.url, signal, publish)
+      return await webFetch(row.tool_input.url, signal, publish, { artifacts: artifactsDirectory })
     }
     if (row.tool_name === "bash") {
       if (!host || typeof row.tool_input.command !== "string" || !row.tool_input.command.trim())
@@ -576,12 +584,8 @@ export async function runClaim(
       const rendered = await bashOutput(output.file, signal, artifactsDirectory)
       const timedOut = output.structured_content.status === "timeout"
       const text = bashResultText(rendered.content, output.structured_content.exit, timedOut ? timeout : undefined)
-      const content = rendered.spill
-        ? [
-            { type: "text", text },
-            await publish(await openAsBlob(rendered.spill, { type: "text/plain" }), basename(rendered.spill)),
-          ]
-        : text
+      const spill = rendered.spill ? await publishPath(rendered.spill, "text/plain") : undefined
+      const content = spill ? [{ type: "text", text }, spill] : text
       const result = {
         content,
         is_error: timedOut || (output.structured_content.exit !== null && output.structured_content.exit !== 0),
@@ -632,11 +636,11 @@ export async function runClaim(
         try {
           const info = await file.stat()
           if (!info.isFile()) throw new ToolInputError("Select a regular attachment.")
+          const link = await publishPath(path, mime)
           return {
-            content: [
-              { type: "text", text: basename(path) + ": attached" },
-              await publish(await openAsBlob(path, { type: mime }), basename(path)),
-            ],
+            content: link
+              ? [{ type: "text", text: basename(path) + ": attached" }, link]
+              : `${path} (${mime}, ${info.size} bytes)`,
           }
         } finally {
           await file.close()
@@ -661,13 +665,13 @@ export async function runClaim(
       const info = await handle.stat()
       if (!info.isFile()) throw new ToolInputError("Select a regular file.")
       signal.throwIfAborted()
-      const file = await openAsBlob(path, { type: FSUtil.mimeType(path) })
-      return {
-        content: [
-          { type: "text", text: `${path} (${file.type}, ${info.size} bytes)` },
-          await publish(file, basename(path)),
-        ],
-      }
+      const type = FSUtil.mimeType(path)
+      const link = await publishPath(path, type)
+      if (!link && row.tool_name === "file_publish")
+        return { is_error: true, content: "File publication failed; no downloadable artifact was produced." }
+
+      const text = `${path} (${type}, ${info.size} bytes)`
+      return { content: link ? [{ type: "text", text }, link] : text }
     } finally {
       await handle.close()
     }
