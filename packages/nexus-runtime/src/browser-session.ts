@@ -146,6 +146,13 @@ async function launch(executable: string, signal: AbortSignal) {
   await abortable(command("Browser.getVersion"), AbortSignal.any([signal, AbortSignal.timeout(60000)])).catch(
     async (error: unknown) => {
       await close()
+
+      // A pipe error can arrive before Chromium's stderr has drained.
+      const stderr = state.stderr.trim()
+      if (!signal.aborted && stderr && error instanceof Error && !error.message.includes(stderr)) {
+        throw new Error(error.message + "\n" + stderr, { cause: error })
+      }
+
       throw error
     },
   )
