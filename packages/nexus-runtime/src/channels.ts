@@ -1,4 +1,5 @@
 import {
+  APIError,
   NotFound,
   type Client,
   type Conversation,
@@ -10,7 +11,10 @@ import { isDeepStrictEqual } from "node:util"
 import { Schema } from "effect"
 import { changeDocument, StoreDocument } from "./document"
 import { memoryContext } from "./speakers"
-import { personalBot } from "./bots"
+import { isPersonalDesk, personalBot, personalDeskSurface } from "./personal-desk"
+import { telegramTextLimit } from "./telegram-api"
+
+export { personalDeskSurface } from "./personal-desk"
 
 export const channelsNamespace = "rho.channels"
 export const channelsKey = "state"
@@ -22,7 +26,6 @@ export const actorKinds = ["human", "bot", "system"]
 export const sourceKeyPattern = /^[a-z0-9][a-z0-9:._-]{0,63}$/
 export const hhMmPattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/
 export const maxObservations = 50
-export const personalDeskSurface = "personal_desk"
 
 export class ChannelsError extends Error {
   constructor(
@@ -72,8 +75,9 @@ const Observation = Schema.Struct({
 export type Observation = typeof Observation.Type
 
 const RecentTrigger = Schema.Struct({
+  workspace_public_id: Schema.optional(Schema.String),
   source_key: Schema.String,
-  thread_key: Schema.String,
+  thread_key: Schema.NullOr(Schema.String),
   external_id: Schema.String,
   trigger_public_id: Schema.String,
 })
@@ -89,7 +93,20 @@ const AttentionPolicy = Schema.Struct({
 })
 export type AttentionPolicy = typeof AttentionPolicy.Type
 
+const Settlement = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("sent") }),
+  Schema.Struct({ action: Schema.Literal("dropped"), reason: Schema.String }),
+])
+const OutboxAttempt = Schema.Struct({
+  token: Schema.String,
+  workspace: Schema.String,
+  channel: Schema.String,
+  settlement: Schema.optional(Settlement),
+})
+type OutboxAttempt = typeof OutboxAttempt.Type
+
 const State = Schema.Struct({
+  outbox_attempts: Schema.Record(Schema.String, OutboxAttempt),
   sources: Schema.Record(Schema.String, SourceEntry),
   event_rules: Schema.Array(EventRule),
   observations: Schema.Array(Observation),
@@ -105,6 +122,7 @@ type State = typeof State.Type
 
 // Missing keys fall back to the same defaults as rho's normalize_state; wrong-typed values fail loudly at the boundary.
 const StoredState = Schema.Struct({
+  outbox_attempts: Schema.optional(State.fields.outbox_attempts),
   sources: Schema.optional(Schema.Record(Schema.String, SourceEntry)),
   event_rules: Schema.optional(Schema.Array(EventRule)),
   observations: Schema.optional(Schema.Array(Observation)),
@@ -130,6 +148,7 @@ function normalize(stored: typeof StoredState.Type): State {
   const quiet = stored.attention_policy?.quiet_hours
 
   return {
+    outbox_attempts: stored.outbox_attempts ?? {},
     sources: stored.sources ?? {},
     event_rules: stored.event_rules ?? [],
     observations: stored.observations ?? [],
@@ -181,7 +200,7 @@ export type EnqueueResult =
   | { queued: true; replayed: boolean; outbox_message: OutboxMessage }
 
 export type DrainSettlement =
-  | { public_id: string; outcome: "no_adapter" | "uncertain" | "sent" }
+  | { public_id: string; outcome: "no_adapter" | "uncertain" | "sent" | "superseded" }
   | { public_id: string; outcome: "dropped"; reason: string }
   | { public_id: string; outcome: "failed"; error?: string }
 
@@ -195,13 +214,30 @@ export type ChannelsOverview = {
 }
 
 export class Channels {
-  private readonly document: StoreDocument<State>
-
+  private readonly adapters = new Map<string, ChannelAdapter>()
   constructor(
-    store: Client["profile"]["storeEntries"],
+    private readonly store: Client["profile"]["storeEntries"],
     private readonly clock: () => Date = () => new Date(),
-  ) {
-    this.document = new StoreDocument(store, channelsNamespace, channelsKey, decodeState)
+  ) {}
+
+  private get document() {
+    return new StoreDocument(this.store, channelsNamespace, channelsKey, decodeState)
+  }
+
+  registerAdapter(prefix: string, handler: ChannelAdapter) {
+    this.adapters.set(prefix, handler)
+
+    return () => {
+      if (this.adapters.get(prefix) === handler) this.adapters.delete(prefix)
+    }
+  }
+
+  adapterFor(channel: string): ChannelAdapter | undefined {
+    return (
+      this.adapters.get(channel) ??
+      [...this.adapters].find(([prefix]) => channel.startsWith(prefix + ":"))?.[1] ??
+      Channels.adapterFor(channel)
+    )
   }
 
   static registerAdapter(prefix: string, handler: ChannelAdapter) {
@@ -227,6 +263,10 @@ export class Channels {
     return [...adapters.keys()].sort()
   }
 
+  registeredPrefixes(): string[] {
+    return [...new Set([...this.adapters.keys(), ...Channels.registeredPrefixes()])].sort()
+  }
+
   async overview(): Promise<ChannelsOverview> {
     const state = await this.readState()
 
@@ -236,7 +276,7 @@ export class Channels {
       attention_policy: state.attention_policy,
       observations: [...state.observations],
       desks: state.desks,
-      active_adapters: Channels.registeredPrefixes(),
+      active_adapters: this.registeredPrefixes(),
     }
   }
 
@@ -271,24 +311,26 @@ export class Channels {
 
     const kind = input.kind?.trim() ?? ""
     const target = input.target?.trim() ?? ""
-    const entry: ChannelSource = {
-      source_key: key,
-      name,
-      kind: kind === "" ? "webhook" : kind,
-      enabled: input.enabled ?? true,
-      target: target === "" ? personalBot : target,
-      accept_mode: acceptMode,
-      allowed_senders: uniqueClean(input.allowed_senders),
-      allowed_bots: uniqueClean(input.allowed_bots),
-      updated_at: this.clock().toISOString(),
-    }
-
-    await changeDocument(this.document, (current) => {
+    const saved = await changeDocument(this.document, (current) => {
       const state = current ?? decodeState(null)
+      const previous = state.sources[key]
+      const entry: ChannelSource = {
+        source_key: key,
+        name,
+        kind: kind === "" ? "webhook" : kind,
+        enabled: input.enabled ?? true,
+        target: target === "" ? personalBot : target,
+        accept_mode: acceptMode,
+        allowed_senders:
+          input.allowed_senders === undefined ? (previous?.allowed_senders ?? []) : uniqueClean(input.allowed_senders),
+        allowed_bots:
+          input.allowed_bots === undefined ? (previous?.allowed_bots ?? []) : uniqueClean(input.allowed_bots),
+        updated_at: this.clock().toISOString(),
+      }
 
       return { ...state, sources: { ...state.sources, [key]: entry } }
     })
-    return entry
+    return saved.sources[key]
   }
 
   async removeSource(source_key: string): Promise<ChannelSource> {
@@ -348,6 +390,7 @@ export class Channels {
 
         policy.daily_proactive_limit = input.daily_proactive_limit
       }
+      quietHoursFormatter(policy.quiet_hours.time_zone)
       saved = policy
       return { ...state, attention_policy: policy }
     })
@@ -440,7 +483,9 @@ export class Channels {
     client: Client
     workspace_public_id: string
     default_runner_executor_public_id?: string
+    answering_user_public_id?: string
     owner_speaker_public_id?: string
+    current_id?: string
   }): Promise<Conversation> {
     const workspaceId = input.workspace_public_id.trim()
 
@@ -448,16 +493,19 @@ export class Channels {
 
     const desired = memoryContext({ audience: "owner", speaker: input.owner_speaker_public_id })
     const workspace = input.client.workspace(workspaceId)
-    const existingId = (await this.readState()).desks[workspaceId]
+    const registered = (await this.readState()).desks[workspaceId]
+    const candidates = new Set([input.current_id, registered])
 
-    if (existingId) {
+    for (const existingId of candidates) {
+      if (!existingId) continue
       const door = workspace.conversation(existingId)
       const conversation = await door.fetch().catch((error: unknown) => {
         if (error instanceof NotFound) return undefined
         throw error
       })
 
-      if (conversation && !conversation.archived_at) {
+      if (conversation && !conversation.archived_at && (existingId === registered || isPersonalDesk(conversation))) {
+        if (registered !== existingId) await this.selectPersonalDesk(conversation)
         if (input.owner_speaker_public_id && !isDeepStrictEqual(conversation.memory_context, desired))
           return door.setMemoryContext(desired)
         return conversation
@@ -467,19 +515,28 @@ export class Channels {
     const created = await workspace.conversations.create(
       {
         title: "Personal Desk",
-        metadata: { "opencode.surface": personalDeskSurface, rho_bot_public_id: personalBot },
+        metadata: {
+          "opencode.surface": personalDeskSurface,
+          "opencode.bot": personalBot,
+          rho_bot_public_id: personalBot,
+        },
+        answering_user_public_id: input.answering_user_public_id,
         default_runner_executor_public_id: input.default_runner_executor_public_id ?? null,
         memory_context: desired,
       },
-      { idempotencyKey: "personal-desk:" + workspaceId + ":" + crypto.randomUUID() },
+      { idempotencyKey: "personal-desk:" + workspaceId + ":" + (registered ?? input.current_id ?? "initial") },
     )
 
+    await this.selectPersonalDesk(created.conversation)
+    return created.conversation
+  }
+
+  async selectPersonalDesk(conversation: Conversation) {
     await changeDocument(this.document, (current) => {
       const state = current ?? decodeState(null)
 
-      return { ...state, desks: { ...state.desks, [workspaceId]: created.conversation.public_id } }
+      return { ...state, desks: { ...state.desks, [conversation.workspace_public_id]: conversation.public_id } }
     })
-    return created.conversation
   }
 
   // Deterministic Gate: message text never alters permissions, and unowned inferred candidates in
@@ -499,6 +556,7 @@ export class Channels {
     model?: string
     default_runner_executor_public_id?: string
     owner_speaker_public_id?: string
+    route?: (target: string) => Promise<Conversation>
   }): Promise<IngestResult> {
     const sourceKey = input.source_key.trim()
     const externalId = input.external_id.trim()
@@ -548,6 +606,9 @@ export class Channels {
       })
       const fanned = await workspace.triggers.create(trigger)
 
+      if (fanned.fanned_out_conversation_public_ids.length)
+        await this.rememberTrigger(input.workspace_public_id, fanned.trigger)
+
       return {
         outcome: "observed",
         observation,
@@ -558,6 +619,9 @@ export class Channels {
     if (gate.decision === "filtered") {
       const fanned = await workspace.triggers.create(trigger)
 
+      if (fanned.fanned_out_conversation_public_ids.length)
+        await this.rememberTrigger(input.workspace_public_id, fanned.trigger)
+
       return {
         outcome: fanned.fanned_out_conversation_public_ids.length === 0 ? "filtered" : "fanned_out",
         trigger: fanned.trigger,
@@ -565,12 +629,10 @@ export class Channels {
       }
     }
 
-    const desk = await this.ensurePersonalDesk({
-      client: input.client,
-      workspace_public_id: input.workspace_public_id,
-      default_runner_executor_public_id: input.default_runner_executor_public_id,
-      owner_speaker_public_id: input.owner_speaker_public_id,
-    })
+    if (!input.route && source.target !== personalBot)
+      throw new ChannelsError("Unknown editable channel target.", "channel_target_invalid")
+
+    const desk = input.route ? await input.route(source.target) : await this.ensurePersonalDesk(input)
     const ingested = await workspace.triggers.create({
       ...trigger,
       text: decorateTriggerText(input.text, sourceKey, threadKey, externalId, gate),
@@ -580,12 +642,7 @@ export class Channels {
       model: input.model,
     })
 
-    await this.rememberTrigger({
-      source_key: sourceKey,
-      thread_key: threadKey,
-      external_id: externalId,
-      trigger_public_id: ingested.trigger.public_id,
-    })
+    await this.rememberTrigger(input.workspace_public_id, ingested.trigger)
     return {
       outcome: ingested.outcome,
       strength: gate.strength,
@@ -596,6 +653,7 @@ export class Channels {
   }
 
   async resolveTriggerPublicId(input: {
+    workspace_public_id: string
     trigger_public_id?: string
     source_key?: string
     thread_key?: string
@@ -605,27 +663,22 @@ export class Channels {
 
     if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(candidate)) return candidate
 
-    const recent = (await this.readState()).recent_triggers
-    const externalId = input.external_id?.trim() ?? ""
+    const source = input.source_key?.trim()
+    const thread = input.thread_key?.trim()
+    const external = input.external_id?.trim() || (candidate === "latest" ? "" : candidate)
+    const recent = (await this.readState()).recent_triggers.filter(
+      (row) =>
+        row.workspace_public_id === input.workspace_public_id &&
+        (!source || row.source_key === source) &&
+        (!thread || row.thread_key === thread),
+    )
 
-    if (externalId !== "") {
-      const found = recent.find(
-        (row) => row.external_id === externalId && (!input.source_key || row.source_key === input.source_key),
-      )
+    if (external) {
+      const matches = recent.filter((row) => row.external_id === external)
 
-      if (found) return found.trigger_public_id
+      return matches.length === 1 ? matches[0].trigger_public_id : null
     }
-    if (candidate !== "" && candidate !== "latest") {
-      const found = recent.find((row) => row.external_id === candidate)
-
-      if (found) return found.trigger_public_id
-    }
-    if (input.source_key && input.thread_key) {
-      const latest = recent.find((row) => row.source_key === input.source_key && row.thread_key === input.thread_key)
-
-      if (latest) return latest.trigger_public_id
-    }
-    return recent[0]?.trigger_public_id ?? null
+    return candidate === "latest" || (source && thread) ? (recent[0]?.trigger_public_id ?? null) : null
   }
 
   // Enqueue a 4-purpose reply onto the durable Outbox, honoring quiet hours and the daily
@@ -644,7 +697,13 @@ export class Channels {
   }): Promise<EnqueueResult> {
     const purpose = replyPurposeOf(input.purpose)
     const body = input.body.trim()
+    const channel = input.channel_key.trim()
 
+    if (channel.split(":", 1)[0] === "telegram" && body.length > telegramTextLimit)
+      throw new ChannelsError(
+        "Split Telegram replies into messages of at most " + telegramTextLimit + " UTF-16 units each",
+        "channel_reply_invalid",
+      )
     if (body === "") throw new ChannelsError("reply body is required", "channel_reply_invalid")
 
     if (input.proactive === true && (purpose === "acknowledgement" || purpose === "result")) {
@@ -655,7 +714,7 @@ export class Channels {
 
     const created = await input.client.workspace(input.workspace_public_id).outboxMessages.create(
       {
-        channel_key: input.channel_key.trim(),
+        channel_key: channel,
         thread_key: input.thread_key.trim(),
         body,
         purpose,
@@ -669,8 +728,6 @@ export class Channels {
     return { queued: true, replayed: created.replayed, outbox_message: created.outbox_message }
   }
 
-  // Lease-claim due Outbox rows and dispatch through registered adapters; an uncertain
-  // verdict leaves the lease untouched rather than blind-retrying an unconfirmed send.
   async drainOutbox(input: {
     client: Client
     workspace_public_id: string
@@ -684,55 +741,121 @@ export class Channels {
       limit: input.limit ?? 20,
       lease_seconds: input.lease_seconds ?? 30,
     })
+    const { outbox_attempts } = await this.readState()
+    const claimedIds = new Set(claimed.map((message) => message.public_id))
     const results: DrainSettlement[] = []
+    const settle = async (id: string, receipt: OutboxAttempt, settlement: typeof Settlement.Type) => {
+      await outbox.settle(id, settlement)
+      await this.forgetOutboxAttempt(id, receipt)
 
+      if (settlement.action === "sent") {
+        results.push({ public_id: id, outcome: "sent" })
+        return
+      }
+      if (settlement.reason === "delivery_uncertain") {
+        results.push({ public_id: id, outcome: "uncertain" })
+        return
+      }
+      results.push({ public_id: id, outcome: "dropped", reason: settlement.reason })
+    }
+
+    for (const [id, receipt] of Object.entries(outbox_attempts)) {
+      if (!receipt.settlement || receipt.workspace !== input.workspace_public_id || claimedIds.has(id)) continue
+      if (input.channel_key && receipt.channel !== input.channel_key) continue
+
+      await settle(id, receipt, receipt.settlement).catch((error: unknown) => {
+        if (!(error instanceof APIError) || ![403, 404].includes(error.status)) throw error
+      })
+    }
     for (const message of claimed) {
-      const adapter = Channels.adapterFor(message.channel_key)
+      const id = message.public_id
+      const adapter = this.adapterFor(message.channel_key)
 
-      if (!adapter) {
-        results.push({ public_id: message.public_id, outcome: "no_adapter" })
+      if (!adapter && !outbox_attempts[id]) {
+        results.push({ public_id: id, outcome: "no_adapter" })
         continue
       }
 
-      const verdict = await adapter(message)
+      const attempt = { token: crypto.randomUUID(), workspace: input.workspace_public_id, channel: message.channel_key }
+      const held = (
+        await changeDocument(this.document, (current) => {
+          const state = current ?? decodeState(null)
+
+          if (state.outbox_attempts[id]) return state
+          return { ...state, outbox_attempts: { ...state.outbox_attempts, [id]: attempt } }
+        })
+      ).outbox_attempts[id]
+
+      if (held.settlement) {
+        await settle(id, held, held.settlement)
+        continue
+      }
+
+      // An earlier in-flight send may already have reached the external service.
+      const verdict =
+        held.token === attempt.token && adapter
+          ? await Promise.resolve()
+              .then(() => adapter(message))
+              .catch(() => "uncertain")
+          : "uncertain"
       const pair = Array.isArray(verdict) && verdict.length === 2 ? verdict : undefined
 
-      if (verdict === "sent" || pair?.[0] === "sent") {
-        const settled = await outbox.settle(message.public_id, { action: "sent" })
-
-        results.push({ public_id: settled.public_id, outcome: "sent" })
-        continue
-      }
-      if (pair?.[0] === "dropped") {
-        const reason = String(pair[1])
-        const settled = await outbox.settle(message.public_id, { action: "dropped", reason })
-
-        results.push({ public_id: settled.public_id, outcome: "dropped", reason })
-        continue
-      }
-      if (verdict === "dropped") {
-        const settled = await outbox.settle(message.public_id, { action: "dropped", reason: "channel_gone" })
-
-        results.push({ public_id: settled.public_id, outcome: "dropped", reason: "channel_gone" })
-        continue
-      }
       if (pair?.[0] === "failed") {
+        if (!(await this.forgetOutboxAttempt(id, held))) {
+          results.push({ public_id: id, outcome: "superseded" })
+          continue
+        }
         const error = String(pair[1])
-        const settled = await outbox.settle(message.public_id, { action: "failed", error })
 
-        results.push({ public_id: settled.public_id, outcome: "failed", error })
-        continue
-      }
-      if (verdict === "uncertain") {
-        results.push({ public_id: message.public_id, outcome: "uncertain" })
+        await outbox.settle(id, { action: "failed", error })
+        results.push({ public_id: id, outcome: "failed", error })
         continue
       }
 
-      const settled = await outbox.settle(message.public_id, { action: "failed", error: "unexpected_adapter_outcome" })
+      const settlement: typeof Settlement.Type =
+        verdict === "sent" || pair?.[0] === "sent"
+          ? { action: "sent" }
+          : {
+              action: "dropped",
+              reason:
+                pair?.[0] === "dropped"
+                  ? String(pair[1])
+                  : verdict === "dropped"
+                    ? "channel_gone"
+                    : "delivery_uncertain",
+            }
+      const receipt = (
+        await changeDocument(this.document, (current) => {
+          const state = current ?? decodeState(null)
 
-      results.push({ public_id: settled.public_id, outcome: "failed" })
+          if (!isDeepStrictEqual(state.outbox_attempts[id], held)) return state
+          return { ...state, outbox_attempts: { ...state.outbox_attempts, [id]: { ...held, settlement } } }
+        })
+      ).outbox_attempts[id]
+
+      if (!receipt?.settlement || receipt.token !== held.token) {
+        results.push({ public_id: id, outcome: "superseded" })
+        continue
+      }
+      await settle(id, receipt, receipt.settlement)
     }
     return results
+  }
+
+  private async forgetOutboxAttempt(id: string, receipt: OutboxAttempt) {
+    let removed = false
+
+    await changeDocument(this.document, (current) => {
+      const state = current ?? decodeState(null)
+
+      removed = isDeepStrictEqual(state.outbox_attempts[id], receipt)
+      if (!removed) return state
+      const outbox_attempts = { ...state.outbox_attempts }
+
+      delete outbox_attempts[id]
+      return { ...state, outbox_attempts }
+    })
+    return removed
   }
 
   private async readState(): Promise<State> {
@@ -757,12 +880,15 @@ export class Channels {
     return entry
   }
 
-  private async rememberTrigger(input: {
-    source_key: string
-    thread_key: string
-    external_id: string
-    trigger_public_id: string
-  }): Promise<void> {
+  private async rememberTrigger(workspace_public_id: string, trigger: ExternalTrigger): Promise<void> {
+    const input = {
+      workspace_public_id,
+      source_key: trigger.source_key,
+      thread_key: trigger.thread_key,
+      external_id: trigger.external_id,
+      trigger_public_id: trigger.public_id,
+    }
+
     await changeDocument(this.document, (current) => {
       const state = current ?? decodeState(null)
       const seen = new Set<string>()
@@ -913,7 +1039,14 @@ function validateEventRule(input: {
   if (!doesModes.includes(does)) throw new ChannelsError("does must be act or check_in", "event_routine_invalid")
 
   const pattern = input.pattern?.trim() ?? ""
-  const row: { name: string; source_key: string; pattern?: string; instructions: string; does: string; enabled: boolean } = {
+  const row: {
+    name: string
+    source_key: string
+    pattern?: string
+    instructions: string
+    does: string
+    enabled: boolean
+  } = {
     name,
     source_key: sourceKey,
     instructions,
@@ -945,26 +1078,19 @@ function uniqueClean(values: readonly string[] | undefined): string[] {
   return [...new Set((values ?? []).map((value) => value.trim()).filter((value) => value !== ""))]
 }
 
-// Quiet hours compare HH:MM wall-clock strings in the configured zone, so overnight
-// windows (start > end) wrap across midnight. An unparseable zone falls back to UTC.
+// Compare wall-clock time so overnight windows and DST use the configured local time.
 function withinQuietHours(now: Date, start: string, end: string, timeZone: string): boolean {
-  const current = localHHMM(now, timeZone)
+  const current = quietHoursFormatter(timeZone).format(now)
 
   if (start <= end) return current >= start && current < end
   return current >= start || current < end
 }
 
-function localHHMM(now: Date, timeZone: string): string {
+function quietHoursFormatter(timeZone: string) {
   try {
-    return new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(
-      now,
-    )
+    if (/^[+-]/.test(timeZone)) throw new RangeError("Offset is not a time zone")
+    return new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
   } catch {
-    return new Intl.DateTimeFormat("en-GB", {
-      timeZone: "UTC",
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-    }).format(now)
+    throw new ChannelsError("quiet_hours time_zone must be an IANA time zone", "attention_policy_invalid")
   }
 }

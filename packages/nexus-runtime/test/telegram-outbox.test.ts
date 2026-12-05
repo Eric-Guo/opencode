@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test"
+import { expect, test } from "bun:test"
 import type { JsonObject, OutboxMessage } from "@cybros/agent"
 import { NexusApplication } from "../src/application"
 import { Channels } from "../src/channels"
@@ -36,7 +36,9 @@ function fixture(
   const sent: JsonObject[] = []
   const claims: JsonObject[] = []
   const settlements: [string, JsonObject][] = []
-  const state = { claimable: [] as OutboxMessage[], workspaceFailures: 0 }
+  const state = { claimable: [] as OutboxMessage[], workspaceFailures: 0, paged: false }
+  const pages: string[] = []
+  const workspaces: string[] = []
   const service = storeFixture(async (request) => {
     const url = new URL(request.url)
     const path = url.pathname
@@ -75,10 +77,15 @@ function fixture(
         state.workspaceFailures--
         return Response.json({ error: { code: "unavailable" } }, { status: 503 })
       }
+      const dedicated = url.searchParams.get("dedicated_to_current_agent")
+      const after = url.searchParams.get("after")
+      const workspace = dedicated === "true" ? (after ? "forbidden" : "workspace") : after ? "last" : "missing"
+
+      pages.push(String(dedicated) + "/" + (after ?? ""))
       return Response.json({
         workspaces: [
           {
-            public_id: "workspace",
+            public_id: state.paged ? workspace : "workspace",
             name: "Home",
             access_mode: "private",
             state: "active",
@@ -89,10 +96,15 @@ function fixture(
             updated_at: new Date(now).toISOString(),
           },
         ],
-        pagination: { next_after: null },
+        pagination: { next_after: state.paged && !after ? "next" : null },
       })
     }
     if (path.endsWith("/outbox_messages/claim") && request.method === "POST") {
+      const workspace = path.split("/").at(-3)!
+
+      workspaces.push(workspace)
+      if (workspace === "forbidden") return Response.json({ error: { code: "forbidden" } }, { status: 403 })
+      if (workspace === "missing") return Response.json({ error: { code: "not_found" } }, { status: 404 })
       claims.push(((await request.json()) as { claim: JsonObject }).claim)
       const rows = state.claimable
 
@@ -107,23 +119,23 @@ function fixture(
       return Response.json({ outbox_message: outboxMessage({ public_id: id, status: String(settlement.action) }) })
     }
   })
-  const open = () => {
-    const app = new NexusApplication(
-      service.client,
-      { workspace: "workspace", agent: "main", runner: "runner" },
-      () => ({ default_model: "provider/original" }),
-    )
+  const app = new NexusApplication(service.client, { workspace: "workspace", agent: "main", runner: "runner" }, () => ({
+    default_model: "provider/original",
+  }))
 
-    return new TelegramIngress(
+  const open = () =>
+    new TelegramIngress(
       { connections, bots: {} },
       { application: () => app, signal: AbortSignal.timeout(15000), origin: service.server.url.origin },
     )
-  }
 
   return {
     ...service,
+    app,
     sent,
     claims,
+    pages,
+    workspaces,
     settlements,
     state,
     open,
@@ -132,10 +144,6 @@ function fixture(
     },
   }
 }
-
-afterEach(() => {
-  for (const prefix of Channels.registeredPrefixes()) Channels.unregisterAdapter(prefix)
-})
 
 async function until(condition: () => boolean, timeout = 5000) {
   const start = Date.now()
@@ -231,14 +239,15 @@ test("the outbox pump drains due messages and retires the adapter on close", asy
 
   await until(() => peer.settlements.length === 1)
 
-  expect(Channels.adapterFor("telegram:" + connection)).toBeDefined()
+  expect(peer.app.channels.adapterFor("telegram:" + connection)).toBeDefined()
+  expect(Channels.adapterFor("telegram:" + connection)).toBeUndefined()
   expect(peer.claims[0]).toEqual({ channel_key: "telegram:" + connection, limit: 10, lease_seconds: 30 })
   expect(peer.sent[0]).toMatchObject({ chat_id: "-10099", text: "pump", message_thread_id: 7 })
   expect(peer.settlements[0]).toEqual(["m1", { action: "sent" }])
 
   await ingress.close()
   await running
-  expect(Channels.adapterFor("telegram:" + connection)).toBeUndefined()
+  expect(peer.app.channels.adapterFor("telegram:" + connection)).toBeUndefined()
 
   peer.state.claimable = [outboxMessage({ public_id: "m2", body: "later" })]
   const drained = await new Channels(peer.client.profile.storeEntries).drainOutbox({
@@ -263,3 +272,35 @@ test("the outbox pump survives a failed drain pass", async () => {
   await ingress.close()
   await running
 }, 15000)
+
+test("direct Telegram outbox drops payloads over the UTF-16 limit without sending", async () => {
+  using peer = fixture()
+  const ingress = peer.open()
+
+  expect(await ingress.deliverOutbox(outboxMessage({ body: "😀".repeat(2048) + "x" }))).toEqual([
+    "dropped",
+    "channel_ignored",
+  ])
+  expect(peer.sent).toHaveLength(0)
+  expect(await ingress.deliverOutbox(outboxMessage({ body: "😀".repeat(2048) }))).toBe("sent")
+  expect(peer.sent).toHaveLength(1)
+})
+
+test("the Telegram pump visits both workspace cursors and skips inaccessible workspaces", async () => {
+  using peer = fixture()
+  peer.state.paged = true
+  const ingress = peer.open()
+
+  await ingress.drainOutbox()
+  expect(peer.pages.sort()).toEqual(["false/", "false/next", "true/", "true/next"])
+  expect(peer.workspaces).toEqual([
+    "workspace",
+    "workspace",
+    "forbidden",
+    "forbidden",
+    "missing",
+    "missing",
+    "last",
+    "last",
+  ])
+})

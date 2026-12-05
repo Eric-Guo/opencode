@@ -1,11 +1,13 @@
 import {
   APIError,
+  NotFound,
   TransportError,
   type AgentConfigurationInput,
   type Client,
   type CreateInput,
   type JsonObject,
   type NamedAgent,
+  type RequestOptions,
 } from "@cybros/agent"
 import { isDeepStrictEqual } from "node:util"
 import { Schema } from "effect"
@@ -15,9 +17,11 @@ import { Presets } from "./presets"
 import { InputAdmissions } from "./admission"
 import { externalBot, externalRoles, isSubagentTool } from "./bot-policy"
 import { compactionInstructions } from "./capabilities"
-import { memoryContext } from "./speakers"
+import { memoryContext, ownerSpeaker } from "./speakers"
+import { Channels, ChannelsError } from "./channels"
+import { isPersonalDesk, personalBot, personalDeskSurface } from "./personal-desk"
 
-export const personalBot = "personal"
+export { personalBot } from "./personal-desk"
 
 const personalSettings = {
   audience: "owner",
@@ -82,6 +86,8 @@ export class Bots {
     private readonly event?: (name: string, value: Schema.Json) => Promise<void>,
     admissions?: InputAdmissions,
     private readonly hints?: (model: string) => string,
+    private readonly channels = new Channels(member.profile.storeEntries),
+    private readonly defaultWorkspace?: () => string,
   ) {
     this.admissions = admissions ?? new InputAdmissions(member)
   }
@@ -208,18 +214,90 @@ export class Bots {
         },
         options,
       )
-    if (
-      command.action === "bot.configure" ||
-      command.action === "bot.duplicate" ||
-      command.action === "bot.remove"
-    )
+    if (command.action === "bot.configure" || command.action === "bot.duplicate" || command.action === "bot.remove")
       throw new Error("The Personal Agent is not an editable application Bot.")
     if (!("key" in command)) throw new Error("Unknown Bot command.")
 
     return this.serial(personalBot, () => this.switch(personalBot, command))
   }
 
-  private async ownUser(options?: { signal: AbortSignal }) {
+  personalDesk(workspace: string, runner?: string, options?: RequestOptions) {
+    return this.serial(personalBot, async () => {
+      await this.recover(personalBot)
+      const current = (await this.state(personalBot).read())?.current
+      const answerer = await this.ownUser(options)
+
+      return this.channels.ensurePersonalDesk({
+        client: this.member,
+        workspace_public_id: workspace,
+        default_runner_executor_public_id: runner,
+        answering_user_public_id: answerer,
+        owner_speaker_public_id: await ownerSpeaker(this.member, answerer, options),
+        current_id: current?.workspace_public_id === workspace ? current.public_id : undefined,
+      })
+    })
+  }
+
+  async channelConversation(target: string, workspace: string, options?: RequestOptions) {
+    if (target === personalBot) return this.personalDesk(workspace, undefined, options)
+
+    const agents = await this.member.profile.agents.list(options)
+    const owner = await this.ownUser(options)
+    const bot = agents.find(
+      (agent) =>
+        (agent.public_id === target || agent.name === target) &&
+        agent.scope === "instance" &&
+        agent.name.startsWith("bot-") &&
+        agent.derived_from_public_id === owner,
+    )
+
+    if (!bot) throw new ChannelsError("Unknown editable channel target: " + target, "channel_target_invalid")
+
+    return this.serial(bot.public_id, async () => {
+      await this.recover(bot.public_id)
+      const current = (await this.state(bot.public_id).read())?.current
+      const chat =
+        current &&
+        (await this.member
+          .workspace(current.workspace_public_id)
+          .conversation(current.public_id)
+          .fetch(options)
+          .catch((error: unknown) => {
+            if (!(error instanceof NotFound)) throw error
+          }))
+
+      if (chat && !chat.archived_at) {
+        if (chat.workspace_public_id !== workspace)
+          throw new ChannelsError("Target Bot is active in another workspace.", "channel_target_invalid")
+        if (
+          chat.answering_user_public_id !== bot.public_id ||
+          chat.metadata["opencode.bot"] !== bot.public_id ||
+          chat.side
+        )
+          throw new ChannelsError("Target conversation does not belong to this Bot.", "channel_target_invalid")
+        return chat
+      }
+
+      const settings = await this.readSettings(bot.public_id)
+
+      if (settings.home_workspace_public_id && settings.home_workspace_public_id !== workspace)
+        throw new ChannelsError("Target Bot has a different Home Workspace.", "channel_target_invalid")
+
+      const switched = await this.switch(
+        bot.public_id,
+        {
+          action: "bot.current",
+          id: bot.public_id,
+          key: crypto.randomUUID(),
+        },
+        workspace,
+      )
+
+      return this.member.workspace(workspace).conversation(switched.selected.public_id).fetch(options)
+    })
+  }
+
+  private async ownUser(options?: RequestOptions) {
     this.own ??= (await this.member.profile.fetch(options)).member.public_id
     return this.own
   }
@@ -516,6 +594,7 @@ export class Bots {
   private async switch(
     id: string,
     command: Exclude<Extract<NexusBot.Command, { key: string }>, { action: "bot.submit" }>,
+    fallbackWorkspace?: string,
   ) {
     const personal = id === personalBot
     const document = this.state(id)
@@ -542,46 +621,64 @@ export class Bots {
     const pending: typeof Pending.Type = { key: command.key, action: command.action, request, previous: state.current }
     const selected =
       command.action === "bot.current" && state.current
-        ? await this.member.workspace(state.current.workspace_public_id).conversation(state.current.public_id).fetch()
+        ? await this.member
+            .workspace(state.current.workspace_public_id)
+            .conversation(state.current.public_id)
+            .fetch()
+            .catch((error: unknown) => {
+              if (!(error instanceof NotFound)) throw error
+            })
         : undefined
     const home =
       settings.home_workspace_public_id ??
+      fallbackWorkspace ??
       (personal && (command.action === "bot.new" || command.action === "bot.current")
-        ? (await this.member.workspaces.list({ limit: 1 })).items[0]?.public_id
+        ? (this.defaultWorkspace?.() ?? (await this.member.workspaces.list({ limit: 1 })).items[0]?.public_id)
         : undefined)
-    const next: typeof Pending.Type =
-      selected && !selected.archived_at
-        ? { ...pending, selected: state.current! }
-        : command.action === "bot.resume" || command.action === "bot.fork"
-          ? {
-              ...pending,
-              ...(command.action === "bot.resume"
-                ? { selected: { public_id: command.conversation, workspace_public_id: command.workspace } }
-                : {
-                    source: { public_id: command.conversation, workspace_public_id: command.workspace },
-                    fork: {
-                      turn_public_id: command.turn,
-                      ...(command.variant ? { variant_public_id: command.variant } : {}),
-                    },
-                  }),
-            }
-          : {
-              ...pending,
-              workspace: command.action === "bot.workspace" ? command.workspace : home,
-              ...(command.action === "bot.workspace" ? { home_workspace: command.workspace } : {}),
-              create: {
-                answering_user_public_id: answerer,
-                default_runner_executor_public_id: audience === "external" ? null : this.runner,
-                metadata: {
-                  "opencode.bot": id,
-                  "opencode.title_pending": true,
-                  ...(personal ? { "opencode.surface": "personal_desk" } : {}),
-                },
-                memory_context: Schema.decodeUnknownSync(
-                  Schema.fromJsonString(Schema.Record(Schema.String, Schema.MutableJson)),
-                )(JSON.stringify(memoryContext({ audience }))),
+    const canonical =
+      personal && command.action === "bot.current"
+        ? await this.channels.ensurePersonalDesk({
+            client: this.member,
+            workspace_public_id: selected && !selected.archived_at ? selected.workspace_public_id : (home ?? ""),
+            answering_user_public_id: answerer,
+            default_runner_executor_public_id: this.runner,
+            owner_speaker_public_id: await ownerSpeaker(this.member, answerer),
+            current_id: selected && !selected.archived_at ? selected.public_id : undefined,
+          })
+        : undefined
+    const current = canonical ?? (selected && !selected.archived_at ? selected : undefined)
+    const next: typeof Pending.Type = current
+      ? { ...pending, selected: { public_id: current.public_id, workspace_public_id: current.workspace_public_id } }
+      : command.action === "bot.resume" || command.action === "bot.fork"
+        ? {
+            ...pending,
+            ...(command.action === "bot.resume"
+              ? { selected: { public_id: command.conversation, workspace_public_id: command.workspace } }
+              : {
+                  source: { public_id: command.conversation, workspace_public_id: command.workspace },
+                  fork: {
+                    turn_public_id: command.turn,
+                    ...(command.variant ? { variant_public_id: command.variant } : {}),
+                  },
+                }),
+          }
+        : {
+            ...pending,
+            workspace: command.action === "bot.workspace" ? command.workspace : home,
+            ...(command.action === "bot.workspace" ? { home_workspace: command.workspace } : {}),
+            create: {
+              answering_user_public_id: answerer,
+              default_runner_executor_public_id: audience === "external" ? null : this.runner,
+              metadata: {
+                "opencode.bot": id,
+                "opencode.title_pending": true,
+                ...(personal ? { "opencode.surface": personalDeskSurface } : {}),
               },
-            }
+              memory_context: Schema.decodeUnknownSync(
+                Schema.fromJsonString(Schema.Record(Schema.String, Schema.MutableJson)),
+              )(JSON.stringify(memoryContext({ audience }))),
+            },
+          }
 
     if (!next.selected && !next.source && !next.workspace)
       throw new Error("Choose a Home Workspace before opening a Bot conversation.")
@@ -600,7 +697,7 @@ export class Bots {
 
       if (
         conversation.answering_user_public_id !== answerer ||
-        conversation.metadata["opencode.bot"] !== id ||
+        (conversation.metadata["opencode.bot"] !== id && !(personal && (canonical || isPersonalDesk(conversation)))) ||
         conversation.side
       )
         throw new Error("Choose a root conversation from this Bot's history.")
@@ -655,16 +752,31 @@ export class Bots {
     const info = await chat.fetch()
 
     if (info.archived_at) await chat.unarchive()
-    if (info.metadata["opencode.bot"] !== id)
-      await chat.update({ metadata: { ...info.metadata, "opencode.bot": id }, lock_version: info.lock_version })
+    if (info.metadata["opencode.bot"] !== id || (id === personalBot && !isPersonalDesk(info)))
+      await chat.update({
+        metadata: {
+          ...info.metadata,
+          "opencode.bot": id,
+          ...(id === personalBot ? { "opencode.surface": personalDeskSurface } : {}),
+        },
+        lock_version: info.lock_version,
+      })
+    if (id === personalBot) await this.channels.selectPersonalDesk(info)
     if (pending.previous && !isDeepStrictEqual(pending.previous, selected)) {
-      const workspace = await this.member.workspaces.fetch(pending.previous.workspace_public_id)
+      const workspace = await this.member.workspaces
+        .fetch(pending.previous.workspace_public_id)
+        .catch((error: unknown) => {
+          if (!(error instanceof NotFound)) throw error
+        })
 
-      if (workspace.state !== "archived") {
+      if (workspace && workspace.state !== "archived") {
         await this.member
           .workspace(pending.previous.workspace_public_id)
           .conversation(pending.previous.public_id)
           .archive()
+          .catch((error: unknown) => {
+            if (!(error instanceof NotFound)) throw error
+          })
         await this.event?.("conversation.archived", {
           workspace: pending.previous.workspace_public_id,
           conversation: pending.previous.public_id,

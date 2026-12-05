@@ -283,6 +283,20 @@ test("Subagent off removes conversation requests from a Side's captured tools", 
   expect(peer.inputs[0].tool_names).toEqual(["read", "read_other", "mcp_read", "bash", "links"])
 })
 
+test("a Personal Desk opens a Side while a named Bot is refused", async () => {
+  using peer = fixture()
+  const app = peer.open()
+  const parent = peer.conversations.get("parent")!
+
+  parent.metadata = { "opencode.surface": "personal_desk", "opencode.bot": "named-bot" }
+  await expect(app.openSide({ parent: "parent", key: "named" })).rejects.toThrow("channel-owned")
+  parent.metadata = { "rho.surface": "personal_desk", rho_bot_public_id: "personal" }
+  expect(await app.openSide({ parent: "parent", key: "desk" })).toMatchObject({
+    parent: { public_id: "parent" },
+    conversation: { side: true },
+  })
+})
+
 test("Sides inherit the parent's selected model from durable admissions after restart", async () => {
   using peer = fixture()
   await peer.open().submit({

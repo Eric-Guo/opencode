@@ -3,6 +3,7 @@ import { Schema } from "effect"
 import { createHash } from "node:crypto"
 import { setTimeout } from "node:timers/promises"
 import { StoreDocument } from "./document"
+import { isPersonalDesk } from "./personal-desk"
 
 const Side = Schema.Struct({
   owner: Schema.String,
@@ -62,7 +63,7 @@ export class SideConversations {
       : await (async () => {
           for (const host of hosts.toReversed()) {
             const chat = await this.client.workspace(host.workspace).conversation(host.conversation).fetch(options)
-            if (!chat.side && !chat.archived_at && !chat.metadata["opencode.bot"]) return host
+            if (!chat.side && !chat.archived_at && !channelBound(chat)) return host
           }
         })()
     // A side can be rediscovered through its persisted ownership even after its follower was lost.
@@ -73,8 +74,8 @@ export class SideConversations {
     const policy = document.side ? await this.read(workspace, document.public_id) : null
     if (document.side && !policy) throw new Error("This side is not owned by this runtime.")
     if (!document.side && !selected) throw new Error("Open or attach the parent conversation first.")
-    if (document.metadata["opencode.bot"])
-      throw new Error("Side is unavailable for Bots; fork through the Bot's history.")
+    if (!document.side && channelBound(document))
+      throw new Error("Side is unavailable for channel-owned conversations.")
     const parent = policy?.parent ?? document.public_id
     const key = workspace + ":" + parent
     const pending = (this.gates.get(key) ?? Promise.resolve())
@@ -293,4 +294,11 @@ export class SideConversations {
         side.default_runner.executor_public_id,
       )
   }
+}
+
+function channelBound(conversation: Conversation) {
+  const bot = conversation.metadata["opencode.bot"] ?? conversation.metadata.rho_bot_public_id
+  const surface = conversation.metadata["opencode.surface"] ?? conversation.metadata["rho.surface"]
+
+  return !isPersonalDesk(conversation) && (!!bot || (!!surface && surface !== "desktop"))
 }

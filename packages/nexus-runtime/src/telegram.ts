@@ -6,6 +6,7 @@ import { createHash } from "node:crypto"
 import { Schema } from "effect"
 import type { Client } from "@cybros/agent"
 import { atomic, missing } from "./storage"
+import { telegramChunks } from "./telegram-api"
 
 const Media = Schema.Struct({
   file_id: Schema.String,
@@ -98,12 +99,9 @@ export async function telegram(
     return bytes.toString("hex").replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5")
   }
   const send = async (id: string, text: string) => {
-    const chunks = Array.from(text)
     let message = 0
-    for (let at = 0; at < chunks.length; at += 4096) {
-      const sent = Schema.decodeUnknownSync(Sent)(
-        await api("sendMessage", { chat_id: id, text: chunks.slice(at, at + 4096).join("") }),
-      )
+    for (const chunk of telegramChunks(text)) {
+      const sent = Schema.decodeUnknownSync(Sent)(await api("sendMessage", { chat_id: id, text: chunk }))
       message = sent.result.message_id
     }
     return message
