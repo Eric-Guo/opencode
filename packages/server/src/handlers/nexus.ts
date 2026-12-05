@@ -2,7 +2,7 @@ import type { NexusRuntime } from "@opencode/nexus-runtime"
 import { Flag } from "@opencode/core/flag"
 import { LocationServiceMap } from "@opencode/core/location-services"
 import { AbsolutePath } from "@opencode/schema/schema"
-import { ForbiddenError, InvalidRequestError, ServiceUnavailableError } from "@opencode/protocol/errors"
+import { ConflictError, ForbiddenError, InvalidRequestError, ServiceUnavailableError } from "@opencode/protocol/errors"
 import { Global } from "@opencode/util/global"
 import { Context, Effect, Schema, Stream } from "effect"
 import { NexusRun } from "@opencode/schema/nexus-run"
@@ -82,10 +82,21 @@ export const NexusHandler = HttpApiBuilder.group(Api, "server.nexus", (handlers)
       .handle("nexus.logout", () => call((runtime) => runtime.logout()))
       .handle("nexus.operator", (ctx) => call((runtime) => runtime.operator(ctx.payload)))
       .handle("nexus.manage", (ctx) =>
-        call(async (runtime) =>
-          Schema.decodeUnknownSync(Schema.Json)(
-            await runtime.manage(ctx.payload, ctx.headers["x-nexus-origin"], ctx.headers["x-nexus-member-token"]),
-          ),
+        Effect.flatMap(gated, (runtime) =>
+          Effect.tryPromise({
+            try: async () =>
+              Schema.decodeUnknownSync(Schema.Json)(
+                await runtime.manage(ctx.payload, ctx.headers["x-nexus-origin"], ctx.headers["x-nexus-member-token"]),
+              ),
+            catch: (cause) => {
+              if (Schema.is(ConflictError)(cause)) return cause
+              if (Schema.is(Schema.Struct({ status: Schema.Literal(409), message: Schema.String }))(cause))
+                return new ConflictError({ message: cause.message })
+              return new InvalidRequestError({
+                message: cause instanceof Error ? cause.message : "Nexus request failed.",
+              })
+            },
+          }),
         ),
       )
       .handle("nexus.catalog", (ctx) => call((runtime) => runtime.catalog(ctx.query.kind, ctx.query.after)))
