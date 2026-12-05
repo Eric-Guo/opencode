@@ -1,3 +1,4 @@
+// Historical pre-Store ingress. No runtime imports this module; TelegramIngress owns production polling and delivery.
 import { executionSnapshot } from "./execution"
 import { memoryContext } from "./speakers"
 import { readFile } from "node:fs/promises"

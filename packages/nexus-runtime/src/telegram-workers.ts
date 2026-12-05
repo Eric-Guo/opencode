@@ -3,7 +3,7 @@ import { APIError, type UploadRef, type Variant } from "@cybros/agent"
 import type { NexusApplication } from "./application"
 import type { StoreDocument } from "./document"
 import type { TelegramDelivery, TelegramState, TelegramWork } from "./telegram-state"
-import { telegramRender } from "./telegram-render"
+import { telegramExportedResult, telegramRender } from "./telegram-render"
 import { publishedArtifacts } from "./published-artifacts"
 
 export async function telegramWorkers(
@@ -246,8 +246,9 @@ function appendResult(
   files: readonly UploadRef[],
 ) {
   const route = work.report ? work.route : (work.result_route ?? work.route)
+  const text = variant.content ?? ""
   const rows: TelegramDelivery[] = [
-    ...telegramRender(variant.content ?? "").map(
+    ...telegramRender(work.result_route && !work.report ? telegramExportedResult(work, text) : text).map(
       (chunk, index): TelegramDelivery => ({
         id: key(work.id, variant.public_id, "text", index),
         route,

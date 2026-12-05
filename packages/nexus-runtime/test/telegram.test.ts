@@ -17,7 +17,7 @@ const bot = "00000000-0000-4000-8000-000000000002"
 const second = "00000000-0000-4000-8000-000000000003"
 const now = 1700000000000
 
-function fixture(group = true) {
+function fixture(group = true, speech_model?: string) {
   const state = {
     physical: 123,
     loseInput: false,
@@ -35,6 +35,10 @@ function fixture(group = true) {
     occurrences: [] as JsonObject[],
     loseResume: false,
     changedVariant: false,
+    sourceFailure: undefined as number | undefined,
+    speech: undefined as { filename: string; content_type: string; byte_size: number } | undefined,
+    modelSchedules: [] as JsonObject[],
+
     inference: 0,
     loseCancellation: false,
     latest: 1,
@@ -45,6 +49,7 @@ function fixture(group = true) {
     waiting: [] as JsonObject[],
   }
   const sent: JsonObject[] = []
+  const mediaSent: { method: string; name: string; type: string; size: number }[] = []
   const previews: JsonObject[] = []
   const inputs: { key: string; body: JsonObject; conversation: string }[] = []
   const queueWrites: { id: string; method: string; body?: unknown }[] = []
@@ -184,6 +189,16 @@ function fixture(group = true) {
       return Response.json({ ok: true, result: true })
     }
     if (path.endsWith("/stop")) return Response.json({ run: { public_id: "run", status: "canceled" } })
+    if (path.endsWith("/sendVoice") || path.endsWith("/sendDocument")) {
+      const method = path.split("/").at(-1)!
+      const wire = await request.clone().text()
+      const payload = await request.formData()
+      const file = payload.get(method === "sendVoice" ? "voice" : "document")
+      if (!(file instanceof File)) throw new Error("Missing uploaded media.")
+      const type = /^Content-Type: ([^\r\n]+)$/im.exec(wire)?.[1] ?? ""
+      mediaSent.push({ method, name: file.name, type, size: file.size })
+      return Response.json({ ok: true, result: { message_id: 1500 + mediaSent.length } })
+    }
     if (path.endsWith("/sendMessage")) {
       sent.push((await request.json()) as JsonObject)
       if (state.formatting) {
@@ -203,6 +218,8 @@ function fixture(group = true) {
       }
       return Response.json({ ok: true, result: { message_id: 1000 + sent.length } })
     }
+    if (path.endsWith("/schedules") && request.method === "GET")
+      return Response.json({ schedules: state.modelSchedules, pagination: { next_after: null } })
     if (path.endsWith("/schedules") && request.method === "POST") {
       const body = ((await request.json()) as { schedule: JsonObject }).schedule
       schedules.push({ key: request.headers.get("idempotency-key")!, body, path })
@@ -212,7 +229,14 @@ function fixture(group = true) {
       }
       return Response.json(
         {
-          schedule: { ...body, public_id: "job", workspace_public_id: "workspace", wake: "auto", status: "active", lock_version: 0 },
+          schedule: {
+            ...body,
+            public_id: "job",
+            workspace_public_id: "workspace",
+            wake: "auto",
+            status: "active",
+            lock_version: 0,
+          },
         },
         { status: 201 },
       )
@@ -346,6 +370,8 @@ function fixture(group = true) {
         pagination: { before_position: null, after_position: null },
       })
     }
+    if (path.endsWith("/inference_requests/inference/files/0"))
+      return new Response("wave", { headers: { "content-type": "audio/wav" } })
     if (path.endsWith("/inference_requests") && request.method === "POST") {
       state.inference++
       participationPrompts.push((await request.json()) as JsonObject)
@@ -373,6 +399,7 @@ function fixture(group = true) {
             result: {
               status: "completed",
               output_text: JSON.stringify({ decision: "reply", text: "A useful brief reply." }),
+              ...(state.speech ? { output_files: [{ ...state.speech, index: 0 }] } : {}),
             },
           },
         },
@@ -450,7 +477,7 @@ function fixture(group = true) {
           metadata: { "opencode.bot": "personal", "opencode.surface": "personal_desk" },
         }),
       })
-    if (path.endsWith("/conversations/conversation") || path.endsWith("/conversations/new-conversation"))
+    if (/\/conversations\/(conversation|new-conversation|scheduled-child)$/.test(path))
       return Response.json({
         conversation: conversationFixture({
           public_id: path.split("/").at(-1)!,
@@ -490,7 +517,11 @@ function fixture(group = true) {
         { status: 202 },
       )
     }
-    if (path.endsWith("/events")) return Response.json({ events: [], pagination: { next_after: null, watermark: 0 } })
+    if (path.endsWith("/events")) {
+      if (state.sourceFailure && path.includes("/conversations/conversation/"))
+        return Response.json({ error: { code: "source_unavailable" } }, { status: state.sourceFailure })
+      return Response.json({ events: [], pagination: { next_after: null, watermark: 0 } })
+    }
     if (path.endsWith("/materialization"))
       return state.terminal || state.running
         ? Response.json({
@@ -648,6 +679,7 @@ function fixture(group = true) {
         target: { chat_id: group ? "-100" : "10" },
         owner_id: "10",
         input_debounce_seconds: 2,
+        ...(speech_model ? { speech_model } : {}),
       },
     },
   }
@@ -673,6 +705,7 @@ function fixture(group = true) {
   return {
     ...service,
     sent,
+    mediaSent,
     previews,
     inputs,
     queueWrites,
@@ -1639,7 +1672,11 @@ test("Telegram can export a completed result after pruning its sent payload, onc
   const first = peer.open()
   await first.ingest(connection, message(2, command, owner), now + 7000)
   await first.tick(connection, now + 7000)
-  expect(peer.sent.filter((body) => body.chat_id === "-200")).toHaveLength(1)
+  expect(peer.sent.filter((body) => body.chat_id === "-200")).toMatchObject([
+    {
+      text: expect.stringContaining("Source chat/topic: " + connection + ":-100:0"),
+    },
+  ])
   await peer.open().tick(connection, now + 11000)
   const again = peer.open()
   await again.ingest(connection, message(3, command, owner), now + 12000)
@@ -1933,4 +1970,146 @@ test("Telegram offers only complete decisions up to 2000 Unicode characters", as
   expect(peer.saved().deliveries.find((row) => row.kind === "local")?.text).toContain("structured request")
   await restored.ingest(connection, message(4, "/answer yes", owner), now + 14000)
   expect(peer.requests.some((p) => p.endsWith("/resolution"))).toBe(false)
+})
+
+test("Telegram retires an unreadable source and keeps delivering other sources", async () => {
+  using peer = fixture()
+  const ingress = peer.open()
+  await ingress.ingest(
+    connection,
+    message(1, "@FixtureBot answer", {
+      entities: [{ type: "mention", offset: 0, length: 11 }],
+    }),
+    now,
+  )
+  await ingress.tick(connection, now + 2000)
+  const state = peer.saved()
+  const stored = [...peer.entries.values()].find((row) => row.namespace === "opencode.telegram.bot")!
+  const work = state.work[0]
+  const other = { workspace: "workspace", conversation: "other-conversation" }
+  peer.entries.set(stored.public_id, {
+    ...stored,
+    lock_version: stored.lock_version + 1,
+    value: Schema.decodeUnknownSync(Schema.MutableJson)({
+      ...state,
+      deliveries: [
+        {
+          id: "old",
+          route: work.route,
+          target: work.target,
+          kind: "question",
+          status: "pending",
+          text: "Private question",
+        },
+        { id: "other", route: work.route, target: other, kind: "answer", status: "pending", text: "Another source" },
+      ],
+    }),
+  })
+  peer.state.sourceFailure = 403
+  await peer.open().tick(connection, now + 6000)
+
+  expect(peer.saved().work).toEqual([])
+  expect(peer.saved().retired_sources).toEqual([work.target])
+  expect(peer.entries.get(peer.current)?.value).toMatchObject({ current: { public_id: "conversation" } })
+  expect(peer.sent.some((row) => row.text === "Private question")).toBe(false)
+  const replies = peer.saved().deliveries.map((row) => row.text)
+  expect(replies).toContain("Another source")
+  expect(replies.some((text) => text.includes("/new"))).toBe(true)
+
+  peer.state.sourceFailure = undefined
+  await peer.open().ingest(
+    connection,
+    message(2, "@FixtureBot again", {
+      entities: [{ type: "mention", offset: 0, length: 11 }],
+    }),
+    now + 10000,
+  )
+  expect(peer.saved().batches).toEqual([])
+  expect(peer.inputs).toHaveLength(1)
+})
+
+test.each(["audio/wav", "audio/ogg", "missing"])(
+  "Telegram preserves generated speech artifacts or reports missing audio (%s)",
+  async (content_type) => {
+    using peer = fixture(true, "provider/speech")
+    if (content_type !== "missing") peer.state.speech = { filename: "spoken-reply", content_type, byte_size: 4 }
+    const ingress = peer.open()
+    const owner = { from: { id: 10, is_bot: false } }
+
+    await ingress.ingest(connection, message(1, "/voice all", owner), now)
+    await ingress.tick(connection, now)
+    await ingress.ingest(
+      connection,
+      message(2, "@FixtureBot answer", {
+        ...owner,
+        entities: [{ type: "mention", offset: 0, length: 11 }],
+      }),
+      now + 1000,
+    )
+    peer.state.terminal = true
+    for (const elapsed of [3000, 6000, 9000, 12000]) await ingress.tick(connection, now + elapsed)
+    expect(peer.sent.some((row) => String(row.text).includes("The result belongs"))).toBe(true)
+    if (content_type === "missing") {
+      expect(peer.mediaSent).toEqual([])
+      expect(peer.sent.some((row) => String(row.text).includes("Speech could not be generated"))).toBe(true)
+      return
+    }
+    expect(peer.mediaSent).toEqual([
+      {
+        method: content_type === "audio/ogg" ? "sendVoice" : "sendDocument",
+        name: "spoken-reply",
+        type: content_type,
+        size: 4,
+      },
+    ])
+  },
+)
+
+test("Telegram adopts model schedules only from the exact initiating run", async () => {
+  using peer = fixture()
+  const ingress = peer.open()
+  await ingress.ingest(
+    connection,
+    message(1, "@FixtureBot prepare", {
+      entities: [{ type: "mention", offset: 0, length: 11 }],
+    }),
+    now,
+  )
+  peer.state.running = true
+  await ingress.tick(connection, now + 2000)
+  const work = peer.saved().work[0]
+  expect(work.execution?.run_public_id).toBe("run")
+  const schedule = {
+    workspace_public_id: "workspace",
+    answering_user_public_id: bot,
+    speaker_public_id: work.speaker,
+    prompt: "Run every day",
+    rule: { kind: "daily", local_time: "12:00", time_zone: "UTC" },
+    status: "active",
+    wake: "auto",
+    lock_version: 0,
+  }
+  peer.state.modelSchedules = [
+    { ...schedule, public_id: "job", source_run_public_id: "run" },
+    { ...schedule, public_id: "same-speaker" },
+    { ...schedule, public_id: "other-run", source_run_public_id: "unknown" },
+  ]
+  await ingress.tick(connection, now + 5000)
+  expect(peer.saved().jobs?.map((row) => row.id)).toEqual(["job"])
+})
+
+test("Telegram revocation and regrant cannot revive an observed participation source", async () => {
+  using peer = fixture()
+  const ingress = peer.open()
+  await ingress.ingest(connection, message(1, "/mode active", { from: { id: 10, first_name: "Owner" } }), now)
+  await ingress.ingest(connection, message(2, "a relevant observed discussion"), now + 1)
+  await ingress.tick(connection, now + 2001)
+  expect(peer.saved().participation?.source?.requester).toBe("20")
+  const change = { action: "telegram.access", id: bot, list: "allowed_users", value: "20" }
+  await ingress.command({ ...change, operation: "remove" })
+  await ingress.command({ ...change, operation: "add" })
+  peer.state.terminal = true
+  await peer.open().tick(connection, now + 7001)
+  expect(peer.state.inference).toBe(0)
+  expect(peer.saved().participation?.source).toBeUndefined()
 })

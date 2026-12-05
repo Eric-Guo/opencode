@@ -66,6 +66,17 @@ export class TelegramProgress {
     })
   }
 
+  retire(document: StoreDocument<TelegramState>, target: TelegramWork["target"]) {
+    for (const [key, held] of this.held) {
+      if (
+        held.document === document &&
+        held.work.target.workspace === target.workspace &&
+        held.work.target.conversation === target.conversation
+      )
+        this.held.delete(key)
+    }
+  }
+
   async flush(connection: string, now: number) {
     for (const held of this.held.values()) {
       if (held.work.route.connection !== connection || held.terminal) continue
