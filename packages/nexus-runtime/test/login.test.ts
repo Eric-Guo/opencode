@@ -3,12 +3,18 @@ import { createHash } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
+import { Schema } from "effect"
+import { NexusPlatformRequest } from "@opencode/protocol/nexus-platform"
 import { HumanLogin } from "../src/login"
 
 test("PKCE login binds its state to the loopback callback and restores a separate Human platform credential", async () => {
   const directory = await mkdtemp(join(tmpdir(), "nexus-login-"))
   const exchanges: URLSearchParams[] = []
   const authorizations: (string | null)[] = []
+  const refusals = { error: { code: "conflict", message: "Operation changed" }, detail: "x".repeat(4500) }
+  const providerKeys: (string | null)[] = []
+  const definitions: unknown[] = []
+  const upgrades: { key: string | null; body: unknown }[] = []
   using nexus = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -36,8 +42,35 @@ test("PKCE login binds its state to the loopback callback and restores a separat
       if (path === "/oauth/revoke") return new Response(null)
       if (path === "/api/v1/admin/model_providers") {
         expect(request.headers.get("authorization")).toBe("Bearer fixture-human")
-        expect(request.headers.get("idempotency-key")).toBe("operation")
+
+        if (request.url.endsWith("?ref=provider%2Fmodel")) {
+          expect(request.headers.get("if-match")).toBe('"reviewed"')
+          expect(request.headers.get("if-none-match")).toBe('"previous"')
+          expect(request.headers.get("idempotency-key")).toBe("conditional")
+          expect(request.headers.get("ignored")).toBeNull()
+
+          return new Response("429", {
+            status: 429,
+            headers: { "retry-after": "10", etag: '"saved"', "x-private": "excluded" },
+          })
+        }
+        if (request.url.endsWith("?redirect=1"))
+          return new Response(null, { status: 302, headers: { location: "/private" } })
+
+        providerKeys.push(request.headers.get("idempotency-key"))
+
         return Response.json({ model_providers: [] })
+      }
+      if (path === "/api/v1/admin/model_providers/link%2Fgateway/definition") {
+        expect(request.method).toBe("PUT")
+        definitions.push(await request.json())
+
+        return Response.json({ error: { code: "stale_version" } }, { status: 409 })
+      }
+      if (path === "/api/v1/admin/deployment/upgrades") {
+        upgrades.push({ key: request.headers.get("idempotency-key"), body: await request.json() })
+
+        return Response.json(refusals, { status: 409, headers: { etag: '"saved"' } })
       }
       return new Response(null, { status: 404 })
     },
@@ -76,12 +109,90 @@ test("PKCE login binds its state to the loopback callback and restores a separat
         key: "operation",
       }),
     ).toEqual({ model_providers: [] })
+    const request = {
+      principal: "human",
+      path: "/api/v1/admin/model_providers",
+      method: "GET",
+      response: true,
+    } as const
+
+    expect(
+      await restored.request(nexus.url.origin, {
+        ...request,
+        path: request.path + "?ref=provider%2Fmodel",
+        headers: {
+          Authorization: "attacker-provided",
+          "If-Match": '"reviewed"',
+          "If-None-Match": '"previous"',
+          "Idempotency-Key": "conditional",
+          Ignored: "excluded",
+        },
+        timeout: 10,
+      }),
+    ).toEqual({
+      status: 429,
+      body: "429",
+      headers: { "content-type": "text/plain;charset=utf-8", "retry-after": "10", etag: '"saved"' },
+    })
+    expect(await restored.request(nexus.url.origin, { ...request, path: request.path + "?redirect=1" })).toEqual({
+      status: 302,
+      body: null,
+      headers: { location: "/private" },
+    })
+
+    const list = {
+      action: "platform.command",
+      principal: "human",
+      operation: { action: "provider.list" },
+    } as const
+
+    await expect(restored.command(nexus.url.origin, { ...list, principal: "other" })).rejects.toThrow("this Human")
+    expect(await restored.command(nexus.url.origin, list)).toEqual({ ok: true, body: [] })
+    expect(providerKeys).toEqual(["operation", null])
+
+    const definition = { models: ["one", "two"] }
+
+    expect(
+      await restored.command(nexus.url.origin, {
+        ...list,
+        operation: { action: "provider.definition.set", id: "link/gateway", expected_lock_version: 6, definition },
+      }),
+    ).toMatchObject({ ok: false, status: 409, body: { error: { code: "stale_version" } } })
+    expect(definitions).toEqual([{ command: { expected_lock_version: 6, definition } }])
+
+    const candidate = { release: "v2", images: [{ name: "nexus", reference: "example/nexus:v2" }] }
+
+    expect(
+      await restored.command(nexus.url.origin, {
+        ...list,
+        operation: { action: "deployment.upgrade", key: "upgrade-operation", candidate, backup: false },
+      }),
+    ).toEqual({
+      ok: false,
+      status: 409,
+      body: refusals,
+      headers: { "content-type": "application/json;charset=utf-8", etag: '"saved"' },
+    })
+    expect(upgrades).toEqual([{ key: "upgrade-operation", body: { candidate, backup: false } }])
     expect(await restored.account("http://localhost:1")).toBeNull()
     await restored.logout(nexus.url.origin)
     expect(await restored.account(nexus.url.origin)).toBeNull()
   } finally {
     await login.close()
     await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test("Platform proxy bounds caller timeouts in seconds", () => {
+  const accepts = Schema.is(NexusPlatformRequest)
+  const request = { action: "platform.request", principal: "human", path: "/api/v1/profile", method: "GET" }
+
+  expect(accepts(request)).toBe(true)
+  expect(accepts({ ...request, timeout: 0.5 })).toBe(true)
+  expect(accepts({ ...request, timeout: 120 })).toBe(true)
+
+  for (const timeout of [0, -1, 120.001, Infinity, NaN]) {
+    expect(accepts({ ...request, timeout })).toBe(false)
   }
 })
 
