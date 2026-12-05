@@ -1,7 +1,6 @@
 const maxBytes = 50 * 1024
-const maxLines = 2000
 
-export function outputHead(text: string) {
+export function outputHead(text: string, maxLines = 2000) {
   const lines = text.split("\n")
   if (text.endsWith("\n")) lines.pop()
 

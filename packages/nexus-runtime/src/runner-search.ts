@@ -3,6 +3,7 @@ import { lstat, open } from "node:fs/promises"
 import { basename, relative } from "node:path"
 import { Schema } from "effect"
 import type { CommitTask, JsonObject } from "@cybros/agent"
+import { outputHead } from "./output-window"
 import { grepMatches } from "./runner-grep"
 import { findFiles } from "./runner-find"
 import { readablePath } from "./file-read"
@@ -82,36 +83,25 @@ export async function runnerSearch(
       return text === undefined ? [] : [display + separator + line + separator + " " + trim(text)]
     })
   })
-  const rendered = bounded(lines)
+  const rendered = outputHead(lines.join("\n"), Number.MAX_SAFE_INTEGER)
   const notices = [
     result.limitReached
       ? `${limit} matches limit reached. ${limit < 500 ? "Use limit=" + Math.min(500, limit * 2) + " for more, or refine pattern" : "Refine pattern to reduce matches"}`
       : "",
-    rendered.truncated ? "50 KiB limit reached" : "",
+    rendered.truncation ? "50 KiB limit reached" : "",
     clipped ? "Some lines truncated to 500 chars. Use read tool to see full lines" : "",
     skipped,
   ].filter(Boolean)
   return {
-    content: rendered.content + (notices.length ? "\n\n[" + notices.join(". ") + "]" : ""),
+    content: rendered.text + (notices.length ? "\n\n[" + notices.join(". ") + "]" : ""),
     structured_content: {
       match_limit_reached: result.limitReached,
       lines_truncated: clipped,
-      truncated: rendered.truncated,
+      truncated: Boolean(rendered.truncation),
+      ...(rendered.truncation ? { truncation: { content: rendered.text, ...rendered.truncation } } : {}),
       ...(result.oversized ? { oversized_lines_skipped: result.oversized } : {}),
     },
   }
-}
-
-function bounded(lines: string[]) {
-  let bytes = 0
-  const content: string[] = []
-  for (const line of lines) {
-    const cost = Buffer.byteLength(line) + (content.length ? 1 : 0)
-    if (bytes + cost > 51200) return { content: content.join("\n"), truncated: true }
-    bytes += cost
-    content.push(line)
-  }
-  return { content: content.join("\n"), truncated: false }
 }
 
 async function contextLines(path: string, ranges: number[][], signal: AbortSignal) {
