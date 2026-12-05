@@ -77,7 +77,8 @@ export type Tool = McpClient.Tool & { readonly server: ServerName; readonly code
 export type ToolResultContent = McpClient.CallToolContent
 export type ToolResult = McpClient.CallToolResult
 export type Prompt = McpClient.Prompt & { readonly server: ServerName }
-export type PromptResult = McpClient.GetPromptResult
+export type PromptResult = McpClient.PromptResult
+export type WireContent = McpClient.WireContent
 /** Experimental: a skill entry a server lists through MCP Skills, a beta extension. */
 export interface Skill {
   readonly server: ServerName
@@ -235,6 +236,7 @@ export interface Interface extends State.Transformable<Editor> {
     readonly name: string
     readonly args?: Record<string, unknown>
     readonly sessionID?: Session.ID
+    readonly preserveContent?: boolean
   }) => Effect.Effect<ToolResult, NotFoundError | ToolCallError>
   readonly instructions: () => Effect.Effect<ServerInstructions[]>
   readonly prompts: () => Effect.Effect<Prompt[]>
@@ -244,6 +246,7 @@ export interface Interface extends State.Transformable<Editor> {
     readonly server: ServerName | string
     readonly name: string
     readonly args?: Record<string, string>
+    readonly preserveContent?: boolean
   }) => Effect.Effect<PromptResult | undefined, NotFoundError | Error>
   readonly resourceCatalog: () => Effect.Effect<ResourceCatalog>
   readonly resources: (input: { readonly server: ServerName | string }) => Effect.Effect<ResourceCatalog, Error>
@@ -1465,8 +1468,7 @@ export const layer = (options?: Options) =>
         }),
         callTool: Effect.fn("MCP.callTool")(function* (input) {
           const server = ServerName.make(input.server)
-          const call = (connection: McpClient.Connection) =>
-            connection.callTool({ name: input.name, args: input.args, sessionID: input.sessionID })
+          const call = (connection: McpClient.Connection) => connection.callTool(input)
           // A lost reply is final: the call had been sent and may have run, so it is not sent again.
           const failed = (owner: string) =>
             Effect.mapError((error: Error) =>
@@ -1548,7 +1550,7 @@ export const layer = (options?: Options) =>
           if (!target.client) return undefined
           return yield* target.entry.connection.recovering(
             target.client,
-            (connection) => connection.prompt({ name: input.name, args: input.args }),
+            (connection) => connection.prompt(input),
             input.onSessionRenewed,
           )
         }),
