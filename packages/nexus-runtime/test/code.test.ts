@@ -54,7 +54,9 @@ test("code return and final expressions override value selections without confus
   for (const source of ["value(false); return", "value(false); undefined", "value(false); const done = true"])
     expect((await run(source, {}, [binding], async () => null, signal)).structured_content).toBe(false)
 
-  expect((await run('text("alone")', {}, [binding], async () => null, signal)).structured_content).toBeNull()
+  expect(await run('text("alone")', {}, [binding], async () => null, signal)).toEqual({
+    content: [{ type: "text", text: "alone" }],
+  })
   expect((await run("value(1); 2", {}, [binding], async () => null, signal)).structured_content).toBe(2)
   expect(
     (
@@ -117,7 +119,6 @@ test("selected output stays bounded and failed or canceled programs publish no b
   outcome.resolve(null)
   expect(await run('console.log("fresh")', {}, [binding], async () => null, signal)).toEqual({
     content: [{ type: "text", text: "fresh" }],
-    structured_content: null,
   })
 })
 
@@ -263,7 +264,7 @@ resource(result.content[0]);
     signal,
   )
 
-  expect(result).toEqual({ content: [capture], structured_content: null })
+  expect(result).toEqual({ content: [capture] })
 })
 
 test("code cancels unfinished attached operations and preserves confirmed background ownership", async () => {
