@@ -1,7 +1,7 @@
 # Rho behavioral correspondence
 
 Reference: `agents/rho` in Cybros revision
-`e2033ac9a1ae12063d86a0c1565dbfd9adc12d72`. Paths in the first column are relative
+`432341b36f06685ad3c0ecb6ad3be3d8a3185ce3`. Paths in the first column are relative
 to that directory. Implementation and test paths are relative to this package.
 The reference checkout is used for development review only; production and CI
 need neither that checkout nor Ruby.
@@ -11,10 +11,56 @@ reshape since `0d98aa07776db6d38ca5d8bcaf4e10f80c39ed04`: `rho-t3` was removed,
 and `rho` gained Channels, Inbox, Routines, Skill drafts and the Superagent Ops
 routes. The ten executable non-WebUI packages have TypeScript owners and contract
 tests in the [reference contract anchors](#reference-contract-anchors). The latest
-review is the [behavioral follow-up](#behavioral-follow-up-november-27-2026), which
-re-checked the current mappings and corrected three more divergences. The
+review is the [behavioral refresh](#behavioral-refresh-december-5-2026). The
 [WebUI parity ledger](../nexus-ui/docs/rho-webui-parity.md) tracks `rho-webui` in
 `packages/nexus-ui`.
+
+## Behavioral refresh, December 5, 2026
+
+Reviewed the 25 Rho commits and two TypeScript SDK-only commits from
+`e2033ac9a` through `432341b36` against OpenCode `696ced8bde0` and Nexus UI
+`4e7993af` plus the working trees.
+
+| Reference change | OpenCode behavior and evidence |
+| --- | --- |
+| Allowlist and quiet-hours updates (`3e35a2f07`, `2aa27d789`) | `channels.test.ts` exercises omitted versus explicitly cleared allowlists, invalid IANA zones, local overnight hours, daylight saving and the UTC daily budget. |
+| Personal Desk writability and shared Bot selection (`f03edbf56`, `3bb29fb57`) | The application-owned desk registry uses the existing Bot switch serialization and recovery. `bots.test.ts`, `sides.test.ts`, `inbox.test.ts` and the WebUI bridge tests cover desk reuse, switching after workspace deletion and personal versus named Bot access. |
+| Channel target and trigger identity (`a4c17e5e0`, `8497244b6`, `efad100bb`) | Channels resolve the target only after the gate accepts. The Bot tests cover same-workspace reuse and foreign home/current refusal. Channel and operation fixtures cover passive fan-out, workspace-qualified trigger lookup and ambiguous handback. |
+| Outbox ambiguity (`7988697eb`, `fb314812a`) | `channels.test.ts` checks attempt persistence before send, terminal settlement replay after lost acknowledgement, reclaim of an unfinished attempt, definite rejection and superseded attempts. |
+| Telegram worker and text bounds (`63b722eec`, `b9e9248cc`) | The Telegram outbox suite checks both workspace cursor families and inaccessible workspace races. Channel and Telegram tests cover the 4096 UTF-16-unit boundary and settlement of an oversized direct write. |
+| Attention and schedule completion (`aa43abe62`, `ddd290473`, `5a29e9e3a`) | `inbox.test.ts` and `superagent.test.ts` cover held runs after restart, distinct decision reasons, existing follower state and per-conversation active schedules beyond the workspace page. The schedule fixtures already require the kernel `wake` field, including `auto` for ordinary routines. |
+| Workspace-scoped, revision-bound drafts (`6d984430c`, `7a5f425f2`) | `skill-drafts.test.ts` and `superagent.test.ts` cover legacy rows, same-name cross-workspace proposals, stale/missing revisions, redirection refusal, and a replacement arriving while the reviewed snapshot is published. The Store retains the previous row shape. |
+| CLI and terminal program status (`98f87d519`) | CLI and runtime tests cover TTY states, machine output, real signals, Bash prompt retirement and non-Bash behavior. OpenCode uses the configured login shell and composes the Bash prompt hook at launch. The viewer uses OpenCode's PTY/WebRTC connection and the existing xterm parser. |
+| Held decisions, frozen details, structured replies and React translation scan (`2b1f9081f`, `6d58abe7f`, `d60672470`, `4abc53f74`) | The companion WebUI ledger records the bridge and component evidence. The React source-tree translation scan is specific to the reference build. |
+| TypeScript channel models and history import (`c7599b81e`, `28646dc04`) | All 132 paths and bytes in the vendored SDK distribution match the reference build. The Nexus UI `server/import.ts` bridge and its tests already use the atomic import call. |
+| Ruby daemon transport and dependency maintenance (`d1e42eefa`, `91a4c58ac`, `550f32303`, `432341b36`) | The Ruby Wire lifecycle and gem maintenance belong to the reference. OpenCode uses the vendored TypeScript SDK and its existing MCP transports. |
+
+### Test results
+
+Runtime conformance passed 520 tests in 86 files with real Chromium, PTY and WebRTC,
+with one Linux-only filename case skipped on macOS. Both runtime typecheckers, the
+build, four CLI Nexus tests, and root `bun run check` and `bun run lint:changed` passed.
+
+The 852 Ruby anchor cases across all ten tracked non-WebUI packages passed, as
+did the 183 TypeScript SDK tests, 459 reference WebUI JavaScript tests and 36
+`rho-env` terminal JavaScript tests.
+
+### Live verification on localhost
+
+An isolated source service paired to a scratch Agent on `http://localhost:3000`.
+The Desk and personal Bot reused one selection after a switch. The channel
+refused a named Bot whose Home Workspace differed and routed a valid event to
+the personal desk. Duplicate external IDs refused handback. Approval of a stale
+draft left the replacement in Store and wrote no memory document. A child process
+exited after the loopback adapter accepted a send. The next drain reclaimed the
+lease, recorded `dropped/delivery_uncertain` in Nexus and made zero additional sends.
+
+An isolated Chromium viewer opened the same writable desk through the production
+bridge at narrow and wide viewports. The scratch Agent and its named Bots reached
+`removed`. Both temporary keys returned HTTP 401, and both deleted workspaces
+returned HTTP 404 to their owner. The scratch Agent had zero model usage. The
+localhost deployment remained available after the isolated OpenCode service and
+viewer stopped.
 
 ## Behavioral follow-up, November 27, 2026
 
