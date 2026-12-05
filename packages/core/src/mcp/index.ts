@@ -74,7 +74,8 @@ export type Tool = McpClient.Tool & { readonly server: ServerName; readonly code
 export type ToolResultContent = McpClient.CallToolContent
 export type ToolResult = McpClient.CallToolResult
 export type Prompt = McpClient.Prompt & { readonly server: ServerName }
-export type PromptResult = McpClient.GetPromptResult
+export type PromptResult = McpClient.PromptResult
+export type WireContent = McpClient.WireContent
 /** Experimental: a skill entry a server lists through MCP Skills, a beta extension. */
 export interface Skill {
   readonly server: ServerName
@@ -144,9 +145,7 @@ const advance = (entry: ServerEntry, transition: McpLifecycle.Transition) => {
 }
 
 const status = (entry: ServerEntry): Status =>
-  entry.phase._tag === "Idle" && entry.connection.client
-    ? { status: "connected" }
-    : McpLifecycle.offline(entry.phase)
+  entry.phase._tag === "Idle" && entry.connection.client ? { status: "connected" } : McpLifecycle.offline(entry.phase)
 
 // A client-hosted MCP server attached over a connection the client opened. Internal: never listed,
 // never reconciled against config, and removed entirely once its scope or connection closes.
@@ -225,6 +224,7 @@ export interface Interface extends State.Transformable<Editor> {
     readonly name: string
     readonly args?: Record<string, unknown>
     readonly sessionID?: Session.ID
+    readonly preserveContent?: boolean
   }) => Effect.Effect<ToolResult, NotFoundError | ToolCallError>
   readonly instructions: () => Effect.Effect<ServerInstructions[]>
   readonly prompts: () => Effect.Effect<Prompt[]>
@@ -234,6 +234,7 @@ export interface Interface extends State.Transformable<Editor> {
     readonly server: ServerName | string
     readonly name: string
     readonly args?: Record<string, string>
+    readonly preserveContent?: boolean
   }) => Effect.Effect<PromptResult | undefined, NotFoundError | Error>
   readonly resourceCatalog: () => Effect.Effect<ResourceCatalog>
   readonly resources: (input: { readonly server: ServerName | string }) => Effect.Effect<ResourceCatalog, Error>
@@ -500,7 +501,9 @@ export const layer = (options?: Options) =>
                 }),
                 // Wake waiting subscriptions as soon as the server connects instead of sleeping out the backoff timer.
                 bus.subscribe(McpEvent.StatusChanged).pipe(
-                  Stream.filter((event) => event.data.server === name && entries.get(name)?.connection.client !== undefined),
+                  Stream.filter(
+                    (event) => event.data.server === name && entries.get(name)?.connection.client !== undefined,
+                  ),
                   Stream.runHead,
                   Effect.asVoid,
                 ),
@@ -887,7 +890,9 @@ export const layer = (options?: Options) =>
         const base: Omit<McpConnection.Input, "endpointLoads" | "shared" | "spec"> = {
           clientOptions,
           authProvider: Effect.suspend(() =>
-            selectCredential(name, entry).pipe(Effect.flatMap((credential) => connectProvider(name, entry, credential))),
+            selectCredential(name, entry).pipe(
+              Effect.flatMap((credential) => connectProvider(name, entry, credential)),
+            ),
           ),
           elicitation,
           environment,
@@ -1404,8 +1409,7 @@ export const layer = (options?: Options) =>
         }),
         callTool: Effect.fn("MCP.callTool")(function* (input) {
           const server = ServerName.make(input.server)
-          const call = (connection: McpClient.Connection) =>
-            connection.callTool({ name: input.name, args: input.args, sessionID: input.sessionID })
+          const call = (connection: McpClient.Connection) => connection.callTool(input)
           // A lost reply is final: the call had been sent and may have run, so it is not sent again.
           const failed = (owner: string) =>
             Effect.mapError((error: Error) =>
@@ -1459,7 +1463,8 @@ export const layer = (options?: Options) =>
           const replaced = new Set(clients.map((client) => client.server))
           return Array.from(entries)
             .flatMap(([server, entry]) => {
-              const instructions = entry.connection.client?.instructions ?? McpLifecycle.retained(entry.phase)?.instructions
+              const instructions =
+                entry.connection.client?.instructions ?? McpLifecycle.retained(entry.phase)?.instructions
               if (!instructions) return []
               return replaced.has(server) ? [] : [{ server, instructions }]
             })
@@ -1486,7 +1491,7 @@ export const layer = (options?: Options) =>
           if (!target.client) return undefined
           return yield* target.entry.connection.recovering(
             target.client,
-            (connection) => connection.prompt({ name: input.name, args: input.args }),
+            (connection) => connection.prompt(input),
             input.onSessionRenewed,
           )
         }),

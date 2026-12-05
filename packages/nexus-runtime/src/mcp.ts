@@ -5,13 +5,14 @@ import { createHash } from "node:crypto"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Mcp } from "@opencode/core/mcp/index"
+import { McpError } from "@opencode/core/mcp/errors"
 import type { ExtensionAPI } from "./extension-manager"
 import type { RunnerContext } from "./extensions"
 import type { HostTools } from "./host"
 import { curateMcp, curateMcpDocuments, mcpAnnouncementBytes, mcpCaptureExtensions } from "./mcp-curation"
 import { mcpExchange } from "./mcp-exchange"
 import { mcpRedact, mcpSettings, type McpRow } from "./mcp-settings"
-import { integrationSecrets, mcpChildEnvironment } from "./integration-secrets"
+import { mcpChildEnvironment } from "./integration-secrets"
 
 const Command = Schema.Struct({
   server: Schema.NonEmptyString,
@@ -19,6 +20,9 @@ const Command = Schema.Struct({
   code: Schema.optional(Schema.String),
   cancel: Schema.optional(Schema.Boolean),
 })
+
+// Captured replies may outlive both credential rotations and this extension's activation.
+const credentials = new Map<string, Set<string>>()
 
 export type McpReport = Record<string, Schema.Json> & { server: string; status: string; issue?: string }
 
@@ -38,7 +42,6 @@ export async function activateMcp(
   const skippedSchemas: string[] = []
   const issues = settings.faults.map((fault) => fault.key + ": " + fault.issue)
   for (const fault of settings.faults) reports.push({ server: fault.key, status: "down", issue: fault.issue })
-  const credentials = new Map<string, string[]>()
   const staticSecrets = new Map([...settings.rows, ...settings.probes.values()].map((row) => [row.server, row.secrets]))
   const refreshSecrets = async (row: McpRow, name = row.server) => {
     if (row.transport === "stdio") return
@@ -52,12 +55,12 @@ export async function activateMcp(
     const value = active && (await Effect.runPromise(integration.connection.resolve(active)))
     row.oauth = value?.type === "oauth"
     const current = value?.type === "oauth" ? [value.access, value.refresh] : value?.type === "key" ? [value.key] : []
-    const tokens = [...new Set([...current, ...(credentials.get(row.server) ?? [])])]
-      .filter((value) => Buffer.byteLength(value) >= 8)
-      .slice(0, 4)
-
-    credentials.set(row.server, tokens)
-    row.secrets = integrationSecrets([...(staticSecrets.get(row.server) ?? []), ...tokens])
+    const tokens = credentials.get(server.integrationID) ?? new Set<string>()
+    for (const token of current) if (token) tokens.add(token)
+    credentials.set(server.integrationID, tokens)
+    row.secrets = [...new Set([...(staticSecrets.get(row.server) ?? []), ...tokens])].sort(
+      (left, right) => Buffer.byteLength(right) - Buffer.byteLength(left),
+    )
   }
 
   api.onShutdown(() => Effect.runPromise(Scope.close(scope, Exit.void)))
@@ -206,16 +209,24 @@ export async function activateMcp(
             await refreshSecrets(row)
             const response = await exchange(
               (onSessionRenewed) =>
-                mcp.callTool({ server: row.server, name: tool.raw, args: input, onSessionRenewed }).pipe(
-                  Effect.catchTag("MCP.ToolCallError", (error) =>
-                    error.code === -32602
-                      ? Effect.succeed({
-                          isError: true,
-                          content: [{ type: "text" as const, text: "The server refused the call: " + error.message }],
-                        })
-                      : Effect.fail(error),
+                mcp
+                  .callTool({
+                    server: row.server,
+                    name: tool.raw,
+                    args: input,
+                    onSessionRenewed,
+                    preserveContent: true,
+                  })
+                  .pipe(
+                    Effect.catchTag("MCP.ToolCallError", (error) =>
+                      error.code === -32602
+                        ? Effect.succeed({
+                            isError: true,
+                            content: [{ type: "text" as const, text: "The server refused the call: " + error.message }],
+                          })
+                        : Effect.fail(error),
+                    ),
                   ),
-                ),
               context.signal,
             )
 
@@ -244,84 +255,74 @@ export async function activateMcp(
         async load(context) {
           try {
             await refreshSecrets(row)
-            if (document.kind === "resource") {
-              const response = await exchange(
-                (onSessionRenewed) => mcp.readResource({ server: row.server, uri: document.uri!, onSessionRenewed }),
-                context.signal,
+            const response = await exchange((onSessionRenewed) => {
+              const request: Effect.Effect<
+                | { kind: "resource"; resource: Mcp.ResourceContent }
+                | { kind: "prompt"; prompt: Mcp.PromptResult }
+                | undefined,
+                Error
+              > =
+                document.kind === "resource"
+                  ? mcp
+                      .readResource({ server: row.server, uri: document.uri!, onSessionRenewed })
+                      .pipe(Effect.map((resource) => resource && { kind: "resource" as const, resource }))
+                  : mcp
+                      .prompt({ server: row.server, name: document.raw, onSessionRenewed, preserveContent: true })
+                      .pipe(Effect.map((prompt) => prompt && { kind: "prompt" as const, prompt }))
+
+              return request.pipe(
+                Effect.catchIf(
+                  (error) => error instanceof McpError.InputRequiredError || ("code" in error && error.code === -32602),
+                  (error) =>
+                    Effect.succeed({
+                      kind: "refusal" as const,
+                      text:
+                        error instanceof McpError.InputRequiredError
+                          ? `skill_unavailable: ${document.name} asks for input this client does not provide`
+                          : `skill_unknown: ${document.name}`,
+                    }),
+                ),
               )
-              const resource = response.result
+            }, context.signal)
+            const loaded = response.result
+            const content: JsonObject[] = response.notice ? [{ type: "text", text: response.notice }] : []
 
-              if (!resource) throw new Error("Document is no longer available: " + document.name)
+            if (!loaded || loaded.kind === "refusal")
+              return {
+                is_error: true,
+                content: [...content, { type: "text", text: loaded?.text ?? "skill_unknown: " + document.name }],
+              }
 
-              await refreshSecrets(row)
+            await refreshSecrets(row)
+            if (loaded.kind === "resource") {
               const result = await mcpResult(
                 {
                   isError: false,
-                  content: resource.contents.map((part) =>
-                    part.type === "text"
-                      ? { type: "text", text: part.text }
-                      : {
-                          type: "media",
-                          data: part.blob,
-                          mimeType: part.mimeType ?? "application/octet-stream",
-                          uri: part.uri,
-                        },
+                  content: [],
+                  wireContent: loaded.resource.contents.map((part) =>
+                    part.type === "text" ? { type: "text", text: part.text } : { type: "resource", resource: part },
                   ),
                 },
                 row,
                 context,
                 document.name,
               )
-
-              if (response.notice) result.content.unshift({ type: "text", text: response.notice })
-              return result
+              return { ...result, content: [...content, ...result.content] }
             }
 
-            const response = await exchange(
-              (onSessionRenewed) => mcp.prompt({ server: row.server, name: document.raw, onSessionRenewed }),
-              context.signal,
-            )
-            const prompt = response.result
-
-            if (!prompt) throw new Error("Document is no longer available: " + document.name)
-
-            await refreshSecrets(row)
-            const content: JsonObject[] = response.notice ? [{ type: "text", text: response.notice }] : []
-
-            for (const [index, message] of prompt.messages.entries()) {
+            const messages =
+              loaded.prompt.wireMessages ??
+              loaded.prompt.messages.map((message) => ({ role: message.role, content: [message.content] }))
+            for (const [index, message] of messages.entries()) {
               if (message.role === "assistant") content.push({ type: "text", text: "assistant:" })
-
-              const part = message.content
-
-              if (part.type === "text") content.push({ type: "text", text: mcpRedact(part.text, row) })
-              if (part.type === "image" || part.type === "audio")
-                content.push(...(await mcpMedia(part, row, context, document.name + "-" + index)))
-              if (part.type === "resource") {
-                if ("text" in part.resource) content.push({ type: "text", text: mcpRedact(part.resource.text, row) })
-                if ("blob" in part.resource)
-                  content.push(
-                    ...(await mcpMedia(
-                      {
-                        data: part.resource.blob,
-                        mimeType: part.resource.mimeType ?? "application/octet-stream",
-                        uri: part.resource.uri,
-                      },
-                      row,
-                      context,
-                      document.name + "-" + index,
-                    )),
-                  )
-              }
-              if (part.type === "resource_link")
-                content.push({
-                  type: "text",
-                  text: mcpRedact("resource: " + part.uri + " (" + (part.mimeType ?? "unknown type") + ")", row),
-                })
+              for (const [position, part] of message.content.entries())
+                content.push(...(await mcpBlock(part, row, context, `${document.name}-${index}-${position}`)))
             }
 
             return { content }
           } catch (error) {
             await refreshSecrets(row).catch(() => {})
+            context.signal.throwIfAborted()
             return {
               is_error: true,
               content: [{ type: "text", text: mcpRedact(error instanceof Error ? error.message : String(error), row) }],
@@ -456,11 +457,10 @@ export async function activateMcp(
 
 export async function mcpResult(result: Mcp.ToolResult, row: McpRow, context: RunnerContext, document?: string) {
   const blocks = await Promise.all(
-    result.content.map((part, index) =>
-      part.type === "text"
-        ? [{ type: "text", text: mcpRedact(part.text, row) }]
-        : mcpMedia(part, row, context, document && (index ? document + "-" + index : document)),
-    ),
+    (result.wireContent ?? result.content).map((part, index) => {
+      const stem = document && (index ? document + "-" + index : document)
+      return part.type === "media" ? mcpMedia(part, row, context, stem) : mcpBlock(part, row, context, stem)
+    }),
   )
   const content = blocks.flat()
   const structured =
@@ -474,6 +474,36 @@ export async function mcpResult(result: Mcp.ToolResult, row: McpRow, context: Ru
   return { is_error: result.isError, content, ...(structured === undefined ? {} : { structured_content: structured }) }
 }
 
+function mcpBlock(
+  part: Mcp.WireContent,
+  row: McpRow,
+  context: RunnerContext,
+  document?: string,
+): JsonObject[] | Promise<JsonObject[]> {
+  const text = (value: string) => [{ type: "text", text: mcpRedact(value, row) }]
+  switch (part.type) {
+    case "text":
+      return text(part.text)
+    case "resource_link":
+      return text(`resource: ${part.uri} (${part.mimeType ?? "unknown type"})`)
+    case "audio":
+      return text(`[audio: ${part.mimeType}, content discarded]`)
+    case "image":
+      return mcpMedia(part, row, context, document)
+    case "resource": {
+      const resource = part.resource
+      if (resource.text !== undefined) return text(resource.text)
+
+      const mime = resource.mimeType || "unknown type"
+      if (resource.blob !== undefined && mcpCaptureExtensions.has(mime))
+        return mcpMedia({ data: resource.blob, mimeType: mime, uri: resource.uri ?? "" }, row, context, document)
+      return text(`[resource: ${resource.uri ?? ""} (${mime}), content discarded]`)
+    }
+    case "unknown":
+      return text(`[unsupported content type: ${part.name}]`)
+  }
+}
+
 async function mcpMedia(
   part: { data: string; mimeType: string; uri?: string },
   row: McpRow,
@@ -481,14 +511,15 @@ async function mcpMedia(
   document?: string,
 ): Promise<JsonObject[]> {
   const mime = part.mimeType
-  const extension = mcpCaptureExtensions.get(mime) ?? (!part.uri && mime.startsWith("image/") ? "bin" : undefined)
+  const resource = part.uri !== undefined
+  const extension = mcpCaptureExtensions.get(mime) ?? (!resource && mime.startsWith("image/") ? "bin" : undefined)
 
   if (!extension || (!context.artifacts && !context.publish))
     return [
       {
         type: "text",
         text: mcpRedact(
-          part.uri
+          resource
             ? "[resource: " + part.uri + " (" + mime + "), content discarded]"
             : "[" + mime + " content discarded]",
           row,
@@ -504,7 +535,7 @@ async function mcpMedia(
 
   const server = row.key.replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 64)
   const digest = createHash("sha256").update(bytes).digest("hex").slice(0, 16)
-  const kind = part.uri ? "resource" : "image"
+  const kind = resource ? "resource" : "image"
   const name = "mcp-" + server + "-" + (document ?? kind) + "-" + digest + "." + extension
   const path = context.artifacts ? join(context.artifacts, name) : undefined
 
