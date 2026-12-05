@@ -5,6 +5,7 @@ import {
   type AuthProvider,
   Client,
   InsufficientScopeError,
+  isInputRequiredResult,
   OAuthError,
   OAuthErrorCode,
   ProtocolError,
@@ -27,8 +28,8 @@ import {
   type ResourceTemplateType,
   type Transport,
   type VersionNegotiationOptions,
+  withInputRequired,
 } from "@modelcontextprotocol/client"
-import type { CallToolResult as SdkCallToolResult } from "@modelcontextprotocol/client"
 import { SKILLS_EXTENSION_ID, SkillsClient, SkillVerificationError } from "@modelcontextprotocol/client/ext/skills"
 import type { Skill as SdkSkill, SkillFile as SdkSkillFile } from "@modelcontextprotocol/client/ext/skills"
 import { SkillSchema } from "@modelcontextprotocol/core/ext/skills"
@@ -56,6 +57,7 @@ import { McpTarget } from "./target.js"
 import { EventStreamRejectedError, EventStreamTerminatedError, reopen } from "./event-stream.js"
 import {
   ConnectError,
+  InputRequiredError,
   NeedsAuthError,
   ReplyLostError,
   RequestInterruptedError,
@@ -233,10 +235,58 @@ export type CallToolContent =
   | { readonly type: "text"; readonly text: string }
   | { readonly type: "media"; readonly data: string; readonly mimeType: string; readonly uri?: string }
 
+const WireContent = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("text"), text: Schema.String }),
+  Schema.Struct({
+    type: Schema.Literals(["image", "audio"]),
+    mimeType: Schema.String,
+    data: Schema.String,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("resource_link"),
+    uri: Schema.String,
+    mimeType: Schema.optional(Schema.String),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("resource"),
+    resource: Schema.Struct({
+      uri: Schema.optional(Schema.String),
+      mimeType: Schema.optional(Schema.String),
+      text: Schema.optional(Schema.String),
+      blob: Schema.optional(Schema.String),
+    }),
+  }),
+])
+export type WireContent = typeof WireContent.Type | { type: "unknown"; name: string }
+
+const WireResult = Schema.toStandardSchemaV1(
+  Schema.Struct({
+    content: Schema.Array(Schema.Unknown),
+    isError: Schema.optional(Schema.Boolean),
+    structuredContent: Schema.optional(Schema.Unknown),
+  }),
+)
+const WirePrompt = Schema.toStandardSchemaV1(
+  Schema.Struct({
+    description: Schema.optional(Schema.String),
+    messages: Schema.Array(Schema.Struct({ role: Schema.Literals(["user", "assistant"]), content: Schema.Unknown })),
+  }),
+)
+export type PromptResult = GetPromptResult & {
+  readonly wireMessages?: ReadonlyArray<{ role: "user" | "assistant"; content: readonly WireContent[] }>
+}
+
+function wireContent(block: unknown): WireContent {
+  const result = Schema.decodeUnknownOption(WireContent)(block)
+  if (result._tag === "Some") return result.value
+  return { type: "unknown", name: isRecord(block) && typeof block.type === "string" ? block.type : "" }
+}
+
 export interface CallToolResult {
   readonly isError: boolean
   readonly structured?: unknown
   readonly content: ReadonlyArray<CallToolContent>
+  readonly wireContent?: readonly WireContent[]
 }
 
 export type ElicitationFormParams = ElicitRequestFormParams
@@ -298,13 +348,15 @@ export interface Connection {
     input: {
       readonly name: string
       readonly args?: Record<string, string>
+      readonly preserveContent?: boolean
     } & PerRequest,
-  ) => Effect.Effect<GetPromptResult, Error>
+  ) => Effect.Effect<PromptResult, Error>
   readonly callTool: (
     input: {
       readonly name: string
       readonly args?: Record<string, unknown>
       readonly sessionID?: Session.ID
+      readonly preserveContent?: boolean
     } & PerRequest,
   ) => Effect.Effect<CallToolResult, Error>
   /** MCP Events, when the connection declared them and negotiated 2026-07-28 with a server that offers them. Experimental; see `Events`. */
@@ -560,6 +612,16 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
     // A tool call that relists first can fail with the list's already mapped expiry.
     if (error instanceof SessionExpiredError || error instanceof RequestInterruptedError) return error
     if (error instanceof ProtocolError) return Object.assign(new Error(explain(error)), { code: error.code })
+    if (error instanceof InputRequiredError) return error
+    if (
+      error instanceof SdkError &&
+      (error.code === SdkErrorCode.InputRequiredRoundsExceeded ||
+        (error.code === SdkErrorCode.CapabilityNotSupported &&
+          isRecord(error.data) &&
+          typeof error.data.method === "string" &&
+          ["elicitation/create", "sampling/createMessage", "roots/list"].includes(error.data.method)))
+    )
+      return new InputRequiredError({ server })
     // The server refused the credential even after a refresh, or there is none it would take: only a new login helps.
     // A 403 for more scope is left to fail the one request: servers ask for it per tool, and a new login asks for the
     // scope of the first challenge, so ending the connection would only take the server's other tools down with it.
@@ -1006,39 +1068,68 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
           client.readResource({ uri: input.uri }, { signal: claim(signal, input), timeout: execution }),
         )
       },
-      prompt: (input) =>
-        request("get MCP prompt", (signal) =>
-          client.getPrompt(
-            { name: input.name, arguments: input.args ?? {} },
-            { signal: claim(signal, input), timeout: execution },
-          ),
-        ),
+      prompt: (input) => {
+        const params = { name: input.name, arguments: input.args ?? {} }
+        return request("get MCP prompt", async (signal): Promise<PromptResult> => {
+          const options = { signal: claim(signal, input), timeout: execution }
+          if (!input.preserveContent) return client.getPrompt(params, options)
+
+          const result = await client.request({ method: "prompts/get", params }, withInputRequired(WirePrompt), {
+            ...options,
+            allowInputRequired: true,
+            explicitResultSchema: true,
+          })
+          if (isInputRequiredResult(result)) throw new InputRequiredError({ server })
+
+          return {
+            description: result.description,
+            messages: [],
+            wireMessages: result.messages.map((message) => ({
+              role: message.role,
+              content: (Array.isArray(message.content) ? message.content : [message.content]).map(wireContent),
+            })),
+          }
+        })
+      },
       callTool: (input) => {
         const call = Effect.tryPromise({
-          try: (signal) =>
-            client.callTool(
-              {
-                name: input.name,
-                arguments: input.args ?? {},
-                ...(input.sessionID === undefined ? {} : { _meta: { "ai.opencode/sessionID": input.sessionID } }),
-              },
-              {
-                signal: claim(signal, input),
-                timeout: execution,
-                // Only asks for a progress token: progress on the response stream can keep proxies from closing it.
-                // The SDK timeout does not reset on progress; execution is the hard wall.
-                onprogress: () => {},
-                // Always passed, even for a tool we haven't listed, so the SDK never falls back to listing
-                // and caching the raw tools itself. Its types are narrower than what it reads (JSON values,
-                // a string `$schema`); ours keep the server's values. Leaving out `outputSchema` skips the
-                // SDK's output check: servers return results that miss or break their own schema (Zoom
-                // answers a 204 with nothing), and failing the call would report a completed action as failed.
-                toolDefinition: {
-                  ...(listed.get(input.name) ?? { name: input.name, inputSchema: { type: "object" } }),
-                  outputSchema: undefined,
-                } as CallToolRequestOptions["toolDefinition"],
-              },
-            ),
+          try: async (signal) => {
+            const params = {
+              name: input.name,
+              arguments: input.args ?? {},
+              ...(input.sessionID === undefined ? {} : { _meta: { "ai.opencode/sessionID": input.sessionID } }),
+            }
+            const definition = listed.get(input.name) ?? { name: input.name, inputSchema: { type: "object" } }
+            const options = {
+              signal: claim(signal, input),
+              timeout: execution,
+              // Progress keeps request streams open without extending their execution deadline.
+              onprogress: () => {},
+            }
+            if (!input.preserveContent)
+              return toCallToolResult(
+                await client.callTool(params, {
+                  ...options,
+                  // Skip the SDK output-schema check. A malformed answer may have come from a completed action.
+                  toolDefinition: {
+                    ...definition,
+                    outputSchema: undefined,
+                  } as CallToolRequestOptions["toolDefinition"],
+                }),
+              )
+
+            // Use the same SDK request, cancellation and session handling with a result codec that retains extension blocks.
+            const mirrored = connection.modern ? headerParams(definition.inputSchema) : []
+            const result = await client.request({ method: "tools/call", params }, withInputRequired(WireResult), {
+              ...options,
+              allowInputRequired: true,
+              explicitResultSchema: true,
+              headers: typeof mirrored === "string" ? {} : paramHeaders(mirrored, params.arguments),
+            })
+            if (isInputRequiredResult(result)) throw new InputRequiredError({ server })
+
+            return toCallToolResult({ ...result, content: result.content.map(wireContent) }, true)
+          },
           catch: (error) => error,
         })
         // A modern server rejects headers mirrored from a stale definition before running the tool,
@@ -1052,7 +1143,6 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
           Effect.tapError((error) =>
             Effect.logWarning("failed to call MCP tool", { server, error: diagnostic(error) }),
           ),
-          Effect.map(toCallToolResult),
         )
       },
       onClose: (callback) => {
@@ -1219,10 +1309,14 @@ function negotiation(protocol: ConfigMCP.Protocol, timeoutMs: number): VersionNe
   return { mode: { pin: protocol } }
 }
 
-function toCallToolResult(result: SdkCallToolResult): CallToolResult {
+function toCallToolResult(
+  result: { isError?: boolean; structuredContent?: unknown; content: readonly WireContent[] },
+  preserve = false,
+): CallToolResult {
   return {
     isError: result.isError === true,
     structured: result.structuredContent,
+    ...(preserve ? { wireContent: result.content } : {}),
     content: result.content.flatMap((part): CallToolContent[] => {
       if (part.type === "text") return [{ type: "text", text: part.text }]
       if (part.type === "image" || part.type === "audio")
@@ -1230,10 +1324,10 @@ function toCallToolResult(result: SdkCallToolResult): CallToolResult {
       if (part.type === "resource_link") return [{ type: "text", text: part.uri }]
       if (part.type === "resource") {
         const resource = part.resource
-        if ("text" in resource) return [{ type: "text", text: resource.text }]
-        if ("blob" in resource && resource.mimeType !== undefined)
+        if (resource.text !== undefined) return [{ type: "text", text: resource.text }]
+        if (resource.blob !== undefined && resource.mimeType !== undefined)
           return [{ type: "media", data: resource.blob, mimeType: resource.mimeType, uri: resource.uri }]
-        return [{ type: "text", text: resource.uri }]
+        return resource.uri === undefined ? [] : [{ type: "text", text: resource.uri }]
       }
       return []
     }),
