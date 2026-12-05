@@ -1276,7 +1276,7 @@ test("channel_dispatch and propose_skill serve the agent through the operations 
       kind: "write",
       destructive: false,
       effect_scope: "open",
-      idempotency: "intrinsic",
+      idempotency: "none",
       reconciliation: "none",
     })
     expect(propose.definition.effect_profile).toEqual({
