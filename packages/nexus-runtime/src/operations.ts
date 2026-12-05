@@ -19,7 +19,7 @@ import { approvalGrant } from "./approval-grant"
 import { listTerminalRuns } from "./terminal-runs"
 import { SkillOperation, skillOperation } from "./operation-skills"
 import { Channels } from "./channels"
-import { Inbox } from "./inbox"
+import { Inbox, type InboxRun } from "./inbox"
 import { preparePrompt, Routines, wakeForDoes } from "./routines"
 import { SkillDrafts } from "./skill-drafts"
 import { personalBot } from "./bots"
@@ -571,23 +571,29 @@ export class Operations {
     }
   }
 
-  private async activeRuns(options: RequestOptions) {
-    const runs: Record<string, { run_public_id: string; status: string }> = {}
+  private async activeRuns(workspace: string, options: RequestOptions) {
+    const runs: Record<string, InboxRun> = {}
+    const space = this.member.workspace(workspace)
+    const hosts = this.application.lifecycle.hostsSnapshot().filter((host) => host.workspace === workspace)
 
     await Promise.all(
-      this.application.lifecycle.hostsSnapshot().map(async (host) => {
-        const space = this.member.workspace(host.workspace)
-        const info = await space.conversation(host.conversation).fetch(options)
+      hosts.map(async (host) => {
+        const conversation = space.conversation(host.conversation)
+        const info = await conversation.fetch(options)
 
         if (!info.active_turn_public_id) return
 
-        const turn = await space.conversation(host.conversation).turns.fetch(info.active_turn_public_id, {}, options)
+        const turn = await conversation.turns.fetch(info.active_turn_public_id, {}, options)
         const run = (turn.running_variant ?? turn.active_variant)?.run_public_id
 
         if (!run) return
+        const current = await space.run(run).fetch(options)
+
         runs[host.conversation] = {
           run_public_id: run,
-          status: (await this.followerRun(host.workspace, run, options)).status,
+          status: current.status,
+          turn_status: turn.status,
+          attention: current.attention?.reason,
         }
       }),
     )
@@ -814,15 +820,21 @@ export class Operations {
       }
     }
     if (input.action === "inbox") {
-      const [overview, activeRuns] = await Promise.all([this.channels.overview(), this.activeRuns(options)])
+      const [overview, activeRuns] = await Promise.all([
+        this.application.channels.overview(),
+        this.activeRuns(selected, options),
+      ])
 
       return {
-        inbox: await this.inbox.partition({
-          client: this.member,
-          workspace_public_id: selected,
-          active_runs: activeRuns,
-          desk_public_id: overview.desks[selected],
-        }),
+        inbox: await this.inbox.partition(
+          {
+            client: this.member,
+            workspace_public_id: selected,
+            active_runs: activeRuns,
+            desk_public_id: overview.desks[selected],
+          },
+          options,
+        ),
       }
     }
     if (input.action === "inbox.snooze")
@@ -834,11 +846,10 @@ export class Operations {
         }),
       }
     if (input.action === "inbox.done")
-      return this.inbox.complete({
-        client: this.member,
-        workspace_public_id: selected,
-        conversation_public_id: input.conversation,
-      })
+      return this.inbox.complete(
+        { client: this.member, workspace_public_id: selected, conversation_public_id: input.conversation },
+        options,
+      )
     if (input.action === "inbox.read")
       return {
         inbox_entry: await this.inbox.markRead({
