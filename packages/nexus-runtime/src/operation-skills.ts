@@ -1,24 +1,29 @@
 import { NotFound, type Client, type RequestOptions } from "@cybros/agent"
 import { Schema } from "effect"
+import { ConflictError } from "@opencode/protocol/errors"
 import type { Environments } from "./environments"
+
+const Revision = Schema.Struct({ collection: Schema.NonEmptyString, id: Schema.NonEmptyString, version: Schema.Int })
+const Reviewed = Schema.Union([
+  Revision,
+  Schema.Struct({ collection: Schema.NonEmptyString, id: Schema.Null, version: Schema.Null }),
+])
+const Skill = { scope: Schema.Literals(["agent", "workspace"]), name: Schema.NonEmptyString }
 
 export const SkillOperation = Schema.Union([
   Schema.Struct({ action: Schema.Literal("skills") }),
-  Schema.Struct({
-    action: Schema.Literals(["skill.show", "skill.remove"]),
-    scope: Schema.Literals(["agent", "workspace"]),
-    name: Schema.NonEmptyString,
-  }),
+  Schema.Struct({ action: Schema.Literal("skill.show"), ...Skill }),
+  Schema.Struct({ action: Schema.Literal("skill.remove"), reviewed: Schema.optional(Revision), ...Skill }),
   Schema.Struct({
     action: Schema.Literal("skill.push"),
-    scope: Schema.Literals(["agent", "workspace"]),
-    name: Schema.NonEmptyString,
+    reviewed: Schema.optional(Reviewed),
+    ...Skill,
     description: Schema.String,
     content: Schema.String,
   }),
 ])
 
-/** Read each remote revision once; a conflicting writer is never silently overwritten. */
+/** Editors submit their reviewed revision. One-shot CLI commands read the revision before writing. */
 export async function skillOperation(
   client: Client,
   workspace: string,
@@ -52,23 +57,34 @@ export async function skillOperation(
   }
   const collection = await defaultCollection(input.scope)
 
+  if (input.action !== "skill.show" && input.reviewed && collection?.public_id !== input.reviewed.collection)
+    throw new ConflictError({ message: "The default skill collection changed. Refresh to review it." })
+
   if (!collection) throw new Error("The default memory collection is unavailable.")
 
   const documents = client.memoryCollections.documents(collection.public_id)
   const path = "skills/" + input.name
-  const current = await documents.read(path, options).catch((error: unknown) => {
-    if (input.action === "skill.push" && error instanceof NotFound && error.code === "memory_not_found") return null
+  if (input.action === "skill.show") return documents.read(path, options)
 
-    throw error
-  })
+  const current = input.reviewed
+    ? undefined
+    : await documents.read(path, options).catch((error: unknown) => {
+        if (input.action === "skill.push" && error instanceof NotFound && error.code === "memory_not_found") return null
 
-  if (input.action === "skill.show") return current
+        throw error
+      })
+
+  const condition = {
+    expected_public_id: input.reviewed ? input.reviewed.id : (current?.public_id ?? null),
+    expected_lock_version: input.reviewed ? input.reviewed.version : (current?.lock_version ?? null),
+  }
   if (input.action === "skill.remove") {
-    if (!current) throw new Error("The skill does not exist.")
+    if (condition.expected_public_id === null || condition.expected_lock_version === null)
+      throw new Error("The skill does not exist.")
 
     await documents.delete(
       path,
-      { expected_public_id: current.public_id, expected_lock_version: current.lock_version },
+      { expected_public_id: condition.expected_public_id, expected_lock_version: condition.expected_lock_version },
       options,
     )
     return { deleted: path }
@@ -81,8 +97,7 @@ export async function skillOperation(
       path,
       content: input.content,
       description: input.description,
-      expected_public_id: current?.public_id ?? null,
-      expected_lock_version: current?.lock_version ?? null,
+      ...condition,
     },
     options,
   )

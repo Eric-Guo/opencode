@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import type { JsonObject } from "@cybros/agent"
-import { conversationMemory } from "../src/memory-commands"
+import { boundMemory, conversationMemory } from "../src/memory-commands"
 import { storeFixture } from "./fixture/store"
 
 test.each(["same binding", "changed binding"])("conversation memory first write with %s", async (mode) => {
@@ -175,6 +175,57 @@ test.each(["same binding", "changed binding"])("conversation memory first write 
       },
     ])
     expect(requests.filter((request) => request.endsWith("/memory/edit"))).toHaveLength(1)
+  } finally {
+    fixture.server.stop(true)
+  }
+})
+
+test("Personal Desk lists all bound collections and submits the reviewed identity even after a rebind", async () => {
+  const target = { workspace: "workspace", conversation: "desk" }
+  const rows = ["speaker", "agent", "conversation", "workspace"].map((scope) => ({
+    path: scope + "/note",
+    public_id: "doc-" + scope,
+    collection_public_id: "col-" + scope,
+    lock_version: 4,
+    bytesize: 5,
+    content: "draft",
+    written_at: "2026-11-18T00:00:00Z",
+  }))
+  const requests: string[] = []
+  const fixture = storeFixture(async (request) => {
+    const route = new URL(request.url).pathname.replace("/agent_api/v1/workspaces/workspace/conversations/desk/", "")
+    requests.push(route)
+    if (route === "memory" && request.method === "GET") return Response.json({ memory: rows })
+    if (route === "memory/show") return Response.json({ memory: rows[0] })
+    const { memory } = (await request.json()) as { memory: JsonObject }
+    expect(memory).toMatchObject({
+      path: rows[0].path,
+      expected_public_id: rows[0].public_id,
+      expected_collection_public_id: rows[0].collection_public_id,
+      expected_lock_version: 4,
+    })
+    return Response.json({ error: { code: "stale_object" } }, { status: 409 })
+  })
+  try {
+    expect(await boundMemory(fixture.client, { ...target, action: "memory.conversation.list" })).toMatchObject(
+      rows.map(({ path, collection_public_id }) => ({ path, collection_public_id })),
+    )
+    const row = await boundMemory(fixture.client, { ...target, action: "memory.conversation.read", path: rows[0].path })
+    expect(row).toMatchObject(rows[0])
+    const reviewed = {
+      ...target,
+      path: rows[0].path,
+      id: rows[0].public_id,
+      collection: rows[0].collection_public_id,
+      version: 4,
+    }
+    await expect(
+      boundMemory(fixture.client, { ...reviewed, action: "memory.conversation.write", content: "mine" }),
+    ).rejects.toMatchObject({ status: 409 })
+    await expect(
+      boundMemory(fixture.client, { ...reviewed, action: "memory.conversation.delete" }),
+    ).rejects.toMatchObject({ status: 409 })
+    expect(requests).toEqual(["memory", "memory/show", "memory", "memory/delete"])
   } finally {
     fixture.server.stop(true)
   }

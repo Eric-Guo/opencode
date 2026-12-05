@@ -2415,7 +2415,7 @@ export function make(options: ClientOptions) {
               },
               body: input["payload"],
               successStatus: 200,
-              declaredStatuses: [400, 401, 403, 503],
+              declaredStatuses: [400, 401, 403, 409, 503],
               empty: false,
             },
             requestOptions,

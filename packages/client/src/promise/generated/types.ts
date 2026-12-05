@@ -6143,6 +6143,32 @@ export type ExperimentalNexusManageInput = {
             }
           | { readonly action: "deployment.log"; readonly id: string; readonly cursor?: string | null }
       }
+    | { readonly action: "memory.conversation.list"; readonly workspace: string; readonly conversation: string }
+    | {
+        readonly action: "memory.conversation.read"
+        readonly workspace: string
+        readonly conversation: string
+        readonly path: string
+      }
+    | {
+        readonly action: "memory.conversation.write"
+        readonly workspace: string
+        readonly conversation: string
+        readonly path: string
+        readonly content: string
+        readonly collection: string | null
+        readonly id: string | null
+        readonly version: number | null
+      }
+    | {
+        readonly action: "memory.conversation.delete"
+        readonly workspace: string
+        readonly conversation: string
+        readonly path: string
+        readonly collection: string
+        readonly id: string
+        readonly version: number
+      }
     | { readonly action: "login.device" }
     | {
         readonly action: "extension.configure"

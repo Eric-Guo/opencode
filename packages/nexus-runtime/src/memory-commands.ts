@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util"
 import { APIError, type Client, type MemoryBindings } from "@cybros/agent"
+import type { ConversationMemoryCommand } from "@opencode/protocol/nexus-command"
 import { Schema } from "effect"
 
 const usage = "Use memory ls [PATH], read PATH, write PATH TEXT, edit JSON, grep PATTERN, or delete PATH."
@@ -74,6 +75,27 @@ export async function conversationMemory(
   }
   await memory.delete(path, version, options)
   return { value: { path }, text: "Delete completed: " + path }
+}
+
+/** The member's conversation binding resolves each logical path. An editor supplies the exact revision it reviewed. */
+export async function boundMemory(client: Client, input: typeof ConversationMemoryCommand.Type) {
+  const memory = client.workspace(input.workspace).conversation(input.conversation).memory()
+  if (input.action === "memory.conversation.list") return memory.list()
+  if (input.action === "memory.conversation.read") return memory.read(input.path)
+  if ((input.id === null) !== (input.version === null) || (input.id !== null && input.collection === null))
+    throw new Error("An existing document requires the reviewed collection, document ID and lock version.")
+
+  const condition = {
+    expected_collection_public_id:
+      input.collection ?? (await writableMemoryCollection(client, () => memory.bindings(), input.path, {})),
+    expected_public_id: input.id,
+    expected_lock_version: input.version,
+  }
+  if (input.action === "memory.conversation.write")
+    return memory.write({ path: input.path, content: input.content, ...condition })
+
+  await memory.delete(input.path, { ...condition, expected_public_id: input.id, expected_lock_version: input.version })
+  return null
 }
 
 async function writableMemoryCollection(
