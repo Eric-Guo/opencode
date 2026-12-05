@@ -749,9 +749,9 @@ export class Bots {
       await document.change((current) => ({ ...current!, pending: { ...current!.pending!, selected } }))
 
     const chat = this.member.workspace(selected.workspace_public_id).conversation(selected.public_id)
-    const info = await chat.fetch()
+    const fetched = await chat.fetch()
+    const info = fetched.archived_at ? await chat.unarchive() : fetched
 
-    if (info.archived_at) await chat.unarchive()
     if (info.metadata["opencode.bot"] !== id || (id === personalBot && !isPersonalDesk(info)))
       await chat.update({
         metadata: {
