@@ -10,6 +10,7 @@ import {
   type AccessEntry,
   type CheckpointRestoration,
   type Client,
+  type ExecutorClient,
   type RequestOptions,
   type Step,
   type TurnPage,
@@ -53,6 +54,20 @@ export const RunsOperation = Schema.Struct({
   status: Schema.optional(Schema.String),
 })
 
+export const CreateRunOperation = Schema.Struct({
+  action: Schema.Literal("run.create"),
+  ...Workspace,
+  ...Key,
+  prompt: Schema.NonEmptyString.check(Schema.isPattern(/\S/)),
+  model: Schema.optional(Schema.NonEmptyString),
+  preset: Schema.optional(Schema.NonEmptyString),
+  runner: Schema.optional(Schema.NullOr(Schema.NonEmptyString)),
+  directory: Schema.optional(Schema.NonEmptyString),
+  instructions: Schema.optional(Schema.String),
+  code_mode: Schema.optional(Schema.Boolean),
+  prompt_mechanism: Schema.optional(Schema.Literals(["default", "raw", "assembly"])),
+})
+
 export const SideOperation = Schema.Struct({
   action: Schema.Literal("side"),
   ...Workspace,
@@ -67,6 +82,8 @@ export const SideOperation = Schema.Struct({
 
 export const Operation = Schema.Union([
   SkillOperation,
+  CreateRunOperation,
+  Schema.Struct({ action: Schema.Literal("asks") }),
   Schema.Struct({ action: Schema.Literals(["identity", "rules"]) }),
   Schema.Struct({ action: Schema.Literal("followers"), side: Schema.optional(Schema.Boolean) }),
   Schema.Struct({ action: Schema.Literal("adaptations"), model: Schema.optional(Schema.String) }),
@@ -278,7 +295,11 @@ export const Operation = Schema.Union([
     representation: Schema.optional(Schema.Literals(["thumbnail", "preview"])),
   }),
   Schema.Struct({ action: Schema.Literal("prompt.show"), slot: Schema.optional(Schema.String) }),
-  Schema.Struct({ action: Schema.Literal("terminal.list"), workspace: Schema.optional(Schema.NonEmptyString), ...Page }),
+  Schema.Struct({
+    action: Schema.Literal("terminal.list"),
+    workspace: Schema.optional(Schema.NonEmptyString),
+    ...Page,
+  }),
   Schema.Struct({
     action: Schema.Literal("terminal.open"),
     workspace: Schema.optional(Schema.NonEmptyString),
@@ -520,6 +541,7 @@ export const Operation = Schema.Union([
     action: Schema.Literal("resolve"),
     ...Task,
     answer: Schema.Record(Schema.String, Schema.MutableJson),
+    token: Schema.optional(Schema.String),
   }),
 ])
 
@@ -529,10 +551,13 @@ export class Operations {
     private readonly member: Client,
     private readonly application: NexusApplication,
     private readonly identity: { workspace: string; agent: string; runner: string },
+    private readonly executor?: ExecutorClient,
   ) {}
 
   private get channels() {
-    return this.member === this.application.client ? this.application.channels : new Channels(this.member.profile.storeEntries)
+    return this.member === this.application.client
+      ? this.application.channels
+      : new Channels(this.member.profile.storeEntries)
   }
 
   private get inbox() {
@@ -615,6 +640,41 @@ export class Operations {
     const input = Schema.decodeUnknownSync(Operation)(value)
     const selected = "workspace" in input ? (input.workspace ?? this.identity.workspace) : this.identity.workspace
     const workspace = this.member.workspace(selected)
+
+    if (input.action === "asks") {
+      if (!this.executor) throw new Error("The Nexus executor is disconnected.")
+      const page = await this.executor.inbox.list({ limit: 200 }, options)
+
+      return {
+        asks: page.items.flatMap((row) => {
+          if (row.kind !== "ask" && row.kind !== "approval") return []
+          return [
+            {
+              kind: row.kind,
+              workspace_public_id: row.workspace_public_id,
+              ...(row.conversation_public_id ? { conversation_public_id: row.conversation_public_id } : {}),
+              run_public_id: row.run_public_id,
+              task_key: row.task_key,
+              ...(row.deadline_at ? { deadline_at: row.deadline_at } : {}),
+              ...(row.kind === "ask"
+                ? {
+                    ...(row.prompt === null ? {} : { prompt: row.prompt }),
+                    ...(row.fields === null ? {} : { fields: row.fields }),
+                  }
+                : {
+                    tool_name: row.tool_name,
+                    tool_input: row.tool_input,
+                    effect_profile: row.effect_profile,
+                    ...(row.tool_alias ? { tool_alias: row.tool_alias } : {}),
+                    ...(row.target ? { target: row.target } : {}),
+                  }),
+            },
+          ]
+        }),
+      }
+    }
+    if (input.action === "run.create")
+      return this.application.createRun({ ...input, workspace: selected }, this.member, options)
 
     if (input.action === "identity") return this.identity
     if (input.action === "terminal.list") return listTerminalRuns(workspace, input.after, options)
@@ -816,7 +876,10 @@ export class Operations {
     if (input.action === "runs") return this.runs(input, [], options)
 
     if (input.action === "personal_desk") {
-      if (this.member !== this.application.client && (await this.member.workspaces.fetch(selected, options)).state !== "active")
+      if (
+        this.member !== this.application.client &&
+        (await this.member.workspaces.fetch(selected, options)).state !== "active"
+      )
         throw new Error("Select an active workspace before opening its Personal Desk.")
       const runner =
         input.attach_runner === true
@@ -825,9 +888,10 @@ export class Operations {
       const conversation = await this.application.bots.personalDesk(selected, runner, options)
 
       return {
-        conversation: this.member === this.application.client
-          ? conversation
-          : await workspace.conversation(conversation.public_id).fetch(options),
+        conversation:
+          this.member === this.application.client
+            ? conversation
+            : await workspace.conversation(conversation.public_id).fetch(options),
       }
     }
     if (input.action === "inbox") {
@@ -876,7 +940,11 @@ export class Operations {
       ])
 
       return {
-        channels: { ...overview, active_adapters: this.application.channels.registeredPrefixes(), outbox_messages: outbox },
+        channels: {
+          ...overview,
+          active_adapters: this.application.channels.registeredPrefixes(),
+          outbox_messages: outbox,
+        },
       }
     }
     if (input.action === "channels.source") return { source: await this.channels.upsertSource(input) }
@@ -923,7 +991,9 @@ export class Operations {
         }),
       }
     if (input.action === "subscriptions")
-      return { thread_subscriptions: await workspace.conversation(input.conversation).threadSubscriptions.list(options) }
+      return {
+        thread_subscriptions: await workspace.conversation(input.conversation).threadSubscriptions.list(options),
+      }
     if (input.action === "subscriptions.create")
       return {
         thread_subscription: await workspace
@@ -1449,7 +1519,8 @@ export class Operations {
             { content: input.content, resolution_token: input.token, outcome: input.outcome },
             options,
           )
-        if (input.action === "resolve") return task.resolve({ answer: input.answer }, options)
+        if (input.action === "resolve")
+          return task.resolve({ answer: input.answer, resolution_token: input.token }, options)
         if (input.action === "task.cancel") return task.cancel(options)
         if (input.action === "task.compact") return task.compact(options)
         if (input.action === "request") return task.request(options)

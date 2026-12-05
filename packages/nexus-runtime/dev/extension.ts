@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import type { ExtensionAPI } from "../src/extension-manager"
-import { RunsOperation } from "../src/operations"
+import { CreateRunOperation, RunsOperation } from "../src/operations"
 import { DevelopmentStreams } from "./streams"
 
 /** Source-only development surface, loaded explicitly through OPENCODE_NEXUS_EXTENSIONS. */
@@ -22,6 +22,16 @@ export function register(api: ExtensionAPI) {
       return Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))(JSON.stringify({ conversations, runs }))
     }
     const operations = api.application().operations
+    if (action === "run.create") {
+      const target = Schema.decodeUnknownSync(CreateRunOperation)(input)
+      const application = api.application()
+      const workspace = target.workspace ?? application.identity.workspace
+      const result = await application.createRun({ ...target, workspace }, undefined, { signal: api.signal })
+      const follower = application.realtimeAvailable
+        ? await streams.attachRun(workspace, result.run.public_id)
+        : undefined
+      return Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))(JSON.stringify({ ...result, follower }))
+    }
     const result =
       action === "runs"
         ? await operations.runs(Schema.decodeUnknownSync(RunsOperation)(input), streams.followedRuns(), {

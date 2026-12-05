@@ -84,6 +84,7 @@ type Pairing = { code: string; url: string }
 type Connection = {
   profileDigest?: string
   profileWrites: Promise<void>
+  executor: ExecutorClient
   configuration: AgentConfigurationInput
   member: Client
   candidates: ReadonlySet<string>
@@ -707,6 +708,7 @@ export class NexusRuntime {
           .digest("hex")
         const active: Connection = {
           profileWrites: Promise.resolve(),
+          executor,
           member,
           configuration,
           candidates: new Set([runner, ...candidates.map((row) => row.public_id)]),
@@ -749,6 +751,7 @@ export class NexusRuntime {
               summarizer: this.summarizer,
             }),
             join(this.storage, "admissions", admissionScope),
+            executor,
           ),
         }
         await this.declareProfile(active, { signal })
@@ -1382,10 +1385,15 @@ export class NexusRuntime {
     }
     if (command.action === "application.operation") {
       const operation = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Json))(command.operation)
-      const result = await new Operations(member, active.application, {
-        ...active.identity,
-        workspace: command.workspace ?? active.identity.workspace,
-      }).command(operation)
+      const result = await new Operations(
+        member,
+        active.application,
+        {
+          ...active.identity,
+          workspace: command.workspace ?? active.identity.workspace,
+        },
+        token ? undefined : active.executor,
+      ).command(operation)
 
       return result ?? null
     }

@@ -1,6 +1,7 @@
 import { Channels } from "./channels"
 import { TURN_POSITION_CEILING } from "./history"
 import { executionSnapshot } from "./execution"
+import { Conflict, Steps } from "@cybros/agent"
 import type {
   AgentConfigurationInput,
   Client,
@@ -8,8 +9,10 @@ import type {
   CreateInput,
   ExecutionSnapshot,
   EstimateInput,
+  ExecutorClient,
   JsonObject,
   RequestOptions,
+  ServedTool,
   ToolDefinition,
 } from "@cybros/agent"
 import { Schema } from "effect"
@@ -20,7 +23,7 @@ import { setTimeout } from "node:timers/promises"
 import { Presets } from "./presets"
 import { Bots } from "./bots"
 import { InputAdmissions } from "./admission"
-import { Operations } from "./operations"
+import { Operations, type CreateRunOperation } from "./operations"
 import { addressedAgent, foreignInput } from "./foreign-admission"
 import type { McpDirectory, PresetInventory } from "./preset-mcp"
 import { MemoryReviews } from "./memory-review"
@@ -28,8 +31,8 @@ import { InferenceFollowers } from "./inference"
 import { Until, untilParagraph } from "./until"
 import { TurnLifecycle } from "./turn-lifecycle"
 import { boundRootDescription, Environments } from "./environments"
-import { memoryContext } from "./speakers"
 import { SideConversations, sideLeads, sideReadTools, type SideOpening } from "./sides"
+import { memoryContext, ownerSpeaker } from "./speakers"
 import { StoreDocument } from "./document"
 import { ConversationTitles } from "./conversation-titles"
 import { Runners } from "./runners"
@@ -115,6 +118,7 @@ export class NexusApplication {
       summarizer?: (policy: AgentConfigurationInput["compaction_policy"]) => string | null
     } = () => ({ code_mode: true, subagent: true, title_model: null }),
     admissionDirectory?: string,
+    executor?: ExecutorClient,
   ) {
     this.inference = new InferenceFollowers(member, realtimeFactory)
     this.titles = new ConversationTitles(member, () => this.defaults().title_model)
@@ -122,7 +126,7 @@ export class NexusApplication {
     this.runners = new Runners(member, identity.runner)
     this.workspaces = new Workspaces(member)
     this.channels = new Channels(member.profile.storeEntries)
-    this.operations = new Operations(member, this, identity)
+    this.operations = new Operations(member, this, identity, executor)
     this.admissions = new InputAdmissions(
       member,
       hooks,
@@ -207,6 +211,118 @@ export class NexusApplication {
     return { ...opened, ...accepted }
   }
 
+  async createRun(
+    input: typeof CreateRunOperation.Type & { workspace: string },
+    author = this.member,
+    options: RequestOptions = {},
+  ) {
+    const prepared = await this.prepare(input.preset)
+    const model = input.model ?? prepared.model
+    if (!model) throw new Error("Select a model before submitting input.")
+
+    const runner = input.runner === undefined ? await this.runners.default() : input.runner
+    const mechanism = input.prompt_mechanism ?? "raw"
+    const codeMode = input.code_mode ?? this.defaults().code_mode
+    const configuration = prepared.declaration
+    const candidates = runner ? await author.executors.list({ role: "runner" }, options) : []
+    const runnerInfo = candidates.find((row) => row.public_id === runner)
+    if (runner && !runnerInfo) throw new Error("The selected runner is unavailable.")
+    const runnerRoot = runnerInfo?.services.runner?.environment.root
+    const context = runner ? this.environment?.()[runner] : undefined
+    const localRoot = context?.["opencode.directory"]
+    const root = typeof localRoot === "string" ? localRoot : typeof runnerRoot === "string" ? runnerRoot : undefined
+    const directory = input.directory ?? root
+    if (input.directory && !runner) throw new Error("A run directory requires a selected runner.")
+    const paths = directory && runner ? await this.environments.validate(directory, [], runner) : undefined
+    const executor_contexts =
+      runner && paths ? { [runner]: { ...context, "opencode.environment": { ...paths, anchor: null } } } : undefined
+    const assemblyInput = {
+      tool_definitions:
+        configuration.tool_definitions?.filter(
+          (tool) =>
+            codeMode ||
+            (!("name" in tool && tool.name === "code") &&
+              !(
+                "function" in tool &&
+                tool.function &&
+                typeof tool.function === "object" &&
+                !Array.isArray(tool.function) &&
+                tool.function.name === "code"
+              )),
+        ) ?? [],
+      kernel_tools: configuration.kernel_tools ?? [],
+      runner_executor_public_ids: runner ? [...new Set([runner, ...candidates.map((row) => row.public_id)])] : [],
+      runner_tool_names: codeMode
+        ? (configuration.runner_tool_names ?? undefined)
+        : await standaloneRunnerToolNames(configuration.runner_tool_names, runnerInfo?.services.runner?.tools ?? []),
+      mcp_tools: configuration.mcp_tools ?? [],
+    }
+    const assembly = await author.tools.assemble(
+      { default_runner_executor_public_id: runner, configuration: assemblyInput },
+      options,
+    )
+    const tools = Schema.decodeUnknownSync(
+      Schema.Array(
+        Schema.Struct({
+          name: Schema.optional(Schema.String),
+          function: Schema.optional(Schema.Struct({ name: Schema.String })),
+        }),
+      ),
+    )(assembly.tool_definitions).flatMap((tool) => tool.function?.name ?? tool.name ?? [])
+    const lead = [
+      paths ? "Relative paths resolve from " + paths.root + "." : undefined,
+      input.instructions,
+      this.defaults().hints?.(model),
+      "Carry out this standalone assignment and report its result.",
+    ]
+      .filter(Boolean)
+      .join("\n\n")
+    const model_selection = {
+      source: input.model ? ("explicit" as const) : ("default" as const),
+      constraint: input.model ? ("route" as const) : ("any" as const),
+      model,
+      alternatives: [],
+    }
+    const workspace = author.workspace(input.workspace)
+    const created = await workspace.runs.create(
+      {
+        steps: [
+          Steps.model({
+            prompt: mechanism === "raw" ? input.prompt : [lead, input.prompt].filter(Boolean).join("\n\n"),
+            ...(mechanism === "raw"
+              ? { instructions: [prepared.instructions, lead].filter(Boolean).join("\n\n") }
+              : {}),
+            model: { model },
+            key: "work",
+            executor_contexts,
+            tools: assemblyInput.tool_definitions.length ? assemblyInput.tool_definitions : undefined,
+            kernel_tools: assemblyInput.kernel_tools,
+            runner_executor_public_ids: assemblyInput.runner_executor_public_ids,
+            runner_tool_names: assemblyInput.runner_tool_names,
+            mcp_tools: assemblyInput.mcp_tools,
+          }),
+        ],
+        approval_mode: configuration.approval_mode ?? "ask",
+        approval_rules: configuration.approval_rules ?? [],
+        prompt_mechanism: mechanism,
+        model_selection,
+        fallback_models: prepared.fallback_models,
+        default_runner_executor_public_id: runner,
+        speaker_public_id: await ownerSpeaker(author, this.identity.agent, options),
+      },
+      { ...options, idempotencyKey: input.key },
+    )
+    const run = await workspace
+      .run(created.run.public_id)
+      .start(options)
+      .catch((error: unknown) => {
+        if (created.replayed && error instanceof Conflict && error.code === "not_startable") return created.run
+        throw error
+      })
+
+    return { run, tools }
+  }
+
   async watch(signal: AbortSignal) {
     const stopped = new AbortController()
     const combined = AbortSignal.any([signal, stopped.signal])
@@ -274,6 +390,8 @@ export class NexusApplication {
     const resolved = await this.presets.resolve(base, preset, inherited, current)
 
     return {
+      declaration: resolved.configuration,
+      instructions: resolved.instructions,
       agent_configuration: Schema.decodeUnknownSync(
         Schema.fromJsonString(Schema.Record(Schema.String, Schema.MutableJson)),
       )(
@@ -822,4 +940,14 @@ export class NexusApplication {
 
     options.signal?.throwIfAborted()
   }
+}
+
+async function standaloneRunnerToolNames(allowed: AgentConfigurationInput["runner_tool_names"], served: ServedTool[]) {
+  if (allowed) return allowed.filter((name) => name !== "code")
+  const { operatorTools } = await import("./runner")
+  const excluded = new Set(["code", "process_log", ...operatorTools.map((tool) => tool.name)])
+
+  return served
+    .filter((tool) => tool.description && tool.input_schema && !tool.mcp && !excluded.has(tool.name))
+    .map((tool) => tool.name)
 }

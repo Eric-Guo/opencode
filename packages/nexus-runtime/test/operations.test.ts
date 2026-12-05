@@ -2,8 +2,9 @@ import { expect, test } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { JsonObject } from "@cybros/agent"
+import { ExecutorClient, type JsonObject } from "@cybros/agent"
 import { NexusApplication } from "../src/application"
+import { Operations } from "../src/operations"
 import { Configuration } from "../src/configuration"
 import { ExtensionManager } from "../src/extension-manager"
 import { register } from "../dev/extension"
@@ -498,6 +499,187 @@ test("rewind refuses a Bot and fresh history mutations refuse an active turn bef
     await expect(app.operations.command(rewind)).rejects.toThrow("conversation_busy")
     await expect(app.operations.command({ ...rewind, action: "regenerate" })).rejects.toThrow("conversation_busy")
     expect(writes).toHaveLength(1)
+  } finally {
+    fixture.server.stop(true)
+  }
+})
+
+test("global asks preserve executor inbox order and structured answers settle through the member door", async () => {
+  const identity = { workspace: "default", agent: "main", runner: "runner" }
+  const resolutions: unknown[] = []
+  const deadline_at = "2026-09-08T00:00:00Z"
+  const pending = { workspace_public_id: "original", run_public_id: "work", deadline_at }
+  const inbox = { conversation_public_id: null, parent_public_id: null, claimed: false }
+  const fields = [{ name: "enabled", type: "boolean", label: "Enable?" }]
+  const effect_profile = { kind: "write", destructive: true, effect_scope: "open" }
+  const fixture = storeFixture(async (request) => {
+    const url = new URL(request.url)
+    if (url.pathname.endsWith("/executor/inbox")) {
+      expect(url.searchParams.get("limit")).toBe("200")
+      return Response.json({
+        tasks: [
+          {
+            ...inbox,
+            ...pending,
+            kind: "approval",
+            task_key: "review",
+            tool_name: "write",
+            tool_input: { file: "a" },
+            effect_profile,
+          },
+          { ...inbox, ...pending, kind: "tool_call", task_key: "write" },
+          { ...inbox, ...pending, kind: "ask", task_key: "question", prompt: "Proceed?", fields },
+        ],
+        pagination: { next_after: null },
+      })
+    }
+    if (url.pathname.endsWith("/original/runs/work"))
+      return Response.json({ run: { public_id: "work", status: "running" } })
+    if (url.pathname.endsWith("/original/runs/work/tasks/question/resolution")) {
+      resolutions.push(await request.json())
+      return Response.json({
+        task: { key: "question", kind: "ask_task", status: "completed", lifetime: "run", wake: "none" },
+      })
+    }
+  })
+
+  try {
+    const application = new NexusApplication(fixture.client, identity, () => ({}))
+    const executor = new ExecutorClient({ baseURL: fixture.server.url.origin, credential: "fixture" })
+    const operations = new Operations(fixture.client, application, identity, executor)
+    expect(await operations.command({ action: "asks" })).toEqual({
+      asks: [
+        {
+          ...pending,
+          kind: "approval",
+          task_key: "review",
+          tool_name: "write",
+          tool_input: { file: "a" },
+          effect_profile,
+        },
+        { ...pending, kind: "ask", task_key: "question", prompt: "Proceed?", fields },
+      ],
+    })
+    const answer = { enabled: false, count: 0, text: "", choices: [] }
+
+    expect(
+      await operations.command({
+        action: "resolve",
+        workspace: "original",
+        run: "work",
+        task: "question",
+        answer,
+      }),
+    ).toMatchObject({ key: "question", status: "completed" })
+    expect(resolutions).toEqual([{ answer }])
+  } finally {
+    fixture.server.stop(true)
+  }
+})
+
+test.each(["declared", "discovered"])("standalone author captures the model and %s runner tools", async (source) => {
+  const identity = { workspace: "default", agent: "main", runner: "local" }
+  const creations: unknown[] = []
+  const tool = { type: "function", function: { name: "write" } }
+  const rules = [{ tool: "write", verdict: "ask" }] as const
+  const run = { public_id: "run", workspace_public_id: "original", status: "pending" }
+  const fixture = storeFixture(async (request) => {
+    const url = new URL(request.url)
+    const path = url.pathname
+    if (path.endsWith("/tools/assembly")) return Response.json({ tool_definitions: [tool], environment: {} })
+    if (path.endsWith("/profile/ingress_speakers"))
+      return Response.json({
+        ingress_speaker: {
+          public_id: "owner-speaker",
+          kind: "ingress",
+          channel_key: "rho:main",
+          external_id: "owner",
+          display_name: "Owner",
+        },
+      })
+    if (path.endsWith("/executors"))
+      return Response.json({
+        executors: [
+          {
+            public_id: "remote",
+            kind: "agent",
+            status: "active",
+            presence: "online",
+            service_roles: ["runner"],
+            services: {
+              runner: {
+                environment: { root: "/project" },
+                tools: ["write", "read", "code", "git_review"].map((name) => ({
+                  name,
+                  description: name,
+                  input_schema: { type: "object" },
+                  effect_profile: {},
+                })),
+                documents: [],
+              },
+            },
+          },
+        ],
+      })
+    if (path.endsWith("/original/runs")) {
+      expect(request.headers.get("idempotency-key")).toBe("creation")
+      creations.push(await request.json())
+      return Response.json(
+        { run, receipt: { accepted_task_keys: [], steps: [], resolution_tokens: {} } },
+        { status: 201 },
+      )
+    }
+    if (path.endsWith("/original/runs/run/start")) return Response.json({ run: { ...run, status: "running" } })
+  })
+
+  try {
+    const app = new NexusApplication(fixture.client, identity, () => ({
+      default_model: "provider/default",
+      fallback_models: ["provider/reserve"],
+      tool_definitions: [tool, { type: "function", function: { name: "code" } }],
+      runner_tool_names: source === "declared" ? ["write", "code"] : undefined,
+      approval_mode: "rules",
+      approval_rules: [...rules],
+    }))
+    expect(
+      await app.operations.command({
+        action: "run.create",
+        workspace: "original",
+        key: "creation",
+        runner: "remote",
+        model: "provider/selected",
+        code_mode: false,
+        prompt: "Write a note",
+        instructions: "Keep it brief",
+      }),
+    ).toMatchObject({ run: { public_id: "run", status: "running" }, tools: ["write"] })
+    expect(creations).toMatchObject([
+      {
+        run: {
+          steps: [
+            {
+              model: {
+                model: { model: "provider/selected" },
+                key: "work",
+                prompt: "Write a note",
+                instructions: expect.stringContaining("Keep it brief"),
+                tools: [tool],
+                runner_tool_names: source === "declared" ? ["write"] : ["write", "read"],
+                executor_contexts: {
+                  remote: { "opencode.environment": { root: "/project", directories: [], anchor: null } },
+                },
+              },
+            },
+          ],
+          approval_mode: "rules",
+          approval_rules: rules,
+          model_selection: { source: "explicit", constraint: "route", model: "provider/selected" },
+          fallback_models: ["provider/reserve"],
+          default_runner_executor_public_id: "remote",
+          speaker_public_id: "owner-speaker",
+        },
+      },
+    ])
   } finally {
     fixture.server.stop(true)
   }
