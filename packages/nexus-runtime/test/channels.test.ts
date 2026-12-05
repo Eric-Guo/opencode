@@ -126,10 +126,7 @@ function channelFixture(fault?: (request: Request) => Promise<Response | undefin
       const existing = outboxByKey.get(key)
 
       if (existing)
-        return Response.json(
-          { outbox_message: existing },
-          { status: 200, headers: { "Idempotency-Replayed": "true" } },
-        )
+        return Response.json({ outbox_message: existing }, { status: 200, headers: { "Idempotency-Replayed": "true" } })
 
       const row = outboxRow({ public_id: "out-" + (outboxByKey.size + 1), ...input.outbox_message })
 
@@ -386,9 +383,9 @@ test("sources, event routines and attention policy validate and mutate the docum
       "source_key must match [a-z0-9][a-z0-9:._-]{0,63}",
     )
     await expect(channels.upsertSource({ source_key: "github", name: "" })).rejects.toThrow("source name is required")
-    await expect(
-      channels.upsertSource({ source_key: "github", name: "GitHub", accept_mode: "loud" }),
-    ).rejects.toThrow("accept_mode must be off, observe or auto")
+    await expect(channels.upsertSource({ source_key: "github", name: "GitHub", accept_mode: "loud" })).rejects.toThrow(
+      "accept_mode must be off, observe or auto",
+    )
     await expect(channels.removeSource("github")).rejects.toThrow("No channel source github")
 
     await channels.upsertSource({ source_key: "github", name: "GitHub" })
@@ -421,18 +418,18 @@ test("sources, event routines and attention policy validate and mutate the docum
     expect(removed.source_key).toBe("github")
     expect((await channels.sources()).map((row) => row.source_key)).toEqual(["telegram:conn-1"])
 
-    await expect(
-      channels.createEventRoutine({ name: "", source_key: "*", instructions: "Do it" }),
-    ).rejects.toThrow("routine name is required (max 128 bytes)")
+    await expect(channels.createEventRoutine({ name: "", source_key: "*", instructions: "Do it" })).rejects.toThrow(
+      "routine name is required (max 128 bytes)",
+    )
     await expect(
       channels.createEventRoutine({ name: "x".repeat(129), source_key: "*", instructions: "Do it" }),
     ).rejects.toThrow("routine name is required (max 128 bytes)")
     await expect(
       channels.createEventRoutine({ name: "Watch", source_key: "Bad Key", instructions: "Do it" }),
     ).rejects.toThrow("source_key must be * or a valid source identifier")
-    await expect(
-      channels.createEventRoutine({ name: "Watch", source_key: "*", instructions: "" }),
-    ).rejects.toThrow("instructions are required (max 8192 bytes)")
+    await expect(channels.createEventRoutine({ name: "Watch", source_key: "*", instructions: "" })).rejects.toThrow(
+      "instructions are required (max 8192 bytes)",
+    )
     await expect(
       channels.createEventRoutine({ name: "Watch", source_key: "*", instructions: "Do it", does: "maybe" }),
     ).rejects.toThrow("does must be act or check_in")
@@ -480,9 +477,9 @@ test("sources, event routines and attention policy validate and mutate the docum
     expect(removedRule.public_id).toBe(wildcard.public_id)
     expect((await channels.eventRules()).map((row) => row.public_id)).toEqual([rule.public_id])
 
-    await expect(
-      channels.updateAttentionPolicy({ quiet_hours: { start: "9:00" } }),
-    ).rejects.toThrow("quiet_hours start and end must use HH:MM (24-hour)")
+    await expect(channels.updateAttentionPolicy({ quiet_hours: { start: "9:00" } })).rejects.toThrow(
+      "quiet_hours start and end must use HH:MM (24-hour)",
+    )
     await expect(channels.updateAttentionPolicy({ daily_proactive_limit: 0 })).rejects.toThrow(
       "daily_proactive_limit must be between 1 and 100",
     )
@@ -1078,6 +1075,33 @@ test("outbox replays a saved terminal settlement after acknowledgement loss with
     expect(await fresh.drainOutbox(drain)).toEqual([{ public_id: "m1", outcome: "sent" }])
     expect(calls.settlements).toEqual([["m1", { action: "sent" }]])
     expect(sent).toBe(1)
+  } finally {
+    fixture.server.stop(true)
+  }
+})
+
+test("an adapter exception leaves settlement for the reclaimed send", async () => {
+  const { fixture, calls, state } = channelFixture()
+  const drain = { client: fixture.client, workspace_public_id: "ws-1" }
+  const channels = new Channels(fixture.client.profile.storeEntries)
+  const message = outboxRow({ public_id: "m1", channel_key: "telegram:conn-1" })
+  let attempts = 0
+
+  try {
+    state.claimable = [message]
+    Channels.registerAdapter("telegram", () => {
+      attempts++
+      throw new Error("adapter disconnected")
+    })
+
+    await expect(channels.drainOutbox(drain)).rejects.toThrow("adapter disconnected")
+    expect(calls.settlements).toEqual([])
+    state.claimable = [message]
+
+    const restarted = new Channels(fixture.client.profile.storeEntries)
+    expect(await restarted.drainOutbox(drain)).toEqual([{ public_id: "m1", outcome: "uncertain" }])
+    expect(attempts).toBe(1)
+    expect(calls.settlements).toEqual([["m1", { action: "dropped", reason: "delivery_uncertain" }]])
   } finally {
     fixture.server.stop(true)
   }

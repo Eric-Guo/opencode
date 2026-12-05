@@ -49,7 +49,7 @@ export function superagentTools(): ExtensionModule {
             kind: "write",
             destructive: false,
             effect_scope: "open",
-            idempotency: "intrinsic",
+            idempotency: "none",
             reconciliation: "none",
           },
           input_schema: {
@@ -88,13 +88,16 @@ export function superagentTools(): ExtensionModule {
         async execute(value, context) {
           const input = Schema.decodeUnknownSync(Dispatch)(value)
           const command = (operation: unknown) =>
-            api.application().operations.command(operation, { signal: context.signal }).then(
-              (result) => ({ content: JSON.stringify(result) }),
-              (error: unknown) => ({
-                content: error instanceof Error ? error.message : "channel_dispatch " + input.action + " refused",
-                is_error: true as const,
-              }),
-            )
+            api
+              .application()
+              .operations.command(operation, { signal: context.signal })
+              .then(
+                (result) => ({ content: JSON.stringify(result) }),
+                (error: unknown) => ({
+                  content: error instanceof Error ? error.message : "channel_dispatch " + input.action + " refused",
+                  is_error: true as const,
+                }),
+              )
 
           if (input.action === "reply")
             return command({
@@ -169,8 +172,9 @@ export function superagentTools(): ExtensionModule {
         async execute(value, context) {
           const input = Schema.decodeUnknownSync(Propose)(value)
 
-          return api.application().operations
-            .command(
+          return api
+            .application()
+            .operations.command(
               {
                 action: "skills.drafts.propose",
                 workspace: context.workspace,

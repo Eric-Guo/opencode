@@ -792,12 +792,7 @@ export class Channels {
       }
 
       // An earlier in-flight send may already have reached the external service.
-      const verdict =
-        held.token === attempt.token && adapter
-          ? await Promise.resolve()
-              .then(() => adapter(message))
-              .catch(() => "uncertain")
-          : "uncertain"
+      const verdict = held.token === attempt.token && adapter ? await adapter(message) : "uncertain"
       const pair = Array.isArray(verdict) && verdict.length === 2 ? verdict : undefined
 
       if (pair?.[0] === "failed") {
