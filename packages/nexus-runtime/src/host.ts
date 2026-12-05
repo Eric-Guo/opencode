@@ -161,20 +161,24 @@ export function hostTools(locations: typeof LocationServiceMap.Service.Service, 
 
           return {
             ...pty,
-            create: (input: Parameters<typeof pty.create>[0]) =>
+            create: (...args: Parameters<typeof pty.create>) =>
               Effect.gen(function* () {
+                const [input, observer] = args
                 const command = input.command || (yield* shell.resolve({ priority: "config" }))
-                if (ShellSelect.name(command) !== "bash") return yield* pty.create({ ...input, command })
+                if (ShellSelect.name(command) !== "bash") return yield* pty.create({ ...input, command }, observer)
 
                 const inherited = input.env?.PROMPT_COMMAND ?? process.env.PROMPT_COMMAND
                 // Let the inherited command observe the preceding command's status first.
                 const marker = `printf '\\033]133;A\\007'`
 
-                return yield* pty.create({
-                  ...input,
-                  command,
-                  env: { ...input.env, PROMPT_COMMAND: inherited ? inherited + "\n" + marker : marker },
-                })
+                return yield* pty.create(
+                  {
+                    ...input,
+                    command,
+                    env: { ...input.env, PROMPT_COMMAND: inherited ? inherited + "\n" + marker : marker },
+                  },
+                  observer,
+                )
               }),
           }
         }).pipe(Effect.provide(locations.get({ directory: AbsolutePath.make(directory) }))),

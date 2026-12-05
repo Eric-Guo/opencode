@@ -172,30 +172,28 @@ export async function terminalSession(
           if (sequence === Number.MAX_SAFE_INTEGER) throw new Error("Terminal input sequence overflow.")
           sequence++
           peer.send(JSON.stringify({ type: "receipt", id: inputID, sequence, status: "received", bytes: data.length }))
-          await Effect.runPromise(pty.write(shell.id, data.toString("utf8")), { signal })
+          await Effect.runPromise(pty.writeBytes(shell.id, data), { signal })
 
           if (allowed())
             peer.send(JSON.stringify({ type: "receipt", id: inputID, sequence, status: "written", bytes: data.length }))
         }
 
         if (packet.ready && resumed && allowed() && !shell.id) {
-          const info = await Effect.runPromise(pty.create({ cwd: context.directory, title: "Nexus" }), { signal })
-
-          shell.id = info.id
-          await Effect.runPromise(pty.update(info.id, { size: shell.size }), { signal })
-
-          const attachment = await Effect.runPromise(
-            pty.attach(info.id, {
-              onData: (data) => window.append(Buffer.from(data), allowed()),
-              onEnd: () => {
-                shell.endedAt = performance.now()
+          const info = await Effect.runPromise(
+            pty.create(
+              { cwd: context.directory, title: "Nexus" },
+              {
+                onData: (data) => window.append(Buffer.from(data), allowed()),
+                onEnd: () => {
+                  shell.endedAt = performance.now()
+                },
               },
-            }),
+            ),
             { signal },
           )
 
-          window.append(Buffer.from(attachment.replay), allowed())
-          attachment.activate()
+          shell.id = info.id
+          await Effect.runPromise(pty.update(info.id, { size: shell.size }), { signal })
         }
 
         if (packet.ready && cursor !== undefined && allowed()) {

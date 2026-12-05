@@ -36,7 +36,7 @@ const terminalTest = process.platform === "win32" ? it.live.skip : it.live
 for (const canceled of [true, false])
   terminalTest(
     canceled
-      ? "a claim terminal starts after viewer resume and releases its real PTY on cancellation"
+      ? "a claim terminal relays and replays invalid UTF-8 bytes from its real PTY"
       : "a claim terminal sends and drains its last output before reporting shell exit",
     () =>
       Effect.gen(function* () {
@@ -102,39 +102,74 @@ for (const canceled of [true, false])
               await Bun.sleep(5)
             }
 
-            const command = "printf 'NEXUS_%s_OK\\n' TERMINAL" + (canceled ? "\n" : "; exit\n")
-            viewer.send(
-              JSON.stringify({
-                type: "input",
-                id: 1,
-                data: Buffer.from(command).toString("base64"),
-              }),
-            )
+            const send = (id: number, data: Buffer) =>
+              viewer.send(JSON.stringify({ type: "input", id, data: data.toString("base64") }))
+            const read = async (offset: number, marker: Buffer) => {
+              let output = Buffer.alloc(0)
+              let cursor = offset
+              while (!output.includes(marker)) {
+                deadline.throwIfAborted()
+                viewer.send(JSON.stringify({ type: "resume", offset: cursor }))
 
-            let output = ""
-            let cursor = 0
-
-            while (!output.includes("NEXUS_TERMINAL_OK")) {
-              deadline.throwIfAborted()
-              viewer.send(JSON.stringify({ type: "resume", offset: cursor }))
-
-              for (const bytes of viewer.poll(1000).data) {
-                const frame = JSON.parse(bytes.toString()) as { type: string; offset: number; data: string; to: number }
-
-                if (frame.type === "gap") cursor = frame.to
-                if (frame.type === "output") {
-                  const data = Buffer.from(frame.data, "base64")
-
-                  output += data.toString()
-                  cursor = frame.offset + data.length
+                for (const bytes of viewer.poll(1000).data) {
+                  const frame = JSON.parse(bytes.toString()) as {
+                    type: string
+                    offset: number
+                    data: string
+                    to: number
+                  }
+                  if (frame.type === "gap") cursor = frame.to
+                  if (frame.type === "output") {
+                    const data = Buffer.from(frame.data, "base64")
+                    if (frame.offset > cursor) throw new Error("Output skipped bytes.")
+                    const fresh = data.subarray(cursor - frame.offset)
+                    output = Buffer.concat([output, fresh])
+                    cursor += fresh.length
+                  }
                 }
-              }
 
-              await Bun.sleep(10)
+                await Bun.sleep(10)
+              }
+              return { output, cursor }
             }
 
-            expect(output).toContain("NEXUS_TERMINAL_OK")
+            const command = canceled
+              ? "stty raw -echo; printf 'NEXUS_%s_READY' BYTE; dd bs=1 count=1 2>/dev/null; stty sane\n"
+              : "printf 'NEXUS_%s_OK\\n' TERMINAL; exit\n"
+            send(1, Buffer.from(command))
+            const marker = canceled ? Buffer.from("NEXUS_BYTE_READY") : Buffer.from("NEXUS_TERMINAL_OK")
+            const first = await read(0, marker)
+            const cursor = first.cursor
+
             if (canceled) {
+              const [info] = await Effect.runPromise(pty.list())
+              let text = ""
+              const attached = await Effect.runPromise(
+                pty.attach(info.id, {
+                  cursor: -1,
+                  onData: (chunk) => {
+                    text += chunk
+                  },
+                  onEnd() {},
+                }),
+              )
+              attached.activate()
+
+              const invalid = Buffer.from([0xff])
+              send(2, invalid)
+              const live = await read(cursor, invalid)
+              const offset = cursor + live.output.indexOf(invalid)
+              const replayed = await read(offset, invalid)
+              expect(replayed.output[0]).toBe(0xff)
+
+              attached.detach()
+              const textReplay = await Effect.runPromise(
+                pty.attach(info.id, { cursor: attached.cursor, onData() {}, onEnd() {} }),
+              )
+              expect(text).toContain("�")
+              expect(textReplay.replay).toBe(text)
+              expect(textReplay.cursor - attached.cursor).toBe(text.length)
+              textReplay.detach()
               owner.abort()
               await expect(work).rejects.toThrow()
             }
