@@ -11,9 +11,29 @@ reshape since `0d98aa07776db6d38ca5d8bcaf4e10f80c39ed04`: `rho-t3` was removed,
 and `rho` gained Channels, Inbox, Routines, Skill drafts and the Superagent Ops
 routes. The ten executable non-WebUI packages have TypeScript owners and contract
 tests in the [reference contract anchors](#reference-contract-anchors). The latest
-review is the [behavioral refresh](#behavioral-refresh-december-5-2026). The
+review is the [execution and recovery pass](#execution-and-recovery-parity-december-5-2026). The
 [WebUI parity ledger](../nexus-ui/docs/rho-webui-parity.md) tracks `rho-webui` in
 `packages/nexus-ui`.
+
+## Execution and recovery parity, December 5, 2026
+
+Reviewed the implementation from OpenCode `46f111dd5782` and Nexus UI `ef253e536b9d` against Cybros `25df2e283618`. The Rho and TypeScript SDK trees match the retained reference. All 132 vendored distribution paths and their contents matched. SDK package metadata also matched.
+
+| Area | Behavior and evidence |
+| --- | --- |
+| Application and packages | Two separate source processes selected a package whose startup failed. The running predecessor kept its configuration. Restart retried the saved candidate, and rollback restored the predecessor. Memory review rejects loss of a captured bound Speaker. Side validation precedes creation, Bot restoration uses the returned revision, and Until scanning continues past malformed candidates. |
+| Standalone runs and claims | Live Nexus rejected a model step with an empty tool list. Omitting the empty list produced a completed standalone model run. Regression tests also verify that disabling Code Mode narrows both explicit and discovered runner tools. A second run requested a captured runner tool, waited for approval, executed it once and preserved structured `false`. A fresh executor settled a journaled `0` after a lost commit response with one tool invocation. Graceful shutdown settled an interrupted active claim. Code Mode tests distinguish absent output from explicit JSON null. A real claim with an injected upload HTTP refusal preserved the local file result. Required file publication settled as a tool error. |
+| Checkpoints and PTY | Independent OS processes exercised capture/restore serialization under the existing flock. Native edits normalize CR/CRLF and report replacement counts and first changed line. Real macOS PTY and WebRTC tests preserve invalid UTF-8 across write, relay and replay. The Node relay workers from both Windows packages preserved raw bytes over sockets. Native ConPTY still needs a Windows host for an end-to-end run. |
+| MCP, OAuth and Chromium | The production boot extension kept the predecessor usable while a candidate opened and rolled back a failed announcement. Rho's editor environment closes the old mount first and compares supplied rows in order, including launch fields and credential names. Its registrar also logs a separate digest sorted by name. OAuth tests rotated credentials four times and checked delayed redaction. Loopback MCP covered resource links, unknown blocks, embedded resources and unavailable documents. Chromium readiness errors give executable/install guidance and leave the candidate unpublished. Core retains its OAuth scope-step-up and stdio diagnostic policies. |
+| ACP | A real source CLI authenticated twice, opened, closed, resumed and loaded a scratch conversation. Local ACP tests exercised reinstallation of a dropped filesystem binding and read unsaved text through the restored port, rejected a revoked Human credential, kept resume silent and preserved an occupied prompt on load. Additional tests replay user and assistant text after transcript failure, return Nexus run/turn/failure fields and close delegated child sessions gracefully. |
+| Telegram and development controls | An adapter exception left the outbox attempt unsettled. Lease recovery marked it uncertain. The Telegram destination and topic were verified with a loopback peer. The focused tests cover source retirement, schedule provenance, Bot-owner exports, speech fallback, held watches, blocked commands and child/Until projections. All external Telegram delivery was confined to loopback. |
+| UI and Platform | The source viewer exercised all four memory bindings, stale writes, mobile WebRTC keys, reattachment and final terminal state. Loopback Platform tests exercised typed provider/deployment calls, status, response metadata and idempotency. See the [UI ledger](../nexus-ui/docs/rho-webui-parity.md#knowledge-terminal-and-management-parity-december-5-2026). |
+
+The native Core MCP, PTY and flock suites passed 204 tests. CLI Nexus and ACP passed 137 tests. The experimental identifier and focused server gates passed. The ACP editor and child reference subsets passed 112 tests with 791 assertions. The Rho MCP reference passed 44 tests with 315 assertions. One upstream checkpoint watchdog test failed repeatedly on this macOS host because the expected temporary PID file was absent. Its OpenCode cross-process regression passed.
+
+Runtime conformance passed 550 tests across 87 files with real Chromium. One Linux-only filename case skipped on macOS. Both runtime typecheckers, the runtime build and package pack, and a frozen-lockfile install passed. The OpenCode client was regenerated. All 43 root check tasks and the changed-file lint command passed.
+
+The live standalone approval used `deepseek/deepseek-flash`. After the source services stopped, the deleted test workspace returned HTTP 404 and the revoked member and executor credentials returned HTTP 401. The installed OpenCode service was ready with its original pairing, workspace and model, and the Nexus health endpoint returned HTTP 200.
 
 ## Behavioral refresh, December 5, 2026
 
