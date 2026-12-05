@@ -12,6 +12,7 @@ import {
   type Client,
   type ExecutorClient,
   type RequestOptions,
+  type Run,
   type Step,
   type TurnPage,
   type UpdateSchedule,
@@ -37,14 +38,14 @@ const ScheduleRule = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("interval"), starts_at: Schema.String, every_seconds: Schema.Int }),
   Schema.Struct({ kind: Schema.Literal("daily"), local_time: Schema.String, time_zone: Schema.String }),
 ])
-const Run = {
+const RunScope = {
   workspace: Schema.optional(Schema.NonEmptyString),
   run: Schema.NonEmptyString,
   addressed: Schema.optional(Schema.Boolean),
 }
 const Page = { after: Schema.optional(Schema.String) }
 const Turn = { ...Conversation, turn: Schema.NonEmptyString }
-const Task = { ...Run, task: Schema.NonEmptyString }
+const Task = { ...RunScope, task: Schema.NonEmptyString }
 const Key = { key: Schema.NonEmptyString }
 
 export const RunsOperation = Schema.Struct({
@@ -445,16 +446,17 @@ export const Operation = Schema.Union([
   }),
   Schema.Struct({
     action: Schema.Literals(["run", "run.result", "graph", "phases", "run.start", "run.resume", "run.delete"]),
-    ...Run,
+    ...RunScope,
+    follow: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     action: Schema.Literals(["run.stop", "run.pause"]),
-    ...Run,
+    ...RunScope,
     force: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     action: Schema.Literal("transcript"),
-    ...Run,
+    ...RunScope,
     before: Schema.optional(Schema.String),
     prefix: Schema.optional(Schema.String),
     limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
@@ -479,12 +481,12 @@ export const Operation = Schema.Union([
   Schema.Struct({ action: Schema.Literal("deny"), ...Task, reason: Schema.optional(Schema.String) }),
   Schema.Struct({
     action: Schema.Literal("abandon"),
-    ...Run,
+    ...RunScope,
     task: Schema.optional(Schema.NonEmptyString),
   }),
   Schema.Struct({
     action: Schema.Literal("retry"),
-    ...Run,
+    ...RunScope,
     task: Schema.optional(Schema.NonEmptyString),
     model: Schema.optional(Schema.String),
     reasoning_effort: Schema.optional(Schema.String),
@@ -492,26 +494,26 @@ export const Operation = Schema.Union([
   }),
   Schema.Struct({
     action: Schema.Literal("run.say"),
-    ...Run,
+    ...RunScope,
     ...Key,
     text: Schema.String,
     attachments: Schema.optional(Schema.Array(Schema.String)),
     delivery: Schema.optional(Schema.Literals(["queue", "steer", "steer_now"])),
   }),
-  Schema.Struct({ action: Schema.Literal("run.inputs"), ...Run }),
-  Schema.Struct({ action: Schema.Literal("run.input.remove"), ...Run, input: Schema.String }),
+  Schema.Struct({ action: Schema.Literal("run.inputs"), ...RunScope }),
+  Schema.Struct({ action: Schema.Literal("run.input.remove"), ...RunScope, input: Schema.String }),
   Schema.Struct({
     action: Schema.Literal("run.input.edit"),
-    ...Run,
+    ...RunScope,
     input: Schema.String,
     version: Schema.Int,
     text: Schema.optional(Schema.String),
     delivery: Schema.optional(Schema.Literals(["queue", "steer", "steer_now"])),
   }),
-  Schema.Struct({ action: Schema.Literal("run.events"), ...Run, ...Page }),
+  Schema.Struct({ action: Schema.Literal("run.events"), ...RunScope, ...Page }),
   Schema.Struct({
     action: Schema.Literal("append"),
-    ...Run,
+    ...RunScope,
     ...Key,
     steps: Schema.mutable(Schema.Array(Schema.MutableJson)),
     expected_revision: Schema.optional(Schema.Int),
@@ -603,7 +605,49 @@ export class Operations {
       status: run.status,
       attention: run.attention,
       failure_reason: run.failure_reason,
-      until: this.application.until.progress(workspace, run),
+      ...(await this.followerProjection(workspace, run, options)),
+    }
+  }
+
+  async followerProjection(workspace: string, run: Run, options: RequestOptions) {
+    const terminal = ["completed", "failed", "canceled", "timed_out"]
+    const awaiting = run.tasks.some((task) => ["awaiting_input", "needs_approval"].includes(task.status))
+    const complete =
+      terminal.includes(run.turn?.status ?? "") ||
+      terminal.includes(run.status) ||
+      (run.status === "needs_attention" && !awaiting)
+    const until = this.application.until.progress(workspace, run)
+    const conversation = run.turn?.conversation_public_id
+      ? this.member.workspace(workspace).conversation(run.turn.conversation_public_id)
+      : undefined
+    const children =
+      conversation && run.tasks.some((task) => ["delegation_task", "await_task"].includes(task.kind))
+        ? (await conversation.children({ limit: 100 }, options)).items.map((row) => ({
+            public_id: row.public_id,
+            title: row.title,
+            label: row.parent?.label,
+            spawn_node_key: row.parent?.spawn_node_key,
+            answering_user_public_id: row.answering_user_public_id,
+            active_turn_public_id: row.active_turn_public_id,
+          }))
+        : []
+    return {
+      complete,
+      until,
+      until_checks: this.application.until.checks(workspace, run.public_id),
+      children,
+      delivered_results: run.tasks.flatMap((task) =>
+        task.result_delivered_at
+          ? [
+              {
+                run_public_id: run.public_id,
+                task_key: task.key,
+                delivered_at: task.result_delivered_at,
+                sender: task.target?.display_name ?? task.tool_name ?? null,
+              },
+            ]
+          : [],
+      ),
     }
   }
 
@@ -1433,7 +1477,8 @@ export class Operations {
           { text: input.text, delivery_mode: input.delivery, expected_lock_version: input.version },
           options,
         )
-      if (input.action === "run") return info
+      if (input.action === "run")
+        return input.follow ? { ...info, ...(await this.followerProjection(selected, info, options)) } : info
       if (input.action === "run.result")
         return {
           public_id: info.public_id,

@@ -253,6 +253,11 @@ export class Until {
     return { attempts: row.gate.policy.attempts, checks }
   }
 
+  checks(workspace: string, run: string) {
+    const row = this.gates.get(run)
+    return row?.workspace === workspace ? row.gate.checks : []
+  }
+
   async prepare(workspace: string, conversation: string, policy: UntilPolicy) {
     const prepared = this.plan(policy)
     await this.save(workspace, conversation, policy)
