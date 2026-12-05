@@ -63,6 +63,8 @@ export type ExtensionAPI = {
 }
 export type ExtensionModule = {
   descriptor: ExtensionDescriptor
+  /** Keep the previous generation until the new generation's declarations are announced. */
+  publishOnActivation?: boolean
   register(api: ExtensionAPI): Promise<void> | void
 }
 type Active = {
@@ -544,6 +546,8 @@ export class ExtensionManager {
       // HTTP configuration writes admit activation; status reads always return what is loaded now.
       this.activation = this.activation
         .then(async () => {
+          if (module.publishOnActivation) return this.apply(module, undefined, () => this.publish())
+
           await this.apply(module)
           await this.publish()
         })

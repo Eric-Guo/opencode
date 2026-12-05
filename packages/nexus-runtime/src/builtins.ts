@@ -283,6 +283,7 @@ export async function builtinExtensions(
               .filter(Boolean) ?? structuredClone(mcpDefaults),
         },
       },
+      publishOnActivation: true,
       async register(api) {
         if (!host) throw new Error("MCP requires OpenCode host services.")
 

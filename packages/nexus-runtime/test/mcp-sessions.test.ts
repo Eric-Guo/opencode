@@ -34,6 +34,11 @@ function candidate(name: string, description = "Read a document"): RunnerTool[] 
 test("session MCP digests exclude secret values and include launch details and credential keys", () => {
   const entries = [{ name: "My Server", command: "peer", args: ["--stdio"], env: [{ name: "KEY", value: "secret" }] }]
   const original = mcpSessionDigest(entries)
+  const unsupported = { name: "events", type: "sse", url: "http://localhost/events" }
+  expect(mcpSessionDigest([...entries, unsupported])).not.toBe(mcpSessionDigest([unsupported, ...entries]))
+  expect(mcpSessionDigest([unsupported])).not.toBe(
+    mcpSessionDigest([{ ...unsupported, url: "http://localhost/changed" }]),
+  )
   expect(mcpSessionDigest([{ ...entries[0], env: [{ name: "KEY", value: "rotated" }] }])).toBe(original)
   expect(mcpSessionDigest([{ ...entries[0], env: [{ name: "OTHER_KEY", value: "secret" }] }])).not.toBe(original)
   expect(mcpSessionDigest([{ ...entries[0], args: ["--other"] }])).not.toBe(original)

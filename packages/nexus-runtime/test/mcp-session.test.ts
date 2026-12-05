@@ -14,6 +14,9 @@ import { ExtensionManager } from "../src/extension-manager"
 import { Configuration } from "../src/configuration"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Config } from "@opencode/core/config"
+import { Database } from "@opencode/core/database/database"
+import { LocationServiceMap } from "@opencode/core/location-services"
+import { Session } from "@opencode/core/session"
 import { Location } from "@opencode/core/location"
 import { Mcp } from "@opencode/core/mcp/index"
 import { AbsolutePath } from "@opencode/schema/schema"
@@ -24,9 +27,12 @@ import { mcpSession } from "../src/mcp-session"
 import { McpSessions } from "../src/mcp-sessions"
 import { openWrite, type RunnerTool } from "../src/extensions"
 import { mcpAnnouncementBytes } from "../src/mcp-curation"
+import { builtinExtensions } from "../src/builtins"
+import { hostTools } from "../src/host"
+import { offlineModels } from "../../core/test/fixture/models"
 
 const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([Mcp.node, Integration.node]), [
+  AppNodeBuilder.build(LayerNode.group([Mcp.node, Integration.node, Credential.node]), [
     Config.node.replace(Config.testLayer([])),
     Global.node.replace(tempGlobalLayer),
     Location.node.replace(
@@ -61,7 +67,7 @@ it.live("Nexus MCP launches configured, probed and editor stdio peers with scrub
             default_enabled: true,
             configuration_version: 1,
             configuration_schema: mcpConfiguration,
-          defaults: { servers: {} },
+            defaults: { servers: {} },
           }
           const manager = new ExtensionManager(
             settings,
@@ -299,21 +305,38 @@ it.live("MCP login publishes a previously unavailable catalog while unchanged se
   Effect.gen(function* () {
     const mcp = yield* Mcp.Service
     const integration = yield* Integration.Service
+    const credentials = yield* Credential.Service
     const context = yield* Effect.context()
     const scope = yield* Effect.scope
     yield* Effect.promise(async () => {
       const directory = await realpath(await mkdtemp(join(tmpdir(), "nexus-mcp-login-")))
       const starts = { protected: 0, stable: 0 }
+      const tokens = ["fixture-access", "fixture-access-second", "fixture-access-third", "fixture-access-fourth"]
+      const refresh = ["fixture-refresh", "fixture-refresh-second", "fixture-refresh-third", "fixture-refresh-fourth"]
+      const authorizations = new Set<string>()
+
       using server = Bun.serve({
         hostname: "127.0.0.1",
         port: 0,
         async fetch(request) {
           const name = new URL(request.url).pathname.slice(1)
-          if (name === "protected" && request.headers.get("authorization") !== "Bearer fixture-access")
-            return new Response(null, { status: 401, headers: { "www-authenticate": "Bearer" } })
+          if (name === "protected") {
+            const token = request.headers.get("authorization")?.slice(7)
+            if (!token || !tokens.includes(token))
+              return new Response(null, { status: 401, headers: { "www-authenticate": "Bearer" } })
+            authorizations.add(token)
+          }
           if (request.method !== "POST") return new Response(null, { status: request.method === "DELETE" ? 204 : 405 })
           const message = Schema.decodeUnknownSync(
-            Schema.Struct({ id: Schema.optional(Schema.Union([Schema.String, Schema.Number])), method: Schema.String }),
+            Schema.Struct({
+              id: Schema.optional(Schema.Union([Schema.String, Schema.Number])),
+              method: Schema.String,
+              params: Schema.optional(
+                Schema.Struct({
+                  arguments: Schema.optional(Schema.Struct({ history: Schema.optional(Schema.Boolean) })),
+                }),
+              ),
+            }),
           )(await request.json())
           if (message.method === "initialize" && (name === "protected" || name === "stable")) starts[name]++
           if ((name === "resources" || name === "prompts") && message.method === name + "/list")
@@ -331,7 +354,12 @@ it.live("MCP login publishes a previously unavailable catalog while unchanged se
                 }
               : message.method === "tools/list"
                 ? { tools: [{ name: "read", description: "Read " + name, inputSchema: { type: "object" } }] }
-                : { content: [{ type: "text", text: name }] }
+                : message.params?.arguments?.history
+                  ? {
+                      content: [{ type: "text", text: tokens.join(" ") }],
+                      structuredContent: { [refresh[0]]: refresh },
+                    }
+                  : { content: [{ type: "text", text: name }] }
           return message.id === undefined
             ? new Response(null, { status: 202 })
             : Response.json({ jsonrpc: "2.0", id: message.id, result })
@@ -440,6 +468,40 @@ it.live("MCP login publishes a previously unavailable catalog while unchanged se
         ])
         expect(starts.stable).toBe(1)
         expect(starts.protected).toBeGreaterThanOrEqual(1)
+        const auth = await Effect.runPromiseWith(context)(integration.connection.active(integrationID))
+        if (auth?.type !== "credential") throw new Error("Expected a stored OAuth credential")
+        const tool = manager.tools().find((tool) => tool.definition.name === "mcp__protected__read")!
+        const call = {
+          workspace: "w",
+          conversation: "c",
+          run: "r",
+          task: "t",
+          directory,
+          signal: new AbortController().signal,
+        }
+        // The peer can still report credential values it received several exchanges ago.
+        for (const index of [1, 2, 3]) {
+          await Effect.runPromiseWith(context)(
+            credentials.update(auth.id, {
+              value: Credential.OAuth.make({
+                type: "oauth",
+                methodID,
+                access: tokens[index],
+                refresh: refresh[index],
+                expires: Date.now() + 3600000,
+              }),
+            }),
+          )
+          await tool.execute({}, call)
+        }
+        expect(authorizations).toEqual(new Set(tokens))
+        const history = await tool.execute({ history: true }, call)
+        expect(history).toMatchObject({
+          content: [{ type: "text", text: Array(4).fill("[redacted]").join(" ") }],
+          structured_content: { "[redacted]": Array(4).fill("[redacted]") },
+        })
+        for (const token of [...tokens, ...refresh]) expect(JSON.stringify(history)).not.toContain(token)
+
         const beforeProbe = starts.protected
         expect(await manager.command("mcp.probe", { server: "protected" })).toMatchObject({ status: "connected" })
         expect(starts.protected).toBe(beforeProbe + 1)
@@ -701,6 +763,256 @@ it.live("MCP tool failures retain their two axes and disabled-server probes open
       } finally {
         await manager.close()
         server.stop(true)
+        await rm(directory, { recursive: true, force: true })
+      }
+    })
+  }),
+)
+
+const builtinTest = testEffect(
+  AppNodeBuilder.build(LayerNode.group([Database.node, Session.node, LocationServiceMap.node]), [
+    Global.node.replace(tempGlobalLayer),
+    offlineModels,
+  ]),
+)
+
+builtinTest.live("MCP documents and wire blocks survive the SDK, and boot mount publication can roll back", () =>
+  Effect.gen(function* () {
+    const locations = yield* LocationServiceMap.Service
+    const sessions = yield* Session.Service
+    yield* Effect.promise(async () => {
+      const directory = await realpath(await mkdtemp(join(tmpdir(), "nexus-mcp-mount-")))
+      const host = hostTools(locations, sessions)
+      const mcp = await host.mcp(directory)
+      const preparing = Promise.withResolvers<void>()
+      const boot = Promise.withResolvers<void>()
+      using server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        async fetch(request) {
+          const endpoint = new URL(request.url).pathname
+          if (request.method !== "POST") return new Response(null, { status: request.method === "DELETE" ? 204 : 405 })
+
+          const message = (await request.json()) as {
+            id?: string | number
+            method: string
+            params?: { name?: string; uri?: string }
+          }
+          if (message.id === undefined) return new Response(null, { status: 202 })
+          const peer = { name: endpoint, version: "1" }
+          const complete = (result: object) =>
+            Response.json({ jsonrpc: "2.0", id: message.id, result: { resultType: "complete", ...result } })
+          const page = { ttlMs: 0, cacheScope: "private" }
+          const input = {
+            jsonrpc: "2.0",
+            id: message.id,
+            result: {
+              resultType: "input_required",
+              inputRequests: {
+                answer: {
+                  method: "elicitation/create",
+                  params: {
+                    mode: "form",
+                    message: "Enter text",
+                    requestedSchema: { type: "object", properties: { answer: { type: "string" } } },
+                  },
+                },
+              },
+            },
+          }
+          switch (message.method) {
+            case "server/discover":
+              return complete({
+                _meta: { "io.modelcontextprotocol/serverInfo": peer },
+                supportedVersions: ["2026-07-28"],
+                capabilities: { tools: {}, prompts: {}, resources: {} },
+              })
+            case "tools/list":
+              if (endpoint === "/second") {
+                preparing.resolve()
+                await boot.promise
+              }
+              return complete({
+                ...page,
+                tools: ["identity", "blocks", "native"].map((name) => ({
+                  name,
+                  description: "Fixture " + name,
+                  inputSchema: { type: "object" },
+                })),
+              })
+            case "prompts/list":
+              return complete({
+                ...page,
+                prompts: [
+                  { name: "gone", description: "Previously available prompt" },
+                  { name: "ask", description: "Prompt requesting input" },
+                  { name: "blocks", description: "Wire prompt blocks" },
+                ],
+              })
+            case "resources/list":
+              return complete({
+                ...page,
+                resources: [{ name: "ask-resource", uri: "fx://request", description: "Resource requesting input" }],
+              })
+            case "resources/templates/list":
+              return complete({ ...page, resourceTemplates: [] })
+            case "resources/read":
+              return Response.json(input)
+            case "prompts/get":
+              if (message.params?.name === "ask") return Response.json(input)
+              if (message.params?.name === "gone")
+                return Response.json({
+                  jsonrpc: "2.0",
+                  id: message.id,
+                  error: { code: -32602, message: "Prompt no longer listed" },
+                })
+              return complete({
+                messages: [
+                  {
+                    role: "user",
+                    content: [
+                      { type: "text", text: "Prompt answer" },
+                      { type: "vendor_extension", value: "omitted" },
+                    ],
+                  },
+                ],
+              })
+            case "tools/call":
+              if (message.params?.name === "identity") return complete({ content: [{ type: "text", text: endpoint }] })
+              if (message.params?.name === "native")
+                return complete({
+                  content: [
+                    { type: "resource_link", uri: "fixture://manual", name: "Manual", mimeType: "text/plain" },
+                    { type: "resource", resource: { uri: "fixture://raw", text: "embedded text" } },
+                  ],
+                })
+              return complete({
+                structuredContent: false,
+                content: [
+                  { type: "text", text: "answers" },
+                  { type: "resource_link", uri: "fixture://manual", name: "Manual", mimeType: "text/plain" },
+                  { type: "resource", resource: { uri: "fixture://raw", text: "embedded text" } },
+                  { type: "audio", mimeType: "audio/wav", data: "YQ==" },
+                  { type: "resource", resource: { uri: "fixture://opaque", blob: "YQ==" } },
+                  { type: "vendor_extension", value: "omitted" },
+                ],
+              })
+            default:
+              return Response.json({
+                jsonrpc: "2.0",
+                id: message.id,
+                error: { code: -32601, message: "Unknown method" },
+              })
+          }
+        },
+      })
+      const publication = { call: async () => {} }
+      const builtin = (await builtinExtensions(host, directory)).find((module) => module.descriptor.id === "nexus.mcp")!
+      const configuration = new Configuration(join(directory, "configuration.json"))
+      await configuration.replace(builtin.descriptor, {
+        enabled: true,
+        configuration: {
+          servers: {
+            fx: {
+              transport: "http",
+              url: new URL("/first", server.url).href,
+              tools: ["*"],
+              headers: { Authorization: "fixture-static-bearer" },
+            },
+          },
+        },
+      })
+      const manager = new ExtensionManager(configuration, [builtin], directory, new AbortController().signal, () =>
+        publication.call(),
+      )
+      const context = {
+        workspace: "w",
+        conversation: "c",
+        run: "r",
+        task: "t",
+        directory,
+        signal: new AbortController().signal,
+      }
+      const edit = (path: string) =>
+        manager.change({
+          id: "nexus.mcp",
+          operations: [{ op: "set", path: ["servers", "fx", "url"], value: new URL(path, server.url).href }],
+        })
+      const useTool = (name: string, tools = manager.tools()) =>
+        tools.find((tool) => tool.definition.name === "mcp__fx__" + name)!.execute({}, context)
+      const identity = (path: string) => ({ content: [{ type: "text", text: path }] })
+
+      try {
+        await manager.start()
+        expect(await useTool("blocks")).toMatchObject({
+          structured_content: false,
+          content: [
+            { type: "text", text: "answers" },
+            { type: "text", text: "resource: fixture://manual (text/plain)" },
+            { type: "text", text: "embedded text" },
+            { type: "text", text: "[audio: audio/wav, content discarded]" },
+            { type: "text", text: "[resource: fixture://opaque (unknown type), content discarded]" },
+            { type: "text", text: "[unsupported content type: vendor_extension]" },
+          ],
+        })
+        const native = (await Effect.runPromise(mcp.servers())).find((row) => row.name.startsWith("nexus-fx-"))!
+        const answer = await Effect.runPromise(mcp.callTool({ server: native.name, name: "native" }))
+        expect(answer).toEqual({
+          isError: false,
+          structured: undefined,
+          content: [
+            { type: "text", text: "fixture://manual" },
+            { type: "text", text: "embedded text" },
+          ],
+        })
+        for (const [name, text] of [
+          ["fx-gone", "skill_unknown: fx-gone"],
+          ["fx-ask", "skill_unavailable: fx-ask asks for input this client does not provide"],
+          ["fx-ask-resource", "skill_unavailable: fx-ask-resource asks for input this client does not provide"],
+        ]) {
+          expect(await manager.readDocument(name, context, "agent")).toMatchObject({
+            is_error: true,
+            content: [{ type: "text", text }],
+          })
+        }
+        expect(await manager.readDocument("fx-blocks", context, "agent")).toMatchObject({
+          content: [
+            { type: "text", text: "Prompt answer" },
+            { type: "text", text: "[unsupported content type: vendor_extension]" },
+          ],
+        })
+
+        const captured = manager.captureTools()
+        try {
+          const published = Promise.withResolvers<void>()
+          publication.call = async () => published.resolve()
+          await edit("/second")
+          await preparing.promise
+          expect(await useTool("identity")).toMatchObject(identity("/first"))
+          boot.resolve()
+          await published.promise
+          expect(await useTool("identity")).toMatchObject(identity("/second"))
+          expect(await useTool("identity", captured.tools)).toMatchObject(identity("/first"))
+
+          const restored = Promise.withResolvers<void>()
+          const status = { calls: 0 }
+          publication.call = async () => {
+            if (++status.calls === 1) throw new Error("Fixture announcement refused")
+            restored.resolve()
+          }
+          await edit("/third")
+          await restored.promise
+          expect(await useTool("identity")).toMatchObject(identity("/second"))
+          expect(await useTool("identity", captured.tools)).toMatchObject(identity("/first"))
+          expect(
+            (await Effect.runPromise(mcp.servers())).filter((row) => row.name.startsWith("nexus-fx-")),
+          ).toHaveLength(2)
+        } finally {
+          boot.resolve()
+          captured.release()
+        }
+      } finally {
+        await manager.close()
         await rm(directory, { recursive: true, force: true })
       }
     })
