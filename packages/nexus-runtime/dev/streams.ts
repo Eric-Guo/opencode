@@ -240,7 +240,11 @@ export class DevelopmentStreams {
           reconnecting = true
           for await (const frame of subscription) {
             if (row.conversation && !belongsToFollower(identity, frame)) continue
-            push({ channel, frame: json(JSON.stringify(frame)) })
+            push({
+              channel,
+              frame: json(JSON.stringify(frame)),
+              ...(channel === "events" && "sequence" in frame ? { delivered: deliveredResult(frame) } : {}),
+            })
           }
         } catch (error) {
           if (active.aborted) return
@@ -267,6 +271,23 @@ export class DevelopmentStreams {
 
   async close() {
     await Promise.allSettled([...this.followers.values()].map((row) => row.close()))
+  }
+}
+
+function deliveredResult(frame: Event) {
+  if (frame.type !== "input_accepted") return null
+  const payload = frame.payload
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null
+  if (typeof payload.input_public_id !== "string" || typeof payload.origin !== "string") return null
+  if (
+    typeof payload.deliver_at !== "string" &&
+    (!["agent", "child", "task", "schedule"].includes(payload.origin) ||
+      (payload.origin === "agent" && !payload.sender_conversation_public_id))
+  )
+    return null
+  return {
+    ...payload,
+    sender: payload.authored_by ?? payload.sender_conversation_public_id ?? payload.sender_run_public_id ?? null,
   }
 }
 

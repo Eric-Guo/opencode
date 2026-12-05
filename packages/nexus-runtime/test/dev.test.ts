@@ -196,7 +196,7 @@ test("development opens an idle conversation and admits attachment-only inputs w
     const file = join(directory, "note.txt")
     await writeFile(file, "note")
     const restored = terminal()
-    await runDevelopment(["say", "conversation", "--attach", file, "--json"], restored)
+    expect(await runDevelopment(["say", "conversation", "--attach", file, "--json"], restored)).toBe(0)
     expect(json(restored.output.join(""))).toEqual({
       conversation: "conversation",
       input: "input",
@@ -211,7 +211,7 @@ test("development opens an idle conversation and admits attachment-only inputs w
       model_selection: { source: "explicit", model: "provider/selected", constraint: "route", alternatives: [] },
       fallback_models: ["provider/fallback"],
     })
-    await runDevelopment(["do", "--attach", file, "--model", "provider/new"], restored)
+    expect(await runDevelopment(["do", "--attach", file, "--model", "provider/new"], restored)).toBe(1)
     expect(inputs[1]).toMatchObject({
       text: "",
       attachments: ["upload"],
@@ -2014,4 +2014,40 @@ test("task and call_tool render task facts and captures once and retain the SDK 
       "task: call (tool_task) failed\nerror: approval_denied — Use a different input\nrefused\n",
     )
   }
+})
+
+test("watch continues through held work and reports shared follower transitions once", async () => {
+  const output: string[] = []
+  let observed = 0
+  const code = await runDevelopment(["watch", "run", "--no-stream"], {
+    signal: AbortSignal.timeout(1000),
+    async command(input): Promise<JsonValue> {
+      if (input.action === "target")
+        return { workspace: "workspace", conversation: null, turn: null, variant: null, run: "run", side: false }
+      if (input.action === "stream.open") return { stream: "stream" }
+      if (input.action === "stream.poll") return { events: [] }
+      if (input.action === "task") return { prompt: "Which?" }
+      if (input.action === "stream.close") return null
+      if (input.action !== "run") throw new Error(String(input.action))
+      expect(input.follow).toBe(true)
+      const complete = ++observed === 2
+      return {
+        status: complete ? "completed" : "needs_attention",
+        complete,
+        tasks: [{ key: "ask", status: complete ? "completed" : "awaiting_input" }],
+        until_checks: [{ attempt: 1, attempts: 2, passed: true }],
+        delivered_results: [{ task_key: "mail", sender: "Worker" }],
+        children: [{ public_id: "child", label: "Research", active_turn_public_id: complete ? null : "turn" }],
+      }
+    },
+    write: (part) => output.push(String(part)),
+    error() {},
+  })
+  expect(code).toBe(0)
+  expect(observed).toBe(2)
+  const text = output.join("")
+  expect(text.match(/check 1\/2: passed/g)).toHaveLength(1)
+  expect(text.match(/delivered: mail · from: Worker/g)).toHaveLength(1)
+  expect(text).toContain("child: Research · working")
+  expect(text).toContain("child: Research · idle")
 })

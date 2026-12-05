@@ -652,7 +652,7 @@ export async function runDevelopment(args: readonly string[], terminal: Developm
     const input = Schema.decodeUnknownSync(Schema.String)(receipt.public_id)
     if (receipt.state === "blocked") {
       print(clean({ ...host, input, status: "blocked", blocked_reason: receipt.blocked_reason }))
-      return 0
+      return parsed.verb === "do" ? 1 : 0
     }
     const started = performance.now()
     let snapshot = await call("result", { conversation: id, input })
@@ -1386,6 +1386,16 @@ async function followDevelopment(
             continue
           }
         }
+        if (event.delivered) {
+          const delivered = object(event.delivered)
+          const identity = "delivered:" + delivered.input_public_id
+          const signature = JSON.stringify(delivered)
+          if (seen.get(identity) === signature) continue
+          seen.set(identity, signature)
+          breakLine()
+          terminal.write(parsed.values.json ? signature + "\n" : formatDelivered(delivered))
+          continue
+        }
         // The snapshot already includes transcript deltas and resets through this poll's cursor.
         if (
           lost &&
@@ -1417,7 +1427,7 @@ async function followDevelopment(
         await wait(100)
         continue
       }
-      const info = object(await call("run", { run: target.run }))
+      const info = object(await call("run", { run: target.run, follow: true }))
       const tasks = Schema.decodeUnknownSync(Schema.Array(ObjectValue))(info.tasks ?? [])
 
       for (const task of tasks) {
@@ -1438,6 +1448,28 @@ async function followDevelopment(
           terminal.write(parsed.values.json ? JSON.stringify(detail) + "\n" : formatDevelopment(detail))
         }
       }
+      for (const [field, render] of [
+        [
+          "until_checks",
+          (row: JsonObject) =>
+            `check ${row.attempt}/${row.attempts}: ${row.passed ? "passed" : row.timed_out ? "timed out" : "failed"}\n`,
+        ],
+        ["delivered_results", formatDelivered],
+        [
+          "children",
+          (row: JsonObject) =>
+            `child: ${row.label ?? row.title ?? row.public_id} · ${row.active_turn_public_id ? "working" : "idle"}\n`,
+        ],
+      ] as const) {
+        for (const row of Schema.decodeUnknownSync(Schema.Array(ObjectValue))(info[field] ?? [])) {
+          const key = field + ":" + (row.public_id ?? row.task_key ?? row.attempt)
+          const signature = JSON.stringify(row)
+          if (seen.get(key) === signature) continue
+          seen.set(key, signature)
+          breakLine()
+          terminal.write(parsed.values.json ? signature + "\n" : render(row))
+        }
+      }
       if (parsed.values.stream !== false) {
         const result = object(await call("run.result", { run: target.run }))
         if (typeof result.output === "string") partial(result.output, "text")
@@ -1446,7 +1478,13 @@ async function followDevelopment(
       const status = ["completed", "failed", "canceled", "timed_out"].includes(String(turnStatus))
         ? turnStatus
         : info.status
-      if (["completed", "canceled", "failed", "timed_out", "needs_attention"].includes(String(status))) {
+      const awaiting = tasks.some((task) => ["awaiting_input", "needs_approval"].includes(String(task.status)))
+      const parked = status === "needs_attention" && parsed.verb === "watch" && awaiting
+      const complete =
+        parsed.verb === "watch" && typeof info.complete === "boolean"
+          ? info.complete
+          : !parked && ["completed", "canceled", "failed", "timed_out", "needs_attention"].includes(String(status))
+      if (complete) {
         if (target.conversation && parsed.args[0] === target.conversation && parsed.text("host-type") !== "run") {
           const next = Schema.decodeUnknownSync(Target)(await call("target", { host: target.conversation }))
           if ((next.run ?? next.variant) && (next.run ?? next.variant) !== execution) {
@@ -1465,7 +1503,9 @@ async function followDevelopment(
             terminal.write(`holding: use retry ${target.run} [TASK] or answer ${target.run} TASK TEXT to continue\n`)
           if (turnStatus === "completed")
             for (const task of tasks) {
-              if (["completed", "failed", "timed_out", "uncertain", "canceled", "skipped"].includes(String(task.status)))
+              if (
+                ["completed", "failed", "timed_out", "uncertain", "canceled", "skipped"].includes(String(task.status))
+              )
                 continue
 
               terminal.write(`background: ${task.key} ${task.status} — its result reaches the next turn\n`)
@@ -1563,6 +1603,14 @@ export function formatAdaptationInspection(value: JsonValue, json: boolean) {
       .filter(Boolean)
       .join("\n") + "\n"
   )
+}
+
+function formatDelivered(row: JsonObject) {
+  const sender =
+    typeof row.sender === "object" && row.sender !== null && !Array.isArray(row.sender)
+      ? (row.sender.display_name ?? row.sender.handle ?? row.sender.public_id)
+      : row.sender
+  return "delivered: " + (row.input_public_id ?? row.task_key) + (sender ? " · from: " + sender : "") + "\n"
 }
 
 export function formatDevelopment(value: JsonValue): string {
