@@ -1798,6 +1798,8 @@ export class NexusRuntime {
 
   async close() {
     const active = this.connection
+    // Final claim reports still need the connection while graceful interruption settles.
+    await this.executor?.close().catch(() => {})
     this.stop.abort()
     await this.declaring
     if (active && this.sites.size)

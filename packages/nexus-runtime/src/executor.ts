@@ -70,9 +70,9 @@ export class NexusExecutor {
 
   close() {
     return (this.closing ??= (async () => {
+      await this.inbox.close()
       this.owner.abort()
       await this.options.realtime?.close()
-      await this.inbox.close()
       await this.work
     })())
   }

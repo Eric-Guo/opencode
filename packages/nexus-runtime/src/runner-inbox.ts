@@ -155,7 +155,7 @@ export class RunnerInbox {
       await Promise.all(
         page.items
           .filter((row) => !row.claimed && this.addressed(row))
-          .map((row) => this.take({ ...row, role: row.addressed_to!.role })),
+          .map((row) => this.track(this.take({ ...row, role: row.addressed_to!.role }))),
       )
       if (this.after) this.options.wake()
       // Retire only an older issue after clean recovery, without hiding a new or still-owned failure.
@@ -199,6 +199,7 @@ export class RunnerInbox {
     )
     this.programs.add(tracked)
     void tracked.then(() => this.programs.delete(tracked))
+    return tracked
   }
 
   private failed(error: unknown) {

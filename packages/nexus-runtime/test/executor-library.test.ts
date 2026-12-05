@@ -82,6 +82,58 @@ test("reusable executor follows HTTP recovery and closes without a realtime clie
   }
 })
 
+test("graceful executor close settles an active claim without replaying its handler", async () => {
+  const fixture = await executorFixture()
+  const started = Promise.withResolvers<void>()
+  const interrupted = Promise.withResolvers<void>()
+  let calls = 0
+  const options = {
+    executor: fixture.client,
+    id: "executor",
+    storage: fixture.directory,
+    root: fixture.directory,
+    extensions: () => [
+      {
+        definition: definition("held", "Held", {}, []),
+        async execute(_: unknown, context: { signal: AbortSignal }) {
+          calls++
+          started.resolve()
+          await new Promise<void>((resolve) =>
+            context.signal.addEventListener("abort", () => resolve(), { once: true }),
+          )
+          interrupted.resolve()
+          return { content: "late success" }
+        },
+      },
+    ],
+  }
+  fixture.add("run", "active", "held")
+  const executor = new NexusExecutor(options)
+  const restarted = new NexusExecutor(options)
+  try {
+    await executor.sweep()
+    await started.promise
+    await executor.close()
+    await interrupted.promise
+    expect(fixture.commits).toEqual([
+      {
+        run: "run",
+        task: "active",
+        body: expect.objectContaining({ outcome: "failed", content: "The runner stopped." }),
+      },
+    ])
+    expect(await fixture.pending()).toEqual([])
+    await restarted.sweep()
+    await restarted.drain()
+    expect(calls).toBe(1)
+    expect(fixture.commits).toHaveLength(1)
+  } finally {
+    await executor.close()
+    await restarted.close()
+    await fixture.close()
+  }
+})
+
 test("worker extensions receive live claim orchestration without credentials", async () => {
   const { ExtensionManager } = await import("../src/extension-manager")
   const { Configuration } = await import("../src/configuration")
