@@ -1,10 +1,26 @@
-import { ApplicationOAuth, OAuthCredentials, PlatformClient } from "@cybros/agent"
+import { APIError, ApplicationOAuth, OAuthCredentials, PlatformClient } from "@cybros/agent"
 import { createHash } from "node:crypto"
 import { createServer, type Server } from "node:http"
 import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
 import { vault } from "./storage"
 import { Schema } from "effect"
+import type { NexusPlatformCommand, NexusPlatformRequest } from "@opencode/protocol/nexus-platform"
+import { platformCommand, platformHeaders } from "./platform"
+
+const PlatformBody = Schema.fromJsonString(Schema.Json)
+
+async function platformResponse(response: Pick<Response, "text" | "status"> & { headers: Pick<Headers, "get"> }) {
+  const text = await response.text()
+  const headers = platformHeaders(response.headers)
+  const media = headers["content-type"]?.split(";")[0]?.trim().toLowerCase()
+  const decoded =
+    media === "application/json" || media?.endsWith("+json")
+      ? Schema.decodeUnknownOption(PlatformBody)(text)
+      : undefined
+
+  return { status: response.status, body: decoded?._tag === "Some" ? decoded.value : text || null, headers }
+}
 
 export class HumanLogin {
   private listener?: Server
@@ -46,35 +62,73 @@ export class HumanLogin {
     return this.deviceState
   }
 
-  async request(
-    origin: string,
-    input: { principal: string; path: string; method: string; body?: Schema.Json; key?: string },
-  ) {
+  async request(origin: string, input: Omit<typeof NexusPlatformRequest.Type, "action">) {
     const path = decodeURIComponent(input.path.split("?")[0])
     if (
+      !input.path.startsWith("/api/v1/") ||
       !path.startsWith("/api/v1/") ||
+      /[\u0000-\u0020\u007f]/.test(input.path) ||
       path.includes("\\") ||
       path.split("/").some((part) => part === "." || part === "..") ||
       input.path.includes("#")
     )
       throw new Error("Name a Nexus /api/v1 resource.")
-    const account = await this.account(origin)
-    if (!account || account.id !== input.principal) throw new Error("Sign in with this Human's Nexus account first.")
-    const credentials = await this.credentials(origin)
-    const response = await fetch(origin + input.path, {
+    const credentials = await this.requirePrincipal(origin, input.principal)
+    const headers = new Headers({
+      authorization: "Bearer " + (await credentials.provider("platform")()),
+      "content-type": "application/json",
+    })
+
+    for (const [name, value] of Object.entries(input.headers ?? {})) {
+      if (["if-match", "if-none-match", "idempotency-key"].includes(name.toLowerCase())) headers.set(name, value)
+    }
+    if (input.key) headers.set("idempotency-key", input.key)
+
+    const response = await fetch(new URL(input.path, origin), {
       method: input.method,
-      redirect: "error",
-      signal: AbortSignal.timeout(120_000),
-      headers: {
-        authorization: "Bearer " + (await credentials!.provider("platform")()),
-        "content-type": "application/json",
-        ...(input.key ? { "idempotency-key": input.key } : {}),
-      },
+      redirect: input.response ? "manual" : "error",
+      signal: AbortSignal.timeout(Math.ceil((input.timeout ?? 30) * 1000)),
+      headers,
       body: input.body === undefined ? undefined : JSON.stringify(input.body),
     })
+    if (input.response) return platformResponse(response)
+
     const text = await response.text()
+
     if (!response.ok) throw new Error("Nexus platform request failed (" + response.status + "): " + text.slice(0, 2000))
-    return text ? Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))(text) : null
+
+    return text ? Schema.decodeUnknownSync(PlatformBody)(text) : null
+  }
+
+  async command(origin: string, input: typeof NexusPlatformCommand.Type) {
+    const credentials = await this.requirePrincipal(origin, input.principal)
+    let refusal: Awaited<ReturnType<typeof platformResponse>> | undefined
+    const client = new PlatformClient({
+      baseURL: origin,
+      credentialProvider: credentials.provider("platform"),
+      fetch: async (request, init) => {
+        const response = await fetch(request, init)
+
+        if (!response.ok) refusal = await platformResponse(response.clone())
+
+        return response
+      },
+    })
+
+    try {
+      return { ok: true, body: await platformCommand(client, input.operation) }
+    } catch (error) {
+      if (!(error instanceof APIError) || !refusal) throw error
+
+      return { ok: false, ...refusal }
+    }
+  }
+
+  private async requirePrincipal(origin: string, principal: string) {
+    const account = await this.account(origin)
+    if (!account || account.id !== principal) throw new Error("Sign in with this Human's Nexus account first.")
+
+    return (await this.credentials(origin))!
   }
 
   private store(origin: string) {
@@ -189,8 +243,8 @@ export class HumanLogin {
     const verification = new PlatformClient({
       baseURL: origin,
       credentialProvider: credentials.provider("platform"),
-    })
-      .profile.fetch()
+    }).profile
+      .fetch()
       .then((profile) => {
         if (profile.member.kind !== "human") throw new Error("Expected a Human Nexus account.")
         return { id: profile.member.public_id, role: profile.member.role }

@@ -1173,8 +1173,9 @@ export class NexusRuntime {
       if (!this.settings) throw new Error("Configure a Nexus origin first.")
       return this.human.device(this.settings.origin, this.settings.identifier)
     }
-    if (command.action === "platform.request") {
+    if (command.action === "platform.request" || command.action === "platform.command") {
       if (!this.settings) throw new Error("Configure a Nexus origin first.")
+      if (command.action === "platform.command") return this.human.command(this.settings.origin, command)
       return this.human.request(this.settings.origin, command)
     }
     if (command.action === "persona.read" || command.action === "persona.write" || command.action === "persona.reset") {
