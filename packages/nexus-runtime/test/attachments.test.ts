@@ -2,7 +2,19 @@ import { expect, test } from "bun:test"
 import { mkdir, readdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { createHash } from "node:crypto"
-import { Schema } from "effect"
+import { Effect, Schema } from "effect"
+import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
+import { Database } from "@opencode/core/database/database"
+import { LocationServiceMap } from "@opencode/core/location-services"
+import { Session } from "@opencode/core/session"
+import { LayerNode } from "@opencode/util/effect/layer-node"
+import { Global } from "@opencode/util/global"
+import { tempGlobalLayer } from "../../core/test/fixture/global"
+import { offlineModels } from "../../core/test/fixture/models"
+import { testEffect } from "../../core/test/lib/effect"
+import { hostTools } from "../src/host"
+import { NexusExecutor } from "../src/executor"
+import { webFetch } from "../src/web"
 import { runClaim } from "../src/runner"
 import { AcpClient } from "../src/acp"
 import { acpFixture } from "./fixture/acp"
@@ -52,8 +64,7 @@ test("delegation forwards ordered PDFs from the claim and captures only attachme
       return new Response(id === first ? bytes[0] : state.truncated ? bytes[1].subarray(0, 1) : bytes[1])
     }
     reads.push(id)
-    if (id === second && state.denied)
-      return Response.json({ error: { code: "not_found" } }, { status: 404 })
+    if (id === second && state.denied) return Response.json({ error: { code: "not_found" } }, { status: 404 })
 
     return Response.json({
       upload: {
@@ -123,12 +134,17 @@ test("delegation forwards ordered PDFs from the claim and captures only attachme
       uri: "nexus://uploads/" + id,
       mimeType: "application/pdf",
       size: bytes[1 - index].length,
-      sha256: createHash("sha256").update(bytes[1 - index]).digest("hex"),
+      sha256: createHash("sha256")
+        .update(bytes[1 - index])
+        .digest("hex"),
     }))
     expect(peer.events.find((event) => event.event === "attachments")?.resources).toMatchObject(
       selected.map((entry) => ({ uri: entry.uri, mimeType: entry.mimeType, sha256: entry.sha256 })),
     )
-    const frames = captures[0].trim().split("\n").map((line) => JSON.parse(line))
+    const frames = captures[0]
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line))
     const sent = frames.find((frame) => frame.direction === "out" && frame.message.method === "session/prompt")
     expect(sent.message.params.prompt).toEqual([
       { type: "text", text: "Read the PDFs" },
@@ -274,3 +290,110 @@ test("operator file capture preserves media type and metadata for paths outside 
     await fixture.close()
   }
 })
+
+const hostTest = testEffect(
+  AppNodeBuilder.build(LayerNode.group([Database.node, Session.node, LocationServiceMap.node]), [
+    Global.node.replace(tempGlobalLayer),
+    offlineModels,
+  ]),
+)
+
+hostTest.live(
+  "upload refusal preserves Bash, read, operator bytes and web results while file_publish completes with an error",
+  () =>
+    Effect.gen(function* () {
+      const locations = yield* LocationServiceMap.Service
+      const sessions = yield* Session.Service
+      const fixture = yield* Effect.acquireRelease(Effect.promise(executorFixture), (fixture) =>
+        Effect.promise(fixture.close),
+      )
+      const host = hostTools(locations, sessions)
+      const executor = yield* Effect.acquireRelease(
+        Effect.sync(
+          () =>
+            new NexusExecutor({
+              executor: fixture.client,
+              id: "executor",
+              storage: fixture.directory,
+              root: fixture.directory,
+              extensions: () => [],
+              host,
+            }),
+        ),
+        (executor) => Effect.promise(() => executor.close()),
+      )
+
+      yield* Effect.promise(async () => {
+        const artifacts = join(fixture.directory, "web-captures")
+        const image = Buffer.from([0, 255, 42])
+        const attempted: string[] = []
+        fixture.control.route = async (request) => {
+          const route = new URL(request.url).pathname
+          if (route === "/web.png") return new Response(image, { headers: { "Content-Type": "image/png" } })
+          if (!route.endsWith("/executor/uploads")) return
+          const file = (await request.formData()).get("upload[file]")
+          if (!(file instanceof File)) throw new Error("Expected uploaded data")
+          attempted.push(file.name)
+          return Response.json({ error: { code: "uploads_disabled" } }, { status: 422 })
+        }
+
+        await writeFile(join(fixture.directory, "image.png"), image)
+        fixture.add("run", "read", "read", { tool_input: { path: "image.png" } })
+        fixture.add("run", "bytes", "files_bytes", { tool_input: { path: "image.png" } })
+        fixture.add("run", "publish", "file_publish", { tool_input: { path: "image.png" } })
+        fixture.add("run", "bash", "bash", {
+          // Invoke Bun from the native shell so the output is portable.
+          tool_input: {
+            command: `bun -e "console.log('head'); console.log('kept\\n'.repeat(2100))"`,
+          },
+        })
+        await executor.sweep()
+        await executor.drain()
+
+        const commits = new Map(fixture.commits.map((entry) => [entry.task, entry.body]))
+        for (const task of ["read", "bytes"])
+          expect(commits.get(task)).toMatchObject({
+            outcome: "completed",
+            content: expect.stringContaining("image.png"),
+          })
+        expect(commits.get("read")?.is_error).toBeUndefined()
+        expect(commits.get("bytes")?.is_error).toBeUndefined()
+        expect(commits.get("publish")).toMatchObject({
+          outcome: "completed",
+          is_error: true,
+          content: "File publication failed; no downloadable artifact was produced.",
+        })
+        expect(commits.get("bash")).toMatchObject({
+          outcome: "completed",
+          is_error: false,
+          content: expect.stringContaining("Showing lines"),
+          structured_content: { exit_status: 0, truncation: { truncated_by: "lines" } },
+        })
+
+        const signal = new AbortController().signal
+        const result = await webFetch(
+          new URL("/web.png", fixture.server.url).href,
+          signal,
+          async (blob, name) => {
+            await fixture.client.uploads.create(blob, name, { signal })
+            return {}
+          },
+          { artifacts, allowPrivateNetwork: true },
+        )
+        expect(result).toMatchObject({
+          content: expect.stringContaining("3B saved to"),
+          structured_content: { status: 200, bytes: 3, content_type: "image/png" },
+        })
+        expect(result.is_error).toBeUndefined()
+        const [capture] = await readdir(artifacts)
+        expect(await Bun.file(join(artifacts, capture)).bytes()).toEqual(new Uint8Array(image))
+        expect(attempted.sort()).toEqual([
+          expect.stringMatching(/^bash-.*\.log$/),
+          "image.png",
+          "image.png",
+          "image.png",
+          capture,
+        ])
+      })
+    }),
+)
