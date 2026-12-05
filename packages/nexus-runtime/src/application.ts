@@ -28,8 +28,8 @@ import { InferenceFollowers } from "./inference"
 import { Until, untilParagraph } from "./until"
 import { TurnLifecycle } from "./turn-lifecycle"
 import { boundRootDescription, Environments } from "./environments"
-import { SideConversations, sideLeads, sideReadTools } from "./sides"
 import { memoryContext } from "./speakers"
+import { SideConversations, sideLeads, sideReadTools, type SideOpening } from "./sides"
 import { StoreDocument } from "./document"
 import { ConversationTitles } from "./conversation-titles"
 import { Runners } from "./runners"
@@ -189,11 +189,22 @@ export class NexusApplication {
     return document.change((current) => ({ code_mode: true, subagent: true, ...current, ...patch }))
   }
 
-  openSide(
-    input: { key: string; parent?: string; workspace?: string; tools?: "read" | "write" },
+  async openSide(
+    input: SideOpening & { text?: string; approval?: ApplicationInput["approval"] },
     options: RequestOptions = {},
+    author = this.member,
   ) {
-    return this.sides.open({ ...input, workspace: input.workspace ?? this.identity.workspace }, options)
+    const opened = await this.sides.open({ ...input, workspace: input.workspace ?? this.identity.workspace }, options)
+    if (!input.text?.trim()) return opened
+    const workspace = opened.conversation.workspace_public_id
+    const conversation = opened.conversation.public_id
+    const accepted = await this.submit(
+      { key: input.key + ":input", workspace, conversation, text: input.text, approval: input.approval },
+      author,
+      options,
+    )
+
+    return { ...opened, ...accepted }
   }
 
   async watch(signal: AbortSignal) {

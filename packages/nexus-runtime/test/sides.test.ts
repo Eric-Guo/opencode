@@ -347,3 +347,45 @@ test.each(["context", "command"])("Side operations retain the workspace selected
   })
   expect(opened).toMatchObject({ parent: { public_id: "parent" }, conversation: { workspace_public_id: "workspace" } })
 })
+
+test("side opening validates before forking and accepts the initial question with its posture", async () => {
+  using setup = fixture()
+  const app = setup.open()
+
+  await expect(
+    app.operations.command({
+      action: "side",
+      conversation: "parent",
+      key: "initial",
+      text: "Inspect",
+      approval: "invalid",
+    }),
+  ).rejects.toThrow()
+  expect(setup.forkKeys).toEqual([])
+  expect(setup.inputs).toEqual([])
+
+  const input = {
+    action: "side",
+    conversation: "parent",
+    key: "initial",
+    text: "Inspect",
+    tools: "read",
+    approval: "ask",
+    code_mode: false,
+  }
+
+  expect(await app.operations.command(input)).toMatchObject({
+    side: { public_id: "side-0" },
+    input: { public_id: "initial:input" },
+  })
+  expect(setup.inputs).toEqual([
+    expect.objectContaining({
+      text: "Inspect",
+      approval_mode: "ask",
+      tool_names: ["read", "read_other"],
+      inline: [{ role: "user", position: "tail", text: sideLeads.read }],
+    }),
+  ])
+  expect(app.lifecycle.hostsSnapshot()).toContainEqual({ workspace: "workspace", conversation: "side-0" })
+  expect(await app.sides.modes("workspace", "side-0")).toEqual({ code_mode: false, subagent: true })
+})
