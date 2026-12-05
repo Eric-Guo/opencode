@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { mutate } from "../src/mutation"
 import { execute } from "../src/runner"
+import { runnerSearch } from "../src/runner-search"
 import { NexusRuntime } from "../src/runtime"
 
 let fixture: string
@@ -105,6 +106,45 @@ test("writes and disjoint edits record exact patches for the owning task", async
   await symlink(fixture, join(root, "link"))
   await mutate(root, "write", { path: "link/new/file", content: "external scratch file" }, signal)
   expect(await Bun.file(join(fixture, "new/file")).text()).toBe("external scratch file")
+})
+
+test("edits normalize bare carriage returns and report the first changed line", async () => {
+  const path = join(root, "legacy")
+  await writeFile(path, "alpha\rbeta\rgamma\r")
+  const edited = await mutate(
+    root,
+    "edit",
+    { path, edits: [{ oldText: "beta\rgamma", newText: "two\rthree" }] },
+    signal,
+  )
+  expect(edited.structured_content).toMatchObject({ replacements: 1, first_changed_line: 2 })
+  expect(await readFile(path, "utf8")).toBe("alpha\ntwo\nthree\n")
+})
+
+test.skipIf(!Bun.which("rg"))("grep reports match, line, byte and oversized-record truncation", async () => {
+  const line = "hit " + "x".repeat(700)
+  const path = join(root, "matches")
+  await writeFile(path, "hit " + "z".repeat(60000) + "\n" + (line + "\n").repeat(130))
+  const result = await runnerSearch(root, "grep", { pattern: "hit", path, limit: 128 }, signal)
+  expect(result.structured_content).toMatchObject({
+    match_limit_reached: true,
+    lines_truncated: true,
+    oversized_lines_skipped: 1,
+    truncated: true,
+    truncation: {
+      truncated: true,
+      truncated_by: "bytes",
+      total_lines: 128,
+      output_lines: expect.any(Number),
+      total_bytes: expect.any(Number),
+      output_bytes: expect.any(Number),
+      max_bytes: 51200,
+      max_lines: Number.MAX_SAFE_INTEGER,
+      first_line_exceeds_limit: false,
+      last_line_partial: false,
+    },
+  })
+  expect(result.content).toContain("50 KiB limit reached")
 })
 
 test("retained checkpoints survive restart, preserve later edits and create an undo for restoration", async () => {

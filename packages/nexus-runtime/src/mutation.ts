@@ -53,7 +53,8 @@ export async function mutate(
     if (info && !info.isFile()) throw new ToolInputError("Select a regular text file.")
     if (!info && name === "edit") throw new ToolInputError("Cannot edit a missing file.")
     const before = info ? await readText(path, signal) : ""
-    const after = "edits" in request ? replace(before, request.edits) : request.content
+    const replacement = "edits" in request ? replace(before, request.edits) : { text: request.content }
+    const after = replacement.text
     const file = relative(root, path)
     const status = info ? "modified" : "added"
     const change = fileDiff(file, before, after, status)
@@ -84,6 +85,7 @@ export async function mutate(
       content: "Wrote " + Buffer.byteLength(after) + " bytes to " + path,
       structured_content: {
         root,
+        ...("details" in replacement ? replacement.details : {}),
         change: {
           file: change.file,
           patch: change.patch,
@@ -145,10 +147,10 @@ function normalize(value: string) {
 
 function replace(raw: string, edits: readonly { oldText: string; newText: string }[]) {
   const bom = raw.startsWith("\ufeff") ? "\ufeff" : ""
-  const original = raw.slice(bom.length).replace(/\r\n/g, "\n")
+  const original = raw.slice(bom.length).replace(/\r\n?/g, "\n")
   const pairs = edits.map((edit) => ({
-    oldText: edit.oldText.replace(/\r\n/g, "\n"),
-    newText: edit.newText.replace(/\r\n/g, "\n"),
+    oldText: edit.oldText.replace(/\r\n?/g, "\n"),
+    newText: edit.newText.replace(/\r\n?/g, "\n"),
   }))
   const fuzzy = pairs.some((edit) => !original.includes(edit.oldText))
   const base = fuzzy ? normalize(original) : original
@@ -210,7 +212,13 @@ function replace(raw: string, edits: readonly { oldText: string; newText: string
   })()
   if (result === original) throw new ToolInputError("The edits would not change the file.")
   const ending = raw.indexOf("\n") > 0 && raw[raw.indexOf("\n") - 1] === "\r" ? "\r\n" : "\n"
-  return bom + result.replace(/\n/g, ending)
+  const beforeLines = original.split("\n")
+  const afterLines = result.split("\n")
+  const index = beforeLines.findIndex((line, index) => line !== afterLines[index])
+  return {
+    text: bom + result.replace(/\n/g, ending),
+    details: { replacements: edits.length, first_changed_line: index < 0 ? beforeLines.length + 1 : index + 1 },
+  }
 }
 
 /** Editor buffers are authoritative while an ACP client advertises filesystem support. */
@@ -228,9 +236,13 @@ export async function mutateEditor(
   const request = decoded.value
   const path = resolvePath(root, request.path)
   return withMutation(await destination(root, request.path), signal, async () => {
-    const after = "edits" in request ? replace(await editor.read(path), request.edits) : request.content
+    const replacement = "edits" in request ? replace(await editor.read(path), request.edits) : { text: request.content }
+    const after = replacement.text
     signal.throwIfAborted()
     await editor.write(path, after)
-    return { content: "Wrote " + Buffer.byteLength(after) + " bytes to " + path }
+    return {
+      content: "Wrote " + Buffer.byteLength(after) + " bytes to " + path,
+      ...("details" in replacement ? { structured_content: replacement.details } : {}),
+    }
   })
 }
