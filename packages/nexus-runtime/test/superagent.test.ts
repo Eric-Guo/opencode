@@ -133,6 +133,7 @@ function superagentFixture() {
     profileCollections: [] as JsonObject[],
     workspaceCollections: [] as JsonObject[],
     documents: [] as JsonObject[],
+    beforeMemoryWrite: undefined as (() => Promise<unknown>) | undefined,
     triggerSequence: 0,
   }
 
@@ -370,6 +371,7 @@ function superagentFixture() {
 
       state.documents.push(row)
       calls.memoryWrites.push(input.memory)
+      await state.beforeMemoryWrite?.()
       return Response.json({ memory: row }, { status: 201 })
     }
 
@@ -1087,6 +1089,7 @@ test("skills drafts propose, approve into the default collection and dismiss", a
       workspace_public_id: "workspace",
     })
     const draftId = String(proposed.skill_draft.public_id)
+    const approval = { action: "skills.drafts.approve", public_id: draftId, revision: proposed.skill_draft.revision }
 
     const listed = (await app.operations.command({ action: "skills.drafts" })) as { skill_drafts: JsonObject[] }
 
@@ -1102,10 +1105,13 @@ test("skills drafts propose, approve into the default collection and dismiss", a
       }),
     ).rejects.toThrow("scope must be agent or workspace")
 
-    const approved = (await app.operations.command({
-      action: "skills.drafts.approve",
-      public_id: draftId,
-    })) as JsonObject
+    await expect(app.operations.command({ action: approval.action, public_id: draftId })).rejects.toThrow(
+      "skill_draft_changed",
+    )
+    await expect(app.operations.command({ ...approval, revision: "stale" })).rejects.toThrow("skill_draft_changed")
+    expect(calls.memoryWrites).toEqual([])
+
+    const approved = (await app.operations.command(approval)) as JsonObject
 
     expect(calls.memoryWrites[0]).toEqual({
       path: "skills/weekly-digest",
@@ -1116,11 +1122,11 @@ test("skills drafts propose, approve into the default collection and dismiss", a
     })
     expect(approved.approved_draft_public_id).toBe(draftId)
     expect(approved.memory).toMatchObject({ path: "skills/weekly-digest", public_id: "doc-1" })
-    expect(((await app.operations.command({ action: "skills.drafts" })) as { skill_drafts: JsonObject[] }).skill_drafts).toEqual([])
+    expect(
+      ((await app.operations.command({ action: "skills.drafts" })) as { skill_drafts: JsonObject[] }).skill_drafts,
+    ).toEqual([])
 
-    await expect(app.operations.command({ action: "skills.drafts.approve", public_id: draftId })).rejects.toThrow(
-      "No skill draft with public id " + draftId,
-    )
+    await expect(app.operations.command(approval)).rejects.toThrow("No skill draft with public id " + draftId)
 
     state.workspaceCollections.push(
       collectionRow({ public_id: "ws-collection", scope: "workspace", owner_public_id: "workspace" }),
@@ -1144,11 +1150,26 @@ test("skills drafts propose, approve into the default collection and dismiss", a
       content: "# Triage v2\n",
     })) as { skill_draft: JsonObject }
 
-    const reapproved = (await app.operations.command({
+    const workspaceApproval = {
       action: "skills.drafts.approve",
       public_id: String(workspaceDraft.skill_draft.public_id),
-      workspace: "workspace",
-    })) as JsonObject
+      revision: workspaceDraft.skill_draft.revision,
+    }
+    await expect(app.operations.command({ ...workspaceApproval, workspace: "elsewhere" })).rejects.toThrow(
+      "workspace_public_id must match the proposed workspace",
+    )
+    expect(calls.memoryWrites).toHaveLength(1)
+
+    state.beforeMemoryWrite = () =>
+      app.operations.command({
+        action: "skills.drafts.propose",
+        name: "pr-triage",
+        scope: "workspace",
+        description: "Review the replacement.",
+        content: "# Replacement\n",
+      })
+    const reapproved = (await app.operations.command(workspaceApproval)) as JsonObject
+    state.beforeMemoryWrite = undefined
 
     expect(calls.memoryWrites.at(-1)).toEqual({
       path: "skills/pr-triage",
@@ -1158,6 +1179,9 @@ test("skills drafts propose, approve into the default collection and dismiss", a
       expected_lock_version: 3,
     })
     expect(reapproved.approved_draft_public_id).toBe(String(workspaceDraft.skill_draft.public_id))
+    expect(await app.operations.command({ action: "skills.drafts" })).toMatchObject({
+      skill_drafts: [{ public_id: workspaceApproval.public_id, content: "# Replacement\n" }],
+    })
 
     const orphan = (await app.operations.command({
       action: "skills.drafts.propose",
@@ -1169,7 +1193,11 @@ test("skills drafts propose, approve into the default collection and dismiss", a
     })) as { skill_draft: JsonObject }
 
     await expect(
-      app.operations.command({ action: "skills.drafts.approve", public_id: String(orphan.skill_draft.public_id) }),
+      app.operations.command({
+        action: "skills.drafts.approve",
+        public_id: String(orphan.skill_draft.public_id),
+        revision: orphan.skill_draft.revision,
+      }),
     ).rejects.toThrow("memory_scope_unavailable: The target workspace memory collection is unavailable")
 
     const dismissed = (await app.operations.command({
@@ -1182,9 +1210,9 @@ test("skills drafts propose, approve into the default collection and dismiss", a
       name: "orphan",
       scope: "workspace",
     })
-    await expect(
-      app.operations.command({ action: "skills.drafts.dismiss", public_id: "missing" }),
-    ).rejects.toThrow("No skill draft with public id missing")
+    await expect(app.operations.command({ action: "skills.drafts.dismiss", public_id: "missing" })).rejects.toThrow(
+      "No skill draft with public id missing",
+    )
   } finally {
     fixture.server.stop(true)
   }
@@ -1333,10 +1361,7 @@ test("channel_dispatch and propose_skill serve the agent through the operations 
       workspace_public_id: "workspace",
     })
 
-    const invalid = await propose.execute(
-      { name: "bad", scope: "global", description: "x", content: "y" },
-      context,
-    )
+    const invalid = await propose.execute({ name: "bad", scope: "global", description: "x", content: "y" }, context)
 
     expect(invalid).toMatchObject({ is_error: true, content: "scope must be agent or workspace" })
   } finally {
