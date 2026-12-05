@@ -36,9 +36,8 @@ export async function telegramJobDiscovery(
           (work) =>
             work.target.workspace === target.workspace &&
             work.target.conversation === target.conversation &&
-            (schedule.source_run_public_id
-              ? work.execution?.run_public_id === schedule.source_run_public_id
-              : !!schedule.speaker_public_id && work.speaker === schedule.speaker_public_id),
+            !!schedule.source_run_public_id &&
+            work.execution?.run_public_id === schedule.source_run_public_id,
         )
         if (!owner) continue
         await document.change((state) => ({

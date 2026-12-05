@@ -1,6 +1,7 @@
 import { Lexer, type MarkedToken, type Token } from "marked"
 import { decodeHTML } from "entities"
 import { telegramTextLimit } from "./telegram-api"
+import type { TelegramWork } from "./telegram-state"
 
 type Tag = readonly [string, string]
 type Span = { text: string; tags: readonly Tag[] }
@@ -184,4 +185,15 @@ export function telegramPreview(source: string, limit = 800) {
     length += cluster.segment.length
   }
   return limit > 0 ? source.slice(0, length) + "…" : ""
+}
+
+export function telegramExportedResult(work: Pick<TelegramWork, "input" | "route">, text: string) {
+  return (
+    "Task: " +
+    work.input +
+    "\nSource chat/topic: " +
+    [work.route.connection, work.route.chat, work.route.topic ?? 0].join(":") +
+    "\n\n" +
+    text
+  )
 }

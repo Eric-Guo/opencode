@@ -268,8 +268,15 @@ for (const revoke of [false, true])
           destination_owner: "20",
         })
         expect(sent.filter((row) => row.text === "Parent report")).toEqual([{ peer: false, text: "Parent report" }])
-        expect(sent.filter((row) => row.text === "Independent child answer")).toEqual(
-          revoke ? [] : [{ peer: true, text: "Independent child answer" }],
+        expect(sent.filter((row) => row.text.includes("Independent child answer"))).toEqual(
+          revoke
+            ? []
+            : [
+                {
+                  peer: true,
+                  text: expect.stringMatching(/Task: .+\nSource chat\/topic: .+\n\nIndependent child answer/),
+                },
+              ],
         )
         expect(saved.deliveries.find((row) => row.route.destination_bot === peer)?.status).toBe(
           revoke ? "refused" : "sent",

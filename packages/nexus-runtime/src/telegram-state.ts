@@ -116,6 +116,13 @@ export const TelegramDelivery = Schema.Struct({
   retry: Schema.optional(Schema.Number),
   inference: Schema.optional(Schema.String),
   index: Schema.optional(Schema.Int),
+  speech: Schema.optional(
+    Schema.Struct({
+      filename: Schema.String,
+      content_type: Schema.String,
+      byte_size: Schema.Number,
+    }),
+  ),
   model: Schema.optional(Schema.String),
   error: Schema.optional(Schema.String),
 })
@@ -129,6 +136,7 @@ export const TelegramState = Schema.Struct({
   }),
   batches: Schema.Array(TelegramBatch),
   work: Schema.Array(TelegramWork),
+  retired_sources: Schema.optional(Schema.Array(Locator)),
   deliveries: Schema.Array(TelegramDelivery),
   media_cancellations: Schema.optional(
     Schema.Array(Schema.Struct({ workspace: Schema.String, inference: Schema.String })),

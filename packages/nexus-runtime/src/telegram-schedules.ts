@@ -22,7 +22,14 @@ export async function recordJobExecutions(
     const indexes = new Map(work.map((row, index) => [row.input, index]))
 
     for (const row of page.items) {
-      if (!row.input_public_id) continue
+      if (
+        !row.input_public_id ||
+        state!.retired_sources?.some(
+          (target) =>
+            target.workspace === job.target.workspace && target.conversation === row.child_conversation_public_id,
+        )
+      )
+        continue
 
       const index = indexes.get(row.input_public_id) ?? work.length
       const previous = work[index]

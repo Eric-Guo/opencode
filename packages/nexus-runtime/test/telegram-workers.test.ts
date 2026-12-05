@@ -188,7 +188,7 @@ test.each(["foreground", "scheduled"])("Telegram routes canonical %s results and
     expect(
       completed.deliveries.filter((row) => row.route.chat === destination.chat).map((row) => [row.kind, row.text]),
     ).toEqual([
-      ["answer", "Canonical worker result"],
+      ["answer", "Task: worker-input\nSource chat/topic: connection:-100:5\n\nCanonical worker result"],
       ["file", ""],
     ])
     expect(requests.filter((path) => path.endsWith("/turns/worker-turn/variants/result"))).toHaveLength(1)
