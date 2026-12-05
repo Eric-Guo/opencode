@@ -3,7 +3,7 @@ import { Nexus } from "@opencode/schema/nexus"
 import { optional } from "@opencode/schema/schema"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/http-api"
-import { ForbiddenError, InvalidRequestError, ServiceUnavailableError } from "../errors.js"
+import { ConflictError, ForbiddenError, InvalidRequestError, ServiceUnavailableError } from "../errors.js"
 
 import { NexusRun } from "@opencode/schema/nexus-run"
 
@@ -85,7 +85,7 @@ export const NexusGroup = HttpApiGroup.make("server.nexus").add(
       "x-nexus-member-token": Schema.optional(Schema.String),
     }),
     success: Schema.Json,
-    error,
+    error: [...error, ConflictError],
   }).annotateMerge(
     annotations("manage", "Manage Nexus application inputs, Presets, Bots, persona, schedules and memory"),
   ),
