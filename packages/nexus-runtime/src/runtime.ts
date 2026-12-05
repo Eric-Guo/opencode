@@ -62,7 +62,7 @@ import { Operations } from "./operations"
 import { Channels } from "./channels"
 import { preparePrompt, wakeForDoes } from "./routines"
 import { ownerSpeaker } from "./speakers"
-import { conversationMemory } from "./memory-commands"
+import { boundMemory, conversationMemory } from "./memory-commands"
 export { NexusApplication } from "./application"
 import type { NexusPreset } from "@opencode/schema/nexus-preset"
 import type { NexusBot } from "@opencode/schema/nexus-bot"
@@ -1377,6 +1377,13 @@ export class NexusRuntime {
       })
     }
     if (command.action === "bot.submit") return active.application.bots.submit(command, member)
+    if (
+      command.action === "memory.conversation.list" ||
+      command.action === "memory.conversation.read" ||
+      command.action === "memory.conversation.write" ||
+      command.action === "memory.conversation.delete"
+    )
+      return boundMemory(member, command)
     if (command.action === "application.memory") {
       const result = await conversationMemory(member, {
         ...command,
