@@ -1,15 +1,10 @@
+import { isDeepStrictEqual } from "node:util"
 import type { mcpSession } from "./mcp-session"
 import { Schema } from "effect"
 import { compileToolSchema, toolInputRefusal } from "./tool-schema"
 import { WebUIModule } from "./webui-module"
 import type { Nexus } from "@opencode/schema/nexus"
-import {
-  Configuration,
-  publicConfigurationSchema,
-  redact,
-  validateConfiguration,
-  type ExtensionDescriptor,
-} from "./configuration"
+import { Configuration, publicConfigurationSchema, redact, type ExtensionDescriptor } from "./configuration"
 import type { RunnerContext, RunnerTool } from "./extensions"
 import type { NexusApplication } from "./application"
 import type { AnnouncedTool, CommitTask, JsonObject } from "@cybros/agent"
@@ -71,6 +66,7 @@ export type ExtensionModule = {
   register(api: ExtensionAPI): Promise<void> | void
 }
 type Active = {
+  source?: Record<string, Schema.Json>
   webui?: WebUIModule
   tools: RunnerTool[]
   leasedTools: RunnerTool[]
@@ -112,6 +108,10 @@ const AgentDefinition = Schema.Struct({
     [Schema.Record(Schema.String, Schema.MutableJson)],
   ),
 })
+
+function publicExtensionSource(source?: Record<string, Schema.Json>) {
+  return source?.kind === "package" ? { kind: source.kind, name: source.name, version: source.version } : source
+}
 
 /** Registration is staged; failed candidates never replace a working extension. */
 export class ExtensionManager {
@@ -273,36 +273,78 @@ export class ExtensionManager {
     }
   }
 
+  disablePackage(id: string) {
+    return this.replace(undefined, { id })
+  }
+
   replace(
-    module: ExtensionModule,
-    selection: { enabled: boolean; configuration: Record<string, Schema.Json>; source: Record<string, Schema.Json> },
+    candidate: ExtensionModule | undefined,
+    request:
+      | { enabled: boolean; configuration: Record<string, Schema.Json>; source: Record<string, Schema.Json> }
+      | { id: string },
   ) {
     const operation = this.queue.then(async () => {
       await this.activation
-      const existing = this.modules.find((entry) => entry.descriptor.id === module.descriptor.id)
+      const id = "id" in request ? request.id : candidate!.descriptor.id
+      const existing = this.modules.find((entry) => entry.descriptor.id === id)
+      const module = candidate ?? existing
+      if (!module) throw new Error("Unknown Nexus extension: " + id)
+      const saved = this.configuration.saved(id)
+      const selection =
+        "id" in request
+          ? { enabled: false, configuration: this.selection(module).configuration, source: saved?.source }
+          : request
 
-      if (existing && !this.configuration.saved(module.descriptor.id)?.source)
-        throw new Error("This extension already has another source.")
+      if (existing && !saved?.source) throw new Error("This extension already has another source.")
 
-      validateConfiguration(module.descriptor, selection.configuration)
-
-      if (
-        (module.descriptor.restart_only || this.active.get(module.descriptor.id)?.restartOnly) &&
-        this.active.has(module.descriptor.id)
-      ) {
-        await this.configuration.replace(module.descriptor, selection)
-        this.modules = this.modules.filter((entry) => entry.descriptor.id !== module.descriptor.id).concat(module)
-        this.restart.add(module.descriptor.id)
-        return { restart_required: true }
+      if (!selection.enabled) {
+        const dependents = this.modules.filter(
+          (row) => row.descriptor.requires?.includes(id) && this.selection(row).enabled,
+        )
+        if (dependents.length)
+          throw new Error(
+            "Disable dependent extensions first: " + dependents.map((row) => row.descriptor.id).join(", "),
+          )
       }
 
-      await this.apply(module, selection, async () => {
-        await this.publish()
-        await this.configuration.replace(module.descriptor, selection)
-      })
-      this.modules = this.modules.filter((entry) => entry.descriptor.id !== module.descriptor.id).concat(module)
-      this.restart.delete(module.descriptor.id)
-      return { restart_required: false }
+      await this.configuration.replace(module.descriptor, selection)
+      this.modules = this.modules.filter((entry) => entry.descriptor.id !== id).concat(module)
+
+      if ((module.descriptor.restart_only || this.active.get(id)?.restartOnly) && this.active.has(id)) {
+        this.restart.add(id)
+        return { saved: true, applied: false, published: false, restart_required: true }
+      }
+
+      this.restart.delete(id)
+      const activation = await this.apply(module, selection).then(
+        () => undefined,
+        (error: unknown) => (error instanceof Error ? error.message : "Extension activation failed."),
+      )
+      if (activation !== undefined) {
+        const warning = "Saved changes could not be applied: " + activation
+        this.diagnostics.set(id, [
+          warning,
+          ...(this.active.has(id)
+            ? ["Saved changes have not been applied; the previous plugin instance is still running."]
+            : []),
+        ])
+        return { saved: true, applied: false, published: false, restart_required: false, warning }
+      }
+
+      const announcement = await this.publish().then(
+        () => undefined,
+        (error: unknown) => (error instanceof Error ? error.message : "Extension announcement failed."),
+      )
+      const warning =
+        announcement === undefined ? undefined : "Applied locally; platform announcement failed: " + announcement
+      if (warning) this.diagnostics.set(id, [warning])
+      return {
+        saved: true,
+        applied: true,
+        published: warning === undefined,
+        restart_required: false,
+        ...(warning ? { warning } : {}),
+      }
     })
 
     this.queue = operation.then(
@@ -433,7 +475,7 @@ export class ExtensionManager {
       const active = this.active.get(descriptor.id)
       const selected = this.selection(module)
       const status = active?.status() ?? { ready: false, issues: [] }
-      const source = this.configuration.saved(descriptor.id)?.source
+      const source = publicExtensionSource(this.configuration.saved(descriptor.id)?.source)
 
       return {
         id: descriptor.id,
@@ -445,7 +487,12 @@ export class ExtensionManager {
         ),
         enabled: selected.enabled,
         active: !!active,
-        ready: !!active && status.ready,
+        ready:
+          !!active &&
+          status.ready &&
+          selected.enabled &&
+          active.source?.version === source?.version &&
+          isDeepStrictEqual(active.configuration, selected.configuration),
         restart_required:
           this.restart.has(descriptor.id) ||
           (!!(descriptor.restart_only || active?.restartOnly) &&
@@ -466,6 +513,7 @@ export class ExtensionManager {
         agents: active?.agents.map((agent) => agent.name) ?? [],
         requires: [...(descriptor.requires ?? [])],
         ...(source === undefined ? {} : { source }),
+        ...(active?.source === undefined ? {} : { active_source: active.source }),
         ...(active?.webui ? { webui: { version: active.webui.version, entry: "index.js" } } : {}),
       }
     })
@@ -512,6 +560,10 @@ export class ExtensionManager {
     )
 
     return pending
+  }
+
+  activeSource(id: string) {
+    return this.active.get(id)?.source
   }
 
   private selection(module: ExtensionModule) {
@@ -830,6 +882,7 @@ export class ExtensionManager {
       throw error
     })
     this.active.set(id, {
+      source: publicExtensionSource(this.configuration.saved(id)?.source),
       webui: ui.module,
       tools,
       leasedTools,

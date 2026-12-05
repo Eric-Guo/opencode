@@ -58,6 +58,7 @@ export const Extension = Schema.Struct({
   agents: Schema.Array(Schema.String).pipe(optional),
   requires: Schema.Array(Schema.String).pipe(optional),
   source: Schema.Json.pipe(optional),
+  active_source: Schema.Json.pipe(optional),
   webui: Schema.Struct({ version: Schema.String, entry: Schema.String }).pipe(optional),
 })
 export interface Extension extends Schema.Schema.Type<typeof Extension> {}

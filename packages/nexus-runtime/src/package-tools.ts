@@ -33,7 +33,7 @@ export function packageTools(owner: Packages, manager: () => ExtensionManager): 
         async execute(_, context) {
           context.signal.throwIfAborted()
 
-          const { packages } = await owner.list()
+          const { packages } = await owner.list(manager())
           const extensions = manager()
             .list()
             .map((row) => ({
