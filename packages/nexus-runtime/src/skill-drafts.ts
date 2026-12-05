@@ -1,4 +1,5 @@
 import type { Client } from "@cybros/agent"
+import { createHash } from "node:crypto"
 import { Schema } from "effect"
 import { changeDocument, StoreDocument } from "./document"
 
@@ -23,10 +24,11 @@ const DraftRow = Schema.Struct({
   created_at: Schema.String,
   updated_at: Schema.String,
 })
-export type SkillDraft = typeof DraftRow.Type
+type StoredDraft = typeof DraftRow.Type
+export type SkillDraft = StoredDraft & { revision: string }
 
 const StoredCatalog = Schema.Struct({ drafts: Schema.optional(Schema.Array(DraftRow)) })
-type Catalog = { readonly drafts: readonly SkillDraft[] }
+type Catalog = { readonly drafts: readonly StoredDraft[] }
 
 const decodeCatalog = (value: unknown): Catalog => ({
   drafts: Schema.decodeUnknownSync(StoredCatalog)(value ?? {}).drafts ?? [],
@@ -47,7 +49,7 @@ export class SkillDrafts {
   }
 
   async list(): Promise<SkillDraft[]> {
-    return [...((await this.document.read())?.drafts ?? [])]
+    return ((await this.document.read())?.drafts ?? []).map(withRevision)
   }
 
   async fetch(publicId: string): Promise<SkillDraft> {
@@ -71,7 +73,12 @@ export class SkillDrafts {
 
     const saved = await changeDocument(this.document, (current) => {
       const drafts = [...(current?.drafts ?? [])]
-      const existing = drafts.find((row) => row.scope === normalized.scope && row.name === normalized.name)
+      const existing = drafts.find(
+        (row) =>
+          row.scope === normalized.scope &&
+          row.name === normalized.name &&
+          (row.scope !== "workspace" || row.workspace_public_id === normalized.workspace_public_id),
+      )
 
       if (existing) {
         savedId = existing.public_id
@@ -87,22 +94,41 @@ export class SkillDrafts {
       return { drafts: [...drafts, { ...normalized, public_id: savedId, created_at: now, updated_at: now }] }
     })
 
-    return saved.drafts.find((row) => row.public_id === savedId)!
+    return withRevision(saved.drafts.find((row) => row.public_id === savedId)!)
   }
 
-  async remove(publicId: string): Promise<SkillDraft> {
+  async remove(publicId: string): Promise<SkillDraft>
+  async remove(publicId: string, revision: string): Promise<SkillDraft | undefined>
+  async remove(publicId: string, revision?: string): Promise<SkillDraft | undefined> {
     let removed: SkillDraft | undefined
 
     await changeDocument(this.document, (current) => {
-      const drafts = [...(current?.drafts ?? [])]
-      const found = drafts.find((row) => row.public_id === publicId)
+      const drafts = current?.drafts ?? []
+      const row = drafts.find((row) => row.public_id === publicId)
+      const found = row && withRevision(row)
 
+      removed = undefined
+      if (revision !== undefined && found?.revision !== revision) return { drafts }
       if (!found) throw new SkillDraftsError("No skill draft with public id " + publicId)
       removed = found
       return { drafts: drafts.filter((row) => row.public_id !== publicId) }
     })
-    return removed!
+    return removed
   }
+}
+
+function withRevision(row: StoredDraft): SkillDraft {
+  const reviewed = [
+    row.name,
+    row.scope,
+    row.description,
+    row.content,
+    row.conversation_public_id,
+    row.workspace_public_id,
+  ]
+  const revision = createHash("sha256").update(JSON.stringify(reviewed)).digest("hex")
+
+  return { ...row, revision }
 }
 
 function validate(input: {
@@ -123,6 +149,10 @@ function validate(input: {
   const scope = input.scope.trim()
 
   if (!skillScopes.includes(scope)) throw new SkillDraftsError("scope must be agent or workspace")
+  const workspace = presence(input.workspace_public_id)
+
+  if (scope === "workspace" && !workspace)
+    throw new SkillDraftsError("workspace_public_id is required for a workspace skill")
 
   const name = input.name.trim()
 
@@ -138,7 +168,6 @@ function validate(input: {
     throw new SkillDraftsError("content is required and must fit within " + maxContentBytes + " UTF-8 bytes")
 
   const conversation = presence(input.conversation_public_id)
-  const workspace = presence(input.workspace_public_id)
 
   return {
     name,

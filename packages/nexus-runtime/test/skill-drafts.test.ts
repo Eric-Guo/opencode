@@ -130,3 +130,39 @@ test("the draft beyond the catalog maximum is refused", async () => {
     fixture.server.stop(true)
   }
 })
+
+test("a legacy draft derives its revision on read and a workspace proposal is bound to its workspace", async () => {
+  const { fixture, drafts } = draftFixture()
+
+  try {
+    const legacy = {
+      public_id: "legacy",
+      name: "weekly",
+      scope: "workspace",
+      description: "Review",
+      content: "Résumé",
+      workspace_public_id: "first",
+      created_at: "2026-11-26T09:00:00Z",
+      updated_at: "2026-11-26T09:00:00Z",
+    }
+    await fixture.client.profile.storeEntries.create(
+      { namespace: "rho.skill_drafts", key: "catalog", value: { drafts: [legacy] } },
+      { idempotencyKey: "legacy-catalog" },
+    )
+    expect(await drafts.fetch("legacy")).toEqual({
+      ...legacy,
+      revision: "604881be085b676a88d919970bf84e32c1a3a489bbf195149cf42f05275e23f1",
+    })
+    expect([...fixture.entries.values()][0].value).toEqual({ drafts: [legacy] })
+
+    const proposal = { name: "weekly", scope: "workspace", description: "New", content: "New body" }
+    await expect(drafts.propose(proposal)).rejects.toThrow("workspace_public_id is required")
+
+    const other = await drafts.propose({ ...proposal, workspace_public_id: "second" })
+    expect(other.public_id).not.toBe("legacy")
+    expect(await drafts.fetch("legacy")).toMatchObject(legacy)
+    expect(await drafts.list()).toHaveLength(2)
+  } finally {
+    fixture.server.stop(true)
+  }
+})

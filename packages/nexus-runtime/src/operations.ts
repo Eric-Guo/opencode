@@ -220,7 +220,12 @@ export const Operation = Schema.Union([
     content: Schema.String,
     conversation: Schema.optional(Schema.NonEmptyString),
   }),
-  Schema.Struct({ action: Schema.Literal("skills.drafts.approve"), ...Workspace, public_id: Schema.NonEmptyString }),
+  Schema.Struct({
+    action: Schema.Literal("skills.drafts.approve"),
+    ...Workspace,
+    public_id: Schema.NonEmptyString,
+    revision: Schema.optional(Schema.String),
+  }),
   Schema.Struct({ action: Schema.Literal("skills.drafts.dismiss"), public_id: Schema.NonEmptyString }),
   Schema.Struct({
     action: Schema.Literal("target"),
@@ -1046,8 +1051,17 @@ export class Operations {
     if (input.action === "skills.drafts.approve") {
       const drafts = this.skillDrafts
       const draft = await drafts.fetch(input.public_id)
-      const target = input.workspace ?? draft.workspace_public_id ?? selected
-      const owner = draft.scope === "agent" ? this.member.profile : this.member.workspace(target)
+
+      if (input.revision !== draft.revision)
+        throw new Error("skill_draft_changed: Refresh and review the current skill draft before approving it")
+      const target = draft.workspace_public_id
+
+      if (draft.scope === "workspace" && input.workspace && input.workspace !== target)
+        throw new Error("workspace_public_id must match the proposed workspace")
+      if (draft.scope === "workspace" && !target)
+        throw new Error("workspace_public_id is required to approve a workspace skill")
+
+      const owner = draft.scope === "workspace" && target ? this.member.workspace(target) : this.member.profile
       const collection = (await owner.memoryCollections.list({ default: true }, options)).items[0]
 
       if (!collection)
@@ -1067,7 +1081,7 @@ export class Operations {
         options,
       )
 
-      await drafts.remove(draft.public_id)
+      await drafts.remove(draft.public_id, draft.revision)
       return { memory: written, approved_draft_public_id: draft.public_id }
     }
     if (input.action === "skills.drafts.dismiss") {
