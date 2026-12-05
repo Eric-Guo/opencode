@@ -467,10 +467,15 @@ test("personal is a synthetic owner Bot without a profile agent row", async () =
       }
       if (request.method === "PATCH") {
         const input = (await request.json()) as { conversation: JsonObject }
-        Object.assign(conversation, input.conversation)
+        if (input.conversation.lock_version !== conversation.lock_version)
+          return Response.json({ error: { code: "stale_object" } }, { status: 409 })
+        Object.assign(conversation, input.conversation, { lock_version: Number(conversation.lock_version) + 1 })
       }
       if (path.endsWith("/archive")) conversation.archived_at = new Date().toISOString()
-      if (path.endsWith("/unarchive")) conversation.archived_at = null
+      if (path.endsWith("/unarchive")) {
+        conversation.archived_at = null
+        conversation.lock_version = Number(conversation.lock_version) + 1
+      }
       return Response.json({ conversation })
     }
 
@@ -570,6 +575,8 @@ test("personal is a synthetic owner Bot without a profile agent row", async () =
         conversation: foreign,
       }),
     ).rejects.toThrow("root conversation")
+
+    conversations.get(earlier)!.archived_at = new Date().toISOString()
 
     const resumed = await bots.command({
       action: "bot.resume",
