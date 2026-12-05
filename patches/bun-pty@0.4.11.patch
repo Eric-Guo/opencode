@@ -1,11 +1,18 @@
 diff --git a/src/terminal.ts b/src/terminal.ts
-index 71ae27d183812cf0feb5d55b84adb7d702c90d13..cbd6bfd43666295f5105a94de66cdfcef342e1b1 100644
 --- a/src/terminal.ts
 +++ b/src/terminal.ts
-@@ -261,7 +261,15 @@ export class Terminal implements IPty {
- 					this._onData.fire(remaining);
- 				}
- 				const exitCode = lib.symbols.bun_pty_get_exit_code(this.handle);
+@@ -166 +166 @@
+-		opts: IPtyForkOptions = { name: DEFAULT_NAME },
++		private readonly opts: IPtyForkOptions = { name: DEFAULT_NAME },
+@@ -219 +219 @@
+-	write(data: string) {
++	write(data: string | Uint8Array) {
+@@ -221 +221 @@
+-		const buf = Buffer.from(data, "utf8");
++		const buf = typeof data === "string" ? Buffer.from(data, "utf8") : data;
+@@ -250,0 +251 @@
++				this.opts.onBytes?.(Buffer.from(buf.subarray(0, n)));
+@@ -264 +265,9 @@
 -				this._onExit.fire({ exitCode });
 +				// Release the native handle: only kill() closed it, so every child that
 +				// exited on its own leaked the pty pair. Mark closing first so write(),
@@ -16,6 +23,19 @@ index 71ae27d183812cf0feb5d55b84adb7d702c90d13..cbd6bfd43666295f5105a94de66cdfce
 +				} finally {
 +					lib.symbols.bun_pty_close(this.handle);
 +				}
- 				break;
- 			} else if (n < 0) {
- 				// error - flush decoder before breaking
+diff --git a/src/interfaces.ts b/src/interfaces.ts
+--- a/src/interfaces.ts
++++ b/src/interfaces.ts
+@@ -66,0 +67 @@
++  onBytes?: (data: Uint8Array) => void;
+diff --git a/dist/interfaces.d.ts b/dist/interfaces.d.ts
+--- a/dist/interfaces.d.ts
++++ b/dist/interfaces.d.ts
+@@ -42,0 +43 @@
++    onBytes?: (data: Uint8Array) => void;
+diff --git a/dist/terminal.d.ts b/dist/terminal.d.ts
+--- a/dist/terminal.d.ts
++++ b/dist/terminal.d.ts
+@@ -24 +24 @@
+-    write(data: string): void;
++    write(data: string | Uint8Array): void;
