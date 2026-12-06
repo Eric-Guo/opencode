@@ -69,10 +69,10 @@ const patchNode = makeLocationNode({
 
 const it = testEffect(Layer.succeed(Flag.Overrides, "full_codemode"))
 
-const run = (directory: string, code: string) =>
+const run = (directory: string, code: string, options?: Tool.SnapshotOptions) =>
   Effect.gen(function* () {
     const registry = yield* Tool.Service
-    const snapshot = yield* registry.snapshot()
+    const snapshot = yield* registry.snapshot(undefined, options)
     return yield* snapshot.execute({
       sessionID: Session.ID.make("ses_script_diffs"),
       ...toolIdentity,
@@ -131,7 +131,7 @@ describe("a script's changes from the real file tools", () => {
     ),
   )
 
-  it.live("repairs the patchText argument while preserving a patch-shaped string passed to write", () =>
+  it.live("repairs the REPL patchText argument while preserving a patch-shaped string passed to write", () =>
     withTempDir((tmp) =>
       Effect.gen(function* () {
         yield* run(
@@ -142,6 +142,7 @@ describe("a script's changes from the real file tools", () => {
           await tools.patch({ patchText: [
             "*** Begin Patch", "*** Add File: numbers.txt", +"+42", "*** End Patch"
           ].join("\\n") })`,
+          { mode: { full: true, agents: false, repl: true } },
         )
 
         expect(yield* Effect.promise(() => Bun.file(path.join(tmp.path, "raw.txt")).text())).toBe(
