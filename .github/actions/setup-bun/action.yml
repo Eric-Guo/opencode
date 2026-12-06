@@ -66,6 +66,10 @@ runs:
       run: python3 -m pip install setuptools || pip install setuptools || true
       shell: bash
 
+    - name: Check out the Nexus runtime workspace
+      run: git submodule update --init -- packages/nexus-runtime
+      shell: bash
+
     - name: Install dependencies
       run: bun install --frozen-lockfile ${{ inputs.install-flags }}
       shell: bash
