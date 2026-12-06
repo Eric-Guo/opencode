@@ -214,8 +214,8 @@ describe("VIPAI Images", () => {
           env: { GOOGLE_GENERATIVE_AI_API_KEY: "wrong-provider-key" },
         },
         {
-          selected: google().model("gemini-3-pro-image", { api: "google-images" }),
-          credential: "GOOGLE_GENERATIVE_AI_API_KEY",
+          selected: google().image("gemini-3-pro-image", { api: "google-images" }),
+          credential: "GOOGLE_API_KEY",
           env: { VIPAI_API_KEY: "wrong-provider-key" },
         },
       ],
@@ -265,7 +265,7 @@ describe("Google image migration", () => {
   it.effect("sends style, ordered images, visual mask and native 4K without a guessed ratio", () =>
     ai.image
       .generate({
-        model: google({ apiKey: "google-key" }).model("gemini-3-pro-image", { api: "google-images" }),
+        model: google({ apiKey: "google-key" }).image("gemini-3-pro-image", { api: "google-images" }),
         prompt: "edit",
         images: [source, source],
         resolution: "4K",
@@ -330,7 +330,7 @@ describe("Google image migration", () => {
       (body) =>
         ai.image
           .generate({
-            model: google({ apiKey: "test" }).model("gemini-3-pro-image", { api: "google-images" }),
+            model: google({ apiKey: "test" }).image("gemini-3-pro-image", { api: "google-images" }),
             prompt: "draw",
           })
           .pipe(
