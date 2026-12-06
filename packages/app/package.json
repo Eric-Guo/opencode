@@ -47,7 +47,7 @@
     "@types/node": "catalog:",
     "@typescript/native": "catalog:",
     "diff": "catalog:",
-    "ghostty-web": "github:anomalyco/ghostty-web#e91e38a9ceb13c566ddfa15185a9393849f712a9",
+    "ghostty-web": "https://codeload.github.com/anomalyco/ghostty-web/legacy.tar.gz/e91e38a9ceb13c566ddfa15185a9393849f712a9",
     "happy-dom": "20.11.1",
     "knobs": "npm:@kitlangton/knobs@0.4.0-next.22",
     "tailwindcss": "4.3.3",
