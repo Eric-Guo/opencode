@@ -78,6 +78,7 @@ testEffect(
     Effect.gen(function* () {
       const request = yield* HttpClientRequest.toWeb(input.request).pipe(Effect.orDie)
       expect(request.url).toBe("https://images.test/v1/images/edits")
+      expect(request.headers.get("authorization")).toBe("Bearer edit-key")
       const form = yield* Effect.promise(() => request.formData())
       expect(form.get("prompt")).toBe("Make it blue")
       expect(form.get("model")).toBe("gpt-image-2")
@@ -91,6 +92,7 @@ testEffect(
   Effect.gen(function* () {
     const events = yield* LLM.stream({
       model: image,
+      apiKey: "edit-key",
       prompt: [TextPart.make("Make it blue"), MediaPart.make(Media.bytes(Uint8Array.from([1, 2, 3]), "image/png"))],
     }).pipe(Stream.runCollect)
 
