@@ -27,6 +27,39 @@ const task = {
   approval: null,
 }
 
+test("variant validates visibility arguments before resolving its target", async () => {
+  const calls: JsonObject[] = []
+  const invoke = (...args: string[]) =>
+    runDevelopment(["variant", "chat", ...args, "--json"], {
+      async command(input): Promise<JsonValue> {
+        calls.push(input)
+        return input.action === "target" ? { workspace: "w", conversation: "chat", run: null, side: false } : {}
+      },
+      write() {},
+      error() {},
+      signal: new AbortController().signal,
+    })
+
+  await expect(invoke()).rejects.toThrow(/requires TURN/)
+  for (const args of [
+    ["turn", "--conceal"],
+    ["turn", "--restore"],
+    ["turn", "id"],
+    ["turn", "id", "--conceal", "--restore"],
+  ])
+    await expect(invoke(...args)).rejects.toThrow(/variant|--conceal/i)
+  expect(calls).toEqual([])
+
+  await invoke("turn")
+  await invoke("turn", "id", "--conceal")
+  await invoke("turn", "id", "--restore")
+  expect(calls.filter((call) => call.action !== "target")).toMatchObject([
+    { action: "variants" },
+    { action: "variant.visibility", variant: "id", concealed: true },
+    { action: "variant.visibility", variant: "id", concealed: false },
+  ])
+})
+
 test("development validates environment inputs locally and renders the registrar's mount report", async () => {
   const folder = await mkdtemp(join(tmpdir(), "nexus-dev-environment-"))
   const file = join(folder, "servers.json")

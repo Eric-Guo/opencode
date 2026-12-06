@@ -76,7 +76,7 @@ export function curateMcpDocuments(
   resources: Mcp.ResourceCatalog["resources"],
 ) {
   const documents: { name: string; raw: string; description: string; kind: "prompt" | "resource"; uri?: string }[] = []
-  const skipped: { name: string; reason: string }[] = []
+  const skipped: { name: string; kind: "prompt" | "resource"; reason: string }[] = []
 
   for (const listing of [
     ...prompts.map((value) => ({ ...value, kind: "prompt" as const })),
@@ -98,7 +98,7 @@ export function curateMcpDocuments(
                 : undefined
 
     if (reason) {
-      skipped.push({ name, reason })
+      skipped.push({ name, kind: listing.kind, reason })
       continue
     }
 

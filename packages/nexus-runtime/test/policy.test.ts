@@ -14,13 +14,17 @@ import { Presets } from "../src/presets"
 import { storeFixture } from "./fixture/store"
 
 test("MCP selection uses source identity, preserves ordinary name collisions, and role inheritance intersects both presets", async () => {
-  const ref = { source: "executor" as const, executor_public_id: "runner", server_key: "files" }
+  const ref = {
+    source: "executor" as const,
+    executor_public_id: "b68609cd-90d0-443a-b2d3-32778f0804fa",
+    server_key: "files",
+  }
   const name = mcpCallable(ref, "read")
   const imported = {
     type: "function" as const,
     function: { name, description: "Remote read", parameters: { type: "object" } },
     defer_loading: true,
-    route: { kind: "runner" as const, runner_executor_public_id: "runner", tool_name: "served" },
+    route: { kind: "runner" as const, runner_executor_public_id: ref.executor_public_id, tool_name: "served" },
   }
   const ordinary = { type: "function" as const, function: { name, description: "Ordinary tool" } }
   const directory: McpDirectory = [

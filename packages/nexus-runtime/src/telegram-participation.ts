@@ -4,7 +4,7 @@ import { APIError } from "@cybros/agent"
 import type { NexusApplication } from "./application"
 import type { StoreDocument } from "./document"
 import type { TelegramBinding } from "./telegram-settings"
-import type { TelegramState } from "./telegram-state"
+import { telegramRoom, type TelegramState } from "./telegram-state"
 
 const Reply = Schema.Struct({
   decision: Schema.Literals(["quiet", "reply"]),
@@ -36,19 +36,24 @@ export async function telegramParticipate(
   const finish = async () => {
     await document.change((state) => ({ ...state!, participation: { ...state!.participation!, candidate: null } }))
   }
-  const valid = () =>
-    current?.public_id === source.target.conversation &&
-    current.workspace_public_id === source.target.workspace &&
-    binding.target?.chat_id === source.route.chat &&
-    binding.target.topic_id === source.route.topic &&
-    state.mode === "active" &&
-    state.observe &&
-    state.consumed[source.route.connection] === (candidate?.update ?? source.update) &&
-    now - source.at <= binding.stale_after * 1000 &&
-    (binding.owner_id === source.requester ||
-      (!state.access.ignored_users.includes(source.requester) &&
-        state.access.allowed_users.includes(source.requester))) &&
-    state.access.allowed_chats.includes(source.route.chat)
+  const valid = () => {
+    const room = telegramRoom(state, source.route)
+    return (
+      current?.public_id === source.target.conversation &&
+      current.workspace_public_id === source.target.workspace &&
+      binding.target?.chat_id === source.route.chat &&
+      binding.target.topic_id === source.route.topic &&
+      binding.connection_public_id === source.route.connection &&
+      room.mode === "active" &&
+      room.observe &&
+      state.consumed[source.route.connection] === (candidate?.update ?? source.update) &&
+      now - source.at <= binding.stale_after * 1000 &&
+      (binding.owner_id === source.requester ||
+        (!state.access.ignored_users.includes(source.requester) &&
+          state.access.allowed_users.includes(source.requester))) &&
+      state.access.allowed_chats.includes(source.route.chat)
+    )
+  }
   if (candidate) {
     const sent = state.deliveries.find((row) => row.id === candidate!.id)
     if (sent?.status === "sent") {

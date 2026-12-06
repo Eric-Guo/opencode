@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Schema } from "effect"
 import { toolAlias } from "@cybros/agent"
+import { NexusCommand } from "@opencode/protocol/nexus-command"
 import { StoreDocument } from "../src/document"
 import { guidance, Presets } from "../src/presets"
 import { readPreset, writePreset } from "../src/preset-document"
@@ -370,6 +371,151 @@ test("Preset compilation captures independent fallback and tool policies with co
         },
       }),
     ).rejects.toThrow("natural roots")
+  } finally {
+    fixture.server.stop(true)
+  }
+})
+
+test("Preset writes validate raw selections and normalize authored models, tools and MCP identities", async () => {
+  const fixture = storeFixture()
+  const presets = new Presets(fixture.client)
+  const uuid = "ABCDEF01-2345-6789-ABCD-EF0123456789"
+  const nexus = { source: "nexus" as const, connection_public_id: uuid }
+  const executor = { source: "executor" as const, executor_public_id: uuid, server_key: " Local " }
+  const value = { name: "Review", description: "Review work", configuration: {} }
+
+  try {
+    await presets.catalog()
+    const invalid = [
+      { model: "provider/" },
+      { model: "provider/" + "m".repeat(1016) },
+      { fallback_models: [" "] },
+      { mcp: { disabled_connections: [{ ...nexus, connection_public_id: "invalid" }], disabled_tools: [] } },
+      { mcp: { disabled_connections: [{ ...executor, server_key: "" }], disabled_tools: [] } },
+      {
+        mcp: {
+          disabled_connections: [nexus, { connection_public_id: uuid, source: "nexus" as const }],
+          disabled_tools: [],
+        },
+      },
+      ...["", "x\0", "x".repeat(129)].map((tool_name) => ({
+        mcp: { disabled_connections: [], disabled_tools: [{ ...nexus, tool_name }] },
+      })),
+      { mcp: { disabled_connections: [], disabled_tools: [{ ...executor, tool_name: "" }] } },
+    ]
+
+    for (const configuration of invalid)
+      await expect(presets.command({ action: "preset.create", value: { ...value, configuration } })).rejects.toThrow()
+
+    const longestModel = "p/" + "🧭".repeat(1022)
+    const longestTool = "🧭".repeat(128)
+    const configuration = {
+      model: " provider/model ",
+      fallback_models: [" provider/one ", longestModel, "provider/one"],
+      tools: [" read ", " ", "grep", "read"],
+      runner_tool_names: [],
+      mcp: {
+        disabled_connections: [nexus, { connection_public_id: uuid.toLowerCase(), source: "nexus" as const }, executor],
+        disabled_tools: [
+          { ...executor, tool_name: "X\0".repeat(65) },
+          { ...nexus, tool_name: longestTool },
+          { ...nexus, connection_public_id: uuid.toLowerCase(), tool_name: longestTool },
+        ],
+      },
+    }
+    const normalized = {
+      model: "provider/model",
+      fallback_models: ["provider/one", longestModel],
+      tools: ["read", "grep"],
+      runner_tool_names: [],
+      mcp: {
+        disabled_connections: [
+          { ...nexus, connection_public_id: uuid.toLowerCase() },
+          { ...executor, executor_public_id: uuid.toLowerCase() },
+        ],
+        disabled_tools: [
+          { ...executor, executor_public_id: uuid.toLowerCase(), tool_name: "X\0".repeat(65) },
+          { ...nexus, connection_public_id: uuid.toLowerCase(), tool_name: longestTool },
+        ],
+      },
+    }
+
+    expect(await presets.command({ action: "preset.create", value: { ...value, configuration } })).toMatchObject({
+      configuration: normalized,
+    })
+
+    const id = (await presets.catalog()).main_preset_public_id
+
+    expect(await presets.command({ action: "preset.replace", id, value: { ...value, configuration } })).toMatchObject({
+      configuration: normalized,
+    })
+    expect(
+      await presets.command({
+        action: "preset.import-document",
+        format: "json",
+        content: JSON.stringify({ ...value, configuration }),
+      }),
+    ).toMatchObject({ configuration: normalized })
+
+    const saved = (await new Presets(fixture.client).catalog()).presets.filter((entry) => entry.name === value.name)
+    expect(saved.map((entry) => entry.configuration)).toEqual([normalized, normalized, normalized])
+  } finally {
+    fixture.server.stop(true)
+  }
+})
+
+test("Preset authoring rejects extra MCP fields at the Protocol decoder", () => {
+  const decode = Schema.decodeUnknownSync(Schema.toCodecJson(NexusCommand))
+  const uuid = "ABCDEF01-2345-6789-ABCD-EF0123456789"
+  const command = {
+    action: "preset.create",
+    value: {
+      name: "Review",
+      description: "Review work",
+      configuration: {
+        mcp: {
+          disabled_connections: [{ source: "nexus", connection_public_id: uuid }],
+          disabled_tools: [{ source: "executor", executor_public_id: uuid, server_key: "Local", tool_name: "read" }],
+        },
+      },
+    },
+  } as const
+  const mcp = command.value.configuration.mcp
+  expect(decode(command)).toEqual(command)
+
+  for (const invalid of [
+    { ...mcp, disabled_connections: [{ ...mcp.disabled_connections[0], server_key: "Local" }] },
+    { ...mcp, disabled_tools: [{ ...mcp.disabled_tools[0], connection_public_id: uuid }] },
+    { ...mcp, unknown: true },
+  ])
+    expect(() => decode({ ...command, value: { ...command.value, configuration: { mcp: invalid } } })).toThrow()
+})
+
+test("earlier Preset catalogs stay readable with opaque MCP identities", async () => {
+  const fixture = storeFixture()
+  const entry = {
+    public_id: "legacy",
+    role: null,
+    name: "Legacy",
+    description: "Previously stored selections",
+    configuration: {
+      model: "provider/" + "m".repeat(1024),
+      mcp: {
+        disabled_connections: [{ source: "nexus" as const, connection_public_id: "opaque" }],
+        disabled_tools: [{ source: "nexus" as const, connection_public_id: "opaque", tool_name: "x".repeat(129) }],
+      },
+    },
+  }
+  const catalog = {
+    presets: [entry],
+    main_preset_public_id: entry.public_id,
+    default_bot_preset_public_id: entry.public_id,
+  }
+  const document = new StoreDocument(fixture.client.profile.storeEntries, "opencode.presets", "catalog", () => catalog)
+
+  try {
+    await document.change(() => catalog)
+    expect(await new Presets(fixture.client).catalog()).toEqual(catalog)
   } finally {
     fixture.server.stop(true)
   }

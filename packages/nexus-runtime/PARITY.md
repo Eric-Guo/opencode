@@ -11,9 +11,48 @@ reshape since `0d98aa07776db6d38ca5d8bcaf4e10f80c39ed04`: `rho-t3` was removed,
 and `rho` gained Channels, Inbox, Routines, Skill drafts and the Superagent Ops
 routes. The ten executable non-WebUI packages have TypeScript owners and contract
 tests in the [reference contract anchors](#reference-contract-anchors). The latest
-review is the [execution and recovery pass](#execution-and-recovery-parity-december-5-2026). The
+review is the [December 6 contract review](#contract-review-december-6-2026). The
 [WebUI parity ledger](../nexus-ui/docs/rho-webui-parity.md) tracks `rho-webui` in
 `packages/nexus-ui`.
+
+## Contract review, December 6, 2026
+
+OpenCode started at `fcba1b66758` and Nexus UI at `7e20de1753`. Cybros `48eb319ee` and the retained `432341b36` pin have identical Rho and TypeScript SDK trees. All 132 files in the vendored SDK distribution and its package manifest matched the reference.
+
+| Contract | Regression and evidence |
+| --- | --- |
+| Preset authoring | Create, replace and portable import validate model references and source-specific MCP exclusions before normalizing them. Tests reject excess fields at the public Protocol decoder, duplicate objects with different key orders and overlong Unicode strings. They verify ordered deduplication, case-normalized UUIDs, offline exclusions, empty selections and reading a legacy catalog. An overlong reference originally passed. |
+| Bot duplication | The duplicate command accepts a display name and audience in one creation request. The returned Bot retains the source Preset, welcome message and Subagent setting. Omitted, explicitly cleared and supplied display names have separate boundary cases. Earlier decoding dropped the requested display name. The generated Effect and Promise client diffs each add only this field. |
+| Claim recovery | A recorded acceptance previously masked a malformed SDK response. A malformed response or final refusal now propagates without a history read. A transport failure can recover the matching operation once. Pause and cancellation keep their existing behavior. |
+| Telegram decisions | Printed IDs, callbacks and replies target the matching question. An incorrect, ambiguous or superseded ID stays unresolved. A changed approval gets a fresh printed ID. The old ID, message reply and callback cannot authorize the replacement, and unchanged requests retain their printed IDs across restart, including both older receipt formats. A local notice promoted to an actionable question retains its old receipt across reopening. The delivery loop waits for verification and retires pending notices when the question goes away. Historical uncertain or refused receipts retain their issue and retry details. |
+| Telegram rooms | The Bot keys model, voice and participation settings by connection, chat and topic. Tests rebind the same Bot before its first post-upgrade tick, restart twice and follow work back to its original room. Room commands check speech configuration and current group observation capability. A named Bot without a selected conversation or Home Workspace reports no workspace selection. Only the Personal Bot falls back to the runtime’s workspace. An offline config rewrite with no retained previous binding can only use the configured target for legacy settings. |
+| Telegram workers | A real ingress pass discovers a busy child across successive inputs, delivers to the bound destination and deduplicates regenerated activity. A worker that finishes while its question is waiting for delivery retires the queued question before Telegram sends it. |
+| MCP documents | Previously a folded name collision could deactivate a mount. Two loopback servers now verify settings-order precedence separately for each role, reporting the skipped document’s kind and the winning server while retaining unique documents and tools on activation and replacement. Agent and runner documents can share a name and return different contents. Candidate and active-sibling guards still reject duplicates within one role. |
+| ACP, CLI and web fetch | A real ACP child returns redacted structured usage, with null when no update arrived. Invalid variant visibility arguments fail before resolution. Chunked gzip framing can exceed 5 MiB when the decoded body fits. The suite checks decoded overflow, declared overflow with zero bytes read, deflate, Brotli and cancellation of an unfinished compressed response. Each of the three original regressions failed before its change. |
+| Browser ownership | Attached Desktop panes retain a tab per conversation with a standalone-run fallback. The isolated Chromium backend and Rho use per-run tabs. The Desktop Browser suite and Rho browser session anchors passed. The ownership distinction is intentional. |
+
+**Verification.** From `packages/nexus-runtime`, `bun run test:conformance` with `OPENCODE_NEXUS_CHROMIUM` pointing at an isolated Chromium executable passed 576 tests in 87 files. macOS skipped the Linux-only byte-preserving filename test. The suite exercised native PTY and real WebRTC. Both `bun run typecheck` and `bun run typecheck:tsc` passed. `bun run pack` built the package and restored the original manifest. The three Preset, Bot and claim-control files passed 29 tests, the Schema Bot boundary passed two, the Telegram group passed 86, MCP and extension tests passed 20, and ACP, dev, web and Desktop Browser tests passed 62. Thirteen Telegram cases, both MCP collision cases and ten selected ACP/web cases passed ten repetitions each. Eight additional Telegram cases covering old IDs, replacement approvals, callbacks and local notices also passed ten repetitions each.
+
+From `packages/client`, two runs of `bun run generate` produced identical diffs. Schema, Protocol and Client package typechecks passed. All 106 codegen tests passed, including a regression for the Promise SDK’s closed object types. All 43 root `bun run check` tasks passed. `bun run lint:changed` reported zero findings in its allowlist. The independently versioned UI checks are recorded in the [companion review](../nexus-ui/docs/rho-webui-parity.md#management-and-bridge-contracts-december-6-2026).
+
+**Reference tests.** The ten runtime packages contributed 63 Ruby anchor invocations and 889 passing cases with 5,942 assertions. Each ran from its package with `bundle exec ruby -Itest test/<file>.rb`. The standalone `runner_execution_test.rb` invocation had five errors because its shared `registration` helper lives in `runner_test.rb`. Running `bundle exec ruby -Itest -r./test/runner_test.rb test/runner_execution_test.rb` passed 63 cases with 366 assertions. The total above counts the corrected invocation once. Six JavaScript anchor files passed 90 tests across Rho WebUI and the Rho environment terminal.
+
+| Ruby anchor package | Passing cases | Assertions |
+| --- | ---: | ---: |
+| `rho` | 154 | 1,016 |
+| `rho-env` | 221 | 1,185 |
+| `rho-codemode` | 39 | 316 |
+| `rho-web-tools` | 49 | 406 |
+| `rho-browser` | 70 | 372 |
+| `rho-mcp` | 47 | 470 |
+| `rho-acp` | 35 | 193 |
+| `rho-acp-client` | 36 | 380 |
+| `rho-ingress-telegram` | 141 | 989 |
+| `rho-dev` | 97 | 615 |
+
+**Live acceptance.** A separate source service and loopback UI verified their scratch Human, Agent and private workspace on the development Nexus before issuing writes. Preset create and portable import normalized the model. A Bot duplicate changed its display name and audience and retained the chosen Preset. The service initialized a real ACP probe child. A standalone terminal claim rendered PTY output in Chromium and replayed it after a reload on the same run and task. The successful journey recorded three fresh config reads and three distinct peer answers. Stop settled the claim as canceled. The configured `dev/mock-priced` provider was unavailable. Pairing and the successful Bot used `deepseek/deepseek-flash` as configuration only. No model prompt was submitted.
+
+The two Bots, two Presets and scratch conversation were removed, and both scratch processes stopped. An authenticated Human still returned HTTP 200 when the deleted workspace returned HTTP 404. After revocation, the scratch Human and Agent profile endpoints and executor endpoint each returned HTTP 401. The installed service remained ready with the same identity, workspace, runner, model, directory and application settings. Nexus health returned HTTP 200.
 
 ## Execution and recovery parity, December 5, 2026
 
@@ -871,15 +910,15 @@ suites exercise the OpenCode implementation rather than executing Ruby.
 
 | Package                | Reference anchors beneath its `test/` directory                                                                                                                      | Local evidence beneath `test/`                                                                |
 | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `rho`                  | `api_key_connection_test.rb`, `host_follower_test.rb`, `execution_policy_test.rb`, `package_activation_test.rb`, `memory_review_test.rb`, `until_test.rb`, `channels_routines_inbox_test.rb`, `skill_drafts_test.rb` | `runtime`, `application`, `lifecycle`, `packages`, `memory-review`, `until`, `channels`, `inbox`, `routines`, `skill-drafts`, `superagent`, `speakers` |
+| `rho`                  | `agent_presets_test.rb`, `api_key_connection_test.rb`, `host_follower_test.rb`, `execution_policy_test.rb`, `package_activation_test.rb`, `memory_review_test.rb`, `until_test.rb`, `channels_routines_inbox_test.rb`, `skill_drafts_test.rb` | `runtime`, `application`, `lifecycle`, `packages`, `memory-review`, `until`, `channels`, `inbox`, `routines`, `skill-drafts`, `superagent`, `speakers` |
 | `rho-env`              | `runner_execution_test.rb`, `claim_orchestration_test.rb`, `cancellation_recovery_test.rb`, `fs_port_test.rb`, `tools/read_test.rb`, `tools/write_test.rb`, `tools/edit_test.rb`, `checkpoints/store_test.rb`, `webrtc_transport_test.rb`, `webrtc_connection_test.rb`, `deadline_extension_test.rb` | `executor`, `claims`, `claim-control`, `claim-progress`, `runner`, `mutation`, `editor-filesystem`, `checkpoint-store`, `terminal`, `realtime` |
 | `rho-codemode`         | `code_test.rb`, `runtime_test.rb`, `claim_bridge_test.rb`                                                                                                            | `code`, `executor`                                                                            |
 | `rho-web-tools`        | `client_test.rb`, `render_test.rb`, `commands_test.rb`                                                                                                               | `web`, `dev`                                                                                  |
 | `rho-browser`          | `tools_test.rb`, `session_test.rb`, `session_idle_test.rb`, `session_popups_test.rb`                                                                                 | `browser` with real Chromium                                                                  |
-| `rho-mcp`              | `curation_test.rb`, `documents_test.rb`, `post_login_refresh_test.rb`, `conversations_test.rb`                                                                       | `mcp`, `mcp-session`, `mcp-sessions`, `mcp-exchange`, `captured-mcp`                          |
+| `rho-mcp`              | `extension_test.rb`, `curation_test.rb`, `documents_test.rb`, `post_login_refresh_test.rb`, `conversations_test.rb`                                                                       | `mcp`, `mcp-session`, `mcp-sessions`, `mcp-exchange`, `captured-mcp`                          |
 | `rho-acp`              | `acp/reference_replay_test.rb`, `acp/recovery_attach_test.rb`, `acp/permissions_test.rb`, `acp/materialization_test.rb`                                              | `editor-replay`, `editor-permissions`, `editor`, `application`, `runtime`                     |
 | `rho-acp-client`       | `tool_test.rb`, `children_test.rb`, `policy_test.rb`, `cancel_reuse_test.rb`, `child_retirement_test.rb`                                                            | `acp`, `attachments`, `adapters`, `runner-policy`                                             |
-| `rho-ingress-telegram` | `routing_test.rb`, `input_batch_test.rb`, `recovery_test.rb`, `delivery_test.rb`, `worker_result_delivery_test.rb`, `personal_reach_outbox_test.rb`                   | `telegram`, `telegram-workers`, `telegram-cross-bot`, `telegram-render`, `telegram-transport`, `telegram-outbox` |
+| `rho-ingress-telegram` | `question_reconciliation_test.rb`, `workspace_commands_test.rb`, `gateway_commands_test.rb`, `participation_workflow_test.rb`, `voice_commands_test.rb`, `runtime_test.rb`, `routing_test.rb`, `input_batch_test.rb`, `recovery_test.rb`, `delivery_test.rb`, `worker_result_delivery_test.rb`, `personal_reach_outbox_test.rb`                   | `telegram`, `telegram-workers`, `telegram-cross-bot`, `telegram-render`, `telegram-transport`, `telegram-outbox` |
 | `rho-dev`              | `dev_commands/inspection_test.rb`, `dev_commands/execution_test.rb`, `dev_commands/stream_test.rb`, `dev_commands/conversations_test.rb`, `dev_commands/environment_test.rb`, `dev_commands/prompt_test.rb`, `dev_watch_test.rb`                             | `dev`, `dev-worker`, `operations`                                                             |
 
 Local evidence names use the `.test.ts` suffix. `rho-webui` belongs to

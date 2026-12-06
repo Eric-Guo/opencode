@@ -39,21 +39,32 @@ import { telegramExportedResult, telegramPreview, telegramRender } from "./teleg
 import { TelegramTransport } from "./telegram-transport"
 import { TelegramProgress, telegramAction } from "./telegram-progress"
 import { telegramMenu, telegramHelp } from "./telegram-menu"
+import { personalBot } from "./personal-desk"
 import {
   TelegramConnectionState,
   TelegramState,
+  telegramMigrateRoom,
+  telegramRoom,
+  telegramRoomChange,
   telegramState,
   type TelegramBatch,
   type TelegramDelivery,
   type TelegramWork,
 } from "./telegram-state"
 
-const Identity = Schema.Struct({ id: Schema.Int, username: Schema.String, is_bot: Schema.Literal(true) })
+const Identity = Schema.Struct({
+  id: Schema.Int,
+  username: Schema.String,
+  is_bot: Schema.Literal(true),
+  can_read_all_group_messages: Schema.optional(Schema.Boolean),
+})
+const ChatMembership = Schema.Struct({ status: Schema.String })
 const Bot = Schema.Struct({
   configuration: Schema.optional(Schema.Struct({ default_model: Schema.optional(Schema.NullOr(Schema.String)) })),
   settings: Schema.Struct({
     audience: Schema.Literals(["owner", "external"]),
     welcome_message: Schema.NullOr(Schema.String),
+    home_workspace_public_id: Schema.NullOr(Schema.String),
   }),
   current: Schema.NullOr(Schema.Struct({ public_id: Schema.String, workspace_public_id: Schema.String })),
 })
@@ -249,7 +260,25 @@ export class TelegramIngress {
       if (!action.id) throw new Error("Select an editable application Bot.")
       await this.application().bots.command({ action: "bot.read", id: action.id })
     }
-    const setup = await telegramSetup(input, this.settings, this.options.configure)
+    const configure = this.options.configure
+    const setup = await telegramSetup(
+      input,
+      this.settings,
+      configure &&
+        (async (operations) => {
+          if (action.action === "telegram.bot.configure" && action.id) {
+            const binding = this.settings.bots[action.id]
+            if (binding?.target && binding.connection_public_id) {
+              // The old target may be lost as soon as the new configuration is published.
+              const document = this.state(action.id)
+              const state = await document.read()
+              if (state && telegramMigrateRoom(state, bindingRoute(binding)) !== state)
+                await document.change((current) => telegramMigrateRoom(current!, bindingRoute(binding)))
+            }
+          }
+          return configure(operations)
+        }),
+    )
     if (setup !== undefined) return Schema.decodeUnknownSync(Schema.MutableJson)(setup)
     const value = Schema.decodeUnknownSync(
       Schema.Struct({
@@ -283,23 +312,31 @@ export class TelegramIngress {
         ).access,
       )
     }
-    if (value.action === "telegram.deliveries")
-      return ((await document.read()) ?? telegramState()).deliveries.map((row) => ({
+    if (value.action === "telegram.deliveries") {
+      const state = (await document.read()) ?? telegramState()
+      const describe = (row: TelegramDelivery, retryable: boolean) => ({
         id: row.id,
         status: row.status,
         kind: row.kind,
         chat: row.route.chat,
         topic: row.route.topic,
-      }))
+        retryable,
+      })
+      return [
+        ...state.deliveries.map((row) => describe(row, retryableDelivery(row))),
+        ...(state.messages ?? []).filter(retryableDelivery).map((row) => describe(row, false)),
+      ]
+    }
     if (value.action === "telegram.delivery.retry") {
       if (!value.delivery) throw new Error("Select an uncertain or refused delivery.")
-      const state = (await document.read()) ?? telegramState()
-      if (!state.deliveries.some((row) => row.id === value.delivery && ["uncertain", "refused"].includes(row.status)))
-        throw new Error("This delivery is not eligible for an explicit retry.")
-      await document.change((state) => ({
-        ...state!,
-        deliveries: state!.deliveries.map((row) => (row.id === value.delivery ? { ...row, status: "pending" } : row)),
-      }))
+      await document.change((state) => {
+        if (!state?.deliveries.some((row) => row.id === value.delivery && retryableDelivery(row)))
+          throw new Error("This delivery is not eligible for an explicit retry.")
+        return {
+          ...state,
+          deliveries: state.deliveries.map((row) => (row.id === value.delivery ? { ...row, status: "pending" } : row)),
+        }
+      })
       return { retry_requested: true }
     }
     throw new Error("Unknown Telegram command.")
@@ -447,11 +484,14 @@ export class TelegramIngress {
     const command = update.command(identity.username)
     if (command?.name === "addressed_elsewhere") return
     const document = this.state(id)
-    const state = (await document.read()) ?? telegramState()
+    const stored = (await document.read()) ?? telegramState()
+    const state = telegramMigrateRoom(stored, bindingRoute(binding))
+    if (stored !== state) await document.change((current) => telegramMigrateRoom(current!, bindingRoute(binding)))
     if (state.control?.update !== update.id && update.stale(now, binding.stale_after)) return
     if ((state.consumed[connection] ?? -1) >= update.id) return
     const owner = binding.owner_id === update.requester
     const route = { connection, chat: update.chat, topic: update.topic, group: update.group }
+    const room = telegramRoom(state, route)
     const finish = async (text?: string, edit?: (state: TelegramState) => TelegramState) => {
       await document.change((current) => {
         const state = edit ? edit(current ?? telegramState()) : (current ?? telegramState())
@@ -563,7 +603,21 @@ export class TelegramIngress {
         : [...(state.messages ?? []), ...state.deliveries].filter(
             (row) => row.message === update.reply && sameRoute(row.route, route),
           )
-    const reply = replies.at(-1)
+    const receipt = replies.at(-1)
+    const reply =
+      (receipt &&
+        isDecision(receipt) &&
+        !receipt.task &&
+        state.deliveries.find(
+          (row) =>
+            row.kind !== "local" &&
+            isDecision(row) &&
+            sameRoute(row.route, receipt.route) &&
+            questionID(row) === questionID(receipt) &&
+            (receipt.kind === "local" ||
+              (receipt.kind === row.kind && decisionText(receipt.text) === decisionText(row.text))),
+        )) ||
+      receipt
     if (update.reply !== undefined) {
       for (const other of Object.keys(this.settings.bots).filter((other) => other !== id)) {
         const otherState = await this.state(other).read()
@@ -584,7 +638,9 @@ export class TelegramIngress {
     if (
       !command &&
       update.reply !== undefined &&
-      ((reply?.kind === "question" && !reply.task) ||
+      ((receipt &&
+        isDecision(receipt) &&
+        (!reply?.task || reply.kind === "local" || (!receipt.task && reply.kind !== "question"))) ||
         (!reply &&
           String(update.message?.reply_to_message?.from?.id) === identity.id &&
           /^Question \([0-9a-f]{12}\)\n/.test(update.message?.reply_to_message?.text ?? "")))
@@ -596,7 +652,13 @@ export class TelegramIngress {
     const callbackDelivery =
       callback && state.deliveries.find((row) => row.id === callback[2] && sameRoute(row.route, route))
     const burst = state.batches.some(
-      (row) => !row.media && !row.submission && !row.observe && row.requester === update.requester && row.ready > now,
+      (row) =>
+        sameRoute(row.route, route) &&
+        !row.media &&
+        !row.submission &&
+        !row.observe &&
+        row.requester === update.requester &&
+        row.ready > now,
     )
     const knownSource =
       state.work.some((row) => sameRoute(row.route, route) && row.source.includes(update.reply ?? -1)) ||
@@ -727,6 +789,12 @@ export class TelegramIngress {
           "destinations",
           "settings",
         ].includes(action ?? "") &&
+        !(
+          (action === "model" && !argument) ||
+          (action === "voice" && !argument) ||
+          (action === "workspace" && argument === "current") ||
+          ((action === "observe" || action === "mode") && (!argument || argument === "status"))
+        ) &&
         !(action === "history" && (!command?.argument || /^before(?:\s|$)/.test(command.argument)))
       )
         await document.change((state) => ({
@@ -743,7 +811,7 @@ export class TelegramIngress {
                           target: bot.current
                             ? { workspace: bot.current.workspace_public_id, conversation: bot.current.public_id }
                             : null,
-                          model: state?.model ?? null,
+                          model: telegramRoom(state ?? telegramState(), route).model ?? null,
                         },
                       }
                     : {}),
@@ -760,6 +828,7 @@ export class TelegramIngress {
         argument,
         callbackDelivery || reply,
         saved.control?.clock ?? now,
+        answer,
       ).catch(controlFailure)
       await finish(response)
       return
@@ -773,7 +842,7 @@ export class TelegramIngress {
       await finish()
       return
     }
-    if (!addressed && !state.observe) {
+    if (!addressed && !room.observe) {
       await finish()
       return
     }
@@ -836,6 +905,7 @@ export class TelegramIngress {
       const state = saved ?? telegramState()
       if (state.batches.reduce((count, row) => count + row.sources.length, 0) >= 20)
         throw new Error("Telegram has twenty pending source messages; wait for admission or stop a queued request.")
+      const room = telegramRoom(state, route)
       const previous = state.batches.at(-1)
       const batchable =
         previous &&
@@ -847,7 +917,7 @@ export class TelegramIngress {
         previous.requester === update.requester &&
         previous.target.conversation === target.conversation &&
         previous.target.workspace === target.workspace &&
-        previous.model === state.model &&
+        previous.model === room.model &&
         previous.quote === quote &&
         previous.observe === !addressed
       const source = {
@@ -867,7 +937,7 @@ export class TelegramIngress {
             speaker: speaker.public_id,
             sources: [source],
             ready,
-            ...(state.model ? { model: state.model } : {}),
+            ...(room.model ? { model: room.model } : {}),
             ...(quote ? { quote } : {}),
             observe: !addressed,
             ...(media ? { media } : {}),
@@ -897,14 +967,11 @@ export class TelegramIngress {
     )) {
       const document = this.state(id)
       await document.change((state) => {
-        const current = state ?? telegramState()
+        const current = telegramMigrateRoom(state ?? telegramState(), bindingRoute(binding))
         const retired = current.deliveries.filter(
           (row) =>
             row.status === "sent" &&
-            (row.kind === "participation"
-              ? current.participation?.candidate?.id !== row.id
-              : !["question", "approval", "local"].includes(row.kind) ||
-                current.work.some((work) => work.input === row.input && work.terminal)),
+            (row.kind === "participation" ? current.participation?.candidate?.id !== row.id : !isDecision(row)),
         )
         if (!retired.length) return current
         return {
@@ -914,17 +981,7 @@ export class TelegramIngress {
             ...(current.messages ?? []),
             ...retired
               .filter((row) => row.message !== undefined && (row.input || row.kind === "participation"))
-              .map((row) => ({
-                id: row.id,
-                route: row.route,
-                requester: row.requester,
-                target: row.target,
-                input: row.input,
-                kind: row.kind,
-                status: "sent" as const,
-                message: row.message,
-                text: "",
-              })),
+              .map((row) => ({ ...row, text: "" })),
           ],
         }
       })
@@ -965,25 +1022,42 @@ export class TelegramIngress {
       const head = state.batches[0]
       if (head && head.ready <= now) await this.admit(id, binding, document, head, now)
       await telegramCandidates(document, this.application(), this.signal)
+      const unverified = new Set<string>()
+      const follow = async (work: TelegramWork) => {
+        await this.follow(id, binding, document, work).catch(async (error: unknown) => {
+          if (this.signal.aborted) throw error
+          if (
+            !(error instanceof TransportError || error instanceof MalformedResponse) &&
+            !(error instanceof APIError && (error.status >= 500 || [408, 429].includes(error.status)))
+          )
+            return this.retireSource(document, work.target, error)
+          unverified.add(work.input)
+        })
+      }
       for (const work of ((await document.read()) ?? telegramState()).work.filter(
         (row) => !row.terminal && !row.worker,
       ))
-        await this.follow(id, binding, document, work).catch((error: unknown) =>
-          this.retireSource(document, work.target, error),
-        )
+        await follow(work)
       await telegramWorkers(document, this.application(), this.signal, (work, answerer) =>
         this.bindDestination(id, document, work, answerer),
       )
       for (const work of ((await document.read()) ?? telegramState()).work.filter((row) => row.worker && !row.terminal))
-        await this.follow(id, binding, document, work).catch((error: unknown) =>
-          this.retireSource(document, work.target, error),
-        )
+        await follow(work)
       await telegramParticipate(document, binding, this.application(), id, now, this.signal)
-      for (const delivery of ((await document.read()) ?? telegramState()).deliveries.filter(
+      const verified = await document.change((saved) => {
+        const state = saved ?? telegramState()
+        const terminal = new Set(state.work.filter((row) => row.terminal).map((row) => row.input))
+        return retireDecisions(
+          state,
+          state.deliveries.filter((row) => isDecision(row) && row.input && terminal.has(row.input)),
+        )
+      })
+      for (const delivery of verified.deliveries.filter(
         (row) =>
           row.status !== "sent" &&
           row.status !== "refused" &&
           row.status !== "uncertain" &&
+          !(isDecision(row) && row.input && unverified.has(row.input)) &&
           (!row.retry || row.retry <= now),
       ))
         await this.deliver(document, delivery, now, id)
@@ -1058,9 +1132,10 @@ export class TelegramIngress {
           : [...(current.retired_sources ?? []), target],
         batches: current.batches.filter((row) => !matches(row.target)),
         jobs: (current.jobs ?? []).filter((row) => !matches(row.target)),
-        messages: (current.messages ?? []).filter(
-          (row) => !matches(row.target) || !["question", "approval", "local"].includes(row.kind),
-        ),
+        messages: [
+          ...(current.messages ?? []),
+          ...current.deliveries.filter((row) => matches(row.target) && isDecision(row)).flatMap(decisionReceipt),
+        ],
         ...(participation && matches(participation.source?.target)
           ? {
               participation: {
@@ -1344,11 +1419,14 @@ export class TelegramIngress {
   private async follow(id: string, binding: TelegramBinding, document: StateDocument, work: TelegramWork) {
     const execution = telegramExecution(this.application(), work)
     const snapshot = await execution.recover({ signal: this.signal }).then(executionSnapshot)
+    const reconcile = (pending: TelegramDelivery[] = []) =>
+      document.change((state) => reconcileDecisions(state!, work, pending))
     if (!snapshot && !execution.blocked_reason) {
       await this.application()
         .client.workspace(work.target.workspace)
         .conversation(work.target.conversation)
         .fetch({ signal: this.signal })
+      await reconcile()
       return
     }
     if (snapshot) {
@@ -1367,6 +1445,7 @@ export class TelegramIngress {
         work: state!.work.map((row) => (row.id === work.id ? { ...row, execution: snapshot.execution } : row)),
       }))
     if (snapshot?.terminal || execution.blocked_reason) {
+      await reconcile()
       if (work.worker) {
         // The parent callback can reopen a finished occurrence for delivery to an explicit destination.
         if (work.schedule && snapshot?.terminal && !(work.canonical && work.result_route))
@@ -1413,7 +1492,8 @@ export class TelegramIngress {
             }),
           [...state!.deliveries],
         )
-        const spoken = binding.speech_model && (state!.voice === "all" || (state!.voice === "voice_only" && work.voice))
+        const voice = telegramRoom(state!, work.route).voice
+        const spoken = binding.speech_model && (voice === "all" || (voice === "voice_only" && work.voice))
         const files = artifacts.reduce(
           (rows, upload) =>
             enqueue(rows, {
@@ -1462,55 +1542,29 @@ export class TelegramIngress {
       return
     }
     const run = snapshot?.execution.run_public_id
-    if (!run) return
+    if (!run) {
+      await reconcile()
+      return
+    }
 
     const pending = (await execution.decisions({ signal: this.signal })).map((decision) => {
       const task = decision.detail.task.key
-      const id = key(work.id, "decision", run, task)
+      const question = key(work.id, "decision", run, task)
+      const display = telegramDecision(decision)
       return {
-        id,
+        id: key(question, "receipt", display.kind, display.text),
+        question,
         run,
         task,
         route: work.route,
         requester: work.requester,
         target: work.target,
         input: work.input,
-        ...telegramDecision(decision, id),
+        ...display,
         status: "pending" as const,
       }
     })
-    await document.change((state) => {
-      const stale = state!.deliveries.filter(
-        (row) =>
-          row.input === work.input &&
-          ["approval", "question", "local"].includes(row.kind) &&
-          !pending.some((current) => current.id === row.id && current.kind === row.kind && current.text === row.text),
-      )
-      const fresh = pending.filter(
-        (row) => !state!.deliveries.some((saved) => saved.id === row.id && !stale.includes(saved)),
-      )
-      if (!stale.length && !fresh.length) return state!
-      return {
-        ...state!,
-        deliveries: [...state!.deliveries.filter((row) => !stale.includes(row)), ...fresh],
-        messages: [
-          ...(state!.messages ?? []),
-          ...stale
-            .filter((row) => row.message !== undefined)
-            .map((row) => ({
-              id: row.id,
-              input: row.input,
-              route: row.route,
-              target: row.target,
-              requester: row.requester,
-              kind: row.kind,
-              status: row.status,
-              message: row.message,
-              text: "",
-            })),
-        ],
-      }
-    })
+    await reconcile(pending)
   }
 
   private async deliver(document: StateDocument, initial: TelegramDelivery, now: number, bot: string) {
@@ -1779,6 +1833,7 @@ export class TelegramIngress {
     argument: string,
     reply: TelegramDelivery | undefined,
     now: number,
+    plainAnswer = false,
   ) {
     const document = this.state(id)
     const owner = binding.owner_id === update.requester
@@ -1789,29 +1844,31 @@ export class TelegramIngress {
       topic: update.topic,
       group: update.group,
     }
+    const room = telegramRoom(state, route)
+    if (!owner && ["model", "voice", "workspace"].includes(action)) return "Only the Bot owner can manage this setting."
+    if ((action === "observe" || action === "mode") && !update.group)
+      return (action === "observe" ? "Observe" : "Mode") + " is only available in groups."
     if (action === "settings")
       return (
         "Mode: " +
-        (state.mode ?? "assistant") +
+        (room.mode ?? "assistant") +
         "; observe: " +
-        (state.observe ? "on" : "off") +
+        (room.observe ? "on" : "off") +
         "; voice: " +
-        state.voice +
+        room.voice +
         "; model: " +
-        (state.model ?? "Bot preset default") +
+        (room.model ?? "Bot preset default") +
         "; new-message age limit: " +
         binding.stale_after +
         " seconds."
       )
     if (action === "observe" && (!argument || argument === "status"))
-      return (
-        "Observation is " + (state.observe ? "on" : "off") + " for " + update.chat + ":" + (update.topic ?? 0) + "."
-      )
+      return "Observation is " + (room.observe ? "on" : "off") + " for " + update.chat + ":" + (update.topic ?? 0) + "."
     if (action === "mode" && (!argument || argument === "status"))
       return (
         "Mode: " +
-        (state.mode ?? "assistant") +
-        (state.observe ? "." : "; observation is off, so active participation is paused.")
+        (room.mode ?? "assistant") +
+        (room.observe ? "." : "; observation is off, so active participation is paused.")
       )
     if (action === "model" && !argument)
       return (
@@ -1821,11 +1878,28 @@ export class TelegramIngress {
           .join("\n") +
         "\nUse /model provider/model."
       )
-    if (action === "workspace" && argument === "current")
-      return "Current workspace: " + (bot.current?.workspace_public_id ?? "none") + "."
+    if (action === "voice" && !argument) return "Voice replies: " + room.voice + ". Text replies are always kept."
+    if (action === "workspace" && argument === "current") {
+      const application = this.application()
+      const workspaceID =
+        bot.current?.workspace_public_id ??
+        bot.settings.home_workspace_public_id ??
+        (id === personalBot ? application.identity.workspace : undefined)
+      if (!workspaceID) return "Current workspace: Not selected."
+      const workspace = await application.client.workspaces
+        .fetch(workspaceID, { signal: this.signal })
+        .catch((error: unknown) => {
+          if (!(error instanceof APIError) || ![403, 404, 410].includes(error.status)) throw error
+        })
+      return (
+        "Current workspace: " +
+        (workspace?.state === "active" ? workspace.name + " · " + workspaceID : "Unavailable (" + workspaceID + ")") +
+        "."
+      )
+    }
     if (["side", "btw"].includes(action))
       return "Side conversations are not available in Telegram. Continue in this chat or use /new."
-    if (argument && ["tasks", "whoami", "settings", "help", "start", "approve", "deny"].includes(action))
+    if (argument && ["tasks", "whoami", "settings", "help", "start"].includes(action))
       return "Use /" + action + " without arguments."
     if (action === "whoami")
       return "User " + update.requester + "; chat " + update.chat + "; topic " + (update.topic ?? "none") + "."
@@ -1878,7 +1952,7 @@ export class TelegramIngress {
       return [
         "Conversation: " + conversation + (info.title ? " · " + telegramPreview(info.title, 120) : ""),
         "Workspace: " + telegramPreview(space.name, 100) + " (" + workspace + ")",
-        "Next request model: " + (state.model ?? bot.configuration?.default_model ?? "Bot preset default"),
+        "Next request model: " + (room.model ?? bot.configuration?.default_model ?? "Bot preset default"),
         "Status: " + (blocked ? "blocked" : (run?.status ?? variant?.status ?? "idle")),
         "Current action: " +
           (blocked ? "Queued input needs attention in OpenCode" : run ? telegramAction(run) : "Waiting for work"),
@@ -2142,7 +2216,7 @@ export class TelegramIngress {
         owner: owner || (!!trackedJob && trackedJob.requester === update.requester) || !!job.create,
         key: keyValue,
         signal: this.signal,
-        model: frozen ? (frozen.model ?? undefined) : state.model,
+        model: frozen ? (frozen.model ?? undefined) : room.model,
       })
       if (result.executions && trackedJob) await recordJobExecutions(document, trackedJob, result.executions)
       if (result.schedule)
@@ -2218,24 +2292,41 @@ export class TelegramIngress {
       return "Task " + operation + " accepted."
     }
     if (["approve", "deny", "answer"].includes(action)) {
+      const callback = Boolean(update.value.callback_query)
+      const explicit =
+        !callback && !plainAnswer && argument
+          ? action !== "answer" || !reply
+            ? /^([^\s]+)(?:\s+([\s\S]*))?$/.exec(argument)
+            : /^([0-9a-f]{12}|[0-9a-f]{32})(?:\s+([\s\S]*))?$/.exec(argument)
+          : null
       const choices = state.deliveries.filter(
         (row) =>
-          ["approval", "question"].includes(row.kind) &&
+          row.kind === (action === "answer" ? "question" : "approval") &&
           sameRoute(row.route, route) &&
           row.run &&
-          (row.status === "sent" ||
-            (row.status === "uncertain" && update.value.callback_query && row.id === reply?.id)) &&
+          (row.status === "sent" || row.id === reply?.id || (explicit && row.status === "uncertain")) &&
           (owner || row.requester === update.requester),
       )
-      const selected = reply
-        ? choices.find((row) => row.id === reply.id && row.task === reply.task)
-        : update.reply === undefined && choices.length === 1
-          ? choices[0]
-          : undefined
+      const matches = explicit
+        ? choices.filter((row) => {
+            const id = decisionCommandID(row)
+            return explicit[1] === id || explicit[1] === id.slice(0, 12)
+          })
+        : choices
+      const selected =
+        explicit && matches.length !== 1
+          ? undefined
+          : reply
+            ? matches.find((row) => row.id === reply.id && row.task === reply.task)
+            : update.reply === undefined && matches.length === 1
+              ? matches[0]
+              : undefined
+      const content = explicit ? explicit[2] : argument
+      if (action !== "answer" && explicit?.[2]) return "Use /" + action + " ID."
       if (!selected?.input || !selected.target || !selected.task || (!owner && selected.requester !== update.requester))
         return "Reply to your specific pending request with the decision."
       const work = state.work.find((work) => work.input === selected.input)
-      if (!work) return "The original request is no longer available."
+      if (!work || work.terminal) return "The original request is no longer available."
       const execution = telegramExecution(this.application(), work)
       const snapshot = await execution.recover({ signal: this.signal })
       if (snapshot?.execution.run_public_id !== selected.run) return "This decision is no longer pending."
@@ -2243,32 +2334,20 @@ export class TelegramIngress {
         (row) => row.detail.task.key === selected.task,
       )
       if (!decision) return "This decision is no longer pending."
-      const current = telegramDecision(decision, selected.id)
-      if (current.kind !== selected.kind || current.text !== selected.text) return "This decision is no longer pending."
+      const current = telegramDecision(decision)
+      if (current.kind !== selected.kind || current.text !== decisionText(selected.text))
+        return "This decision is no longer pending."
       if (decision.kind === "approval" && !owner) return "Only the Bot owner can approve or deny tool requests."
       if (decision.kind === "approval" && action === "approve") await decision.task.approve({ signal: this.signal })
       else if (decision.kind === "approval" && action === "deny")
         await decision.task.deny(undefined, { signal: this.signal })
-      else if (decision.kind === "ask" && action === "answer" && argument)
-        await decision.task.resolve({ content: argument }, { signal: this.signal })
+      else if (decision.kind === "ask" && action === "answer" && content)
+        await decision.task.resolve({ content }, { signal: this.signal })
       else return "Use /approve or /deny for an approval, or /answer followed by text for a question."
       await document.change((state) => ({
         ...state!,
         deliveries: state!.deliveries.filter((row) => row.id !== selected.id),
-        messages: [
-          ...(state!.messages ?? []),
-          {
-            id: selected.id,
-            route: selected.route,
-            requester: selected.requester,
-            target: selected.target,
-            input: selected.input,
-            kind: selected.kind,
-            status: "sent",
-            message: selected.message,
-            text: "",
-          },
-        ],
+        messages: [...(state!.messages ?? []), ...decisionReceipt(selected)],
       }))
       return "Decision submitted."
     }
@@ -2333,7 +2412,7 @@ export class TelegramIngress {
       owner,
       key: keyValue,
       signal: this.signal,
-      model: state.model,
+      model: room.model,
       tracking: {
         document,
         update: update.id,
@@ -2364,12 +2443,23 @@ export class TelegramIngress {
     if (!owner) return "Only the Bot owner can change shared conversation settings."
     if (action === "observe") {
       if (!["on", "off"].includes(argument)) return "Use /observe on|off."
-      await document.change((state) => ({ ...state!, observe: argument === "on" }))
+      if (argument === "on") {
+        const api = this.api(route.connection)
+        const physical = Schema.decodeUnknownSync(Identity)(await api.call("getMe", {}))
+        if (!physical.can_read_all_group_messages) {
+          const member = Schema.decodeUnknownSync(ChatMembership)(
+            await api.call("getChatMember", { chat_id: route.chat, user_id: physical.id }),
+          )
+          if (member.status !== "administrator" && member.status !== "creator")
+            return "Telegram is hiding background messages. Make this bot a group administrator or disable Group Privacy in BotFather, then remove and re-add the bot and try again."
+        }
+      }
+      await document.change((state) => telegramRoomChange(state!, route, { observe: argument === "on" }))
       return "Group observation: " + argument + "."
     }
     if (action === "mode") {
-      if (!["assistant", "active"].includes(argument)) return "Use /mode assistant|active."
-      await document.change((state) => ({ ...state!, mode: argument as "assistant" | "active" }))
+      if (argument !== "assistant" && argument !== "active") return "Use /mode assistant|active."
+      await document.change((state) => telegramRoomChange(state!, route, { mode: argument }))
       return "Group participation: " + argument + "."
     }
     if (action === "new") {
@@ -2388,12 +2478,13 @@ export class TelegramIngress {
       )
       if (!models.some((row) => row.ref === argument))
         return "That model is not available. Use /model to list the available models."
-      await document.change((state) => ({ ...state!, model: argument }))
+      await document.change((state) => telegramRoomChange(state!, route, { model: argument }))
       return "Model set to " + argument + " for new requests."
     }
     if (action === "voice") {
-      if (!["off", "voice_only", "all"].includes(argument)) return "Use /voice off|voice_only|all."
-      await document.change((state) => ({ ...state!, voice: argument as TelegramState["voice"] }))
+      if (argument !== "off" && argument !== "voice_only" && argument !== "all") return "Use /voice off|voice_only|all."
+      if (argument !== "off" && !binding.speech_model) return "Spoken replies need a Telegram speech_model."
+      await document.change((state) => telegramRoomChange(state!, route, { voice: argument }))
       return "Voice replies: " + argument + "."
     }
     if (action === "workspace") {
@@ -2496,6 +2587,10 @@ export class TelegramIngress {
 function key(...parts: (string | number)[]) {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32)
 }
+function bindingRoute(binding: TelegramBinding) {
+  return { connection: binding.connection_public_id!, chat: binding.target!.chat_id, topic: binding.target!.topic_id }
+}
+
 function sameRoute(a: TelegramDelivery["route"], b: TelegramDelivery["route"]) {
   return a.connection === b.connection && a.chat === b.chat && a.topic === b.topic
 }
@@ -2534,7 +2629,7 @@ function queueOwner(state: TelegramState, route: TelegramDelivery["route"], requ
           (row.execution?.run_public_id ?? row.draft?.run) === input.expected_steering_run_public_id)),
   )
 }
-function telegramDecision(decision: ExecutionDecision, id: string) {
+function telegramDecision(decision: ExecutionDecision) {
   const detail = decision.detail
   if (detail.fields) return { kind: "local" as const, text: "Review and answer this structured request in OpenCode." }
 
@@ -2559,12 +2654,77 @@ function telegramDecision(decision: ExecutionDecision, id: string) {
         ].join("\n")
   if (Array.from(question).length > 2000)
     return { kind: "local" as const, text: "The full request is too large for Telegram. Review it in OpenCode." }
-  if (decision.kind === "ask")
-    return {
-      kind: "question" as const,
-      text: "Question (" + id.slice(0, 12) + ")\n" + question + "\nReply /answer followed by your answer.",
-    }
-  return { kind: "approval" as const, text: question + "\nReply /approve or /deny." }
+  return { kind: decision.kind === "ask" ? ("question" as const) : ("approval" as const), text: question }
+}
+
+function retryableDelivery(row: TelegramDelivery) {
+  return row.status === "uncertain" || row.status === "refused"
+}
+
+function isDecision(row: TelegramDelivery) {
+  return row.kind === "approval" || row.kind === "question" || row.kind === "local"
+}
+
+function questionID(row: TelegramDelivery) {
+  return row.question ?? row.id
+}
+
+function decisionCommandID(row: TelegramDelivery) {
+  // Older messages printed the logical question ID. Keep accepting it for that receipt.
+  const printed = /^(?:Question|Approval) \(([a-f0-9]{12})\)\n/.exec(row.text)?.[1]
+  return printed === row.id.slice(0, 12) ? row.id : questionID(row)
+}
+
+function decisionNotice(row: TelegramDelivery, id: string) {
+  if (row.kind === "question")
+    return "Question (" + id.slice(0, 12) + ")\n" + row.text + "\nReply directly or use /answer ID text."
+  if (row.kind === "approval")
+    return "Approval (" + id.slice(0, 12) + ")\n" + row.text + "\nReply /approve or /deny, or include the ID."
+  return row.text
+}
+
+function decisionText(text: string) {
+  // Compare the request body independently of instructions shipped with earlier receipts.
+  return text
+    .replace(/^(Question|Approval) \([a-f0-9]{12}\)\n/, "")
+    .replace(
+      /\n(?:Reply \/answer followed by your answer\.|Reply directly or use \/answer ID text\.|Reply \/approve or \/deny(?:, or include the ID)?\.)$/,
+      "",
+    )
+}
+
+function decisionReceipt(row: TelegramDelivery): TelegramDelivery[] {
+  if (row.status === "pending" || row.status === "preparing") return []
+  const { task: _task, ...receipt } = row
+  return [{ ...receipt, status: row.status === "sending" ? "uncertain" : row.status }]
+}
+
+function retireDecisions(state: TelegramState, stale: TelegramDelivery[]) {
+  if (!stale.length) return state
+  return {
+    ...state,
+    deliveries: state.deliveries.filter((row) => !stale.includes(row)),
+    messages: [...(state.messages ?? []), ...stale.flatMap(decisionReceipt)],
+  }
+}
+
+function reconcileDecisions(state: TelegramState, work: TelegramWork, pending: TelegramDelivery[]) {
+  const saved = state.deliveries.filter((row) => row.input === work.input && isDecision(row))
+  const matches = (a: TelegramDelivery, b: TelegramDelivery) =>
+    questionID(a) === questionID(b) && a.kind === b.kind && decisionText(a.text) === b.text
+  const reconciled = retireDecisions(
+    state,
+    saved.filter((row) => !pending.some((current) => matches(row, current))),
+  )
+  const messages = reconciled.messages ?? []
+  const fresh = pending
+    .filter((row) => !saved.some((previous) => matches(previous, row)))
+    .map((row) => {
+      const id = messages.some((previous) => previous.id === row.id) ? key(row.id, row.kind, messages.length) : row.id
+      return { ...row, id, text: decisionNotice(row, id) }
+    })
+  if (!fresh.length) return reconciled
+  return { ...reconciled, deliveries: [...reconciled.deliveries, ...fresh] }
 }
 
 function enqueue(rows: readonly TelegramDelivery[], delivery: TelegramDelivery): TelegramDelivery[] {

@@ -523,3 +523,67 @@ test("an active extension can require restart based on its selected configuratio
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+test("extension document collision checks use the document role within and across candidates", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "nexus-document-role-"))
+  const manager = new ExtensionManager(
+    new Configuration(join(directory, "settings.json")),
+    [
+      {
+        descriptor: { ...descriptor, id: "role-candidate" },
+        register(api) {
+          for (const role of ["agent", "runner"] as const)
+            api.registerDocument({
+              name: "inside",
+              description: role,
+              role,
+              async load() {
+                return { content: role }
+              },
+            })
+        },
+      },
+      ...(["agent", "runner", "duplicate"] as const).map(
+        (id): ExtensionModule => ({
+          descriptor: { ...descriptor, id },
+          register(api) {
+            api.registerDocument({
+              name: "across",
+              description: id,
+              role: id === "runner" ? "runner" : "agent",
+              async load() {
+                return { content: id }
+              },
+            })
+          },
+        }),
+      ),
+    ],
+    directory,
+    new AbortController().signal,
+    async () => {},
+  )
+  const context = {
+    directory,
+    workspace: "w",
+    conversation: "c",
+    run: "r",
+    task: "t",
+    signal: AbortSignal.timeout(5000),
+  }
+
+  try {
+    await manager.start()
+
+    expect(manager.list().find((row) => row.id === "role-candidate")?.active).toBe(true)
+    expect(manager.list().find((row) => row.id === "runner")?.active).toBe(true)
+    expect(manager.list().find((row) => row.id === "duplicate")?.diagnostics).toEqual(["Duplicate extension document."])
+    for (const name of ["inside", "across"]) {
+      expect(await manager.readDocument(name, context, "agent")).toEqual({ content: "agent" })
+      expect(await manager.readDocument(name, context, "runner")).toEqual({ content: "runner" })
+    }
+  } finally {
+    await manager.close()
+    await rm(directory, { recursive: true, force: true })
+  }
+})

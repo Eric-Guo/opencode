@@ -723,18 +723,19 @@ export async function runDevelopment(args: readonly string[], terminal: Developm
   }
   if (["variant", "activate", "rewind", "regenerate"].includes(parsed.verb)) {
     if (parsed.values.conceal && parsed.values.restore) throw new Error("Choose --conceal or --restore.")
-    const id = await conversation(word(0, "CONVERSATION"))
-    const turn = await turnID(id, word(1, "TURN"), call)
+    if (parsed.verb === "variant") {
+      const visibility = parsed.values.conceal || parsed.values.restore
+      if (visibility && !parsed.args[2]) throw new Error("variant requires a VARIANT id with --conceal or --restore.")
+      if (!visibility && parsed.args[2]) throw new Error("variant requires --conceal or --restore with a VARIANT id.")
+    }
+
+    const host = word(0, "CONVERSATION")
+    const reference = word(1, "TURN")
+    const id = await conversation(host)
+    const turn = await turnID(id, reference, call)
     const idempotencyKey = key()
     if (parsed.verb === "regenerate") terminal.error("idempotency-key: " + idempotencyKey + "\n")
-    const action =
-      parsed.verb !== "variant"
-        ? parsed.verb
-        : parsed.args[2]
-          ? parsed.values.conceal || parsed.values.restore
-            ? "variant.visibility"
-            : "variant"
-          : "variants"
+    const action = parsed.verb !== "variant" ? parsed.verb : parsed.args[2] ? "variant.visibility" : "variants"
     const result = await call(action, {
       conversation: id,
       turn,

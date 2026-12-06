@@ -761,7 +761,7 @@ export class ExtensionManager {
         },
         registerDocument: (document) => {
           if (lifecycle.committed) throw new Error("Extension registration has finished.")
-          if (!document.name || documents.some((row) => row.name === document.name))
+          if (!document.name || documents.some((row) => row.name === document.name && row.role === document.role))
             throw new Error("Invalid or duplicate extension document: " + document.name)
 
           documents.push({ ...document, load: (context) => use(() => document.load(context)) })
@@ -865,15 +865,18 @@ export class ExtensionManager {
       await close()
       throw new Error("Duplicate extension command: " + duplicate)
     }
-    const documentNames = [...this.active.entries()]
-      .filter(([key]) => key !== id)
-      .flatMap(([, state]) => state.documents.map((document) => document.name))
-    if (documents.some((document) => documentNames.includes(document.name))) {
+    const siblings = [...this.active.entries()].filter(([key]) => key !== id).map(([, state]) => state)
+    const siblingDocuments = siblings.flatMap((state) => state.documents)
+
+    if (
+      documents.some((document) =>
+        siblingDocuments.some((row) => row.name === document.name && row.role === document.role),
+      )
+    ) {
       await close()
       throw new Error("Duplicate extension document.")
     }
 
-    const siblings = [...this.active.entries()].filter(([key]) => key !== id).map(([, state]) => state)
     if (
       (registrar.open && siblings.some((state) => state.servers)) ||
       agents.some((agent) => siblings.some((state) => state.agents.some((row) => row.name === agent.name)))

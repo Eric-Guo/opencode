@@ -124,6 +124,7 @@ const app = agent({name:"Fixture"})
   }
   if(prompt==="secret") {
     const secret=process.env.DEMO_PASSWD;
+    await ctx.client.notify("session/update",{sessionId:id,update:{sessionUpdate:"usage_update",used:3,size:100,_meta:{[secret]:[secret]}}});
     await ctx.client.notify("session/update",{sessionId:id,update:{sessionUpdate:"tool_call",toolCallId:"secret-key",title:"Credential fixture",rawInput:{[secret]:"key fixture"}}});
     await emit("credential: "+secret);
   }

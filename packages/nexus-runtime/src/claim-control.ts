@@ -270,7 +270,8 @@ export class ClaimOperations {
           await scheduler.wait(250, { signal: this.signal })
           return this.accept(key, request)
         }
-        if (error instanceof APIError) throw error
+        if (!(error instanceof TransportError) || error instanceof CancelledError) throw error
+
         const event = (await this.history()).find((event) => event.type === "operation" && event.key === key)
         if (event) return event
         throw error

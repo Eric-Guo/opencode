@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test"
-import { gzipSync } from "node:zlib"
+import { brotliCompressSync, deflateSync, gzipSync } from "node:zlib"
+import { createServer } from "node:http"
+import { once } from "node:events"
 import { readFile, readdir } from "node:fs/promises"
 import { join } from "node:path"
 import { Configuration } from "../src/configuration"
@@ -105,6 +107,84 @@ test("web fetch follows bounded same-site redirects, decodes compressed bodies a
     })
   } finally {
     server.stop(true)
+  }
+})
+
+test("chunked gzip may exceed the wire budget when its decoded body fits exactly", async () => {
+  const cap = 5 * 1024 * 1024
+  const encoded = gzipSync(Buffer.alloc(cap, 97), { level: 0 })
+  expect(encoded.byteLength).toBeGreaterThan(cap)
+  const server = createServer((_, response) => {
+    response.writeHead(200, { "Content-Type": "text/plain", "Content-Encoding": "gzip" })
+    response.write(encoded.subarray(0, 1024))
+    response.end(encoded.subarray(1024))
+  })
+  server.listen(0, "127.0.0.1")
+  try {
+    await once(server, "listening")
+    const address = server.address()
+    if (!address || typeof address === "string") throw new Error("Expected a TCP listener.")
+
+    const result = await webFetch("http://127.0.0.1:" + address.port, new AbortController().signal, undefined, {
+      allowPrivateNetwork: true,
+    })
+    expect(result.is_error).not.toBe(true)
+    expect(result.structured_content).toMatchObject({ status: 200, bytes: cap })
+  } finally {
+    server.close()
+  }
+})
+
+test("deflate and Brotli response streams report decoded size", async () => {
+  const body = Buffer.from("Read this text. ".repeat(256))
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch(request) {
+      const brotli = new URL(request.url).pathname === "/br"
+      return new Response(brotli ? brotliCompressSync(body) : deflateSync(body), {
+        headers: { "content-type": "text/plain", "content-encoding": brotli ? "br" : "deflate" },
+      })
+    },
+  })
+
+  try {
+    for (const encoding of ["deflate", "br"]) {
+      const result = await webFetch(new URL(encoding, server.url).href, new AbortController().signal, undefined, {
+        allowPrivateNetwork: true,
+      })
+      expect(result.structured_content).toMatchObject({ status: 200, bytes: body.length })
+      expect(result.content).toContain("Read this text.")
+    }
+  } finally {
+    server.stop(true)
+  }
+})
+
+test("cancelling a streamed gzip response closes the connection with its body unfinished", async () => {
+  const sent = Promise.withResolvers<void>()
+  const closed = Promise.withResolvers<void>()
+  const gzip = gzipSync("part of the response")
+  const server = createServer((_, response) => {
+    response.on("close", () => closed.resolve())
+    response.writeHead(200, { "content-encoding": "gzip", "content-type": "text/plain" })
+    response.write(gzip.subarray(0, -8), () => sent.resolve())
+  })
+  server.listen(0, "127.0.0.1")
+
+  try {
+    await once(server, "listening")
+    const address = server.address()
+    if (!address || typeof address === "string") throw new Error("Expected a TCP listener.")
+    const owner = new AbortController()
+    const pending = webFetch("http://127.0.0.1:" + address.port, owner.signal, undefined, { allowPrivateNetwork: true })
+    await sent.promise
+    owner.abort(new Error("stop reading compressed body"))
+    await expect(pending).rejects.toThrow("stop reading compressed body")
+    await closed.promise
+  } finally {
+    server.closeAllConnections()
+    server.close()
   }
 })
 

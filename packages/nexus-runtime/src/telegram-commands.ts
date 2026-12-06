@@ -2,7 +2,7 @@ import { Schema } from "effect"
 import { APIError } from "@cybros/agent"
 import type { NexusApplication } from "./application"
 import type { StoreDocument } from "./document"
-import type { TelegramState, TelegramWork } from "./telegram-state"
+import { telegramRouteKey, type TelegramState, type TelegramWork } from "./telegram-state"
 import { TURN_POSITION_CEILING } from "./history"
 import { candidateReply, settleCandidate } from "./telegram-candidates"
 import { telegramPreview } from "./telegram-render"
@@ -24,12 +24,8 @@ const Selected = Schema.Struct({
 type Conversation = typeof Selected.Type.selected
 type Route = TelegramWork["route"]
 
-function sessionRoute(route: Route) {
-  return JSON.stringify([route.connection, route.chat, route.topic])
-}
-
 function sessionHistory(state: TelegramState, route: Route) {
-  return state.sessions?.[sessionRoute(route)] ?? { cursors: {}, listed: {}, tracked: {} }
+  return state.sessions?.[telegramRouteKey(route)] ?? { cursors: {}, listed: {}, tracked: {} }
 }
 
 export function telegramSessionSwitch(
@@ -37,10 +33,11 @@ export function telegramSessionSwitch(
   route: Route,
   conversations: readonly (Conversation | null)[],
 ) {
-  const key = sessionRoute(route)
-  const batches = state.batches.filter((row) => !row.submission && sessionRoute(row.route) === key)
+  const key = telegramRouteKey(route)
+  const batches = state.batches.filter((row) => !row.submission && telegramRouteKey(row.route) === key)
   const voices = state.deliveries.filter(
-    (row) => row.kind === "voice" && ["pending", "preparing"].includes(row.status) && sessionRoute(row.route) === key,
+    (row) =>
+      row.kind === "voice" && ["pending", "preparing"].includes(row.status) && telegramRouteKey(row.route) === key,
   )
   const cancellations = [...batches, ...voices].flatMap((row) =>
     row.inference && row.target ? [{ workspace: row.target.workspace, inference: row.inference }] : [],
@@ -66,7 +63,7 @@ export function telegramTrackConversations(
   conversations: readonly (Conversation | null)[],
 ) {
   const history = sessionHistory(state, route)
-  const key = sessionRoute(route)
+  const key = telegramRouteKey(route)
 
   return {
     ...state,
@@ -135,7 +132,7 @@ export async function telegramConversationCommand(
         ...state!,
         sessions: {
           ...state!.sessions,
-          [sessionRoute(tracking.route)]: {
+          [telegramRouteKey(tracking.route)]: {
             ...history,
             cursors,
             listed: Object.fromEntries(result.items.map((row) => [row.public_id, row.workspace_public_id])),
@@ -180,7 +177,8 @@ export async function telegramConversationCommand(
     const tracked =
       state && tracking
         ? [...state.work, ...state.batches].find(
-            (row) => row.target.conversation === argument && sessionRoute(row.route) === sessionRoute(tracking.route),
+            (row) =>
+              row.target.conversation === argument && telegramRouteKey(row.route) === telegramRouteKey(tracking.route),
           )?.target.workspace
         : undefined
     const workspace =
@@ -243,13 +241,13 @@ export async function telegramConversationCommand(
     if (!argument.trim()) return "Use /search TEXT or /search next."
     if (!tracking) return "No conversations are saved in this chat/topic."
 
-    const key = sessionRoute(tracking.route)
+    const key = telegramRouteKey(tracking.route)
     const state = await tracking.document.read()
     const tracked = {
       ...(state ? sessionHistory(state, tracking.route).tracked : {}),
       ...Object.fromEntries(
         [...(state?.work ?? []), ...(state?.batches ?? [])]
-          .filter((row) => sessionRoute(row.route) === key)
+          .filter((row) => telegramRouteKey(row.route) === key)
           .map((row) => [row.target.conversation, row.target.workspace]),
       ),
     }

@@ -173,7 +173,7 @@ export const telegramMenu = [
   {
     command: "voice",
     description: "Choose spoken replies, with text kept",
-    usage: "voice off|voice_only|all",
+    usage: "voice [off|voice_only|all]",
   },
   {
     command: "approve",

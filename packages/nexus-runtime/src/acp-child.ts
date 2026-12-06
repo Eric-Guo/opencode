@@ -396,10 +396,12 @@ export class AcpChild {
         call.tail + "\n" + update.entries.map((entry) => entry.status + ": " + entry.content).join("\n") + "\n",
         65536,
       )
-    if (update.sessionUpdate === "usage_update")
+    if (update.sessionUpdate === "usage_update") {
+      const { sessionUpdate, ...usage } = update
       call.usage = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Record(Schema.String, Schema.MutableJson)))(
-        JSON.stringify(update),
+        this.capture.stringify(usage),
       )
+    }
 
     if (["agent_message_chunk", "tool_call", "tool_call_update", "plan"].includes(update.sessionUpdate))
       this.progress(call)

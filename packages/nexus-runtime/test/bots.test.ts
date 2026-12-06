@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test"
 import type { JsonObject } from "@cybros/agent"
+import { NexusCommand } from "@opencode/protocol/nexus-command"
+import { Schema } from "effect"
 import { NexusApplication } from "../src/application"
 import { Presets } from "../src/presets"
 import { Bots } from "../src/bots"
@@ -361,6 +363,53 @@ test("Bot identities retain settings and recover switches without redirecting ac
     await restarted.command(move)
     expect(conversations.size).toBe(3)
     await expect(restarted.command({ ...move, workspace: "other" })).rejects.toThrow("another Bot command")
+
+    const sourceSettings = {
+      preset_public_id: catalog.main_preset_public_id,
+      welcome_message: "Welcome to the bot.",
+      subagent: false,
+      audience: "external" as const,
+    }
+
+    await restarted.command({ action: "bot.configure", id, display_name: "Source Assistant", settings: sourceSettings })
+    const duplicate = async (name: string, fields: object) => {
+      const command = Schema.decodeUnknownSync(NexusCommand)({ action: "bot.duplicate", id, name, ...fields })
+
+      if (command.action !== "bot.duplicate") throw new Error("Expected a Bot duplication command.")
+
+      const copy = await restarted.command(command)
+
+      expect(copy).toMatchObject({ handle: "@bot-" + name })
+      expect((copy as { public_id: string }).public_id).toBeString()
+      expect((copy as { public_id: string }).public_id).not.toBe(id)
+      return copy
+    }
+    const longName = "a".repeat(28)
+    const count = declarations.length
+
+    expect(await duplicate(longName, { display_name: "External Copy", audience: "external" })).toMatchObject({
+      display_name: "External Copy",
+      settings: { ...sourceSettings, home_workspace_public_id: null },
+    })
+    expect(declarations).toHaveLength(count + 1)
+    expect(await duplicate(longName, { display_name: "External Copy", audience: "external" })).toMatchObject({
+      display_name: "External Copy",
+    })
+    expect(declarations).toHaveLength(count + 1)
+    expect(await duplicate("blank-copy", { display_name: null, audience: "owner" })).toMatchObject({
+      display_name: "blank-copy",
+      settings: { ...sourceSettings, audience: "owner" },
+    })
+    expect(await duplicate("legacy-copy", {})).toMatchObject({
+      display_name: "Source Assistant",
+      settings: { ...sourceSettings, audience: "owner" },
+    })
+    expect(await restarted.command({ action: "bot.read", id })).toMatchObject({
+      public_id: id,
+      handle: "@bot-assistant",
+      display_name: "Source Assistant",
+      settings: sourceSettings,
+    })
   } finally {
     fixture.server.stop(true)
   }

@@ -125,6 +125,7 @@ export async function activateMcp(
 
   const servers = await Effect.runPromise(mcp.servers(), { signal: api.signal })
   const budgets = { ...ledger }
+  const documentOwners = { agent: new Map<string, string>(), runner: new Map<string, string>() }
   const catalog = (server: string) =>
     Effect.runPromise(
       Effect.all(
@@ -245,9 +246,25 @@ export async function activateMcp(
 
     const documents = curateMcpDocuments(row, listed.success.prompts, listed.success.resources.resources)
 
-    report.documents = documents.documents.map((document) => ({ name: document.name, kind: document.kind }))
+    const announced: { name: string; kind: "prompt" | "resource" }[] = []
+    const owners = documentOwners[row.role]
+
+    report.documents = announced
     report.skipped_documents = documents.skipped
-    for (const document of documents.documents)
+    for (const document of documents.documents) {
+      const owner = owners.get(document.name)
+
+      if (owner !== undefined) {
+        documents.skipped.push({
+          name: document.name,
+          kind: document.kind,
+          reason: `${document.kind}: name ${document.name} is already announced by server ${JSON.stringify(owner)}`,
+        })
+        continue
+      }
+
+      owners.set(document.name, row.key)
+      announced.push({ name: document.name, kind: document.kind })
       api.registerDocument({
         name: document.name,
         description: document.description,
@@ -330,6 +347,7 @@ export async function activateMcp(
           }
         },
       })
+    }
   }
 
   api.registerCommand("mcp.list", async () => reports)

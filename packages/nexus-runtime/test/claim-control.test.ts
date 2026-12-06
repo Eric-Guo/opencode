@@ -1,6 +1,13 @@
 import { afterEach, expect, setSystemTime, test } from "bun:test"
 import { createServer } from "node:http"
-import { APIError, ExecutorClient, type ClaimedTask, type JsonObject, type OperationEvent } from "@cybros/agent"
+import {
+  APIError,
+  ExecutorClient,
+  MalformedResponse,
+  type ClaimedTask,
+  type JsonObject,
+  type OperationEvent,
+} from "@cybros/agent"
 import { ClaimDeadline, ClaimLease, ClaimOperations } from "../src/claim-control"
 import { RunnerAdmission } from "../src/runner"
 import { definition } from "../src/extensions"
@@ -273,6 +280,50 @@ test("a 5xx submit refusal is final and never reconciles the recorded acceptance
   } finally {
     server.close()
   }
+})
+
+test("a malformed SDK submit response propagates without reading a recorded acceptance", async () => {
+  const request = { kind: "tool", name: "probe", input: {} }
+  const accepted: OperationEvent = {
+    key: "probe",
+    type: "operation",
+    position: 1,
+    request,
+    receipt: { accepted: true },
+    outcome: null,
+    refusal: null,
+  }
+  const trace: OperationEvent[] = []
+  let historyReads = 0
+  using server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch(incoming) {
+      if (incoming.method === "GET") {
+        historyReads++
+        return Response.json({
+          operations: {
+            context: { tools: [], model_defaults: {}, environment: null },
+            trace,
+            position: 1,
+            next_after: null,
+          },
+        })
+      }
+      if (new URL(incoming.url).pathname.endsWith("/operations")) {
+        trace.push(accepted)
+        return Response.json({ operation: null })
+      }
+      return Response.json({ observation: { ...accepted, type: "observation", outcome: "done" }, position: 2 })
+    },
+  })
+  const client = new ExecutorClient({ baseURL: server.url.origin, credential: "executor" })
+  const operations = new ClaimOperations(client.inboxTask("run", "parent"), "claim", AbortSignal.timeout(5000))
+  const failure = await operations.invoke("probe", request).catch((error: unknown) => error)
+
+  expect(trace).toEqual([accepted])
+  expect(historyReads).toBe(0)
+  expect(failure).toBeInstanceOf(MalformedResponse)
 })
 
 test("paused native questions retain their request, recover cursor drift and reuse durable answers", async () => {

@@ -109,6 +109,7 @@ export const TelegramDelivery = Schema.Struct({
       byte_size: Schema.Number,
     }),
   ),
+  question: Schema.optional(Schema.String),
   run: Schema.optional(Schema.String),
   task: Schema.optional(Schema.String),
   status: Schema.Literals(["pending", "sending", "sent", "uncertain", "refused", "preparing"]),
@@ -127,6 +128,43 @@ export const TelegramDelivery = Schema.Struct({
   error: Schema.optional(Schema.String),
 })
 export type TelegramDelivery = typeof TelegramDelivery.Type
+const TelegramRoom = Schema.Struct({
+  model: Schema.optional(Schema.String),
+  observe: Schema.optional(Schema.Boolean),
+  mode: Schema.optional(Schema.Literals(["assistant", "active"])),
+  voice: Schema.Literals(["off", "voice_only", "all"]),
+})
+type TelegramRoom = typeof TelegramRoom.Type
+type RoomRoute = Pick<TelegramWork["route"], "connection" | "chat" | "topic">
+
+export function telegramRouteKey(route: RoomRoute) {
+  return JSON.stringify([route.connection, route.chat, route.topic])
+}
+
+export function telegramRoom(state: TelegramState, route: RoomRoute): TelegramRoom {
+  return state.rooms?.[telegramRouteKey(route)] ?? { voice: "off" }
+}
+
+export function telegramRoomChange(state: TelegramState, route: RoomRoute, fields: Partial<TelegramRoom>) {
+  return {
+    ...state,
+    rooms: { ...state.rooms, [telegramRouteKey(route)]: { ...telegramRoom(state, route), ...fields } },
+  }
+}
+
+export function telegramMigrateRoom(state: TelegramState, route: RoomRoute) {
+  const { model, observe, mode, voice, ...rest } = state
+  if (model === undefined && observe === undefined && mode === undefined && voice === undefined) return state
+  const room = telegramRouteKey(route)
+  if (rest.rooms?.[room]) return rest
+  return telegramRoomChange(rest, route, {
+    ...(model !== undefined ? { model } : {}),
+    ...(observe !== undefined ? { observe } : {}),
+    ...(mode !== undefined ? { mode } : {}),
+    voice: voice ?? "off",
+  })
+}
+
 export const TelegramState = Schema.Struct({
   consumed: Schema.Record(Schema.String, Schema.Int),
   access: Schema.Struct({
@@ -235,9 +273,9 @@ export const TelegramState = Schema.Struct({
       ),
     }),
   ),
-  model: Schema.optional(Schema.String),
-  observe: Schema.optional(Schema.Boolean),
-  mode: Schema.optional(Schema.Literals(["assistant", "active"])),
+  rooms: Schema.optional(Schema.Record(Schema.String, TelegramRoom)),
+  // Legacy settings are consumed once using the configured binding.
+  ...TelegramRoom.mapFields((fields) => ({ ...fields, voice: Schema.optional(fields.voice) })).fields,
   control: Schema.optional(
     Schema.NullOr(
       Schema.Struct({
@@ -253,7 +291,6 @@ export const TelegramState = Schema.Struct({
       }),
     ),
   ),
-  voice: Schema.Literals(["off", "voice_only", "all"]),
 })
 export type TelegramState = typeof TelegramState.Type
 export function telegramState(): TelegramState {
@@ -263,6 +300,5 @@ export function telegramState(): TelegramState {
     batches: [],
     work: [],
     deliveries: [],
-    voice: "off",
   }
 }

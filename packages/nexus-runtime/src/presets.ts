@@ -403,7 +403,40 @@ function authored(input: NexusPreset.Authored) {
   if (Buffer.byteLength([guidance, value.configuration.system_prompt].filter(Boolean).join("\n\n")) > 65536)
     throw new Error("Preset prompt and shared guidance exceed 64 KiB.")
 
-  return structuredClone(value)
+  const configuration = { ...structuredClone(value.configuration) }
+
+  if (typeof configuration.model === "string") configuration.model = configuration.model.trim()
+  for (const key of ["fallback_models", "tools", "runner_tool_names"] as const) {
+    const selection = configuration[key]
+
+    if (selection) configuration[key] = [...new Set(selection.map((name) => name.trim()).filter(Boolean))]
+  }
+  if (configuration.mcp) {
+    const { disabled_connections, disabled_tools } = configuration.mcp
+
+    configuration.mcp = {
+      disabled_connections: normalizeMcp(disabled_connections),
+      disabled_tools: normalizeMcp(disabled_tools),
+    }
+  }
+  return { ...value, configuration }
+}
+
+type McpExclusion = NonNullable<NexusPreset.Configuration["mcp"]>["disabled_connections"][number]
+
+function normalizeMcp<T extends McpExclusion>(rows: readonly T[]) {
+  const distinct = new Map<string, T>()
+
+  for (const row of rows) {
+    const normalized =
+      row.source === "nexus"
+        ? { ...row, connection_public_id: row.connection_public_id.toLowerCase() }
+        : { ...row, executor_public_id: row.executor_public_id.toLowerCase() }
+
+    const key = JSON.stringify(normalized)
+    if (!distinct.has(key)) distinct.set(key, normalized)
+  }
+  return [...distinct.values()]
 }
 
 export function createID() {

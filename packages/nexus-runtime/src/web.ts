@@ -3,7 +3,8 @@ import http, { type IncomingMessage } from "node:http"
 import https from "node:https"
 import { isIP } from "node:net"
 import { isUtf8 } from "node:buffer"
-import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib"
+import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib"
+import { pipeline } from "node:stream/promises"
 import { TextDecoder } from "node:util"
 import { createHash } from "node:crypto"
 import { mkdir, writeFile } from "node:fs/promises"
@@ -247,40 +248,16 @@ export async function webFetch(
           continue
         }
         if (Number(response.headers["content-length"]) > CAP) throw new WebTooLarge(0)
-        const chunks: Buffer[] = []
-        let size = 0
-
-        for await (const chunk of response) {
-          active.throwIfAborted()
-          const data = Buffer.from(chunk)
-          size += data.length
-          if (size > CAP) throw new WebTooLarge(size)
-          chunks.push(data)
-        }
-        const encoded = Buffer.concat(chunks)
-        const encoding = response.headers["content-encoding"]?.toLowerCase()
-        const bytes =
-          encoding === "gzip"
-            ? gunzipSync(encoded, { maxOutputLength: CAP })
-            : encoding === "deflate"
-              ? inflateSync(encoded, { maxOutputLength: CAP })
-              : encoding === "br"
-                ? brotliDecompressSync(encoded, { maxOutputLength: CAP })
-                : encoded
-        details.bytes = bytes.length
+        const body = await readWebBody(response, active, status >= 400 ? 512 : CAP)
+        const bytes = body.buffer
+        details.bytes = body.size
         active.throwIfAborted()
 
         const challenge = response.headers["cf-mitigated"] === "challenge"
         if (status < 200 || status >= 300 || challenge) {
           const phrase = http.STATUS_CODES[status]
           const heading = shorten(initial.href, 512) + " answered " + status + (phrase ? " " + phrase : "")
-          const excerpt = challenge
-            ? ""
-            : decode(
-                status >= 400 ? bytes.subarray(0, 512) : bytes,
-                response.headers["content-type"] ?? "",
-                false,
-              ).trim()
+          const excerpt = challenge ? "" : decode(bytes, response.headers["content-type"] ?? "", false).trim()
           const hint = challenge
             ? "The site returned a browser verification page. Open the page with browser_navigate and report any verification the site requires."
             : ""
@@ -333,26 +310,52 @@ export async function webFetch(
     throw new Error("Too many redirects.")
   } catch (error) {
     signal.throwIfAborted()
-    const tooLarge = error instanceof Error && "code" in error && error.code === "ERR_BUFFER_TOO_LARGE"
     return {
       is_error: true,
       content: active.aborted
         ? "Web fetch exceeded its total deadline."
-        : tooLarge
-          ? "Response exceeds 5 MiB."
-          : error instanceof Error
-            ? error.message
-            : "Web fetch failed.",
+        : error instanceof Error
+          ? error.message
+          : "Web fetch failed.",
       structured_content: {
         url: input,
         final_url: null,
         status: null,
         content_type: null,
-        bytes: error instanceof WebTooLarge ? error.bytes : tooLarge ? CAP + 1 : 0,
+        bytes: error instanceof WebTooLarge ? error.bytes : 0,
         truncation: null,
       },
     }
   }
+}
+
+async function readWebBody(response: IncomingMessage, signal: AbortSignal, keep: number) {
+  const encoding = response.headers["content-encoding"]?.toLowerCase()
+  const decoder =
+    encoding === "gzip"
+      ? createGunzip()
+      : encoding === "deflate"
+        ? createInflate()
+        : encoding === "br"
+          ? createBrotliDecompress()
+          : undefined
+  const chunks: Buffer[] = []
+  let size = 0
+
+  const collect = async (source: AsyncIterable<Buffer>) => {
+    for await (const chunk of source) {
+      signal.throwIfAborted()
+      const remaining = keep - size
+      size += chunk.byteLength
+      if (size > CAP) throw new WebTooLarge(size)
+      if (remaining > 0) chunks.push(chunk.subarray(0, remaining))
+    }
+  }
+
+  if (decoder) await pipeline(response, decoder, collect, { signal })
+  else await collect(response)
+
+  return { buffer: Buffer.concat(chunks), size }
 }
 
 class WebTooLarge extends Error {

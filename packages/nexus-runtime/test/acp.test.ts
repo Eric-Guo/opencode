@@ -135,6 +135,7 @@ test("ACP sessions reuse one child, authenticate once, select a model, and retai
     expect(fixture.events).toHaveLength(0)
     const first = await tool.execute({ agent: "peer", prompt: "first" }, fixture.context())
     expect(first.is_error).toBe(false)
+    expect(first.structured_content).toMatchObject({ usage: null })
     const id = sessionID(first.structured_content).session
     const initial = sessions(await client.command({ action: "acp.sessions" }))[0]
     expect(String(first.content)).toContain('"model":"picked"')
@@ -428,6 +429,10 @@ test("configured secrets are redacted from replies and JSONL capture keys and va
     )
     expect(result.is_error).toBe(false)
     expect(progress.length).toBeGreaterThan(0)
+    expect(result.structured_content).toMatchObject({
+      usage: { used: 3, size: 100, _meta: { "[redacted]": ["[redacted]"] } },
+    })
+    expect(result.structured_content).not.toHaveProperty("usage.sessionUpdate")
     expect(progress.join("\n")).toContain("[redacted]")
     expect(progress.join("\n")).not.toContain("second line")
     expect(JSON.stringify(result)).not.toContain("second line")

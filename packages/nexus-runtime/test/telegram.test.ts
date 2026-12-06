@@ -5,7 +5,7 @@ import { NexusApplication } from "../src/application"
 import { TelegramSettings } from "../src/telegram-settings"
 import { TelegramUpdate } from "../src/telegram-update"
 import { TelegramIngress } from "../src/telegram-ingress"
-import { TelegramState, telegramState } from "../src/telegram-state"
+import { TelegramState, telegramRouteKey, telegramRoom, telegramState } from "../src/telegram-state"
 import { telegramSetup } from "../src/telegram-setup"
 import { scheduleRule, scheduleTime } from "../src/jobs"
 import { telegramChunks } from "../src/telegram-api"
@@ -20,14 +20,19 @@ const now = 1700000000000
 function fixture(group = true, speech_model?: string) {
   const state = {
     physical: 123,
+    canReadAll: undefined as boolean | undefined,
+    botMembership: "member",
+    workspaceAvailable: true,
     loseInput: false,
     rateLimited: false,
     pollRetry: undefined as number | undefined,
     updates: [] as JsonObject[],
     uncertainSend: false,
+    refusedSend: false,
     terminal: false,
     running: false,
     fallback: false,
+    otherDecision: undefined as JsonObject | undefined,
     held: undefined as JsonObject | undefined,
     formatting: false,
     loseSchedule: false,
@@ -54,6 +59,7 @@ function fixture(group = true, speech_model?: string) {
   const inputs: { key: string; body: JsonObject; conversation: string }[] = []
   const queueWrites: { id: string; method: string; body?: unknown }[] = []
   const requests: string[] = []
+  const decisions: { path: string; body: unknown }[] = []
   const schedules: { key: string; body: JsonObject; path: string }[] = []
   const scheduleEdits: JsonObject[] = []
   const forks: { key: string | null; body: unknown }[] = []
@@ -171,7 +177,19 @@ function fixture(group = true, speech_model?: string) {
         ],
       })
     if (path.endsWith("/getMe"))
-      return Response.json({ ok: true, result: { id: state.physical, username: "FixtureBot", is_bot: true } })
+      return Response.json({
+        ok: true,
+        result: {
+          id: state.physical,
+          username: "FixtureBot",
+          is_bot: true,
+          can_read_all_group_messages: state.canReadAll,
+        },
+      })
+    if (path.endsWith("/getChatMember")) {
+      expect(await request.json()).toEqual({ chat_id: "-100", user_id: state.physical })
+      return Response.json({ ok: true, result: { status: state.botMembership } })
+    }
     if (path.endsWith("/getUpdates")) {
       if (state.pollRetry !== undefined)
         return Response.json(
@@ -211,6 +229,10 @@ function fixture(group = true, speech_model?: string) {
       if (state.rateLimited) {
         state.rateLimited = false
         return Response.json({ ok: false, error_code: 429, parameters: { retry_after: 3 } }, { status: 429 })
+      }
+      if (state.refusedSend) {
+        state.refusedSend = false
+        return Response.json({ ok: false, error_code: 400, description: "Notice refused" }, { status: 400 })
       }
       if (state.uncertainSend) {
         state.uncertainSend = false
@@ -300,7 +322,8 @@ function fixture(group = true, speech_model?: string) {
         ],
         pagination: { next_after: null },
       })
-    if (path.endsWith("/workspaces/workspace"))
+    if (path.endsWith("/workspaces/workspace")) {
+      if (!state.workspaceAvailable) return Response.json({ error: { code: "not_found" } }, { status: 404 })
       return Response.json({
         workspace: {
           public_id: "workspace",
@@ -317,6 +340,7 @@ function fixture(group = true, speech_model?: string) {
           creator: { public_id: "main", display_name: "Main", kind: "agent" },
         },
       })
+    }
     if (path.endsWith("/context_estimate")) {
       contextEstimates.push(((await request.json()) as { context_estimate: JsonObject }).context_estimate)
       return Response.json({
@@ -607,11 +631,20 @@ function fixture(group = true, speech_model?: string) {
           },
         ],
       })
-    if (state.held && /\/tasks\/hold(?:\/(approve|deny|resolution))?$/.test(path))
-      return Response.json({ task: state.held })
+    const decision = [state.held, state.otherDecision].find(
+      (task) => task && (path.includes("/tasks/" + task.key + "/") || path.endsWith("/tasks/" + task.key)),
+    )
+    if (decision) {
+      if (request.method !== "GET") decisions.push({ path, body: await request.json().catch(() => undefined) })
+      return Response.json({ task: decision })
+    }
     if (state.held && /\/runs\/(run|fallback)$/.test(path))
       return Response.json({
-        run: { public_id: path.split("/").at(-1), status: "needs_attention", tasks: [state.held] },
+        run: {
+          public_id: path.split("/").at(-1),
+          status: "needs_attention",
+          tasks: [state.held, ...(state.otherDecision ? [state.otherDecision] : [])],
+        },
       })
     if (path.endsWith("/runs/run"))
       return Response.json({
@@ -676,14 +709,20 @@ function fixture(group = true, speech_model?: string) {
       [bot]: {
         enabled: true,
         connection_public_id: connection,
-        target: { chat_id: group ? "-100" : "10" },
+        target: { chat_id: group ? "-100" : "10", topic_id: null as number | null },
         owner_id: "10",
         input_debounce_seconds: 2,
         ...(speech_model ? { speech_model } : {}),
       },
     },
   }
-  const open = (bots: Record<string, (typeof config.bots)[typeof bot]> = config.bots) => {
+  type FixtureBinding = Omit<(typeof config.bots)[typeof bot], "target"> & {
+    target: { chat_id: string; topic_id?: number | null }
+  }
+  const open = (
+    bots: Record<string, FixtureBinding> = config.bots,
+    configure?: ConstructorParameters<typeof TelegramIngress>[1]["configure"],
+  ) => {
     const app = new NexusApplication(
       service.client,
       { workspace: "workspace", agent: "main", runner: "runner" },
@@ -695,6 +734,7 @@ function fixture(group = true, speech_model?: string) {
         application: () => app,
         signal: AbortSignal.timeout(10000),
         origin: service.server.url.origin,
+        configure,
       },
     )
   }
@@ -711,6 +751,7 @@ function fixture(group = true, speech_model?: string) {
     queueWrites,
     store: service.state,
     requests,
+    decisions,
     schedules,
     scheduleEdits,
     forks,
@@ -1238,6 +1279,9 @@ test("Telegram rate limits retry at the receipt deadline and uncertain sends req
   peer.state.uncertainSend = true
   await ingress.tick(connection, now + 3000)
   expect(peer.saved().deliveries[0].status).toBe("uncertain")
+  expect(await ingress.command({ action: "telegram.deliveries", id: bot })).toContainEqual(
+    expect.objectContaining({ id: peer.saved().deliveries[0].id, status: "uncertain", retryable: true }),
+  )
   const restored = peer.open()
   await restored.tick(connection, now + 6000)
   expect(peer.sent).toHaveLength(2)
@@ -1350,8 +1394,7 @@ test("Telegram active participation uses a settled observed source and records o
   await ingress.ingest(connection, message(2, "A relevant group discussion"), now + 1)
   await ingress.tick(connection, now + 2001)
   expect(peer.saved()).toMatchObject({
-    mode: "active",
-    observe: true,
+    rooms: { [telegramRouteKey({ connection, chat: "-100", topic: null })]: { mode: "active", observe: true } },
     participation: { source: { update: 2, at: now + 2001 } },
   })
   peer.state.terminal = true
@@ -1688,14 +1731,161 @@ test("Telegram checks model availability before changing future-input selection"
   using peer = fixture()
   const ingress = peer.open()
   await ingress.ingest(connection, message(1, "/model provider/missing", { from: { id: 10, is_bot: false } }), now)
-  expect(peer.saved().model).toBeUndefined()
+  expect(telegramRoom(peer.saved(), { connection, chat: "-100", topic: null }).model).toBeUndefined()
   expect(peer.saved().deliveries.some((row) => row.text.includes("not available"))).toBe(true)
   await ingress.ingest(
     connection,
     message(2, "/model provider/available", { from: { id: 10, is_bot: false } }),
     now + 1000,
   )
-  expect(peer.saved().model).toBe("provider/available")
+  expect(telegramRoom(peer.saved(), { connection, chat: "-100", topic: null }).model).toBe("provider/available")
+})
+
+test("Telegram uses the same Bot's original room settings after binding another topic and reopening", async () => {
+  using peer = fixture(true, "provider/speech")
+  const owner = { from: { id: 10, first_name: "Owner" } }
+  const mention = { ...owner, entities: [{ type: "mention", offset: 0, length: 11 }] }
+  const settings = () => peer.saved().deliveries.at(-1)?.text
+  const original = peer.open()
+  await original.ingest(connection, message(1, "/model provider/available", owner), now)
+  await original.ingest(connection, message(2, "/voice all", owner), now + 100)
+  await original.ingest(connection, message(3, "@FixtureBot finish this", mention), now + 200)
+  await original.ingest(connection, message(4, "/access chats add -200", owner), now + 300)
+  const newTopic = peer.open({ [bot]: { ...peer.config.bots[bot], target: { chat_id: "-100", topic_id: 7 } } })
+  await newTopic.ingest(
+    connection,
+    message(5, "/settings", { ...owner, is_topic_message: true, message_thread_id: 7 }),
+    now + 400,
+  )
+  expect(settings()).toContain("observe: off; voice: off; model: Bot preset default")
+  const rebound = () => peer.open({ [bot]: { ...peer.config.bots[bot], target: { chat_id: "-200", topic_id: null } } })
+  const room = (id: number, text: string) => message(id, text, { ...owner, chat: { id: -200, type: "supergroup" } })
+  await rebound().ingest(connection, room(6, "/settings"), now + 500)
+  expect(settings()).toContain("observe: off; voice: off; model: Bot preset default")
+  await rebound().ingest(connection, room(7, "/voice off"), now + 600)
+  expect(peer.saved().observe).toBeUndefined()
+  expect(peer.saved().voice).toBeUndefined()
+  peer.state.speech = { filename: "spoken-reply", content_type: "audio/ogg", byte_size: 4 }
+  peer.state.terminal = true
+  for (const elapsed of [2500, 6000, 9000, 12000, 15000, 18000, 21000, 24000, 27000])
+    await rebound().tick(connection, now + elapsed)
+  expect(peer.inputs[0].body.model).toEqual({ model: "provider/available" })
+  expect(peer.mediaSent.map((row) => row.method)).toEqual(["sendVoice"])
+  await peer.open().ingest(connection, message(8, "/settings", owner), now + 28000)
+  expect(settings()).toContain("observe: on; voice: all; model: provider/available")
+  await peer.open().ingest(connection, message(9, "/settings", owner), now + 29000)
+  expect(settings()).toContain("observe: on; voice: all; model: provider/available")
+})
+
+test("Telegram migrates legacy settings to the old target before the first update after rebind", async () => {
+  using peer = fixture()
+  const owner = { from: { id: 10, first_name: "Owner" } }
+  const next = { ...peer.config.bots[bot], target: { chat_id: "-100", topic_id: 7 } }
+  const changes: unknown[] = []
+  const original = peer.open(peer.config.bots, async (operations) => {
+    changes.push(operations)
+  })
+  expect(peer.saved().observe).toBe(true)
+  await original.command({ action: "telegram.bot.configure", id: bot, configuration: next })
+  expect(changes).toEqual([[{ op: "set", path: ["bots", bot], value: expect.objectContaining(next) }]])
+  await peer
+    .open({ [bot]: next })
+    .ingest(connection, message(1, "/settings", { ...owner, is_topic_message: true, message_thread_id: 7 }), now)
+  expect(peer.saved().deliveries.at(-1)?.text).toContain("observe: off")
+  for (const id of [2, 3]) {
+    await peer.open().ingest(connection, message(id, "/settings", owner), now + id)
+    expect(peer.saved().deliveries.at(-1)?.text).toContain("observe: on")
+  }
+  expect(peer.saved().observe).toBeUndefined()
+})
+
+test("Telegram chooses current originating room voice settings when materializing a reply", async () => {
+  using peer = fixture(true, "provider/speech")
+  const owner = { from: { id: 10, first_name: "Owner" } }
+  const ingress = peer.open()
+  await ingress.ingest(connection, message(1, "/voice all", owner), now)
+  await ingress.ingest(
+    connection,
+    message(2, "@FixtureBot answer this", { ...owner, entities: [{ type: "mention", offset: 0, length: 11 }] }),
+    now + 1000,
+  )
+  peer.state.running = true
+  await ingress.tick(connection, now + 3000)
+  expect(peer.saved().work[0].voice).toBe(false)
+  await peer.open().ingest(connection, message(3, "/voice voice_only", owner), now + 4000)
+  peer.state.terminal = true
+  for (const elapsed of [8000, 11000, 14000]) await peer.open().tick(connection, now + elapsed)
+  expect(peer.saved().deliveries.some((row) => row.kind === "voice")).toBe(false)
+  expect(peer.state.inference).toBe(0)
+  expect(peer.sent.some((row) => row.text === peer.state.variantText)).toBe(true)
+})
+
+test("Telegram scopes owner settings and reads fresh observation capability", async () => {
+  using peer = fixture()
+  const owner = { from: { id: 10, first_name: "Owner" } }
+  const ingress = peer.open()
+  const command = async (id: number, text: string, own = true) => {
+    await ingress.ingest(connection, message(id, text, own ? owner : {}), now + id)
+    return peer.saved().deliveries.at(-1)?.text
+  }
+  expect(await command(1, "/observe off")).toContain("off")
+  expect(await command(2, "/observe on")).toContain("BotFather")
+  expect(await command(3, "/observe status", false)).toContain("off")
+  expect(await command(4, "/mode status", false)).toContain("assistant")
+  expect(await command(5, "/mode active", false)).toContain("owner")
+  for (const [index, text] of ["/model", "/workspace current", "/voice"].entries())
+    expect(await command(6 + index, text, false)).toContain("owner")
+  expect(await command(9, "/voice")).toContain("Voice replies: off")
+  expect(await command(10, "/voice all")).toContain("speech_model")
+  expect(await command(11, "/workspace current")).toContain("Home")
+  expect(peer.requests.filter((path) => path.endsWith("/getChatMember"))).toHaveLength(1)
+  peer.state.botMembership = "administrator"
+  expect(await command(12, "/observe on")).toContain("on")
+  expect(peer.requests.filter((path) => path.endsWith("/getChatMember"))).toHaveLength(2)
+  await command(13, "/observe off")
+  peer.state.botMembership = "member"
+  peer.state.canReadAll = true
+  expect(await command(14, "/observe on")).toContain("on")
+  expect(peer.requests.filter((path) => path.endsWith("/getChatMember"))).toHaveLength(2)
+  await command(15, "/observe off")
+  peer.state.canReadAll = false
+  expect(await command(16, "/observe on")).toContain("BotFather")
+  expect(peer.requests.filter((path) => path.endsWith("/getChatMember"))).toHaveLength(3)
+  expect(peer.inputs).toEqual([])
+  expect(peer.saved().batches).toEqual([])
+})
+
+test("Telegram reports the owned home workspace without opening a private conversation", async () => {
+  using peer = fixture(false)
+  const current = peer.entries.get(peer.current)!
+  peer.entries.set(peer.current, { ...current, value: { current: null, receipts: {} } })
+  const ingress = peer.open()
+  const command = async (id: number, text: string) => {
+    await ingress.ingest(connection, message(id, text, privateOwner), now + id)
+    return peer.saved().deliveries.at(-1)?.text
+  }
+  expect(await command(1, "/workspace current")).toContain("Home")
+  expect(await command(2, "/observe status")).toContain("only available in groups")
+  expect(await command(3, "/mode")).toContain("only available in groups")
+  peer.state.workspaceAvailable = false
+  expect(await command(4, "/workspace current")).toContain("Unavailable (workspace)")
+  expect(peer.entries.get(peer.current)?.value).toEqual({ current: null, receipts: {} })
+  expect(peer.inputs).toEqual([])
+
+  const settings = [...peer.entries.values()].find((row) => row.namespace === "opencode.bots" && row.key === bot)!
+  peer.entries.set(settings.public_id, {
+    ...settings,
+    value: {
+      audience: "owner",
+      home_workspace_public_id: null,
+      preset_public_id: "preset",
+      welcome_message: null,
+      subagent: false,
+    },
+  })
+  await peer.open().ingest(connection, message(5, "/workspace current", privateOwner), now + 5)
+  expect(peer.saved().deliveries.at(-1)?.text).toBe("Current workspace: Not selected.")
+  expect(peer.entries.get(peer.current)?.value).toEqual({ current: null, receipts: {} })
 })
 
 test("Telegram lists one page per command and resumes the original workspace after restart", async () => {
@@ -1912,10 +2102,231 @@ test("Telegram decisions bind the complete request to the original run across re
   expect(replacement.text).toContain("Approve private_fetch?\nMCP connection: private\nRemote tool: web_fetch")
   expect(peer.requests.filter((p) => p.endsWith("/approve"))).toEqual([])
   await restored.tick(connection, now + 13000)
-  await restored.ingest(connection, callback(4, replacement.id), now + 14000)
+  await restored.ingest(connection, callback(4, old.id), now + 14000)
+  expect(peer.requests.filter((p) => p.endsWith("/approve"))).toEqual([])
+  await restored.ingest(connection, callback(5, replacement.id), now + 15000)
   expect(peer.requests.filter((p) => p.endsWith("/approve"))).toEqual([
     "/agent_api/v1/workspaces/workspace/runs/fallback/tasks/hold/approve",
   ])
+})
+
+test.each(["approve", "deny"])(
+  "Telegram uses displayed decision IDs for %s without falling back to a different request",
+  async (action) => {
+    using peer = fixture(false)
+    const owner = { from: { id: 10, first_name: "Owner" }, chat: { id: 10, type: "private" } }
+    const task = {
+      key: "hold",
+      kind: "tool_task",
+      status: "awaiting_input",
+      lifetime: "run",
+      wake: "foreground",
+      waiting_on: [],
+      after: [],
+      tool_name: "ask",
+      prompt: "Which option?",
+    }
+    peer.state.running = true
+    peer.state.held = task
+    peer.state.otherDecision = { ...task, key: "other", status: "needs_approval", tool_input: { path: "report" } }
+    const ingress = peer.open()
+    await ingress.ingest(connection, message(1, "Do the work", owner), now)
+    await ingress.tick(connection, now + 2000)
+    await ingress.tick(connection, now + 5000)
+    const ask = peer.saved().deliveries.find((row) => row.kind === "question")!
+    const approval = peer.saved().deliveries.find((row) => row.kind === "approval")!
+    const askID = /Question \(([0-9a-f]{12})\)/.exec(ask.text)?.[1]
+    const restored = peer.open()
+    await restored.ingest(connection, message(2, "/answer " + askID + " the  first option", owner), now + 6000)
+    expect(peer.decisions).toEqual([
+      {
+        path: "/agent_api/v1/workspaces/workspace/runs/run/tasks/hold/resolution",
+        body: { content: "the  first option" },
+      },
+    ])
+    const approvalID = /Approval \(([0-9a-f]{12})\)/.exec(approval.text)?.[1]
+    await restored.ingest(connection, message(3, "/approve 000000000000", owner), now + 7000)
+    expect(peer.decisions).toHaveLength(1)
+    await restored.ingest(connection, message(4, "/" + action + " " + approvalID, owner), now + 8000)
+    expect(peer.decisions.map((row) => row.path)).toEqual([
+      "/agent_api/v1/workspaces/workspace/runs/run/tasks/hold/resolution",
+      "/agent_api/v1/workspaces/workspace/runs/run/tasks/other/" + action,
+    ])
+  },
+)
+
+test("Telegram does not approve a changed decision through its old message or printed ID", async () => {
+  using peer = fixture(false)
+  const task = {
+    key: "hold",
+    kind: "tool_task",
+    status: "needs_approval",
+    lifetime: "run",
+    wake: "foreground",
+    waiting_on: [],
+    after: [],
+    tool_name: "write",
+    tool_input: { path: "old" },
+  }
+  peer.state.running = true
+  peer.state.held = task
+  const ingress = peer.open()
+  await ingress.ingest(connection, message(1, "Start", privateOwner), now)
+  await ingress.tick(connection, now + 2000)
+  const old = peer.saved().deliveries.find((row) => row.kind === "approval")!
+  expect(old.status).toBe("sent")
+  peer.state.held = { ...task, tool_input: { path: "new" } }
+  await peer.open().tick(connection, now + 6000)
+  const current = peer.saved().deliveries.find((row) => row.kind === "approval")!
+  expect(current.status).toBe("sent")
+  const restored = peer.open()
+  await restored.tick(connection, now + 7000)
+  expect(peer.saved().deliveries.find((row) => row.kind === "approval")).toEqual(current)
+  const approve = (id: number, receipt: typeof old) =>
+    restored.ingest(
+      connection,
+      message(id, "/approve", { ...privateOwner, reply_to_message: { message_id: receipt.message! } }),
+      now + id * 4000,
+    )
+  await approve(2, old)
+  expect(peer.decisions).toEqual([])
+  const approveID = (id: number, receipt: typeof old) =>
+    restored.ingest(
+      connection,
+      message(id, "/approve " + /Approval \(([0-9a-f]{12})\)/.exec(receipt.text)![1], privateOwner),
+      now + id * 4000,
+    )
+  await approveID(3, old)
+  expect(peer.decisions).toEqual([])
+  await approveID(4, current)
+  expect(peer.decisions.map((row) => row.path)).toEqual([
+    "/agent_api/v1/workspaces/workspace/runs/run/tasks/hold/approve",
+  ])
+})
+
+const localDecision = {
+  key: "hold",
+  kind: "tool_task",
+  status: "awaiting_input",
+  lifetime: "run",
+  wake: "foreground",
+  waiting_on: [],
+  after: [],
+  tool_name: "ask",
+  prompt: "Continue the original request?",
+}
+const privateOwner = { from: { id: 10, first_name: "Owner" }, chat: { id: 10, type: "private" } }
+
+test.each(["original", "logical"] as const)(
+  "Telegram keeps the %s persisted question ID usable while the question is unchanged",
+  async (format) => {
+    using peer = fixture(false)
+    peer.state.running = true
+    peer.state.held = localDecision
+    const ingress = peer.open()
+    await ingress.ingest(connection, message(1, "Start", privateOwner), now)
+    await ingress.tick(connection, now + 2000)
+    const saved = peer.saved()
+    const question = saved.deliveries.find((row) => row.kind === "question")!
+    const { question: logical, ...receipt } = question
+    const publicID = logical!.slice(0, 12)
+    const legacy = {
+      ...(format === "original" ? { ...receipt, id: logical! } : question),
+      text: "Question (" + publicID + ")\n" + localDecision.prompt + "\nReply /answer followed by your answer.",
+    }
+    const row = [...peer.entries.values()].find((row) => row.namespace === "opencode.telegram.bot")!
+    peer.entries.set(row.public_id, {
+      ...row,
+      lock_version: row.lock_version + 1,
+      value: Schema.decodeUnknownSync(Schema.MutableJson)({
+        ...saved,
+        deliveries: saved.deliveries.map((row) => (row.id === question.id ? legacy : row)),
+      }),
+    })
+    const restored = peer.open()
+    await restored.tick(connection, now + 6000)
+    expect(peer.saved().deliveries.find((row) => row.kind === "question")).toEqual(legacy)
+    await restored.ingest(
+      connection,
+      message(2, "/answer " + publicID + " keep the  exact answer", privateOwner),
+      now + 7000,
+    )
+    expect(peer.decisions).toEqual([
+      {
+        path: "/agent_api/v1/workspaces/workspace/runs/run/tasks/hold/resolution",
+        body: { content: "keep the  exact answer" },
+      },
+    ])
+  },
+)
+
+test.each(["sent", "pending", "uncertain", "refused"] as const)(
+  "Telegram reconciles a %s local notice into the matching question across restart",
+  async (status) => {
+    using peer = fixture(false)
+    peer.state.running = true
+    peer.state.held = { ...localDecision, fields: [{ name: "choice", type: "string" }] }
+    peer.state.rateLimited = status === "pending"
+    peer.state.uncertainSend = status === "uncertain"
+    peer.state.refusedSend = status === "refused"
+    const ingress = peer.open()
+    await ingress.ingest(connection, message(1, "Start", privateOwner), now)
+    await ingress.tick(connection, now + 2000)
+    const notice = peer.saved().deliveries.find((row) => row.kind === "local")!
+    expect(notice.status).toBe(status)
+    peer.state.held = localDecision
+    await peer.open().tick(connection, now + 6000)
+    const current = peer.saved()
+    expect(current.deliveries.filter((row) => row.kind === "local")).toEqual([])
+    expect(current.messages?.filter((row) => row.kind === "local") ?? []).toEqual(
+      status === "pending" ? [] : [{ ...notice, task: undefined }],
+    )
+    if (status === "uncertain" || status === "refused") {
+      expect(await peer.open().command({ action: "telegram.deliveries", id: bot })).toContainEqual(
+        expect.objectContaining({ id: notice.id, status, retryable: false }),
+      )
+      await expect(
+        peer.open().command({ action: "telegram.delivery.retry", id: bot, delivery: notice.id }),
+      ).rejects.toThrow("not eligible")
+    }
+    const question = current.deliveries.find((row) => row.kind === "question")!
+    const restored = peer.open()
+    const reply = { ...privateOwner, reply_to_message: { message_id: notice.message ?? question.message! } }
+    await restored.ingest(connection, message(2, "Continue  with option A", reply), now + 7000)
+    await restored.ingest(connection, message(3, "Again", reply), now + 8000)
+    expect(peer.decisions).toEqual([
+      {
+        path: "/agent_api/v1/workspaces/workspace/runs/run/tasks/hold/resolution",
+        body: { content: "Continue  with option A" },
+      },
+    ])
+    expect(peer.inputs).toHaveLength(1)
+    expect(peer.sent.filter((row) => String(row.text).includes("Continue the original request?"))).toHaveLength(1)
+  },
+)
+
+test("Telegram defers unverified decisions and retires them before terminal delivery after restart", async () => {
+  using peer = fixture(false)
+  peer.state.running = true
+  peer.state.held = localDecision
+  peer.state.rateLimited = true
+  const ingress = peer.open()
+  await ingress.ingest(connection, message(1, "Start", privateOwner), now)
+  await ingress.tick(connection, now + 2000)
+  expect(peer.saved().deliveries[0]).toMatchObject({ kind: "question", status: "pending", retry: now + 5000 })
+  peer.state.sourceFailure = 503
+  await peer.open().tick(connection, now + 5000)
+  expect(peer.saved().deliveries[0]).toMatchObject({ kind: "question", status: "pending" })
+  expect(peer.sent).toHaveLength(1)
+  peer.state.sourceFailure = undefined
+  peer.state.held = undefined
+  peer.state.terminal = true
+  peer.state.rateLimited = true
+  await peer.open().tick(connection, now + 6000)
+  expect(peer.saved().deliveries.map((row) => row.kind)).toEqual(["answer"])
+  await peer.open().tick(connection, now + 9000)
+  expect(peer.saved().deliveries[0]).toMatchObject({ kind: "answer", status: "sent" })
+  expect(peer.sent.slice(1).map((row) => row.text)).toEqual([peer.state.variantText, peer.state.variantText])
 })
 
 test("Telegram offers only complete decisions up to 2000 Unicode characters", async () => {

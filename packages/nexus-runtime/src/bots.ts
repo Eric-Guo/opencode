@@ -114,13 +114,19 @@ export class Bots {
     if (!agent) throw new Error("Unknown application Bot.")
     if (command.action === "bot.duplicate") {
       const settings = await this.readSettings(agent.public_id)
+      const displayName =
+        command.display_name === undefined
+          ? agent.display_name
+          : command.display_name?.trim()
+            ? command.display_name
+            : null
 
       return this.create(
         {
           action: "bot.create",
           name: command.name,
           description: agent.description,
-          display_name: agent.display_name ?? command.name,
+          display_name: displayName ?? command.name,
           settings: {
             preset_public_id: settings.preset_public_id,
             audience: command.audience ?? "owner",

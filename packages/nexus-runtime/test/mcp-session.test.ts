@@ -1018,3 +1018,135 @@ builtinTest.live("MCP documents and wire blocks survive the SDK, and boot mount 
     })
   }),
 )
+
+it.live("MCP mounts keep the first same-role document and preserve both peers during replacement", () =>
+  Effect.gen(function* () {
+    const mcp = yield* Mcp.Service
+    const integration = yield* Integration.Service
+    yield* Effect.promise(async () => {
+      const directory = await realpath(await mkdtemp(join(tmpdir(), "nexus-mcp-document-names-")))
+      const peer = (name: string, colliding: string) =>
+        Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          async fetch(request) {
+            if (request.method !== "POST")
+              return new Response(null, { status: request.method === "DELETE" ? 204 : 405 })
+
+            const message = (await request.json()) as {
+              id?: string | number
+              method: string
+              params?: { name?: string }
+            }
+            if (message.id === undefined) return new Response(null, { status: 202 })
+
+            const replies = {
+              initialize: {
+                protocolVersion: "2024-11-05",
+                capabilities: { tools: {}, prompts: {} },
+                serverInfo: { name, version: "1" },
+              },
+              "tools/list": { tools: [{ name: "read", description: "Read " + name, inputSchema: { type: "object" } }] },
+              "prompts/list": {
+                prompts: [colliding, "unique"].map((name) => ({ name, description: "Read " + name })),
+              },
+              "prompts/get": {
+                messages: [{ role: "user", content: { type: "text", text: name + ":" + message.params?.name } }],
+              },
+            }
+
+            const result = replies[message.method as keyof typeof replies]
+
+            return Response.json({
+              jsonrpc: "2.0",
+              id: message.id,
+              ...(result ? { result } : { error: { code: -32601, message: "Unknown method" } }),
+            })
+          },
+        })
+      using first = peer("first", "c")
+      using second = peer("second", "b-c")
+      const publication = { ready: Promise.withResolvers<void>() }
+      const servers = {
+        "a-b": { transport: "http", url: first.url.href, serves: "agent", tools: ["*"] },
+        a: { transport: "http", url: second.url.href, serves: "agent", tools: ["*"] },
+      }
+      const manager = new ExtensionManager(
+        new Configuration(join(directory, "configuration.json")),
+        [
+          {
+            descriptor: {
+              id: "nexus.mcp",
+              name: "MCP",
+              description: "MCP",
+              default_enabled: true,
+              configuration_version: 1,
+              configuration_schema: mcpConfiguration,
+              defaults: { servers },
+            },
+            register: (api) => activateMcp(api, { mcp: async () => mcp, integration: async () => integration }),
+          },
+        ],
+        directory,
+        new AbortController().signal,
+        async () => publication.ready.resolve(),
+      )
+      const context = {
+        directory,
+        workspace: "w",
+        conversation: "c",
+        run: "r",
+        task: "t",
+        signal: AbortSignal.timeout(5000),
+      }
+      const load = (name: string, role: "agent" | "runner" = "agent") => manager.readDocument(name, context, role)
+      const replace = async (role: "agent" | "runner") => {
+        publication.ready = Promise.withResolvers<void>()
+        await manager.change({
+          id: "nexus.mcp",
+          operations: [{ op: "set", path: ["servers"], value: { ...servers, a: { ...servers.a, serves: role } } }],
+        })
+        await publication.ready.promise
+      }
+      const checkCollision = async () => {
+        expect(await manager.command("mcp.list", {})).toMatchObject([
+          {
+            server: "a-b",
+            status: "connected",
+            documents: [{ name: "a-b-c" }, { name: "a-b-unique" }],
+            skipped_documents: [],
+          },
+          {
+            server: "a",
+            status: "connected",
+            documents: [{ name: "a-unique" }],
+            skipped_documents: [{ name: "a-b-c", kind: "prompt", reason: expect.stringContaining('"a-b"') }],
+          },
+          { server: "context7", status: "disabled" },
+        ])
+        expect(manager.tools().map((tool) => tool.definition.name)).toEqual(["mcp__a-b__read", "mcp__a__read"])
+        expect(await load("a-b-c")).toMatchObject({ content: [{ text: "first:c" }] })
+        expect(await load("a-b-unique")).toMatchObject({ content: [{ text: "first:unique" }] })
+        expect(await load("a-unique")).toMatchObject({ content: [{ text: "second:unique" }] })
+      }
+
+      try {
+        await manager.start()
+        expect(manager.list().find((row) => row.id === "nexus.mcp")).toMatchObject({ active: true, diagnostics: [] })
+        await checkCollision()
+        expect(await manager.command("mcp.probe", { server: "a" })).toMatchObject({
+          documents: [{ name: "a-b-c" }, { name: "a-unique" }],
+          skipped_documents: [],
+        })
+        await replace("runner")
+        expect(await load("a-b-c")).toMatchObject({ content: [{ text: "first:c" }] })
+        expect(await load("a-b-c", "runner")).toMatchObject({ content: [{ text: "second:b-c" }] })
+        await replace("agent")
+        await checkCollision()
+      } finally {
+        await manager.close()
+        await rm(directory, { recursive: true, force: true })
+      }
+    })
+  }),
+)
