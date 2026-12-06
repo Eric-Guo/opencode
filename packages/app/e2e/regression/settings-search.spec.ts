@@ -22,8 +22,6 @@ async function open(page: Page, input: { count?: number; seed?: SeedInput } = {}
           }),
         )
 
-  await page.route("https://api.github.com/**", (route) => route.fulfill({ json: [] }))
-
   const { settings } = await openSettings(page, {
     name: "OpenCode",
     directory,
