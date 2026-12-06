@@ -174,10 +174,10 @@ function mountPinBoard(
   const frame = (ms: number) => {
     raf = 0
     const now = ms / 1000
-    const dt = Math.min(1 / 30, Math.max(1 / 240, now - clock.last))
+    const elapsed = Math.max(1 / 240, now - clock.last)
     clock.last = now
 
-    if (!still) step(now, dt)
+    if (!still) step(now, elapsed)
     draw(now)
 
     if (!still && !settled(now)) raf = requestAnimationFrame(frame)
@@ -353,7 +353,10 @@ function mountPinBoard(
     board = transitionPinBoard(board, { type: "knocked", now })
   }
 
-  const step = (now: number, dt: number) => {
+  const step = (now: number, elapsed: number) => {
+    // Bound the physics step. The tilt and glow use elapsed time so they settle even at low frame rates.
+    const dt = Math.min(1 / 30, elapsed)
+    const glowDecay = Math.exp(-elapsed * 1.8)
     pointer.vx += ((pointer.x - pointer.lx) / dt - pointer.vx) * 0.5
     pointer.vy += ((pointer.y - pointer.ly) / dt - pointer.vy) * 0.5
     pointer.lx = pointer.x
@@ -368,7 +371,7 @@ function mountPinBoard(
     const aimY = clamp(((cy - pointer.y) / (view.h * 0.5)) * 1.4)
     const tx = pointer.inside ? lerp(REST_TILT[0], aimX, lean) : REST_TILT[0]
     const ty = pointer.inside ? lerp(REST_TILT[1], aimY, lean) : REST_TILT[1]
-    const ease = 1 - Math.exp(-dt * 4)
+    const ease = 1 - Math.exp(-elapsed * 4)
     tilt.x += (tx - tilt.x) * ease
     tilt.y += (ty - tilt.y) * ease
 
@@ -386,7 +389,7 @@ function mountPinBoard(
 
     for (const p of pins) {
       if (p.phase === "out") continue
-      p.e *= Math.exp(-dt * 1.8)
+      p.e *= glowDecay
 
       if (p.pop && now - p.popAt > 1.5) p.pop = 0
 
