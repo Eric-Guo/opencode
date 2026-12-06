@@ -338,15 +338,15 @@ test.each([
   StreamEvent.file({
     mediaType: "image/png",
     data: new TextEncoder().encode("image"),
-    providerMetadata: { google: { thoughtSignature: "image-signature" } },
+    native: { google: { thoughtSignature: "image-signature" } },
   }),
   StreamEvent.media({
     media: Media.bytes(new TextEncoder().encode("image"), "image/png"),
-    providerMetadata: { google: { thoughtSignature: "image-signature" } },
+    native: { google: { thoughtSignature: "image-signature" } },
   }),
   StreamEvent.media({
     media: Media.base64("aW1hZ2U=", "image/png"),
-    providerMetadata: { google: { thoughtSignature: "image-signature" } },
+    native: { google: { thoughtSignature: "image-signature" } },
   }),
 ])("model-generated files are persisted as assistant content ($type)", async (event) => {
   const { published, publisher } = capture("google")

@@ -503,7 +503,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
             mime,
             filename: `${id}.${fileExtension(mime)}`,
             url: fileDataUrl(event),
-            native: native(event.providerMetadata),
+            native: native(event.native),
           },
         })
         return
