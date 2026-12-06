@@ -766,7 +766,7 @@ function streamPartEvents(
         StreamEvent.file({
           mediaType: event.mediaType,
           data: event.data,
-          providerMetadata: providerMetadata(event.providerMetadata),
+          native: nativeMetadata(event.providerMetadata),
         }),
       ])
     case "text-start":

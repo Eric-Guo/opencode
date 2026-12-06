@@ -65,7 +65,7 @@ export const languageModel: ProviderPackage.Definition<Settings & { readonly pro
       event: Schema.instanceOf(ImageResponse),
       initial: () => undefined,
       step: (_state, response) => {
-        const finish = { reason: "stop" as const, usage: response.usage, providerMetadata: response.providerMetadata }
+        const finish = { reason: "stop" as const, usage: response.usage, native: response.native }
         const events: StreamEvent[] = [
           ...response.images.map((media) => MediaEvent.make({ media })),
           StepFinish.make({ ...finish, index: 0 }),

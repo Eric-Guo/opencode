@@ -66,7 +66,7 @@ describe("OpenRouter generated images", () => {
       )
 
       expect(response.message.content).toEqual([
-        { type: "reasoning", text: "", providerMetadata: { openrouter: { reasoningDetails: details } } },
+        { type: "reasoning", text: "", native: { openrouter: { reasoningDetails: details } } },
         { type: "media", media: Media.base64("aW1hZ2U=", "image/png") },
       ])
       expect(response.events.map((event) => event.type)).toEqual([
@@ -107,7 +107,7 @@ describe("OpenRouter generated images", () => {
       )
 
       expect(response.message.content).toEqual([
-        { type: "reasoning", text: "", providerMetadata: { openrouter: { reasoningDetails: details } } },
+        { type: "reasoning", text: "", native: { openrouter: { reasoningDetails: details } } },
         { type: "text", text: "Here are your dinosaurs." },
         { type: "media", media: Media.base64("cG5n", "image/png") },
         { type: "media", media: Media.base64("anBlZw==", "image/jpeg") },
