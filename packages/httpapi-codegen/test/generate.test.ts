@@ -1559,6 +1559,30 @@ describe("HttpApiCodegen.generate", () => {
     expect(promise.files.find((file) => file.path === "client.ts")?.content).toContain('body: input["payload"]')
   })
 
+  test("emits closed Promise object types when required properties exhaust the object count", () => {
+    const fields = Schema.Struct({ source: Schema.Literal("known"), id: Schema.String })
+    const open = Schema.StructWithRest(fields, [Schema.Record(Schema.String, Schema.Json)])
+    const closed = open.check(Schema.isMaxProperties(2)).pipe(Schema.decodeTo(Schema.toType(fields)))
+    const output = emitPromise(
+      compileContract(
+        api(
+          HttpApiEndpoint.post("set", "/session", {
+            payload: Schema.Struct({ closed, open: open.check(Schema.isMaxProperties(3)) }),
+            success: HttpApiSchema.NoContent,
+          }),
+        ),
+      ),
+    )
+    const types = output.files.find((file) => file.path === "types.ts")?.content
+
+    expect(types).toContain('readonly "closed": { readonly "source": "known", readonly "id": string }')
+    expect(types).toContain('readonly "open": { readonly "source": "known", readonly "id": string } &')
+    expect(types?.match(/readonly \[x: string\]: JsonValue/g)).toHaveLength(1)
+    expect(
+      Schema.decodeUnknownOption(Schema.toCodecJson(closed))({ source: "known", id: "id", extra: "wrong" })._tag,
+    ).toBe("None")
+  })
+
   test("routes arrays, primitives, and index-signature records through the opaque payload path", () => {
     for (const payload of [Schema.Array(Schema.String), Schema.String, Schema.Record(Schema.String, Schema.Number)]) {
       expect(
