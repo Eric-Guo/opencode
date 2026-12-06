@@ -31,6 +31,14 @@ stages:
 default:
   image: "mcr.microsoft.com/playwright:v${PLAYWRIGHT_VERSION}-noble"
   interruptible: true
+  hooks:
+    pre_get_sources_script:
+      # Reused worktrees can still contain build outputs from before Nexus runtime became a submodule.
+      - |
+        runtime="$CI_PROJECT_DIR/packages/nexus-runtime"
+        if [ -d "$runtime" ] && [ ! -e "$runtime/.git" ]; then
+          rm -rf -- "$runtime"
+        fi
   cache:
     key:
       prefix: linux-bun
