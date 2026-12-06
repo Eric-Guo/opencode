@@ -50,10 +50,57 @@ export const Configuration = Schema.Struct({
 })
 export interface Configuration extends Schema.Schema.Type<typeof Configuration> {}
 
+function closed<S extends Schema.Struct<Schema.Struct.Fields>>(schema: S) {
+  // All fields are required. Keep extra keys until the property count check runs.
+  return Schema.StructWithRest(schema, [Schema.Record(Schema.String, Schema.Unknown)])
+    .check(Schema.isMaxProperties(Object.keys(schema.fields).length))
+    .pipe(Schema.decodeTo(Schema.toType(schema)))
+}
+
+function maxCharacters(maxLength: number) {
+  return Schema.isPattern(new RegExp(`^[\\s\\S]{0,${maxLength}}$`, "u"), {
+    expected: `a string with at most ${maxLength} characters`,
+    toJsonSchema: () => ({ maxLength }),
+  })
+}
+
+const AuthoredModel = Schema.String.check(maxCharacters(1024), Schema.isPattern(/^\s*[^\s/]+\/[^\s]+\s*$/))
+const MCPID = Schema.String.check(
+  Schema.isPattern(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/),
+)
+const MCPExecutorName = Schema.String.check(Schema.isMinLength(1))
+const MCPNexusToolName = Schema.String.check(Schema.isMinLength(1), maxCharacters(128), Schema.isPattern(/^[^\0]+$/))
+const AuthoredNexusConnection = Schema.Struct({ source: Schema.Literal("nexus"), connection_public_id: MCPID })
+const AuthoredExecutorConnection = Schema.Struct({
+  source: Schema.Literal("executor"),
+  executor_public_id: MCPID,
+  server_key: MCPExecutorName,
+})
+
+// Catalogs and discovered ToolChoices can contain identities from before the authoring checks.
+const AuthoredConfiguration = Schema.Struct({
+  ...Configuration.fields,
+  model: Schema.NullOr(AuthoredModel).pipe(optional),
+  fallback_models: Schema.NullOr(Schema.Array(AuthoredModel)).pipe(optional),
+  mcp: closed(
+    Schema.Struct({
+      disabled_connections: Schema.Array(
+        Schema.Union([closed(AuthoredNexusConnection), closed(AuthoredExecutorConnection)]),
+      ).check(Schema.isUnique()),
+      disabled_tools: Schema.Array(
+        Schema.Union([
+          closed(Schema.Struct({ ...AuthoredNexusConnection.fields, tool_name: MCPNexusToolName })),
+          closed(Schema.Struct({ ...AuthoredExecutorConnection.fields, tool_name: MCPExecutorName })),
+        ]),
+      ).check(Schema.isUnique()),
+    }),
+  ).pipe(optional),
+})
+
 export const Authored = Schema.Struct({
   name: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)),
   description: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024)),
-  configuration: Configuration,
+  configuration: AuthoredConfiguration,
 })
 export interface Authored extends Schema.Schema.Type<typeof Authored> {}
 
@@ -65,6 +112,7 @@ export interface Role extends Schema.Schema.Type<typeof Role> {}
 
 export const Entry = Schema.Struct({
   ...Authored.fields,
+  configuration: Configuration,
   public_id: Schema.String,
   role: Schema.NullOr(Role),
 })

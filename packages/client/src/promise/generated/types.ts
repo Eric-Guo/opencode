@@ -6326,6 +6326,7 @@ export type ExperimentalNexusManageInput = {
         readonly action: "bot.duplicate"
         readonly id: string
         readonly name: string
+        readonly display_name?: string | null
         readonly audience?: "owner" | "external"
       }
     | {
@@ -6449,6 +6450,120 @@ export type ExperimentalNexusManageInput = {
         readonly method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
         readonly body?: JsonValue | null
         readonly key?: string | null
+        readonly headers?: { readonly [x: string]: string } | null
+        readonly timeout?: number | null
+        readonly response?: boolean | null
+      }
+    | {
+        readonly action: "platform.command"
+        readonly principal: string
+        readonly operation:
+          | { readonly action: "provider.list" }
+          | { readonly action: "provider.configuration"; readonly id: string }
+          | {
+              readonly action: "provider.lane"
+              readonly id: string
+              readonly expected_lock_version: number | null
+              readonly enabled: boolean
+            }
+          | { readonly action: "provider.key.install"; readonly id: string; readonly api_key: string }
+          | { readonly action: "provider.key.remove"; readonly id: string }
+          | { readonly action: "provider.authorization.start"; readonly id: string }
+          | { readonly action: "provider.authorization.clear"; readonly id: string }
+          | { readonly action: "provider.authorization.session"; readonly id: string; readonly session: string }
+          | {
+              readonly action: "provider.definition.set"
+              readonly id: string
+              readonly expected_lock_version: number | null
+              readonly definition: { readonly [x: string]: JsonValue }
+            }
+          | {
+              readonly action: "provider.definition.reset"
+              readonly id: string
+              readonly expected_lock_version: number | null
+            }
+          | {
+              readonly action: "provider.models.discover"
+              readonly id: string
+              readonly expected_lock_version: number | null
+            }
+          | {
+              readonly action: "provider.model.set"
+              readonly id: string
+              readonly expected_lock_version: number | null
+              readonly model: string
+              readonly definition: { readonly [x: string]: JsonValue }
+            }
+          | {
+              readonly action: "provider.model.reset"
+              readonly id: string
+              readonly expected_lock_version: number | null
+              readonly model: string
+            }
+          | {
+              readonly action: "provider.model.remove"
+              readonly id: string
+              readonly expected_lock_version: number | null
+              readonly model: string
+            }
+          | {
+              readonly action: "provider.model.visibility"
+              readonly id: string
+              readonly expected_lock_version: number | null
+              readonly model: string
+              readonly visible: boolean
+            }
+          | {
+              readonly action: "provider.model.availability"
+              readonly id: string
+              readonly expected_lock_version: number | null
+              readonly model: string
+              readonly available: boolean
+            }
+          | {
+              readonly action: "provider.model.test"
+              readonly id: string
+              readonly expected_lock_version: number | null
+              readonly model: string
+            }
+          | { readonly action: "deployment.get" }
+          | { readonly action: "deployment.release.check"; readonly tag?: string | null; readonly backup: boolean }
+          | {
+              readonly action: "deployment.upgrade"
+              readonly key: string
+              readonly candidate: {
+                readonly release: string
+                readonly images: ReadonlyArray<{ readonly name: string; readonly reference: string }>
+              }
+              readonly backup: boolean
+            }
+          | { readonly action: "deployment.log"; readonly id: string; readonly cursor?: string | null }
+      }
+    | { readonly action: "memory.conversation.list"; readonly workspace: string; readonly conversation: string }
+    | {
+        readonly action: "memory.conversation.read"
+        readonly workspace: string
+        readonly conversation: string
+        readonly path: string
+      }
+    | {
+        readonly action: "memory.conversation.write"
+        readonly workspace: string
+        readonly conversation: string
+        readonly path: string
+        readonly content: string
+        readonly collection: string | null
+        readonly id: string | null
+        readonly version: number | null
+      }
+    | {
+        readonly action: "memory.conversation.delete"
+        readonly workspace: string
+        readonly conversation: string
+        readonly path: string
+        readonly collection: string
+        readonly id: string
+        readonly version: number
       }
     | { readonly action: "login.device" }
     | {

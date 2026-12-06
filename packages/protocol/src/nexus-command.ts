@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { NexusPlatformCommand, NexusPlatformRequest } from "./nexus-platform.js"
 import { Nexus } from "@opencode/schema/nexus"
 import { NexusPreset } from "@opencode/schema/nexus-preset"
 import { NexusBot } from "@opencode/schema/nexus-bot"
@@ -20,6 +21,32 @@ const ScheduleControls = {
   wake: Schema.optional(Schema.Literals(["auto", "passive"])),
 }
 const InferenceScope = { workspace: Schema.optional(Schema.NonEmptyString) }
+const MemoryConversation = { workspace: Schema.NonEmptyString, conversation: Schema.NonEmptyString }
+export const ConversationMemoryCommand = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("memory.conversation.list"), ...MemoryConversation }),
+  Schema.Struct({
+    action: Schema.Literal("memory.conversation.read"),
+    ...MemoryConversation,
+    path: Schema.NonEmptyString,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("memory.conversation.write"),
+    ...MemoryConversation,
+    path: Schema.NonEmptyString,
+    content: Schema.String,
+    collection: Schema.NullOr(Schema.NonEmptyString),
+    id: Schema.NullOr(Schema.NonEmptyString),
+    version: Schema.NullOr(Schema.Int),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("memory.conversation.delete"),
+    ...MemoryConversation,
+    path: Schema.NonEmptyString,
+    collection: Schema.NonEmptyString,
+    id: Schema.NonEmptyString,
+    version: Schema.Int,
+  }),
+])
 export const InferenceCommand = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("inference.create"),
@@ -166,14 +193,9 @@ export const NexusCommand = Schema.Union([
     workspace: Schema.optional(Schema.NonEmptyString),
     operation: Schema.Json,
   }),
-  Schema.Struct({
-    action: Schema.Literal("platform.request"),
-    principal: Schema.NonEmptyString,
-    path: Schema.NonEmptyString,
-    method: Schema.Literals(["GET", "POST", "PUT", "PATCH", "DELETE"]),
-    body: Schema.optional(Schema.Json),
-    key: Schema.optional(Schema.String),
-  }),
+  NexusPlatformRequest,
+  NexusPlatformCommand,
+  ConversationMemoryCommand,
   Schema.Struct({ action: Schema.Literal("login.device") }),
   Schema.Struct({ action: Schema.Literal("extension.configure"), change: Nexus.ExtensionChange }),
   Schema.Struct({
