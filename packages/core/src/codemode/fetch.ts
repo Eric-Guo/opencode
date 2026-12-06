@@ -245,7 +245,8 @@ const watch = (runID: string | undefined, target: Response, signal: AbortSignal)
 export const hasWatchedResponse = () => {
   for (const tracked of liveResponses.values()) {
     for (const entry of tracked) {
-      if (entry.ref.deref() !== undefined && liveBody(entry.target, entry.read)) return true
+      // Dereferencing here would keep the target alive during the collection this check requests.
+      if (liveBody(entry.target, entry.read)) return true
     }
   }
   return false
@@ -255,13 +256,11 @@ export const hasWatchedResponse = () => {
 export const holdsLiveResponse = (runID: string) => {
   const tracked = liveResponses.get(runID)
   if (tracked === undefined) return false
-  const holding = new Set<Tracked>()
   for (const entry of tracked) {
-    if (entry.ref.deref() !== undefined && liveBody(entry.target, entry.read)) holding.add(entry)
+    if (!liveBody(entry.target, entry.read) || entry.ref.deref() === undefined) tracked.delete(entry)
   }
-  if (holding.size === 0) liveResponses.delete(runID)
-  else liveResponses.set(runID, holding)
-  return holding.size > 0
+  if (tracked.size === 0) liveResponses.delete(runID)
+  return tracked.size > 0
 }
 
 export const extension = Extension.make({

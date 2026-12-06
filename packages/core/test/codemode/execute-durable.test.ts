@@ -8,7 +8,7 @@ import { Agent } from "@opencode/schema/agent"
 import { Session } from "@opencode/schema/session"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { CallID, durable as durableExecute, durablePhases, idempotent, type Info } from "@opencode/schema/tool"
-import { Duration, Effect, Exit, Fiber, Option, Schema } from "effect"
+import { Duration, Effect, Exit, Fiber, Option, Schedule, Schema } from "effect"
 import { permissionService } from "../lib/permission"
 import { noToolCalls } from "../lib/tool"
 
@@ -1010,7 +1010,7 @@ describe("execute as a durable tool", () => {
     }
   })
 
-  test("a response the script dropped does not block a suspend", async () => {
+  test("a dropped response stops blocking handoff once collected", async () => {
     const store = CodeModeSnapshots.memory()
     const requests: Array<string> = []
     const server = Bun.serve({
@@ -1036,9 +1036,15 @@ describe("execute as a durable tool", () => {
         ),
       )
       await first.called
-      // The script no longer holds the response; a handoff must not let its host body block the save.
-      expect(await run(CodeModeTool.suspendAll, store)).toBe(true)
-      expect(Option.isSome(await run(store.read(data.runID), store))).toBe(true)
+      // A full collection can still conservatively retain a weakly referenced object. Wait for the snapshot.
+      const saved = await run(
+        Effect.gen(function* () {
+          expect(yield* CodeModeTool.suspendAll).toBe(true)
+          return yield* store.read(data.runID)
+        }).pipe(Effect.repeat({ until: Option.isSome, schedule: Schedule.spaced(10) }), Effect.timeout("2 seconds")),
+        store,
+      )
+      expect(Option.isSome(saved)).toBe(true)
       const resumed = await run(
         executeTool(registration("slow", idempotent(unreached)), first.runner, true).phases.wait(data, context),
         store,
