@@ -1150,54 +1150,16 @@ describe("DatabaseMigration", () => {
 
 function previousV2Database(db: EffectDrizzleSqlite.EffectSQLiteDatabase) {
   return Effect.gen(function* () {
-    yield* DatabaseMigration.apply(db)
-    // Recreate the pre-split table layout without copying production migrations.
+    const schema = yield* Effect.promise(() =>
+      Bun.file(new URL("./fixture/previous-v2-schema.sql", import.meta.url)).text(),
+    )
     yield* db.run(sql`PRAGMA foreign_keys = ON`)
-    yield* Effect.forEach(["project", "workspace", "parent_time_updated", "time_suspended"], (name) =>
-      db.run(sql`DROP INDEX ${sql.identifier("session_v2_" + name + "_idx")}`),
-    )
-    yield* db.run(sql`ALTER TABLE session_v2 RENAME TO session`)
-    yield* Effect.forEach(["resume_attempts", "time_busy", "time_idle", "time_viewed", "idle_outcome"], (column) =>
-      db.run(sql`ALTER TABLE session DROP COLUMN ${sql.identifier(column)}`),
-    )
-    yield* Effect.forEach(["project_id", "project_name", "work_package_id", "time_active", "time_archived"], (column) =>
-      db.run(sql`ALTER TABLE project DROP COLUMN ${sql.identifier(column)}`),
-    )
-    yield* db.run(sql`DROP TABLE session_inbox`)
-    yield* db.run(sql`DROP TABLE space`)
-    yield* db.run(sql`DROP TABLE machine`)
-    yield* db.run(sql`DROP TABLE worktree`)
-    yield* db.run(sql`DROP TABLE blob_v2`)
-    yield* db.run(sql`DROP TABLE blob_ref`)
-    yield* db.run(sql`DROP TABLE blob`)
-    yield* db.run(sql`DROP TABLE automation`)
-    yield* db.run(sql`DROP TABLE job`)
-    yield* db.run(sql`DROP TABLE session_part`)
-    yield* db.run(sql`
-      CREATE TABLE session_pending (
-        id text PRIMARY KEY,
-        session_id text NOT NULL REFERENCES session(id) ON DELETE CASCADE,
-        type text NOT NULL,
-        data text NOT NULL,
-        delivery text,
-        admitted_seq integer NOT NULL,
-        time_created integer NOT NULL
-      )
-    `)
-    yield* db.run(sql`DELETE FROM migration WHERE id >= ${previousV2Migration.id}`)
-    yield* db.run(sql`INSERT INTO migration VALUES ('20260730195856_optional_session_title', 1)`)
-    yield* db.run(sql`
-      CREATE TABLE message (
-        id text PRIMARY KEY, session_id text NOT NULL REFERENCES session(id) ON DELETE CASCADE,
-        time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL
-      )
-    `)
-    yield* db.run(sql`
-      CREATE TABLE part (
-        id text PRIMARY KEY, message_id text NOT NULL REFERENCES message(id) ON DELETE CASCADE,
-        session_id text NOT NULL, time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL
-      )
-    `)
+    for (const statement of schema
+      .split(";")
+      .map((statement) => statement.trim())
+      .filter(Boolean)) {
+      yield* db.run(statement)
+    }
     yield* db.run(
       sql`INSERT INTO project (id, worktree, time_created, time_updated, sandboxes) VALUES ('project', '/repo', 1, 2, '[]')`,
     )
