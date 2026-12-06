@@ -43,6 +43,7 @@ export const Command = Schema.Union([
     action: Schema.Literal("bot.duplicate"),
     id: Schema.String,
     name: Name,
+    display_name: Schema.NullOr(Schema.String).pipe(optional),
     audience: Schema.Literals(["owner", "external"]).pipe(optional),
   }),
   Schema.Struct({

@@ -4089,6 +4089,7 @@ export type ExperimentalNexusManageInput = {
         readonly action: "bot.duplicate"
         readonly id: string
         readonly name: string
+        readonly display_name?: string | null | undefined
         readonly audience?: "owner" | "external" | undefined
       }
     | {
