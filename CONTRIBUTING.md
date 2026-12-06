@@ -25,6 +25,7 @@ New providers should rarely require OpenCode changes. Add the provider to [model
 OpenCode requires the Bun version in the `packageManager` field of [`package.json`](./package.json) or newer. From the repository root:
 
 ```bash
+git submodule update --init -- packages/nexus-runtime
 bun install
 bun dev [directory]
 ```
