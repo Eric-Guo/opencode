@@ -48,7 +48,7 @@ import { CodeModePath } from "./path.js"
 import type { Database } from "../database/database.js"
 import { CodeModeRepl } from "./repl.js"
 import { CodeModeSnapshots } from "./snapshots.js"
-import { compileWithPatchRepair } from "./patch.js"
+import { repairPatchAdditions } from "./patch.js"
 
 const ExecuteFile = Schema.Struct({
   data: Schema.String,
@@ -166,7 +166,7 @@ export function prepare(
   | { readonly ok: false; readonly error: CodeMode.Diagnostic } {
   const blocks = CodeModeInputBlocks.parse(code)
   if (!blocks.ok) return blocks
-  const compiled = hasPatch ? compileWithPatchRepair(blocks.code) : CodeMode.compile(blocks.code)
+  const compiled = CodeMode.compile(hasPatch ? repairPatchAdditions(blocks.code) : blocks.code)
   if (!compiled.ok) return { ok: false, error: CodeModeInputBlocks.explain(blocks, compiled.error) }
   return { ok: true, script: compiled.value, inputs: blocks.inputs }
 }
@@ -1021,7 +1021,7 @@ export const create = (options: {
               modeKey: CodeModeRepl.modeKey(options.mode.agents),
               location,
               subagent: options.mode.subagent,
-              code: blocks.code,
+              code: options.inventory.tools.has("patch") ? repairPatchAdditions(blocks.code) : blocks.code,
               bindings: blocks.inputs && { inputs: blocks.inputs },
               onParseError: (error) => CodeModeInputBlocks.explain(blocks, error),
             }),

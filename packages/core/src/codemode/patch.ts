@@ -2,9 +2,11 @@ import { CodeMode } from "@opencode/codemode"
 import { Result } from "effect"
 
 /** Recover a duplicated addition marker before JavaScript coerces the quoted patch line to a number. */
-export function compileWithPatchRepair(code: string) {
+export function repairPatchAdditions(code: string) {
+  if (!/\+\s*["']\+/.test(code)) return code
+
   const compiled = CodeMode.compile(code)
-  if (!compiled.ok || !/\+\s*["']\+/.test(code)) return compiled
+  if (!compiled.ok) return code
 
   const offsets = new Set<number>()
   const scan = CodeMode.scanProgram(compiled.value.ast, [], [], (name, call) => {
@@ -57,8 +59,8 @@ export function compileWithPatchRepair(code: string) {
     }
   })
 
-  if (Result.isFailure(scan) || offsets.size === 0) return compiled
+  if (Result.isFailure(scan) || offsets.size === 0) return code
 
   // Keep offsets intact for diagnostics elsewhere in the script.
-  return CodeMode.compile(code.replace(/\+/g, (plus, offset: number) => (offsets.has(offset) ? " " : plus)))
+  return code.replace(/\+/g, (plus, offset: number) => (offsets.has(offset) ? " " : plus))
 }
