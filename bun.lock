@@ -32,6 +32,9 @@
       "name": "@opencode/7777",
       "version": "2.4.4",
       "dependencies": {
+        "@dnd-kit/abstract": "0.5.0",
+        "@dnd-kit/dom": "0.5.0",
+        "@dnd-kit/solid": "0.5.0",
         "@opencode/client": "workspace:*",
         "@opencode/gui-plugins": "workspace:*",
         "@opencode/schema": "workspace:*",
