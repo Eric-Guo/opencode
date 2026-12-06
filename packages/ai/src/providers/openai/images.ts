@@ -1,6 +1,6 @@
 import { Effect, Schema, Stream } from "effect"
 import { Api } from "../../api.js"
-import { ImageRequestSchema, ImageResponse, type ImageRequest } from "../../image.js"
+import { collectImageResponse, ImageResponse, type ImageRequest } from "../../image.js"
 import { routeOf } from "../../media-model.js"
 import { ProviderShared } from "../../protocols/shared.js"
 import type { ProviderPackage } from "../../provider-package.js"
@@ -19,8 +19,8 @@ export type { Settings } from "../openai.js"
 const transport = {
   id: "openai-images",
   prepare: (input) => Effect.succeed({ request: input.body, middleware: input.middleware }),
-  execute: (prepared, _request, runtime) => {
-    const route = routeOf(prepared.request.model)
+  execute: (prepared, request, runtime) => {
+    const route = routeOf(prepared.request.model, collectImageResponse, request.apiKey)
 
     return Effect.succeed({
       frames: Stream.fromEffect(
@@ -41,11 +41,10 @@ export const languageModel: ProviderPackage.Definition<Settings & { readonly pro
   settings,
 ) => {
   const { provider, ...connection } = settings
-  const image = model(modelID, { apiKey: connection.apiKey, baseURL: connection.baseURL })
-  const protocol = Protocol.make({
+  const image = model(modelID, { baseURL: connection.baseURL })
+  const protocol = Protocol.make<ImageRequest, ImageResponse, ImageResponse, undefined>({
     id: "openai-images",
     body: {
-      schema: ImageRequestSchema,
       from: Effect.fn("OpenAIImages.fromMessages")(function* (request) {
         // The Images API takes a prompt and explicit edit sources, not a conversation or agent instructions.
         const content = request.messages.findLast((message) => message.role === "user")?.content ?? []
@@ -53,7 +52,7 @@ export const languageModel: ProviderPackage.Definition<Settings & { readonly pro
         if (!prompt.trim()) return yield* ProviderShared.invalidRequest("Image generation requires a user prompt")
 
         return {
-          model: image,
+          model: { ...image, auth: request.model.auth },
           prompt,
           images: content.flatMap((part) => (part.type === "media" ? [part.media] : [])),
           native: request.native,
@@ -65,7 +64,7 @@ export const languageModel: ProviderPackage.Definition<Settings & { readonly pro
       event: Schema.instanceOf(ImageResponse),
       initial: () => undefined,
       step: (_state, response) => {
-        const finish = { reason: "stop" as const, usage: response.usage, providerMetadata: response.providerMetadata }
+        const finish = { reason: "stop" as const, usage: response.usage, native: response.native }
         const events: StreamEvent[] = [
           ...response.images.map((media) => MediaEvent.make({ media })),
           StepFinish.make({ ...finish, index: 0 }),
