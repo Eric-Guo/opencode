@@ -41,7 +41,7 @@ import { CodeModePath } from "./path.js"
 import type { Database } from "../database/database.js"
 import { CodeModeRepl } from "./repl.js"
 import { CodeModeSnapshots } from "./snapshots.js"
-import { compileWithPatchRepair } from "./patch.js"
+import { repairPatchAdditions } from "./patch.js"
 
 const ExecuteFile = Schema.Struct({
   data: Schema.String,
@@ -152,7 +152,7 @@ export function prepare(
   | { readonly ok: false; readonly error: CodeMode.Diagnostic } {
   const blocks = CodeModeInputBlocks.parse(code)
   if (!blocks.ok) return blocks
-  const compiled = hasPatch ? compileWithPatchRepair(blocks.code) : CodeMode.compile(blocks.code)
+  const compiled = CodeMode.compile(hasPatch ? repairPatchAdditions(blocks.code) : blocks.code)
   if (!compiled.ok) return { ok: false, error: CodeModeInputBlocks.explain(blocks, compiled.error) }
   return { ok: true, script: compiled.value, inputs: blocks.inputs }
 }
@@ -921,7 +921,7 @@ export const create = (
         if (mode.full && mode.repl === true) {
           const busy = CodeModeRepl.backgroundRun(context.sessionID)
           if (busy !== undefined && busy !== runID) {
-            return yield* new ToolError({
+            return yield* new Error({
               message: `The session REPL is busy running background job ${busy}. Wait for it to finish or cancel it before running another script.`,
             })
           }
@@ -938,7 +938,7 @@ export const create = (
               runtime: runtime(inventory),
               extensions: runExtensions(mode),
               modeKey: CodeModeRepl.modeKey(mode.agents),
-              code: blocks.code,
+              code: inventory.tools.has("patch") ? repairPatchAdditions(blocks.code) : blocks.code,
               bindings: blocks.inputs && { inputs: blocks.inputs },
               onParseError: (error) => CodeModeInputBlocks.explain(blocks, error),
             }),
