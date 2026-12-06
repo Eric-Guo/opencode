@@ -16,4 +16,4 @@ const vipai = Provider.make({
 })
 
 export const model = (modelID: string, settings?: Provider.Settings) =>
-  vipai({ ...settings, baseURL: settings?.baseURL || undefined }).model(modelID)
+  vipai({ ...settings, baseURL: settings?.baseURL || undefined }).image(modelID)
