@@ -1515,18 +1515,21 @@ function includesUndefined(ast: SchemaAST.AST): boolean {
 }
 
 function promiseTypeAst(schema: Schema.Top) {
-  return codegenAst(schema.ast)
+  return promiseTypeAsts([schema])[0]
 }
 
 function promiseTypeAsts(schemas: ReadonlyArray<Schema.Top>) {
-  return codegenAsts(schemas.map((schema) => schema.ast))
+  return codegenAsts(
+    schemas.map((schema) => schema.ast),
+    true,
+  )
 }
 
 function codegenAst(root: SchemaAST.AST) {
   return codegenAsts([root])[0]
 }
 
-function codegenAsts(roots: ReadonlyArray<SchemaAST.AST>) {
+function codegenAsts(roots: ReadonlyArray<SchemaAST.AST>, promiseTypes = false) {
   const cache = new WeakMap<SchemaAST.AST, SchemaAST.AST>()
   const references = new Map<string, SchemaAST.AST>()
   const recur = (ast: SchemaAST.AST): SchemaAST.AST => {
@@ -1565,10 +1568,39 @@ function codegenAsts(roots: ReadonlyArray<SchemaAST.AST>) {
         return Schema.make<Schema.Top>(fields).annotate({ identifier }).ast
       }
     }
+    if (promiseTypes && SchemaAST.isObjects(ast) && ast.indexSignatures.length > 0 && requiredKeysExhaustObject(ast)) {
+      // The index preserves excess keys for validation. None can occur in a valid wire value.
+      return new SchemaAST.Objects(
+        ast.propertySignatures.map((field) => new SchemaAST.PropertySignature(field.name, recur(field.type))),
+        [],
+        ast.annotations,
+        ast.checks,
+        undefined,
+        ast.context,
+      )
+    }
     if (!("recur" in ast) || typeof ast.recur !== "function") return ast
     return ast.recur(recur)
   }
   return roots.map(recur)
+}
+
+function requiredKeysExhaustObject(ast: SchemaAST.Objects) {
+  if (ast.propertySignatures.some((field) => SchemaAST.isOptional(field.type))) return false
+
+  return ast.checks?.some((check) => {
+    if (check._tag !== "Filter") return false
+    const representation = check.annotations?.representation
+    const payload = representation?.payload
+
+    return (
+      representation?.id === "effect/schema/isMaxProperties" &&
+      typeof payload === "object" &&
+      payload !== null &&
+      "maxProperties" in payload &&
+      payload.maxProperties === ast.propertySignatures.length
+    )
+  })
 }
 
 function preserveStringSuggestions(type: string) {
