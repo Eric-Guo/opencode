@@ -1517,7 +1517,7 @@ describe("Gemini route", () => {
         {
           type: "text",
           text: "hello",
-          providerMetadata: { google: { thoughtSignature: "text_sig" } },
+          native: { google: { thoughtSignature: "text_sig" } },
         },
       ])
     }),
@@ -1709,19 +1709,19 @@ describe("Gemini route", () => {
       expect(response.events.find((event) => event.type === "media")).toEqual({
         type: "media",
         media: Media.base64("AAECAw==", "image/png"),
-        providerMetadata: { google: { thoughtSignature: "final_image" } },
+        native: { google: { thoughtSignature: "final_image" } },
       })
       expect(response.events.filter((event) => event.type === "media")).toHaveLength(1)
       expect(response.message.content).toEqual([
         {
           type: "text",
           text: "[IMAGE]",
-          providerMetadata: { google: { thoughtSignature: "final_text" } },
+          native: { google: { thoughtSignature: "final_text" } },
         },
         {
           type: "media",
           media: Media.base64("AAECAw==", "image/png"),
-          providerMetadata: { google: { thoughtSignature: "final_image" } },
+          native: { google: { thoughtSignature: "final_image" } },
         },
       ])
     }),
@@ -2049,12 +2049,12 @@ describe("Gemini route", () => {
               {
                 type: "text",
                 text: "Here is the dinosaur.",
-                providerMetadata: { google: { thoughtSignature: "text-signature" } },
+                native: { google: { thoughtSignature: "text-signature" } },
               },
               {
                 type: "media",
                 media: Media.fromDataUrl("data:image/png;base64,AAECAw=="),
-                providerMetadata: { google: { thoughtSignature: "image-signature" } },
+                native: { google: { thoughtSignature: "image-signature" } },
               },
             ]),
             Message.user("Make it a T-Rex."),
