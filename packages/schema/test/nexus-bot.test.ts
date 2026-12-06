@@ -14,3 +14,16 @@ test("Bot creation and duplication reserve the bot- prefix in Nexus's 32-charact
       expect(() => decode({ action, name, description: "Bot", settings: {}, id: "existing" })).toThrow()
   }
 })
+
+test("Bot duplication accepts omitted, blank and explicit display names", () => {
+  const decode = Schema.decodeUnknownSync(NexusBot.Command)
+  const duplicate = { action: "bot.duplicate", id: "existing", name: "copy" } as const
+
+  expect(decode(duplicate)).toEqual(duplicate)
+  expect(decode({ ...duplicate, display_name: null })).toEqual({ ...duplicate, display_name: null })
+  expect(decode({ ...duplicate, display_name: "New name", audience: "external" })).toEqual({
+    ...duplicate,
+    display_name: "New name",
+    audience: "external",
+  })
+})
