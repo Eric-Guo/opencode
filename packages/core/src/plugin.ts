@@ -9,6 +9,7 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import type { PersistentPty } from "./persistent-pty.js"
 import { Cause, Context, Effect, Exit, Latch, Layer, Logger, Queue, References, Scope, Semaphore, Tracer } from "effect"
 import { Bus } from "./bus.js"
+import { PluginDiagnostics } from "./plugin/diagnostics.js"
 import { PluginHost } from "./plugin/host.js"
 import { type Failure, type Generation, Service } from "./plugin/service.js"
 import { State } from "./state.js"
@@ -88,8 +89,13 @@ const layer = Layer.effect(
           ),
         ),
         Effect.withSpan("Plugin.load", { attributes: { "plugin.id": plugin.id } }),
+        PluginDiagnostics.logSlow("set up plugin", { pluginID: plugin.id }),
         Effect.onExit((exit) =>
-          Exit.isFailure(exit) && !activation.failure ? Scope.close(activation.scope, exit) : Effect.void,
+          Exit.isFailure(exit) && !activation.failure
+            ? Scope.close(activation.scope, exit).pipe(
+                PluginDiagnostics.logSlow("clean up plugin", { pluginID: plugin.id }),
+              )
+            : Effect.void,
         ),
         Effect.exit,
       )
@@ -148,6 +154,7 @@ const layer = Layer.effect(
                         // Later plugins, including the config agents and commands, are already closed. A failing
                         // finalizer must not abort the swap, or they stay unregistered until the next reload.
                         yield* Scope.close(slot.activation.scope, Exit.void).pipe(
+                          PluginDiagnostics.logSlow("clean up plugin", { pluginID: id }),
                           Effect.catchCause((cause) =>
                             Effect.logError("failed to clean up plugin", { "plugin.id": id, cause }),
                           ),

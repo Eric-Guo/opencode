@@ -12,6 +12,7 @@ import { readFile, stat } from "node:fs/promises"
 import { fileURLToPath, pathToFileURL } from "url"
 import type { ConfigPluginSource } from "../config/plugin/source.js"
 import type { Generation } from "../plugin.js"
+import { PluginDiagnostics } from "./diagnostics.js"
 import { PluginPromise } from "./promise.js"
 import { Config } from "../config.js"
 import { ManagedPolicy } from "../managed-policy.js"
@@ -35,7 +36,7 @@ export const make = Effect.fn("PluginModule.make")(function* () {
       Effect.ensuring(Deferred.succeed(ready, undefined)),
       Effect.forkIn(scope, { startImmediately: true }),
     )
-    yield* Deferred.await(ready)
+    yield* Deferred.await(ready).pipe(PluginDiagnostics.logSlow("start plugin file watcher", { file }))
   })
   const sources = yield* Effect.acquireRelease(
     Effect.sync(() => createPluginSources((file) => runPromise(watch(file)))),
@@ -126,7 +127,9 @@ const load = Effect.fn("PluginModule.load")(function* (
   // A package with only a GUI part (and maybe a TUI part) has nothing to run here: its id is its package name, and its
   // other parts load from this listing.
   const server = entrypoint
-    ? yield* loadServer(entrypoint, local ? sources : undefined, installed?.revision)
+    ? yield* loadServer(entrypoint, local ? sources : undefined, installed?.revision).pipe(
+        PluginDiagnostics.logSlow("load server plugin module", { entrypoint }),
+      )
     : undefined
   const plugin = server?.plugin ?? {
     id: Host.packageID(installed ?? { directory: operation.target }),
