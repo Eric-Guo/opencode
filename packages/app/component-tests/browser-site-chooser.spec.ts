@@ -604,6 +604,7 @@ test("the sign-in bar's import confirmation goes by itself after 5 seconds, and 
   // Paused, so only runFor moves time: a slow click or check cannot use up the 5 seconds.
   await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") })
   await page.clock.pauseAt(new Date("2026-01-01T00:00:01Z"))
+
   // No history in this profile: the line names the sign-ins alone.
   const { record, confirmation, importing } = await offer(page, { sites: 5, skipped: 318 })
   await expect(confirmation).toHaveCount(0)
@@ -621,10 +622,10 @@ test("the sign-in bar's import confirmation goes by itself after 5 seconds, and 
   // Left alone, it goes after 5 seconds.
   await importing.click()
   await expect(confirmation).toBeVisible()
-  await page.clock.runFor(4_900)
+  await page.clock.runFor(4_999)
   await expect(confirmation).toBeVisible()
   await expect(record).toHaveAttribute("data-closes", "1")
-  await page.clock.runFor(200)
+  await page.clock.runFor(1)
   await expect(confirmation).toHaveCount(0)
   await expect(record).toHaveAttribute("data-closes", "2")
 })
