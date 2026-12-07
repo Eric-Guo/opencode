@@ -54,7 +54,9 @@ describe("MCP capability contract", () => {
 
         yield* tools(a, b)
 
-        expect((yield* a.mcp.prompts()).map((prompt) => prompt.name)).toEqual(["greet"])
+        // Prompt discovery continues in the background after the server connects.
+        const prompts = yield* until("the prompts listing", a.mcp.prompts(), (list) => list.length > 0)
+        expect(prompts.map((prompt) => prompt.name)).toEqual(["greet"])
         expect((yield* b.mcp.prompt({ server: "fixture", name: "greet", args: { name: "bob" } }))?.messages).toEqual([
           { role: "user", content: { type: "text", text: "hi bob" } },
         ])
