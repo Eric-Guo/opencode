@@ -186,6 +186,25 @@ const getBase = (appId: string, updateUrl: string): Configuration => {
     npmRebuild: false,
     beforePack: async () => {
       await execFileAsync("bun", ["install", "--cwd", thapeConfigDir])
+
+      // The CLI build can install target binaries without linking the desktop workspace's optional dependencies.
+      if (target.os !== process.platform || target.cpu !== process.arch) {
+        await execFileAsync(
+          "bun",
+          [
+            "install",
+            "--frozen-lockfile",
+            "--ignore-scripts",
+            "--filter=@opencode/desktop",
+            `--os=${process.platform}`,
+            `--os=${target.os}`,
+            `--cpu=${process.arch}`,
+            `--cpu=${target.cpu}`,
+          ],
+          { cwd: packageDir },
+        )
+      }
+
       await mkdir(generatedDir, { recursive: true })
       await writeFile(
         path.join(generatedDir, "app-update.yml"),
