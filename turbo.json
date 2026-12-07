@@ -73,6 +73,7 @@
     },
     "@opencode/sdk#verify:package": {
       "env": ["NPM_CONFIG_REGISTRY"],
+      "passThroughEnv": ["NPM_CONFIG_CACHE"],
       "outputs": []
     }
   }
