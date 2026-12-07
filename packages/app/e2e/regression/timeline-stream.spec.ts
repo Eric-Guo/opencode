@@ -1327,7 +1327,7 @@ test.describe("background work", () => {
 
     await capsule.click()
     await expect(list.locator('[data-slot="menu-v2-group-label"]')).toHaveCount(0)
-    await expect(list.locator('[data-slot="menu-v2-separator"]')).toHaveCount(1)
+    await expect(list.getByRole("separator")).toBeVisible()
     await expect(list.getByText(summary, { exact: true })).toHaveCount(0)
     await expect(label).toBeVisible()
 
@@ -1345,7 +1345,7 @@ test.describe("background work", () => {
             return [
               content?.querySelector(":scope > :first-child")?.getBoundingClientRect().left ?? NaN,
               content
-                ?.querySelector(':scope > [data-slot="session-activity-headline"], :scope > span:not([data-slot])')
+                ?.querySelector(':scope > :is([data-slot="session-activity-headline"], span[dir="ltr"])')
                 ?.getBoundingClientRect().left ?? NaN,
               item.querySelector('[data-slot="session-activity-elapsed"]')?.getBoundingClientRect().right ?? NaN,
             ]
