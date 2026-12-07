@@ -247,17 +247,24 @@ await runtime.close()
   const sdk = archives.get("@opencode/sdk")
   if (!sdk) throw new Error("Packed SDK archive was not created")
 
-  const install = (options: string[] = []) =>
-    $`npm install --ignore-scripts --no-audit --no-fund --package-lock=false --color=false ${options} ${sdk} wrangler@4.110.0`.cwd(
+  const install = async (options: string[] = []) => {
+    await $`npm install --ignore-scripts --include=optional --no-audit --no-fund --package-lock=false --color=false ${options} ${sdk} wrangler@4.110.0`.cwd(
       consumer,
     )
-  await install().catch((error: unknown) => {
-    // npm's request retries can miss a reset after a tarball response has started.
-    if (!(error instanceof $.ShellError) || !/^npm (?:error|ERR!) code ECONNRESET$/m.test(error.stderr.toString())) {
-      throw error
-    }
+    // npm can exit successfully after skipping an unavailable optional binary.
+    await $`node -e 'require("workerd")'`.cwd(consumer).quiet()
+  }
 
-    console.warn("Packed SDK npm install lost its connection (ECONNRESET). Retrying once.")
+  await install().catch((error: unknown) => {
+    if (!(error instanceof $.ShellError)) throw error
+
+    const stderr = error.stderr.toString()
+    const reason =
+      stderr.match(/^npm (?:error|ERR!) code ECONNRESET$/m) ??
+      stderr.match(/^Error: The package "@cloudflare\/workerd-[^"]+" could not be found, and is needed by workerd\.$/m)
+    if (!reason) throw error
+
+    console.warn(`Retrying packed SDK npm install once after: ${reason[0]}`)
     return install(["--prefer-offline"])
   })
 
