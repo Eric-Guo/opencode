@@ -6,6 +6,8 @@ import { ChatCompletions } from "@opencode/ai/apis"
 import { TestAI, TestLLM } from "@opencode/ai/testing"
 import { aiClient } from "@opencode/core/effect/app-node-platform"
 import { makeMemoryDriver } from "@opencode/core/environment/index"
+import { LocationServiceMap } from "@opencode/core/location-service-map"
+import { awaitActivation } from "@opencode/core/plugin/service"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { WorkspaceDriver } from "@opencode/core/workspace/driver"
 import { Plugin } from "@opencode/plugin/effect"
@@ -74,7 +76,7 @@ for (const selection of ["explicit", "default"] as const) {
         const llm = yield* TestLLM.Test.pipe(
           Effect.provide(TestLLM.testLayer({ fallback: TestLLM.text("ready", "answer") })),
         )
-        const opencode = yield* EffectSdk.create(
+        const created = yield* EffectSdk.createWithHost(
           {
             config: {
               directory: fixture.directory,
@@ -97,11 +99,15 @@ for (const selection of ["explicit", "default"] as const) {
             overrides: [aiClient.replace(TestAI.layer(llm))],
           },
         )
-        yield* loaded(opencode, opencode.model.list({ location: location(fixture) }), (models) =>
-          models.data.some((model) => model.providerID === "custom" && model.id === "fictional-chat"),
+        // Wait for the configured provider in the fixture's Location before exercising the HTTP endpoint.
+        yield* Effect.promise((signal) =>
+          created.host.runtime.runPromise(
+            awaitActivation.pipe(Effect.provide(LocationServiceMap.Service.get(location(fixture))), Effect.scoped),
+            { signal },
+          ),
         )
 
-        const result = yield* opencode.experimental.generate.text({
+        const result = yield* created.sdk.experimental.generate.text({
           prompt: "Say ready",
           ...(selection === "explicit"
             ? {
