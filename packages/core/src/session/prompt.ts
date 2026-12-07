@@ -13,6 +13,7 @@ import { Database } from "../database/database.js"
 import { Image } from "../image.js"
 import { Mcp } from "../mcp/index.js"
 import { Mime } from "../mime.js"
+import { PluginDiagnostics } from "../plugin/diagnostics.js"
 import { Plugin } from "../plugin/service.js"
 import { PluginHooks } from "../plugin/hooks.js"
 import { Skill } from "../skill.js"
@@ -38,20 +39,28 @@ export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
   input: Input
 }) {
   const fs = yield* FSUtil.Service
-  yield* Plugin.awaitActivation
-  const hooks = yield* PluginHooks.Service
-  const event = yield* hooks.trigger("session", "prompt", {
+  const fields = {
     sessionID: request.session.id,
     messageID: request.messageID,
-    prompt: structuredClone({
-      text: request.input.text,
-      files: request.input.files?.slice(),
-      agents: request.input.agents?.slice(),
-      skills: request.input.skills?.slice(),
-    }),
-    metadata: structuredClone(request.input.metadata),
-    delivery: request.input.delivery ?? "steer",
-  })
+    directory: request.session.location.directory,
+    workspaceID: request.session.location.workspaceID,
+  }
+  yield* Plugin.awaitActivation.pipe(PluginDiagnostics.logSlow("wait for plugin activation before prompt", fields))
+  const hooks = yield* PluginHooks.Service
+  const event = yield* hooks
+    .trigger("session", "prompt", {
+      sessionID: request.session.id,
+      messageID: request.messageID,
+      prompt: structuredClone({
+        text: request.input.text,
+        files: request.input.files?.slice(),
+        agents: request.input.agents?.slice(),
+        skills: request.input.skills?.slice(),
+      }),
+      metadata: structuredClone(request.input.metadata),
+      delivery: request.input.delivery ?? "steer",
+    })
+    .pipe(PluginDiagnostics.logSlow("run prompt hooks", fields))
   const input = event.prompt
   const files = input.files ? yield* Effect.forEach(input.files, materializeAttachment, { concurrency: 8 }) : undefined
   const requested = input.skills
