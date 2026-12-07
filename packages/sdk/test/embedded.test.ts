@@ -6,6 +6,8 @@ import { OpenAIChat } from "@opencode/ai/internal/protocols"
 import { TestAI, TestLLM } from "@opencode/ai/testing"
 import { aiClient } from "@opencode/core/effect/app-node-platform"
 import { makeMemoryDriver } from "@opencode/core/environment/index"
+import { LocationServiceMap } from "@opencode/core/location-service-map"
+import { awaitActivation } from "@opencode/core/plugin/service"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { WorkspaceDriver } from "@opencode/core/workspace/driver"
 import { Plugin } from "@opencode/plugin/effect"
@@ -50,57 +52,65 @@ const loaded = <A, E, R>(name: string, read: Effect.Effect<A, E, R>, ready: (val
   )
 
 for (const selection of ["explicit", "default"] as const) {
-  it.live(`generate.text uses configured providers with ${selection} model selection`, () =>
-    withEmbedded("opencode-embedded-generate-", (fixture) =>
-      Effect.gen(function* () {
-        const llm = yield* TestLLM.Test.pipe(
-          Effect.provide(TestLLM.testLayer({ fallback: TestLLM.text("ready", "answer") })),
-        )
-        const opencode = yield* EffectSdk.create(
-          {
-            config: {
-              directory: fixture.directory,
-              project: false,
-              content: JSON.stringify({
-                model: "custom/fictional-chat",
-                providers: {
-                  custom: {
-                    package: "aisdk:@ai-sdk/openai-compatible",
-                    settings: { baseURL: "https://provider.example/v1" },
-                    models: { "fictional-chat": {} },
+  it.live(
+    `generate.text uses configured providers with ${selection} model selection`,
+    () =>
+      withEmbedded("opencode-embedded-generate-", (fixture) =>
+        Effect.gen(function* () {
+          const llm = yield* TestLLM.Test.pipe(
+            Effect.provide(TestLLM.testLayer({ fallback: TestLLM.text("ready", "answer") })),
+          )
+          const created = yield* EffectSdk.createWithHost(
+            {
+              config: {
+                directory: fixture.directory,
+                project: false,
+                content: JSON.stringify({
+                  model: "custom/fictional-chat",
+                  providers: {
+                    custom: {
+                      package: "aisdk:@ai-sdk/openai-compatible",
+                      settings: { baseURL: "https://provider.example/v1" },
+                      models: { "fictional-chat": {} },
+                    },
                   },
-                },
-              }),
-            },
-            models: { fetch: false },
-            fs: { filewatcher: false },
-          },
-          {
-            overrides: [aiClient.replace(TestAI.layer(llm))],
-          },
-        )
-        yield* loaded("custom/fictional-chat", opencode.model.list({ location: location(fixture) }), (models) =>
-          models.data.some((model) => model.providerID === "custom" && model.id === "fictional-chat"),
-        )
-
-        const result = yield* opencode.experimental.generate.text({
-          prompt: "Say ready",
-          ...(selection === "explicit"
-            ? {
-                model: fixture.sdk.Model.Ref.make({
-                  providerID: fixture.sdk.Provider.ID.make("custom"),
-                  id: fixture.sdk.Model.ID.make("fictional-chat"),
                 }),
-              }
-            : {}),
-        })
+              },
+              models: { fetch: false },
+              fs: { filewatcher: false },
+            },
+            {
+              overrides: [aiClient.replace(TestAI.layer(llm))],
+            },
+          )
+          // Wait for the configured provider in the fixture's Location before exercising the HTTP endpoint.
+          yield* Effect.promise((signal) =>
+            created.host.runtime.runPromise(
+              awaitActivation.pipe(Effect.provide(LocationServiceMap.Service.get(location(fixture))), Effect.scoped),
+              { signal },
+            ),
+          )
 
-        expect(result.text).toBe("ready")
-        const requests = yield* llm.requests()
-        expect(requests).toHaveLength(1)
-        expect(requests[0]?.model).toMatchObject({ provider: "custom", id: "fictional-chat" })
-      }),
-    ),
+          const result = yield* created.sdk.experimental.generate.text({
+            prompt: "Say ready",
+            ...(selection === "explicit"
+              ? {
+                  model: fixture.sdk.Model.Ref.make({
+                    providerID: fixture.sdk.Provider.ID.make("custom"),
+                    id: fixture.sdk.Model.ID.make("fictional-chat"),
+                  }),
+                }
+              : {}),
+          })
+
+          expect(result.text).toBe("ready")
+          const requests = yield* llm.requests()
+          expect(requests).toHaveLength(1)
+          expect(requests[0]?.model).toMatchObject({ provider: "custom", id: "fictional-chat" })
+        }),
+      ),
+    // These cases boot a real embedded host and activate its plugins under CI load.
+    { timeout: 10_000 },
   )
 }
 
