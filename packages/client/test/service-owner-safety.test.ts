@@ -5,7 +5,7 @@ import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { Service } from "../src/effect/service"
 import { discover, stop } from "../src/promise/service"
-import { serviceFixture } from "./fixture/service-fixture"
+import { serviceFixture, stoppedExitCode } from "./fixture/service-fixture"
 
 const variants = [
   {
@@ -62,6 +62,35 @@ for (const variant of variants) {
       await writeFile(fixture.registration, JSON.stringify(info))
       await expect(variant.stop(fixture.registration)).rejects.toThrow("Invalid service process identity")
       expect(await Bun.file(fixture.registration).json()).toEqual(info)
+    },
+  )
+
+  test.skipIf(process.platform !== "win32")(
+    `${variant.name}: stopping a stale Windows registration leaves a reused PID alive`,
+    async () => {
+      await using fixture = await serviceFixture()
+      const child = fixture.spawn("graceful")
+      await fixture.waitForFile()
+      const original = await Bun.file(fixture.registration).json()
+      using listener = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: () => Response.json({ pid: process.pid, version: original.version }),
+      })
+
+      for (const windowsStarted of [undefined, "0"]) {
+        const stale = JSON.stringify({ ...original, url: listener.url.origin, windowsStarted })
+        await writeFile(fixture.registration, stale)
+        expect(await variant.discover(fixture.registration)).toBeUndefined()
+        await variant.stop(fixture.registration)
+        expect((await fetch(new URL("/api/info", original.url))).ok).toBe(true)
+        expect(await Bun.file(fixture.registration).text()).toBe(stale)
+      }
+
+      // The same legacy record can safely stop its owner when its health endpoint identifies it.
+      await writeFile(fixture.registration, JSON.stringify({ ...original, windowsStarted: undefined }))
+      await variant.stop(fixture.registration)
+      expect(await child.exited).toBe(stoppedExitCode)
     },
   )
 }
