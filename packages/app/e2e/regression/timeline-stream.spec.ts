@@ -1560,12 +1560,12 @@ test.describe("compaction", () => {
       const working = page.locator('[data-component="session-working"]')
       await expect(working).toBeVisible()
 
-      await timeline.send(compactionStarted({ sessionID, reason, recent: "" }))
+      await timeline.send(compactionStarted({ sessionID, reason }))
       const compaction = page.locator('[data-component="session-compaction-message"]')
       await expect(compaction).toBeVisible()
       await expect(working).toHaveCount(0)
 
-      await timeline.send(compactionEnded({ sessionID, reason, text: "## Checkpoint\n\nDetails.", recent: "" }))
+      await timeline.send(compactionEnded({ sessionID, reason, text: "## Checkpoint\n\nDetails." }))
       await expect(compaction.locator('[data-component="text-shimmer"][data-active="true"]')).toHaveCount(0)
       await expect(working).toBeVisible()
     })
