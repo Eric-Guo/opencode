@@ -4,8 +4,9 @@ import { contenderPool, spawnServiceContender } from "../service-contender.js"
 import { defaultEnsureTiming, ensureTiming, type EnsureTiming } from "../service-timing.js"
 import { matchesVersion } from "../service-version.js"
 import { PtyHandoff } from "../pty-handoff.js"
-import { decide, fallback, headers, probeResult, same } from "../service-probe.js"
-import { checkDomain, ownerAlive, provenance } from "../service-provenance.js"
+import { decide, fallback, headers, same } from "../service-probe.js"
+import { checkDomain, ownerAlive, probeOwner, provenance, stopWindowsOwner } from "../service-provenance.js"
+import { windowsStarted } from "../service-windows.js"
 
 export * from "../service.js"
 export { headers }
@@ -36,13 +37,12 @@ export const incumbent = Effect.fn("service.incumbent")(function* (
   options: DiscoverOptions & { readonly url?: string },
 ) {
   const info = yield* read(options.file)
-  if (info !== undefined) yield* Effect.tryPromise({ try: () => checkDomain(info), catch: (cause) => cause })
-  if (
-    info !== undefined &&
-    (yield* Effect.tryPromise({ try: () => ownerAlive(info), catch: (cause) => cause })) === false
-  )
-    return undefined
-  const found = info === undefined ? undefined : (yield* Effect.promise(() => probeResult({ ...info, url: options.url ?? info.url }))).service
+  if (info === undefined) return
+  const probe = yield* Effect.tryPromise({
+    try: () => probeOwner(info, undefined, options.url),
+    catch: (cause) => cause,
+  })
+  const found = probe.service
   if (found === undefined) return undefined
   if (!found.compatible) return undefined
   if (!matchesVersion(found.version, options)) return undefined
@@ -143,7 +143,7 @@ export const stop = Effect.fn("service.stop")(function* (options: StopOptions = 
     info !== undefined &&
     (yield* Effect.tryPromise({ try: () => ownerAlive(info), catch: (cause) => cause })) === false
   ) {
-    return yield* terminate(info, options, defaultEnsureTiming)
+    return
   }
   // Terminal handoff is best-effort; it must never keep the old service running.
   yield* Effect.tryPromise(() =>
@@ -161,6 +161,7 @@ export const Info = Schema.Struct({
   url: Schema.String,
   pid: Schema.Int.check(Schema.isGreaterThan(0)),
   password: Schema.optional(Schema.String),
+  windowsStarted: Schema.optional(Schema.String.check(Schema.isPattern(/^\d+$/))),
   provenance: Schema.optional(
     Schema.Struct({
       platform: Schema.Literal("linux"),
@@ -192,10 +193,7 @@ const read = Effect.fnUntraced(function* (file?: string) {
 const registered = Effect.fnUntraced(function* (file?: string, timeout?: number) {
   const info = yield* read(file)
   if (info === undefined) return { info: undefined, service: undefined, timedOut: false }
-  yield* Effect.tryPromise({ try: () => checkDomain(info), catch: (cause) => cause })
-  if ((yield* Effect.tryPromise({ try: () => ownerAlive(info), catch: (cause) => cause })) === false)
-    return { info, service: undefined, timedOut: false }
-  return { info, ...(yield* Effect.promise(() => probeResult(info, timeout))) }
+  return { info, ...(yield* Effect.tryPromise({ try: () => probeOwner(info, timeout), catch: (cause) => cause })) }
 })
 
 // 50ms cadence bounded at ~5s, shared by stop escalation and each ensure
@@ -230,6 +228,9 @@ const terminate = Effect.fnUntraced(function* (info: Info, options: { readonly f
   const current = yield* read(options.file)
   if (current === undefined || !same(current, info)) return
   yield* Effect.tryPromise({ try: () => checkDomain(info), catch: (cause) => cause })
+  if (process.platform === "win32")
+    return yield* Effect.tryPromise({ try: () => stopWindowsOwner(info), catch: (cause) => cause })
+
   if ((yield* Effect.tryPromise({ try: () => ownerAlive(info), catch: (cause) => cause })) === false) {
     return
   }
@@ -253,5 +254,6 @@ export const Service = {
   headers,
   Info,
   provenance: Effect.tryPromise({ try: provenance, catch: (cause) => cause }),
+  windowsStarted: Effect.promise(windowsStarted),
   ownerAlive: (info: Info) => Effect.tryPromise({ try: () => ownerAlive(info), catch: (cause) => cause }),
 }
