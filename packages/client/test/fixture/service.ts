@@ -1,5 +1,6 @@
 import { appendFile, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { provenance } from "../../src/service-provenance"
+import { windowsStarted } from "../../src/service-windows"
 
 const [registration, mode, delay] = process.argv.slice(2)
 if (registration === undefined || mode === undefined) throw new Error("Missing service fixture arguments")
@@ -121,6 +122,7 @@ await writeFile(
     pid: process.pid,
     password: "private",
     provenance: await provenance(),
+    windowsStarted: await windowsStarted(),
   }),
   { mode: 0o600 },
 )

@@ -4,8 +4,8 @@ import { contenderPool, spawnServiceContender } from "../service-contender.js"
 import { defaultEnsureTiming, ensureTiming, type EnsureTiming } from "../service-timing.js"
 import { matchesVersion } from "../service-version.js"
 import { PtyHandoff } from "../pty-handoff.js"
-import { decide, fallback, headers, probeResult, same } from "../service-probe.js"
-import { checkDomain, ownerAlive } from "../service-provenance.js"
+import { decide, fallback, headers, same } from "../service-probe.js"
+import { checkDomain, ownerAlive, probeOwner, stopWindowsOwner } from "../service-provenance.js"
 
 export * from "../service.js"
 export { fallback, headers }
@@ -106,7 +106,7 @@ export async function ensure(options: EnsureOptions = {}): Promise<Endpoint> {
 export async function stop(options: StopOptions = {}) {
   const info = await read(options.file)
   if (info !== undefined) await checkDomain(info)
-  if (info !== undefined && (await ownerAlive(info)) === false) return terminate(info, options, defaultEnsureTiming)
+  if (info !== undefined && (await ownerAlive(info)) === false) return
   // Terminal handoff is best-effort; it must never keep the old service running.
   await (
     options.pty === "handoff" && info !== undefined
@@ -126,6 +126,11 @@ async function read(file?: string) {
     const info = JSON.parse(text) as Info
     if (!info || typeof info.url !== "string" || !Number.isInteger(info.pid) || info.pid <= 0)
       throw new Error("Invalid registration fields")
+    if (
+      info.windowsStarted !== undefined &&
+      (typeof info.windowsStarted !== "string" || !/^\d+$/.test(info.windowsStarted))
+    )
+      throw new Error("Invalid Windows service process identity")
     return info
   } catch (cause) {
     throw new Error("Invalid service registration; cannot safely replace its owner", { cause })
@@ -135,9 +140,7 @@ async function read(file?: string) {
 async function registered(file?: string, timeout?: number) {
   const info = await read(file)
   if (info === undefined) return { info: undefined, service: undefined, timedOut: false }
-  await checkDomain(info)
-  if ((await ownerAlive(info)) === false) return { info, service: undefined, timedOut: false }
-  return { info, ...(await probeResult(info, timeout)) }
+  return { info, ...(await probeOwner(info, timeout)) }
 }
 
 async function signal(info: Info, name: NodeJS.Signals) {
@@ -173,6 +176,8 @@ async function terminate(info: Info, options: { readonly file?: string }, timing
   const current = await read(options.file)
   if (current === undefined || !same(current, info)) return
   await checkDomain(info)
+  if (process.platform === "win32") return stopWindowsOwner(info)
+
   if ((await ownerAlive(info)) === false) {
     return
   }
