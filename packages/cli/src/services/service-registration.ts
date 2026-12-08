@@ -28,6 +28,7 @@ export const register = Effect.fnUntraced(function* (options: {
     path.join(directory, path.basename(options.file) + ".owner"),
     "Another managed service owns this registration",
   )
+  const windowsStarted = yield* Service.windowsStarted
   const previous = yield* fs.readFileString(options.file).pipe(
     Effect.catchIf(
       (error) => error.reason._tag === "NotFound",
@@ -36,7 +37,15 @@ export const register = Effect.fnUntraced(function* (options: {
   )
   if (previous !== undefined) {
     const owner = yield* decodeInfo(previous)
-    if ((yield* Service.ownerAlive(owner)) !== false)
+    // This Windows contender is already listening. A legacy record with our recycled PID
+    // could otherwise mistake our own health response for the previous server's.
+    const reusedOwnPid =
+      process.platform === "win32" &&
+      owner.pid === process.pid &&
+      owner.provenance === undefined &&
+      owner.windowsStarted === undefined
+
+    if (!reusedOwnPid && (yield* Service.ownerAlive(owner)) !== false)
       return yield* Effect.fail(new Error("A live service still owns this registration"))
   }
   const info = {
@@ -48,6 +57,7 @@ export const register = Effect.fnUntraced(function* (options: {
     pid: process.pid,
     password: options.password,
     provenance: yield* Service.provenance,
+    windowsStarted,
   }
   const encoded = yield* encodeInfo(info)
   const current = fs.readFileString(options.file).pipe(Effect.flatMap(decodeInfo))
@@ -57,6 +67,7 @@ export const register = Effect.fnUntraced(function* (options: {
     found.url === info.url &&
     found.pid === info.pid &&
     found.password === info.password &&
+    found.windowsStarted === info.windowsStarted &&
     JSON.stringify(found.provenance) === JSON.stringify(info.provenance)
   yield* fs
     .writeFileString(temp, encoded, { mode: 0o600 })

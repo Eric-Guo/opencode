@@ -65,4 +65,6 @@ export type Info = {
   readonly password?: string
   /** Origin of the PID and loopback address; absent in legacy registrations. */
   readonly provenance?: Provenance
+  /** Windows process creation time as a decimal FILETIME. */
+  readonly windowsStarted?: string
 }
