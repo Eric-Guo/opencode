@@ -108,6 +108,16 @@ DpTNlWDYIKWt06tzExU=
   expect(ssoHideAgents()).toEqual(["bid-assistant", "7777"])
 })
 
+test("loads comma-separated hidden agents from SSO", async () => {
+  process.env.THAPE_SSO_BEARER_API_KEY = "sso-token"
+
+  using server = http(() => encryptedResponse({ hide_agents: " bid-assistant,scheme-assistant, , regulations, " }))
+
+  await ensureSsoUsername(server.request)
+
+  expect(ssoHideAgents()).toEqual(["bid-assistant", "scheme-assistant", "regulations"])
+})
+
 test("clears stale Kimi slots and ignores invalid entries", async () => {
   process.env.THAPE_SSO_BEARER_API_KEY = "sso-token"
   process.env.KIMI_API_KEY = "old-primary"
