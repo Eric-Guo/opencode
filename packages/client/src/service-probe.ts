@@ -53,6 +53,7 @@ export function same(left: Info, right: Info) {
     left.version === right.version &&
     left.url === right.url &&
     left.pid === right.pid &&
+    left.windowsStarted === right.windowsStarted &&
     a?.platform === b?.platform &&
     a?.host === b?.host &&
     a?.boot === b?.boot &&

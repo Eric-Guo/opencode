@@ -15,29 +15,34 @@ function run<A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem>) {
   return Effect.runPromise(effect.pipe(Effect.provide(NodeFileSystem.layer)))
 }
 
-test.skipIf(process.platform !== "win32")(
-  "a stale registration with a protected PID allows a replacement service",
-  async () => {
-    // Windows denies access to the System process even for a signal-0 liveness check.
-    const protectedPid = 4
-    assert.throws(() => process.kill(protectedPid, 0), { code: "EPERM" })
-
+test.skipIf(process.platform !== "win32").each(["protected", "unrelated", "replacement", "recorded"] as const)(
+  "a stale Windows registration pointing to the %s PID allows a replacement service",
+  async (kind) => {
+    await using unrelated =
+      kind === "unrelated" || kind === "recorded"
+        ? Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 60000)"])
+        : undefined
+    const pid = kind === "protected" ? 4 : (unrelated?.pid ?? process.pid)
     const root = await mkdtemp(join(tmpdir(), "opencode-registration-protected-"))
     const file = join(root, "service.json")
     const password = "fixture"
 
+    // Windows denies access to the System process even for a signal-0 liveness check.
+    if (kind === "protected") assert.throws(() => process.kill(pid, 0), { code: "EPERM" })
+
     try {
+      let ready = false
       using listener = Bun.serve({
         hostname: "127.0.0.1",
         port: 0,
         fetch: (request) =>
           request.headers.get("authorization") === "Basic " + btoa(`opencode:${password}`)
-            ? Response.json({ pid: process.pid, version: OPENCODE_VERSION })
+            ? Response.json({ pid: process.pid, version: OPENCODE_VERSION }, { status: ready ? 200 : 503 })
             : new Response(null, { status: 401 }),
       })
       const url = listener.url.origin
 
-      await writeFile(file, JSON.stringify({ url, pid: protectedPid, password }))
+      await writeFile(file, JSON.stringify({ url, pid, password, windowsStarted: kind === "recorded" ? "0" : undefined }))
       expect(await discover({ file })).toBeUndefined()
 
       await run(
@@ -51,6 +56,8 @@ test.skipIf(process.platform !== "win32")(
               shutdown: Effect.never,
             })
 
+            expect((yield* Effect.promise(() => Bun.file(file).json())).windowsStarted).toMatch(/^\d+$/)
+            ready = true
             expect(yield* Effect.promise(() => discover({ file }))).toEqual({
               url,
               auth: { type: "basic", username: "opencode", password },
@@ -59,6 +66,7 @@ test.skipIf(process.platform !== "win32")(
           }),
         ),
       )
+      if (unrelated) expect(unrelated.exitCode).toBeNull()
     } finally {
       await rm(root, { recursive: true, force: true })
     }
