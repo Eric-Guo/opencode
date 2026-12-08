@@ -47,7 +47,8 @@ export async function createAppFixture(
     experimental: { "new-designs": false, ...base.experimental },
     theme: { name: "opencode-classic", ...base.theme },
   })
-  const server = Bun.serve({ port: 0, fetch: (request) => calls.fetch(request) })
+  // The fixture's event stream stays quiet until the test emits an event.
+  const server = Bun.serve({ port: 0, idleTimeout: 0, fetch: (request) => calls.fetch(request) })
   const task = Effect.runPromise(
     run({
       app: { name: "test", version: "test", channel: "test" },
