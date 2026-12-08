@@ -136,9 +136,15 @@ export async function ensureSsoUsername(request: (url: string, init: RequestInit
     })
   if (!payload) return
 
-  hideAgents = Array.isArray(payload.hide_agents)
-    ? payload.hide_agents.filter((agent): agent is string => typeof agent === "string")
-    : []
+  hideAgents =
+    typeof payload.hide_agents === "string"
+      ? payload.hide_agents
+          .split(",")
+          .map((agent) => agent.trim())
+          .filter(Boolean)
+      : Array.isArray(payload.hide_agents)
+        ? payload.hide_agents.filter((agent): agent is string => typeof agent === "string")
+        : []
   loaded = true
   const kimiKeys = Array.isArray(payload.kimi_api_keys)
     ? payload.kimi_api_keys.filter((key): key is string => typeof key === "string" && key.trim().length > 0)
