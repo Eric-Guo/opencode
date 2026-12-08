@@ -1040,7 +1040,7 @@ export const create = (options: {
           )
           return { runID }
         }
-        const program = prepare(code, inventory.tools.has("patch"))
+        const program = prepare(code, options.inventory.tools.has("patch"))
         if (!program.ok) return { runID, failed: formatResult({ ok: false, error: program.error, toolCalls: [] }, []) }
         yield* launch(
           runID,
