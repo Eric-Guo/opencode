@@ -193,6 +193,9 @@ app-e2e:
 
 components:
   extends: .browser
+  variables:
+    # Chromium workers share the runner's CPU budget with the Lab dev server.
+    PLAYWRIGHT_WORKERS: "2"
   parallel:
     matrix:
       - PACKAGE: [app, session-ui]
