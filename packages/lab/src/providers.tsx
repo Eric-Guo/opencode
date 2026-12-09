@@ -1,4 +1,4 @@
-import { createEffect, onCleanup, onMount, type ParentProps } from "solid-js"
+import { createEffect, lazy, onCleanup, onMount, type ParentProps } from "solid-js"
 import { MetaProvider } from "@solidjs/meta"
 import { DialogProvider } from "@opencode/ui/context/dialog"
 import {
@@ -19,6 +19,19 @@ const labDictionaries = import.meta.glob<Record<string, string>>("../../ui/src/i
   eager: true,
   import: "dict",
 })
+
+const PluginPage = lazy(async () => {
+  const { PluginLab } = await import("./plugin")
+
+  return { default: PluginLab }
+})
+
+export function LabPlugin(props: ParentProps<{ file: string }>) {
+  // Plugin pages need the plugin entry points and their styles. Ordinary pages can render without loading them.
+  if (!props.file.includes("/gui-plugins/src/")) return props.children
+
+  return <PluginPage file={props.file}>{props.children}</PluginPage>
+}
 
 export function LabProviders(props: ParentProps<{ scheme?: ColorScheme; direction?: string; locale?: string }>) {
   return (
