@@ -70,7 +70,17 @@ index 4a2cfa59cfd0adec119e46de043c590af12ceb60..f132981eadbeaadeb579fa8e7ccc9fbe
      registerNestedMenu,
      registerItemToParentDomCollection: parentDomCollectionContext?.registerItem,
      registerTriggerId: createRegisterId(setTriggerId),
-@@ -1503,8 +1536,7 @@ function MenuSubTrigger(props) {
+@@ -490,7 +523,8 @@ function MenuItemBase(props) {
+   const onPointerLeave = (e) => {
+     callHandler(e, local.onPointerLeave);
+-    if (e.pointerType !== "mouse") {
++    // Patched: a layout change can move an unrelated row away from a still pointer after keyboard focus moved.
++    if (e.pointerType !== "mouse" || !isHighlighted()) {
+       return;
+     }
+     menuContext.onItemLeave(e);
+   };
+@@ -1503,8 +1537,7 @@ function MenuSubTrigger(props) {
        }, 300);
        parentMenuContext?.setPointerGraceTimeoutId(pointerGraceTimeoutId);
      } else {
@@ -152,7 +162,17 @@ index a8fa9b06a97cb3d4d5029fc0c929d78dfdc6edd4..42fb6a330c42eaf0479360cb121c6e2a
      registerNestedMenu,
      registerItemToParentDomCollection: parentDomCollectionContext?.registerItem,
      registerTriggerId: createRegisterId(setTriggerId),
-@@ -1217,8 +1250,7 @@ function MenuSubTrigger(props) {
+@@ -377,7 +410,8 @@ function MenuItemBase(props) {
+   const onPointerLeave = (e) => {
+     callHandler(e, local.onPointerLeave);
+-    if (e.pointerType !== "mouse") {
++    // Patched: a layout change can move an unrelated row away from a still pointer after keyboard focus moved.
++    if (e.pointerType !== "mouse" || !isHighlighted()) {
+       return;
+     }
+     menuContext.onItemLeave(e);
+   };
+@@ -1217,8 +1251,7 @@ function MenuSubTrigger(props) {
        }, 300);
        parentMenuContext?.setPointerGraceTimeoutId(pointerGraceTimeoutId);
      } else {
