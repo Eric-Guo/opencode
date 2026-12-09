@@ -149,7 +149,7 @@ index 32481b7..6ccfd7c 100644
          translate: {
              functions: options.translate?.functions ?? "error",
 diff --git a/dist/snapshot/codec.js b/dist/snapshot/codec.js
-index 7183634..8ca0f19 100644
+index c3b7093..205d953 100644
 --- a/dist/snapshot/codec.js
 +++ b/dist/snapshot/codec.js
 @@ -190,7 +190,7 @@ const builtinSpecs = () => [
