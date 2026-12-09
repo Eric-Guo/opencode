@@ -8,7 +8,7 @@ Returns: `{ data: Session.Message.Info[] }`
 
 ## Types
 
-- `Connection.CredentialInfo`: `{ type: "credential"; id: string; label: string; method: "key" | "oauth" | "external"; status?: Connection.Status }`
+- `Connection.CredentialInfo`: `{ type: "credential"; id: string; label: string; method: "key" | "oauth" | "external"; status?: Connection.Status; experimental?: { identity } }`
 - `Connection.EnvInfo`: `{ type: "env"; name: string; status?: Connection.Status }`
 - `Connection.Info`: `Connection.CredentialInfo | Connection.EnvInfo`
 - `Connection.Status`: `{ status: "needs_auth"; message: string; url?: string }`
