@@ -1163,11 +1163,14 @@ describe("ModelsDev Service", () => {
           const bundled = yield* svc.get()
           const source = ModelsDev.source(bundled[0])
           expect(source).toBeDefined()
+          const withSpeeds = yield* svc.get(true, true)
+          expect(ModelsDev.source(withSpeeds[0])).toBe(source)
           expect((yield* Ref.get(state)).calls).toEqual([])
 
           yield* svc.refresh(true)
           const refreshed = yield* svc.get()
           expect(refreshed).toBe(bundled)
+          expect(yield* svc.get(true, true)).toBe(withSpeeds)
           expect(ModelsDev.source(refreshed[0])).toBe(source)
 
           return refreshed
