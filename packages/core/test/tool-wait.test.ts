@@ -66,6 +66,13 @@ const registerWait = Effect.gen(function* () {
   return registered
 })
 
+const createSession = Effect.fnUntraced(function* (title: string) {
+  const sessions = yield* Session.Service
+  const dir = yield* tmpdirScoped()
+
+  return yield* sessions.create({ title, location: { directory: AbsolutePath.make(dir.path) } })
+})
+
 const ctxFor = (sessionID: Session.ID): Tool.Context => ({
   sessionID,
   agent: Agent.ID.make("build"),
@@ -106,7 +113,7 @@ describe("WaitTool", () => {
   off.it.live("is not registered without full Code Mode, and no session hides it", () =>
     Effect.gen(function* () {
       expect(yield* registerWait).toBeUndefined()
-      expect(modelTools({ websearch: false, fullCodeMode: true }).hidden.has("wait")).toBe(false)
+      expect(modelTools({ websearch: false, webfetch: "direct", fullCodeMode: true }).hidden.has("wait")).toBe(false)
     }),
   )
 
@@ -118,12 +125,8 @@ describe("WaitTool", () => {
       expect(waitTool!.options?.codemode).toBe(false)
 
       const jobs = yield* Job.Service
-      const sessions = yield* Session.Service
       const { execute, notices } = yield* env.run
-      const session = yield* sessions.create({
-        title: "wait-test",
-        location: { directory: AbsolutePath.make("/project") },
-      })
+      const session = yield* createSession("wait-test")
 
       // Nothing pending returns immediately.
       const empty = yield* waitTool!.execute({}, ctxFor(session.id))
@@ -188,11 +191,7 @@ describe("WaitTool", () => {
       const jobs = yield* Job.Service
       const sessions = yield* Session.Service
       const { execute, notices } = yield* env.run
-      const dir = yield* tmpdirScoped()
-      const parent = yield* sessions.create({
-        title: "wait-parent",
-        location: { directory: AbsolutePath.make(dir.path) },
-      })
+      const parent = yield* createSession("wait-parent")
       const child = yield* sessions.create({ parentID: parent.id, title: "wait-child" })
 
       const gate = yield* Deferred.make<void>()
@@ -236,12 +235,8 @@ describe("WaitTool", () => {
     Effect.gen(function* () {
       const waitTool = yield* registerWait
       const jobs = yield* Job.Service
-      const sessions = yield* Session.Service
       const { execute, notices } = yield* env.run
-      const session = yield* sessions.create({
-        title: "wait-file-test",
-        location: { directory: AbsolutePath.make("/project") },
-      })
+      const session = yield* createSession("wait-file-test")
 
       const gate = yield* Deferred.make<void>()
       const file = { type: "file" as const, mime: "image/png", uri: "data:image/png;base64,iVBORw0KGgo=" }
@@ -286,10 +281,7 @@ describe("WaitTool", () => {
       const waitTool = yield* registerWait
       const sessions = yield* Session.Service
       const inbox = yield* SessionInbox.Service
-      const session = yield* sessions.create({
-        title: "wait-queued-test",
-        location: { directory: AbsolutePath.make("/project") },
-      })
+      const session = yield* createSession("wait-queued-test")
 
       const admit = (id: string, text: string, metadata: Record<string, string>) =>
         inbox.admit({
@@ -326,10 +318,7 @@ describe("WaitTool", () => {
       const jobs = yield* Job.Service
       const sessions = yield* Session.Service
       const bus = yield* Bus.Service
-      const session = yield* sessions.create({
-        title: "wait-cap-test",
-        location: { directory: AbsolutePath.make("/project") },
-      })
+      const session = yield* createSession("wait-cap-test")
 
       const gate = yield* Deferred.make<void>()
       yield* jobs.start({
@@ -382,12 +371,8 @@ describe("WaitTool", () => {
     Effect.gen(function* () {
       const waitTool = yield* registerWait
       const jobs = yield* Job.Service
-      const sessions = yield* Session.Service
       const { execute, notices } = yield* env.run
-      const session = yield* sessions.create({
-        title: "wait-concurrent-test",
-        location: { directory: AbsolutePath.make("/project") },
-      })
+      const session = yield* createSession("wait-concurrent-test")
 
       const gate = yield* Deferred.make<void>()
       const job = yield* execute(
@@ -435,12 +420,8 @@ describe("WaitTool", () => {
     Effect.gen(function* () {
       const waitTool = yield* registerWait
       const jobs = yield* Job.Service
-      const sessions = yield* Session.Service
       const { execute, notices } = yield* env.run
-      const session = yield* sessions.create({
-        title: "wait-interrupt-test",
-        location: { directory: AbsolutePath.make("/project") },
-      })
+      const session = yield* createSession("wait-interrupt-test")
 
       const gate = yield* Deferred.make<void>()
       const job = yield* execute(
