@@ -4,8 +4,7 @@ import { createResource, Show, type Component, type JSX } from "solid-js"
 import { Dynamic, render } from "solid-js/web"
 import type { ColorScheme } from "@opencode/ui/theme"
 import { findState } from "virtual:lab-index"
-import { PluginLab } from "./plugin"
-import { LabProviders } from "./providers"
+import { LabPlugin, LabProviders } from "./providers"
 
 type Args = { [key: string]: unknown }
 
@@ -63,17 +62,19 @@ function Frame() {
 function Decorators(props: { scheme: ColorScheme; fullscreen: boolean; file: string; children: JSX.Element }) {
   return (
     <LabProviders scheme={props.scheme} direction={globals.direction} locale={globals.locale}>
-      <div
-        style={{
-          // The wrapper fits inside the page's 1rem padding so scrolling a locator into view doesn't shift the page.
-          "min-height": props.fullscreen ? "100vh" : "calc(100vh - 2rem)",
-          padding: props.fullscreen ? "0" : "24px",
-          "background-color": "var(--background-base)",
-          color: "var(--text-base)",
-        }}
-      >
-        <PluginLab file={props.file}>{props.children}</PluginLab>
-      </div>
+      <LabPlugin file={props.file}>
+        <div
+          style={{
+            // The wrapper fits inside the page's 1rem padding so scrolling a locator into view doesn't shift the page.
+            "min-height": props.fullscreen ? "100vh" : "calc(100vh - 2rem)",
+            padding: props.fullscreen ? "0" : "24px",
+            "background-color": "var(--background-base)",
+            color: "var(--text-base)",
+          }}
+        >
+          {props.children}
+        </div>
+      </LabPlugin>
     </LabProviders>
   )
 }

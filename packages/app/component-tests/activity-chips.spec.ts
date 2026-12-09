@@ -1,8 +1,8 @@
 import { expect, test } from "../../lab/playwright/test"
 
 test("shows how long each background item has been running, ticking while open", async ({ mount, page }) => {
-  // Time moves only when the test advances it, so waiting for fonts cannot add a tick.
-  await page.clock.install({ time: new Date("2026-10-19T12:00:00Z") })
+  // Start the clock before the pause time. Once paused, waiting for fonts cannot add a tick.
+  await page.clock.install({ time: new Date("2026-10-19T11:59:00Z") })
   await page.clock.pauseAt(new Date("2026-10-19T12:00:00Z"))
   await mount("session-activity-chips--subagents-and-shells")
 
@@ -25,17 +25,22 @@ test("opens a background shell's output in the menu and returns focus on the way
 
   const chip = page.locator('[data-slot="session-activity-chip"]')
   const panel = page.locator('[data-slot="session-activity-panel"]')
+  const shell = panel.getByRole("menuitem", { name: /bun test --watch/ })
   await chip.click()
-  await panel.getByRole("menuitem", { name: /bun test --watch/ }).click()
+  await shell.click()
 
   // The page's shells print `$ <id>` and `Ready.`.
   await expect(panel.locator('[data-slot="session-activity-shell-output"]')).toHaveText(/\$ shl_test\s+Ready\./)
   await expect(panel.locator('[data-slot="session-activity-back"]')).toBeFocused()
 
   await page.keyboard.press("Enter")
-  await expect(panel.getByRole("menuitem", { name: /bun test --watch/ })).toBeFocused()
+  await expect(shell).toBeFocused()
 
-  await panel.getByRole("menuitem", { name: /bun test --watch/ }).click()
+  // When the menu changes size, the still pointer can leave another row after focus has returned to this shell.
+  await panel.getByRole("menuitem", { name: /bun run dev/ }).dispatchEvent("pointerleave", { pointerType: "mouse" })
+  await expect(shell).toBeFocused()
+
+  await shell.click()
   await expect(panel.locator('[data-slot="session-activity-back"]')).toBeFocused()
   await page.keyboard.press("Escape")
   await expect(panel).toBeHidden()
@@ -99,20 +104,22 @@ test("puts a subagent's model tooltip beside its row, clear of the other rows, a
   mount,
   page,
 }) => {
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await mount("session-activity-chips--two-subagents", { args: { stage: "2", subagents: "3", shells: "0" } })
+  await page.locator('[data-slot="session-activity-chip"]').click()
+
+  const panel = page.locator('[data-slot="session-activity-panel"]')
+  const row = panel.getByRole("menuitem").nth(1)
+  const tooltip = page.locator('[data-component="tooltip-v2"][data-expanded]')
+
   for (const viewport of [
     { width: 1280, side: "left" },
     { width: 720, side: "right" },
     { width: 420, side: "above" },
   ]) {
     await page.setViewportSize({ width: viewport.width, height: 720 })
-    await mount("session-activity-chips--two-subagents", { args: { stage: "2", subagents: "3", shells: "0" } })
-    await page.locator('[data-slot="session-activity-chip"]').click()
-
-    const panel = page.locator('[data-slot="session-activity-panel"]')
-    const row = panel.getByRole("menuitem").nth(1)
     await row.getByText("Audit the timeline projection").hover()
 
-    const tooltip = page.locator('[data-component="tooltip-v2"][data-expanded]')
     await expect(tooltip).toBeVisible()
 
     const tip = (await tooltip.boundingBox())!
@@ -130,6 +137,9 @@ test("puts a subagent's model tooltip beside its row, clear of the other rows, a
     expect(tip.y + tip.height).toBeLessThanOrEqual(bottom)
     expect(tip.x).toBeGreaterThanOrEqual(0)
     expect(tip.x + tip.width).toBeLessThanOrEqual(viewport.width)
+
+    await page.mouse.move(0, 0)
+    await expect(tooltip).toHaveCount(0)
   }
 })
 
