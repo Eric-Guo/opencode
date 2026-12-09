@@ -61,6 +61,7 @@
     "./menu": "./src/navigation/menu/menu.tsx",
     "./motion": "./src/motion/index.ts",
     "./motion/solid": "./src/motion/solid.ts",
+    "./motion/presence": "./src/motion/presence.ts",
     "./motion-tuning": "./src/motion-tuning.ts",
     "./motion-tuning-features": "./src/motion-tuning-features.ts",
     "./motion-tuning-fields": "./src/motion-tuning-fields.ts",
