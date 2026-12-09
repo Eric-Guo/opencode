@@ -1,0 +1,47 @@
+[data-component="markdown-echarts"] {
+  margin-block: 12px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.markdown-echarts-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  min-height: 40px;
+  padding-block: 4px;
+  /* Leave room for the shared Wrap and Copy buttons. */
+  padding-inline: 8px 64px;
+  font-size: 13px;
+  line-height: var(--line-height-base, 20px);
+  background: var(--v2-background-bg-layer-02);
+}
+
+.markdown-echarts-canvas {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  min-height: 280px;
+  background: #fff;
+}
+
+.markdown-echarts-canvas[data-proportion="square"] {
+  aspect-ratio: 1;
+  min-height: 0;
+}
+
+[data-component="markdown-code"][data-echarts-layout="true"] {
+  width: min(100%, var(--markdown-chart-width));
+  margin-inline: auto;
+}
+
+[data-component="markdown-code"][data-echarts-ready="false"] > pre,
+[data-component="markdown-code"][data-echarts-source="true"] > pre {
+  display: block;
+}
+
+[data-component="markdown-code"][data-echarts-ready="true"] > [data-slot="markdown-code-toolbar"] {
+  opacity: 1;
+  pointer-events: auto;
+}

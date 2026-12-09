@@ -4,6 +4,7 @@ Springs, a shared frame loop and DOM animation controllers for the UI packages.
 
 - `@opencode/ui/motion`: physics and DOM controllers. No Solid imports.
 - `@opencode/ui/motion/solid`: Solid primitives (`springStyle`, `slidingHighlight`, `widthMorph`, `numberTween`).
+- `@opencode/ui/motion/presence`: `createAnimatedPresence` keeps a Solid view mounted until its CSS exit settles.
 
 ## Provenance
 
