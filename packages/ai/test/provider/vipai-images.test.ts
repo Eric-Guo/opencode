@@ -5,6 +5,7 @@ import { ai, AI, Media } from "../../src/effect.js"
 import { model } from "../../src/providers/vipai/images.js"
 import { google } from "../../src/providers/google.js"
 import { it } from "../lib/effect.js"
+import { inProcessEnv } from "../lib/env.js"
 import { dynamicResponse, fixedResponse } from "../lib/http.js"
 
 const source = Media.base64("aW1hZ2U=", "image/png")
@@ -15,7 +16,13 @@ const response = { headers: { "content-type": "application/json" } }
 describe("VIPAI Images", () => {
   it.effect("sends GPT defaults and returns every variation", () =>
     ai.image
-      .generate({ model: model("gpt-image-2", { apiKey: "test-key", baseURL: "" }), prompt: "courtyard", n: 10 })
+      .generate({
+        model: inProcessEnv({ VIPAI_BASE_URL: "https://vipai.test/v1" }, () =>
+          model("gpt-image-2", { apiKey: "test-key", baseURL: "" }),
+        ),
+        prompt: "courtyard",
+        n: 10,
+      })
       .pipe(
         Effect.tap((result) => Effect.sync(() => expect(result.images).toHaveLength(10))),
         Effect.provide(
@@ -41,9 +48,6 @@ describe("VIPAI Images", () => {
               }),
             ),
           ),
-        ),
-        Effect.provide(
-          ConfigProvider.layer(ConfigProvider.fromEnv({ env: { VIPAI_BASE_URL: "https://vipai.test/v1" } })),
         ),
       ),
   )
@@ -265,7 +269,9 @@ describe("Google image migration", () => {
   it.effect("sends style, ordered images, visual mask and native 4K without a guessed ratio", () =>
     ai.image
       .generate({
-        model: google({ apiKey: "google-key" }).image("gemini-3-pro-image", { api: "google-images" }),
+        model: inProcessEnv({ GOOGLE_IMAGE_BASE_URL: "https://images.test/v1beta" }, () =>
+          google({ apiKey: "google-key" }).image("gemini-3-pro-image", { api: "google-images" }),
+        ),
         prompt: "edit",
         images: [source, source],
         resolution: "4K",
@@ -306,11 +312,6 @@ describe("Google image migration", () => {
                 )
               }),
             ),
-          ),
-        ),
-        Effect.provide(
-          ConfigProvider.layer(
-            ConfigProvider.fromEnv({ env: { GOOGLE_IMAGE_BASE_URL: "https://images.test/v1beta" } }),
           ),
         ),
       ),
