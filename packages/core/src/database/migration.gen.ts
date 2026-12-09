@@ -1,14 +1,14 @@
 import type { DatabaseMigration } from "./migration.js"
-import m0 from "./migration/20260127222353_familiar_lady_ursula.js"
-import m1 from "./migration/20260211171708_add_project_commands.js"
-import m2 from "./migration/20260213144116_wakeful_the_professor.js"
-import m3 from "./migration/20260225215848_workspace.js"
-import m4 from "./migration/20260227213759_add_session_workspace_id.js"
-import m5 from "./migration/20260228203230_blue_harpoon.js"
-import m6 from "./migration/20260303231226_add_workspace_fields.js"
-import m7 from "./migration/20260309230000_move_org_to_state.js"
-import m8 from "./migration/20260312043431_session_message_cursor.js"
-import m9 from "./migration/20260323234822_events.js"
+import m00 from "./migration/20260127222353_familiar_lady_ursula.js"
+import m01 from "./migration/20260211171708_add_project_commands.js"
+import m02 from "./migration/20260213144116_wakeful_the_professor.js"
+import m03 from "./migration/20260225215848_workspace.js"
+import m04 from "./migration/20260227213759_add_session_workspace_id.js"
+import m05 from "./migration/20260228203230_blue_harpoon.js"
+import m06 from "./migration/20260303231226_add_workspace_fields.js"
+import m07 from "./migration/20260309230000_move_org_to_state.js"
+import m08 from "./migration/20260312043431_session_message_cursor.js"
+import m09 from "./migration/20260323234822_events.js"
 import m10 from "./migration/20260410174513_workspace-name.js"
 import m11 from "./migration/20260413175956_chief_energizer.js"
 import m12 from "./migration/20260423070820_add_icon_url_override.js"
@@ -80,16 +80,16 @@ import m77 from "./migration/20261209191917_session_media_blobs.js"
 import m78 from "./migration/20261210063519_automation_timeout.js"
 
 export const migrations = [
-  m0,
-  m1,
-  m2,
-  m3,
-  m4,
-  m5,
-  m6,
-  m7,
-  m8,
-  m9,
+  m00,
+  m01,
+  m02,
+  m03,
+  m04,
+  m05,
+  m06,
+  m07,
+  m08,
+  m09,
   m10,
   m11,
   m12,

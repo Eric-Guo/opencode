@@ -166,7 +166,7 @@ describe("current tool state", () => {
         { tool: "shell", status: "interrupted", input: { command: "rg foo" } },
       ],
       error: true,
-    }
+    } as const
 
     expect(executeToolCalls(batch).map((item) => [item.index, item.call.tool, item.call.status])).toEqual([
       [0, "read", "interrupted"],
