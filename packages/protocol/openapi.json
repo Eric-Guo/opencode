@@ -8312,6 +8312,304 @@
         "summary": "List MCP resources"
       }
     },
+    "/api/experimental/mcp/{server}/app/resource": {
+      "post": {
+        "tags": ["mcp"],
+        "operationId": "experimental.mcp.app.resource",
+        "parameters": [
+          {
+            "name": "server",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "directory": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Absolute path of the directory."
+                }
+              },
+              "additionalProperties": false
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true,
+            "description": "Location to run the request in, sent as location[directory]. Omit to use the server's default location."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "location": {
+                      "$ref": "#/components/schemas/Location.PublicRef"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Mcp.ResourceContent"
+                    }
+                  },
+                  "required": ["location", "data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "McpServerNotFoundError | SessionNotFoundError | LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/McpServerNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Read a resource of an MCP server for its MCP App's view shown in a Session, such as the view's own ui:// document. Resources other than ui:// ones are asked for as the read_mcp_resource tool asks. Requires the mcp_apps flag. Experimental: may change without compatibility guarantees.",
+        "summary": "Read MCP App resource",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sessionID": {
+                    "allOf": [
+                      {
+                        "$ref": "#/components/schemas/Session.ID"
+                      },
+                      {
+                        "description": "Session the view is shown in."
+                      }
+                    ]
+                  },
+                  "uri": {
+                    "type": "string"
+                  }
+                },
+                "required": ["sessionID", "uri"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/mcp/{server}/app/call": {
+      "post": {
+        "tags": ["mcp"],
+        "operationId": "experimental.mcp.app.call",
+        "parameters": [
+          {
+            "name": "server",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "directory": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Absolute path of the directory."
+                }
+              },
+              "additionalProperties": false
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true,
+            "description": "Location to run the request in, sent as location[directory]. Omit to use the server's default location."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "location": {
+                      "$ref": "#/components/schemas/Location.PublicRef"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Mcp.AppCallResult"
+                    }
+                  },
+                  "required": ["location", "data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError | LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Call a tool of an MCP server for its MCP App's view shown in a Session, asking for permission as the model's call of the tool would. Only tools the server lets its app call run; a failed call returns a result with isError. Requires the mcp_apps flag. Experimental: may change without compatibility guarantees.",
+        "summary": "Call MCP tool from an MCP App",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sessionID": {
+                    "allOf": [
+                      {
+                        "$ref": "#/components/schemas/Session.ID"
+                      },
+                      {
+                        "description": "Session the view is shown in."
+                      }
+                    ]
+                  },
+                  "name": {
+                    "type": "string",
+                    "allOf": [
+                      {
+                        "description": "The tool's name on the server."
+                      }
+                    ]
+                  },
+                  "arguments": {
+                    "anyOf": [
+                      {
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["sessionID", "name"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/experimental/client-mcp/token": {
       "post": {
         "tags": ["mcp"],
@@ -19160,6 +19458,7 @@
                         }
                       },
                       "source": {},
+                      "active_source": {},
                       "webui": {
                         "type": "object",
                         "properties": {
@@ -20189,6 +20488,16 @@
               }
             }
           },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          },
           "503": {
             "description": "ServiceUnavailableError",
             "content": {
@@ -20662,7 +20971,8 @@
                               "model": {
                                 "anyOf": [
                                   {
-                                    "type": "string"
+                                    "type": "string",
+                                    "maxLength": 1024
                                   },
                                   {
                                     "type": "null"
@@ -20678,7 +20988,8 @@
                                   {
                                     "type": "array",
                                     "items": {
-                                      "type": "string"
+                                      "type": "string",
+                                      "maxLength": 1024
                                     }
                                   },
                                   {
@@ -20731,7 +21042,13 @@
                                             }
                                           },
                                           "required": ["source", "connection_public_id"],
-                                          "additionalProperties": false
+                                          "allOf": [
+                                            {
+                                              "type": "object",
+                                              "additionalProperties": {}
+                                            }
+                                          ],
+                                          "maxProperties": 2
                                         },
                                         {
                                           "type": "object",
@@ -20744,14 +21061,22 @@
                                               "type": "string"
                                             },
                                             "server_key": {
-                                              "type": "string"
+                                              "type": "string",
+                                              "minLength": 1
                                             }
                                           },
                                           "required": ["source", "executor_public_id", "server_key"],
-                                          "additionalProperties": false
+                                          "allOf": [
+                                            {
+                                              "type": "object",
+                                              "additionalProperties": {}
+                                            }
+                                          ],
+                                          "maxProperties": 3
                                         }
                                       ]
-                                    }
+                                    },
+                                    "uniqueItems": true
                                   },
                                   "disabled_tools": {
                                     "type": "array",
@@ -20768,11 +21093,19 @@
                                               "type": "string"
                                             },
                                             "tool_name": {
-                                              "type": "string"
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 128
                                             }
                                           },
                                           "required": ["source", "connection_public_id", "tool_name"],
-                                          "additionalProperties": false
+                                          "allOf": [
+                                            {
+                                              "type": "object",
+                                              "additionalProperties": {}
+                                            }
+                                          ],
+                                          "maxProperties": 3
                                         },
                                         {
                                           "type": "object",
@@ -20785,21 +21118,36 @@
                                               "type": "string"
                                             },
                                             "server_key": {
-                                              "type": "string"
+                                              "type": "string",
+                                              "minLength": 1
                                             },
                                             "tool_name": {
-                                              "type": "string"
+                                              "type": "string",
+                                              "minLength": 1
                                             }
                                           },
                                           "required": ["source", "executor_public_id", "server_key", "tool_name"],
-                                          "additionalProperties": false
+                                          "allOf": [
+                                            {
+                                              "type": "object",
+                                              "additionalProperties": {}
+                                            }
+                                          ],
+                                          "maxProperties": 4
                                         }
                                       ]
-                                    }
+                                    },
+                                    "uniqueItems": true
                                   }
                                 },
                                 "required": ["disabled_connections", "disabled_tools"],
-                                "additionalProperties": false
+                                "allOf": [
+                                  {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                  }
+                                ],
+                                "maxProperties": 2
                               },
                               "prompt_template": {
                                 "anyOf": [
@@ -20959,7 +21307,8 @@
                               "model": {
                                 "anyOf": [
                                   {
-                                    "type": "string"
+                                    "type": "string",
+                                    "maxLength": 1024
                                   },
                                   {
                                     "type": "null"
@@ -20975,7 +21324,8 @@
                                   {
                                     "type": "array",
                                     "items": {
-                                      "type": "string"
+                                      "type": "string",
+                                      "maxLength": 1024
                                     }
                                   },
                                   {
@@ -21028,7 +21378,13 @@
                                             }
                                           },
                                           "required": ["source", "connection_public_id"],
-                                          "additionalProperties": false
+                                          "allOf": [
+                                            {
+                                              "type": "object",
+                                              "additionalProperties": {}
+                                            }
+                                          ],
+                                          "maxProperties": 2
                                         },
                                         {
                                           "type": "object",
@@ -21041,14 +21397,22 @@
                                               "type": "string"
                                             },
                                             "server_key": {
-                                              "type": "string"
+                                              "type": "string",
+                                              "minLength": 1
                                             }
                                           },
                                           "required": ["source", "executor_public_id", "server_key"],
-                                          "additionalProperties": false
+                                          "allOf": [
+                                            {
+                                              "type": "object",
+                                              "additionalProperties": {}
+                                            }
+                                          ],
+                                          "maxProperties": 3
                                         }
                                       ]
-                                    }
+                                    },
+                                    "uniqueItems": true
                                   },
                                   "disabled_tools": {
                                     "type": "array",
@@ -21065,11 +21429,19 @@
                                               "type": "string"
                                             },
                                             "tool_name": {
-                                              "type": "string"
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 128
                                             }
                                           },
                                           "required": ["source", "connection_public_id", "tool_name"],
-                                          "additionalProperties": false
+                                          "allOf": [
+                                            {
+                                              "type": "object",
+                                              "additionalProperties": {}
+                                            }
+                                          ],
+                                          "maxProperties": 3
                                         },
                                         {
                                           "type": "object",
@@ -21082,21 +21454,36 @@
                                               "type": "string"
                                             },
                                             "server_key": {
-                                              "type": "string"
+                                              "type": "string",
+                                              "minLength": 1
                                             },
                                             "tool_name": {
-                                              "type": "string"
+                                              "type": "string",
+                                              "minLength": 1
                                             }
                                           },
                                           "required": ["source", "executor_public_id", "server_key", "tool_name"],
-                                          "additionalProperties": false
+                                          "allOf": [
+                                            {
+                                              "type": "object",
+                                              "additionalProperties": {}
+                                            }
+                                          ],
+                                          "maxProperties": 4
                                         }
                                       ]
-                                    }
+                                    },
+                                    "uniqueItems": true
                                   }
                                 },
                                 "required": ["disabled_connections", "disabled_tools"],
-                                "additionalProperties": false
+                                "allOf": [
+                                  {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                  }
+                                ],
+                                "maxProperties": 2
                               },
                               "prompt_template": {
                                 "anyOf": [
@@ -21320,7 +21707,8 @@
                               "model": {
                                 "anyOf": [
                                   {
-                                    "type": "string"
+                                    "type": "string",
+                                    "maxLength": 1024
                                   },
                                   {
                                     "type": "null"
@@ -21336,7 +21724,8 @@
                                   {
                                     "type": "array",
                                     "items": {
-                                      "type": "string"
+                                      "type": "string",
+                                      "maxLength": 1024
                                     }
                                   },
                                   {
@@ -21389,7 +21778,13 @@
                                             }
                                           },
                                           "required": ["source", "connection_public_id"],
-                                          "additionalProperties": false
+                                          "allOf": [
+                                            {
+                                              "type": "object",
+                                              "additionalProperties": {}
+                                            }
+                                          ],
+                                          "maxProperties": 2
                                         },
                                         {
                                           "type": "object",
@@ -21402,14 +21797,22 @@
                                               "type": "string"
                                             },
                                             "server_key": {
-                                              "type": "string"
+                                              "type": "string",
+                                              "minLength": 1
                                             }
                                           },
                                           "required": ["source", "executor_public_id", "server_key"],
-                                          "additionalProperties": false
+                                          "allOf": [
+                                            {
+                                              "type": "object",
+                                              "additionalProperties": {}
+                                            }
+                                          ],
+                                          "maxProperties": 3
                                         }
                                       ]
-                                    }
+                                    },
+                                    "uniqueItems": true
                                   },
                                   "disabled_tools": {
                                     "type": "array",
@@ -21426,11 +21829,19 @@
                                               "type": "string"
                                             },
                                             "tool_name": {
-                                              "type": "string"
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 128
                                             }
                                           },
                                           "required": ["source", "connection_public_id", "tool_name"],
-                                          "additionalProperties": false
+                                          "allOf": [
+                                            {
+                                              "type": "object",
+                                              "additionalProperties": {}
+                                            }
+                                          ],
+                                          "maxProperties": 3
                                         },
                                         {
                                           "type": "object",
@@ -21443,21 +21854,36 @@
                                               "type": "string"
                                             },
                                             "server_key": {
-                                              "type": "string"
+                                              "type": "string",
+                                              "minLength": 1
                                             },
                                             "tool_name": {
-                                              "type": "string"
+                                              "type": "string",
+                                              "minLength": 1
                                             }
                                           },
                                           "required": ["source", "executor_public_id", "server_key", "tool_name"],
-                                          "additionalProperties": false
+                                          "allOf": [
+                                            {
+                                              "type": "object",
+                                              "additionalProperties": {}
+                                            }
+                                          ],
+                                          "maxProperties": 4
                                         }
                                       ]
-                                    }
+                                    },
+                                    "uniqueItems": true
                                   }
                                 },
                                 "required": ["disabled_connections", "disabled_tools"],
-                                "additionalProperties": false
+                                "allOf": [
+                                  {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                  }
+                                ],
+                                "maxProperties": 2
                               },
                               "prompt_template": {
                                 "anyOf": [
@@ -21793,6 +22219,16 @@
                       },
                       "name": {
                         "type": "string"
+                      },
+                      "display_name": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       },
                       "audience": {
                         "type": "string",
@@ -22600,9 +23036,734 @@
                             "type": "null"
                           }
                         ]
+                      },
+                      "headers": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "string"
+                            }
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "timeout": {
+                        "anyOf": [
+                          {
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "maximum": 120
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "response": {
+                        "anyOf": [
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       }
                     },
                     "required": ["action", "principal", "path", "method"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": ["platform.command"]
+                      },
+                      "principal": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "operation": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "action": {
+                                "type": "string",
+                                "enum": ["provider.list"]
+                              }
+                            },
+                            "required": ["action"],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "action": {
+                                "type": "string",
+                                "enum": ["provider.configuration"]
+                              },
+                              "id": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": ["action", "id"],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "action": {
+                                "type": "string",
+                                "enum": ["provider.lane"]
+                              },
+                              "id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "expected_lock_version": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "enabled": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": ["action", "id", "expected_lock_version", "enabled"],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "action": {
+                                "type": "string",
+                                "enum": ["provider.key.install"]
+                              },
+                              "id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "api_key": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": ["action", "id", "api_key"],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "action": {
+                                "type": "string",
+                                "enum": ["provider.key.remove"]
+                              },
+                              "id": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": ["action", "id"],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "action": {
+                                "type": "string",
+                                "enum": ["provider.authorization.start"]
+                              },
+                              "id": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": ["action", "id"],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "action": {
+                                "type": "string",
+                                "enum": ["provider.authorization.clear"]
+                              },
+                              "id": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": ["action", "id"],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "action": {
+                                "type": "string",
+                                "enum": ["provider.authorization.session"]
+                              },
+                              "id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "session": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": ["action", "id", "session"],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "action": {
+                                "type": "string",
+                                "enum": ["provider.definition.set"]
+                              },
+                              "id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "expected_lock_version": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "definition": {
+                                "type": "object"
+                              }
+                            },
+                            "required": ["action", "id", "expected_lock_version", "definition"],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "action": {
+                                "type": "string",
+                                "enum": ["provider.definition.reset"]
+                              },
+                              "id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "expected_lock_version": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": ["action", "id", "expected_lock_version"],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "action": {
+                                "type": "string",
+                                "enum": ["provider.models.discover"]
+                              },
+                              "id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "expected_lock_version": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": ["action", "id", "expected_lock_version"],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "action": {
+                                "type": "string",
+                                "enum": ["provider.model.set"]
+                              },
+                              "id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "expected_lock_version": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "model": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "definition": {
+                                "type": "object"
+                              }
+                            },
+                            "required": ["action", "id", "expected_lock_version", "model", "definition"],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "action": {
+                                "type": "string",
+                                "enum": ["provider.model.reset"]
+                              },
+                              "id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "expected_lock_version": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "model": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": ["action", "id", "expected_lock_version", "model"],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "action": {
+                                "type": "string",
+                                "enum": ["provider.model.remove"]
+                              },
+                              "id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "expected_lock_version": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "model": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": ["action", "id", "expected_lock_version", "model"],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "action": {
+                                "type": "string",
+                                "enum": ["provider.model.visibility"]
+                              },
+                              "id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "expected_lock_version": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "model": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "visible": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": ["action", "id", "expected_lock_version", "model", "visible"],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "action": {
+                                "type": "string",
+                                "enum": ["provider.model.availability"]
+                              },
+                              "id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "expected_lock_version": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "model": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "available": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": ["action", "id", "expected_lock_version", "model", "available"],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "action": {
+                                "type": "string",
+                                "enum": ["provider.model.test"]
+                              },
+                              "id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "expected_lock_version": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "model": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": ["action", "id", "expected_lock_version", "model"],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "action": {
+                                "type": "string",
+                                "enum": ["deployment.get"]
+                              }
+                            },
+                            "required": ["action"],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "action": {
+                                "type": "string",
+                                "enum": ["deployment.release.check"]
+                              },
+                              "tag": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "backup": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": ["action", "backup"],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "action": {
+                                "type": "string",
+                                "enum": ["deployment.upgrade"]
+                              },
+                              "key": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "candidate": {
+                                "type": "object",
+                                "properties": {
+                                  "release": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "images": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "name": {
+                                          "type": "string"
+                                        },
+                                        "reference": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": ["name", "reference"],
+                                      "additionalProperties": false
+                                    }
+                                  }
+                                },
+                                "required": ["release", "images"],
+                                "additionalProperties": false
+                              },
+                              "backup": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": ["action", "key", "candidate", "backup"],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "action": {
+                                "type": "string",
+                                "enum": ["deployment.log"]
+                              },
+                              "id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "cursor": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": ["action", "id"],
+                            "additionalProperties": false
+                          }
+                        ]
+                      }
+                    },
+                    "required": ["action", "principal", "operation"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": ["memory.conversation.list"]
+                      },
+                      "workspace": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "conversation": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": ["action", "workspace", "conversation"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": ["memory.conversation.read"]
+                      },
+                      "workspace": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "conversation": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "path": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": ["action", "workspace", "conversation", "path"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": ["memory.conversation.write"]
+                      },
+                      "workspace": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "conversation": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "path": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "content": {
+                        "type": "string"
+                      },
+                      "collection": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "id": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "version": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "workspace",
+                      "conversation",
+                      "path",
+                      "content",
+                      "collection",
+                      "id",
+                      "version"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": ["memory.conversation.delete"]
+                      },
+                      "workspace": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "conversation": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "path": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "collection": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "version": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": ["action", "workspace", "conversation", "path", "collection", "id", "version"],
                     "additionalProperties": false
                   },
                   {
@@ -26986,6 +28147,26 @@
       "Config.ExperimentalPatch": {
         "type": "object",
         "properties": {
+          "mcp_apps": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "env_secrets": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "webfetch": {
             "anyOf": [
               {
@@ -31958,6 +33139,26 @@
         "required": ["_tag", "machine", "message"],
         "additionalProperties": false
       },
+      "Mcp.AppCallResult": {
+        "type": "object",
+        "properties": {
+          "isError": {
+            "type": "boolean"
+          },
+          "content": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "structuredContent": {},
+          "_meta": {
+            "type": "object"
+          }
+        },
+        "required": ["isError", "content"],
+        "additionalProperties": false
+      },
       "Mcp.LocalConfigEncoded": {
         "type": "object",
         "properties": {
@@ -32155,6 +33356,75 @@
         },
         "required": ["resources", "templates"],
         "additionalProperties": false
+      },
+      "Mcp.ResourceContent": {
+        "type": "object",
+        "properties": {
+          "server": {
+            "type": "string"
+          },
+          "uri": {
+            "type": "string"
+          },
+          "contents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Mcp.ResourceContentPart"
+            }
+          }
+        },
+        "required": ["server", "uri", "contents"],
+        "additionalProperties": false
+      },
+      "Mcp.ResourceContentPart": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["text"]
+              },
+              "uri": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "mimeType": {
+                "type": "string"
+              },
+              "_meta": {
+                "type": "object"
+              }
+            },
+            "required": ["type", "uri", "text"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["blob"]
+              },
+              "uri": {
+                "type": "string"
+              },
+              "blob": {
+                "type": "string"
+              },
+              "mimeType": {
+                "type": "string"
+              },
+              "_meta": {
+                "type": "object"
+              }
+            },
+            "required": ["type", "uri", "blob"],
+            "additionalProperties": false
+          }
+        ]
       },
       "Mcp.ResourceTemplate": {
         "type": "object",
