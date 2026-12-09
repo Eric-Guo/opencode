@@ -1320,7 +1320,9 @@ on.effect("reports a non-directory remote working directory when spawn fails", (
         call("shell", { command: "pwd", workdir: "gpu:/not-a-dir" }),
       )
       expect(result.status).toBe("error")
-      expect(result.error?.message).toBe("Working directory is not a directory: /not-a-dir")
+      expect(result.error?.message).toBe(
+        "Unable to execute command: pwd: Working directory is not a directory: /not-a-dir",
+      )
       expect(worker.runs).toEqual([])
     }).pipe(Effect.provide(graph(tools)))
   }),
