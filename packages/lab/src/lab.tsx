@@ -4,8 +4,7 @@ import { createSignal, onCleanup } from "solid-js"
 import { render } from "solid-js/web"
 import { LabBrowser } from "../../app/src/lab/browser"
 import { loadLabCatalog, type PageModule } from "../../app/src/lab/catalog"
-import { PluginLab } from "./plugin"
-import { LabProviders } from "./providers"
+import { LabPlugin, LabProviders } from "./providers"
 
 // This origin uses the page mocks, so it can include the standalone dialog fixtures as well.
 const modules = import.meta.glob<PageModule>("../../{app,ui,session-ui,gui-plugins}/src/**/*.lab.tsx")
@@ -14,6 +13,12 @@ const sources = import.meta.glob<string>("../../{app,ui,session-ui,gui-plugins}/
   query: "?raw",
   import: "default",
 })
+
+// Browser tests can exercise Lab navigation and controls with a small catalog of real fixtures.
+const fixtures = new Set(new URLSearchParams(location.search).getAll("fixture"))
+const pages = fixtures.size
+  ? Object.fromEntries(Object.entries(modules).filter(([file]) => fixtures.has(file)))
+  : modules
 
 function StandaloneLab() {
   const readParams = () => Object.fromEntries(new URLSearchParams(location.search))
@@ -42,8 +47,8 @@ function StandaloneLab() {
             history.pushState(null, "", url)
             sync()
           }}
-          loadCatalog={() => loadLabCatalog(modules, sources)}
-          plugin={PluginLab}
+          loadCatalog={() => loadLabCatalog(pages, sources)}
+          plugin={LabPlugin}
         />
       </main>
     </LabProviders>
