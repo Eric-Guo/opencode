@@ -1096,6 +1096,8 @@ const EndpointExperimentalGenerateImage =
           n: input["n"],
           aspect: input["aspect"],
           resolution: input["resolution"],
+          providerOptions: input["providerOptions"],
+          mask: input["mask"],
         },
       }).pipe(
         Effect.mapError(mapClientError),
@@ -2734,7 +2736,13 @@ const adaptGroupConfig = (raw: RawClient["server.config"]) => ({
 const EndpointExperimentalConfigUpdate = (raw: RawClient["server.config"]) => (input?: ExperimentalConfigUpdateInput) =>
   preserveEffect<ExperimentalConfigUpdateOutput>()(
     raw["config.update"]({
-      payload: { shell: input?.["shell"], agents: input?.["agents"], experimental: input?.["experimental"] },
+      query: { location: input?.["location"], target: input?.["target"] },
+      payload: {
+        experimental: input?.["experimental"],
+        shell: input?.["shell"],
+        agents: input?.["agents"],
+        websearch: input?.["websearch"],
+      },
     }).pipe(Effect.mapError(mapClientError)),
   )
 
@@ -2762,7 +2770,9 @@ const EndpointAudioRecordingRelease = (raw: RawClient["server.audio"]) => (input
 const EndpointAudioRecordingStatus = (raw: RawClient["server.audio"]) => () =>
   preserveEffect<AudioRecordingStatusOutput>()(raw["audio.recording.status"]({}).pipe(Effect.mapError(mapClientError)))
 
-type AudioTranscriptionsRequest = Parameters<RawClient["server.audio"]["audio.transcriptions"]>[0]
+type AudioTranscriptionsRequest = Parameters<RawClient["server.audio"]["audio.transcriptions"]>[0] & {
+  readonly responseMode?: "decoded-only"
+}
 const EndpointAudioTranscriptions = (raw: RawClient["server.audio"]) => (input: AudioTranscriptionsInput) =>
   preserveEffect<AudioTranscriptionsOutput>()(
     raw["audio.transcriptions"]({
