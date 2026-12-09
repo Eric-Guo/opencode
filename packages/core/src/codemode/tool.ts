@@ -231,16 +231,16 @@ const description = (full: boolean, repl: boolean) =>
     repl
       ? "Persistent REPL: top-level variables, functions and classes persist across calls (redeclarable); keep reused data in variables instead of re-reading files or re-running commands."
       : "Each call is a fresh program; nothing carries over from earlier calls.",
-    'Keep the program syntactically valid. Single- and double-quoted strings cannot contain literal line breaks. For multiline shell commands or patches, build the text from ordinary quoted lines and join them with "\\n"; do not use an outer template literal when the text contains backticks or "${...}".',
+    'For multiline shell commands or patches, join quoted lines with "\\n". Avoid template literals around text containing backticks or "${...}".',
     full
       ? "`fetch` does HTTP; `Bun.file`, `Bun.write` and `Bun.Glob` replace Node's `fs`. No imports or timers (no `setTimeout` or sleep). All other external access is via `tools`."
       : "`fetch` does HTTP. No imports, direct filesystem access or timers (no `setTimeout` or sleep). All other external access is via `tools`.",
-    'Inside `execute`, call only tools listed in the Code Mode catalog instructions or returned by `search`, via `tools` with their exact paths and signatures; ignore tools shown outside that catalog, which this runtime lacks. Don\'t infer or normalize names; keep bracket notation like `tools.<namespace>["tool-name"](input)`.',
+    'Call only tools listed in the Code Mode catalog or returned by `search`. Use their exact paths and signatures, including bracket notation like `tools.<namespace>["tool-name"](input)`.',
     "Prefer an explicit `return`; if omitted, the final top-level expression becomes the result.",
     "Await every call whose completion matters; pending calls are interrupted when the script ends. Do as much as you can in one script: independent calls together with `Promise.allSettled`, dependent steps in order.",
     ...(full
       ? [
-          "If a script is still running after its timeout (2 minutes by default), it moves to the background and keeps going; `background: true` starts it there. Its result arrives later as a <background-result> message that wakes this session, even after your turn ends. Until then, do other work or end your turn. Don't poll, sleep, or run it again.",
+          "Scripts that exceed the timeout (default 2 minutes) keep running in the background. `background: true` starts them there. A <background-result> message wakes the session with the result. While it runs, do other work or end your turn. Avoid polling, sleeping, or rerunning the script.",
           // Only described with full Code Mode, where scripts can call write, edit and shell.
           "Put multi-line text in an input block and read it as `inputs.<name>`; nothing in it needs escaping. Pick a tag absent from the text and close with a line of just that tag, not a comment; for a trailing newline, leave an empty line before it.",
           "// @input: readme <<'END'",
