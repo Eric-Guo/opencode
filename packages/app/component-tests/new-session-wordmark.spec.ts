@@ -18,17 +18,24 @@ test("draws the wordmark as pins and stops animating once settled", async ({ mou
 
 test("knocks pins out from the panel but never from the composer", async ({ mount, page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" })
-  await mount("app-new-session-wordmark--pin-board")
-  await expect.poll(() => requestedFrames(page)).toBe(0)
-  const before = await pinPixel(page)
+  const root = await mount("app-new-session-wordmark--pin-board")
+  const panel = root.locator('[data-component="new-session"]')
+  const board = panel.locator('[data-slot="new-session-pins"]')
+  const panelHeight = await panel.evaluate((element) => getComputedStyle(element).height)
 
-  await page.locator('[data-component="composer"]').click()
-  await nextFrames(page, 2)
-  expect(await pinPixel(page)).toEqual(before)
+  // Loose pins can fall anywhere in the panel, so the canvas expands beyond the wordmark.
+  await expect(board).toBeVisible()
+  await expect(board).not.toHaveCSS("height", panelHeight)
 
-  const box = (await page.locator('[data-slot="wordmark-box"]').boundingBox())!
-  await page.mouse.click(box.x + box.width * PIN.x, box.y + box.height * PIN.y)
-  await expect.poll(() => pinPixel(page)).not.toEqual(before)
+  await panel.locator('[data-component="composer"]').click()
+  await expect(board).not.toHaveCSS("height", panelHeight)
+
+  const box = (await panel.locator('[data-slot="wordmark-box"]').boundingBox())!
+  await page.mouse.move(box.x + box.width * PIN.x, box.y + box.height * PIN.y)
+  // The board waits for release before reassembling, so the assertion can observe the loose pins under load.
+  await page.mouse.down()
+  await expect(board).toHaveCSS("height", panelHeight)
+  await page.mouse.up()
 })
 
 test("shows a static pin board with reduced motion", async ({ mount, page }) => {
