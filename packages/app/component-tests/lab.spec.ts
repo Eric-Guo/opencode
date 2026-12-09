@@ -1,7 +1,11 @@
 import { expect, test } from "../../lab/playwright/test"
 
+const docks = "../../app/src/session/composer/composer-docks.lab.tsx"
+
+const touch = "../../app/src/composer/composer-touch.lab.tsx"
+
 test("opens a page from the standalone Lab and previews its states", async ({ page }) => {
-  await page.goto("/")
+  await page.goto(`/?${new URLSearchParams([["fixture", docks], ["fixture", touch]])}`)
   await expect(page.getByRole("tree")).toBeVisible({ timeout: 30_000 })
   await page.getByRole("button", { name: /Search pages/ }).click()
 
@@ -14,7 +18,7 @@ test("opens a page from the standalone Lab and previews its states", async ({ pa
 })
 
 test("edits a page's state argument from the inspector", async ({ page }) => {
-  await page.goto("/?page=../../app/src/composer/composer-touch.lab.tsx")
+  await page.goto(`/?${new URLSearchParams({ fixture: touch, page: touch })}`)
   await page
     .getByRole("region", { name: "lab controls" })
     .getByRole("button", { name: "state", exact: true })
