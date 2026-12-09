@@ -266,6 +266,7 @@ const WireResult = Schema.toStandardSchemaV1(
     content: Schema.Array(Schema.Unknown),
     isError: Schema.optional(Schema.Boolean),
     structuredContent: Schema.optional(Schema.Unknown),
+    _meta: Schema.optional(Schema.Unknown),
   }),
 )
 const WirePrompt = Schema.toStandardSchemaV1(
@@ -1133,7 +1134,10 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
             })
             if (isInputRequiredResult(result)) throw new InputRequiredError({ server })
 
-            return toCallToolResult({ ...result, content: result.content.map(wireContent) }, true)
+            return toCallToolResult(
+              { ...result, content: result.content.map(wireContent) },
+              result.content.filter(isRecord),
+            )
           },
           catch: (error) => error,
         })
@@ -1315,15 +1319,15 @@ function negotiation(protocol: ConfigMCP.Protocol, timeoutMs: number): VersionNe
 }
 
 function toCallToolResult(
-  result: { isError?: boolean; structuredContent?: unknown; content: readonly WireContent[] },
-  preserve = false,
+  result: { isError?: boolean; structuredContent?: unknown; content: readonly WireContent[]; _meta?: unknown },
+  blocks?: CallToolResult["blocks"],
 ): CallToolResult {
   return {
     isError: result.isError === true,
     structured: result.structuredContent,
     ...(isRecord(result._meta) ? { meta: result._meta } : {}),
-    blocks: result.content,
-    ...(preserve ? { wireContent: result.content } : {}),
+    blocks: blocks ?? result.content,
+    ...(blocks ? { wireContent: result.content } : {}),
     content: result.content.flatMap((part): CallToolContent[] => {
       if (part.type === "text") return [{ type: "text", text: part.text }]
       if (part.type === "image" || part.type === "audio")
