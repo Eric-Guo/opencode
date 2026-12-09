@@ -30,7 +30,7 @@
     },
     "packages/7777": {
       "name": "@opencode/7777",
-      "version": "2.4.4",
+      "version": "2.5.0",
       "dependencies": {
         "@dnd-kit/abstract": "0.5.0",
         "@dnd-kit/dom": "0.5.0",
@@ -471,7 +471,7 @@
     },
     "packages/desktop-tab": {
       "name": "@opencode/desktop-tab",
-      "version": "2.4.4",
+      "version": "2.5.0",
       "dependencies": {
         "@opencode/client": "workspace:*",
         "@opencode/gui-plugins": "workspace:*",
@@ -646,7 +646,7 @@
     },
     "packages/nexus-runtime": {
       "name": "@opencode/nexus-runtime",
-      "version": "2.4.4",
+      "version": "2.5.0",
       "dependencies": {
         "@agentclientprotocol/sdk": "1.6.0",
         "@cybros/agent": "file:./vendor/cybros-agent-0.1.0-history-import.tgz",
@@ -680,7 +680,7 @@
     },
     "packages/nexus-ui": {
       "name": "@opencode/nexus-ui",
-      "version": "2.4.4",
+      "version": "2.5.0",
       "dependencies": {
         "@cybros/agent": "file:../nexus-runtime/vendor/cybros-agent-0.1.0-history-import.tgz",
         "@dnd-kit/abstract": "0.5.0",
@@ -731,7 +731,7 @@
     },
     "packages/plm-meeting": {
       "name": "@opencode/plm-meeting",
-      "version": "2.4.4",
+      "version": "2.5.0",
       "dependencies": {
         "@dnd-kit/abstract": "0.5.0",
         "@dnd-kit/dom": "0.5.0",
