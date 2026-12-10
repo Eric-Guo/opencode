@@ -14,8 +14,8 @@ type Assert<T extends Record<string, true>> = T
 type PromiseAI = Omit<Client, "dispose">
 type EffectAI = typeof ai
 // Effect values with no Promise counterpart: Promise tools throw instead of failing with `ToolFailure`, and `ai.loop`
-// runs their tools itself.
-type EffectOnly = "ToolFailure" | "ToolRuntime"
+// runs their tools itself. The Effect entrypoint also keeps the legacy LLM alias for Text.
+type EffectOnly = "ToolFailure" | "ToolRuntime" | "LLM"
 type Namespaces = "image" | "decision" | "embedding" | "video" | "speech" | "transcription"
 
 type Signatures<F> = F extends {
