@@ -992,7 +992,7 @@ test("a Go limit the session view missed shows from history once, even after lea
         },
       ],
       connected: ["opencode-go"],
-      default: { build: "opencode-go/glm-5-go" },
+      default: { providerID: model.providerID, modelID: model.id },
     }),
     seed: { tabs: [sessionID, otherID] },
     pageMessages: pageMessagesFrom({
