@@ -17,7 +17,8 @@ type PromiseAI = Omit<Client, "dispose" | typeof Symbol.asyncDispose>
 type EffectAI = typeof ai
 // Effect values with no Promise counterpart: Promise tools throw instead of failing with `ToolFailure`, `ai.loop`
 // runs their tools itself, and Effect Schema objects (`AIErrorReason`, `Media.*` schemas) are types-only on Promise.
-type EffectOnly = "ToolFailure" | "ToolRuntime" | "AIErrorReason"
+// The Effect entrypoint also keeps the legacy LLM alias for Text.
+type EffectOnly = "ToolFailure" | "ToolRuntime" | "AIErrorReason" | "LLM"
 type MediaEffectOnly = "AspectRatio" | "AssetEncoded" | "AssetSchema" | "ImageAssetSchema" | "Info" | "Kind" | "Source"
 type ApiEffectOnly = "with"
 type Namespaces = "image" | "decision" | "embedding" | "video" | "speech" | "transcription"
