@@ -1,3 +1,4 @@
+import type { SessionMessageAssistant, SessionStepFailed } from "@opencode/client/promise"
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import { isMac, NO_PROVIDER, SERVER, T0, expectPath, holdRoute, pageMessagesFrom, provider, sessionHref } from "../utils/app"
 import { mockWorkspace, openDraft, openSession } from "../utils/workspace"
@@ -501,7 +502,7 @@ test("with go_notices, a Go refusal's timeline line keeps Console's step after a
     "Your OpenCode Go subscription has ended. Get it back at https://opencode.ai/console/wrk_go/go?comeback=1."
 
   // The refusal as the session stored it, so it shows the same after the page reloads.
-  const refused = {
+  const refused: SessionMessageAssistant = {
     id: "msg_go_step_assistant",
     type: "assistant",
     agent: "build",
@@ -582,7 +583,7 @@ for (const width of [1440, 1024]) {
           },
         ],
         connected: ["opencode-go"],
-        default: { build: "opencode-go/glm-5-go" },
+        default: { providerID: model.providerID, modelID: model.id },
       }),
       pageMessages: () => ({
         items: [
@@ -597,10 +598,7 @@ for (const width of [1440, 1024]) {
 
     const message = "An active OpenCode Go subscription is required to use OpenCode Go models."
 
-    const failed = (
-      seq: number,
-      error: { type: string; message: string; status: number; retryAfterMs?: number; response: { body: string } },
-    ) => ({
+    const failed = (seq: number, error: SessionStepFailed["data"]["error"]): SessionStepFailed => ({
       id: `evt_go_notices_${seq}`,
       created: T0 + 1 + seq,
       type: "session.step.failed",
