@@ -44,6 +44,9 @@ export const languageModel: ProviderPackage.Definition<Settings & { readonly pro
   const image = model(modelID, { baseURL: connection.baseURL })
   const protocol = Protocol.make<ImageRequest, ImageResponse, ImageResponse, undefined>({
     id: "openai-images",
+    // The media route maps the image options when it builds the JSON or multipart request.
+    nativeKeys: [],
+    nativeField: "native",
     body: {
       from: Effect.fn("OpenAIImages.fromMessages")(function* (request) {
         // The Images API takes a prompt and explicit edit sources, not a conversation or agent instructions.
@@ -55,7 +58,6 @@ export const languageModel: ProviderPackage.Definition<Settings & { readonly pro
           model: { ...image, auth: request.model.auth },
           prompt,
           images: content.flatMap((part) => (part.type === "media" ? [part.media] : [])),
-          native: request.native,
           http: request.http,
         }
       }),
