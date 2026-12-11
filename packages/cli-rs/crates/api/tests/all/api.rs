@@ -123,6 +123,20 @@ fn optional_nullable_fields_keep_absent_and_null_apart() {
     assert!(serde_json::to_value(decode(json!({}))).unwrap().get("previous").is_none());
 }
 
+#[test]
+fn nexus_request_timeout_round_trips_as_a_json_number() {
+    for timeout in [None, Some(Value::Null), Some(json!(3)), Some(json!(3.5))] {
+        let mut request =
+            json!({ "action": "platform.request", "principal": "test", "path": "/test", "method": "GET" });
+        if let Some(timeout) = timeout {
+            request["timeout"] = timeout;
+        }
+        let decoded: ExperimentalNexusManageInputPayloadPlatformRequest =
+            serde_json::from_value(request.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), request);
+    }
+}
+
 #[tokio::test]
 async fn data_envelope_is_unwrapped() {
     let script = Script::new(200, "application/json", r#"{"data":{"ses_1":{"type":"busy"}}}"#);

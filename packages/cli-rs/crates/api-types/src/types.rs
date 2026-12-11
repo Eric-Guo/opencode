@@ -55,6 +55,16 @@ pub struct PairingSession {
 pub type ServerConnectOutput = PairingSession;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct MyTodoProject {
+    pub project_id: i64,
+    pub project_name: String,
+    pub work_package_id: i64,
+}
+
+/// Output of `Client::server_my_todo_projects`.
+pub type ServerMyTodoProjectsOutput = Vec<MyTodoProject>;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct LocationQueryInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub directory: Option<String>,
@@ -6029,6 +6039,8 @@ pub struct ExperimentalGenerateImageInput {
     pub n: Option<i64>,
     pub aspect: Option<GenerateImageAspect>,
     pub resolution: Option<String>,
+    pub provider_options: Option<IndexMap<String, serde_json::Value>>,
+    pub mask: Option<GenerateFile>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -8237,6 +8249,8 @@ pub struct Project {
     pub vcs: Option<ProjectVcs>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    #[serde(rename = "myTodo", default, skip_serializing_if = "Option::is_none")]
+    pub my_todo: Option<MyTodoProject>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<ProjectIcon>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -8254,6 +8268,7 @@ pub struct ProjectUpdateInput {
     pub project_id: ProjectID,
     pub canonical: Option<AbsolutePath>,
     pub name: Option<String>,
+    pub my_todo: Option<MyTodoProject>,
     pub icon: Option<ProjectIcon>,
     pub commands: Option<ProjectCommands>,
 }
@@ -8404,6 +8419,103 @@ pub struct PermissionReplyInput {
     pub request_id: PermissionID,
     pub decision: PermissionReply,
     pub message: Option<String>,
+}
+
+/// Input of `Client::file_archive`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FileArchiveInput {
+    pub location: Option<LocationQueryInput>,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct FileSystemArchiveEntry {
+    pub id: i64,
+    pub name: String,
+    pub directory: bool,
+    pub size: i64,
+    #[serde(rename = "compressedSize")]
+    pub compressed_size: i64,
+    pub encrypted: bool,
+    pub symlink: bool,
+    #[serde(rename = "compressionMethod")]
+    pub compression_method: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct FileSystemArchiveReady {
+    pub status: tag::Ready,
+    pub size: i64,
+    pub entries: Vec<FileSystemArchiveEntry>,
+}
+
+literal_enum! {
+FileSystemArchiveVariant2Status {
+    Invalid => "invalid",
+    Unsupported => "unsupported",
+    Limit => "limit",
+    Timeout => "timeout",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FileSystemArchiveVariant2 {
+    pub status: FileSystemArchiveVariant2Status,
+    pub size: i64,
+}
+
+/// `FileSystem.Archive`, tagged by `status`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum FileSystemArchive {
+    Ready(FileSystemArchiveReady),
+    Variant2(FileSystemArchiveVariant2),
+    /// A member this client does not know, kept as it arrived.
+    Unknown(serde_json::Value),
+}
+
+impl<'de> Deserialize<'de> for FileSystemArchive {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        crate::de::union(deserializer, Self::from_raw)
+    }
+}
+
+impl FileSystemArchive {
+    pub fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
+        match raw.field("status").as_str() {
+            Some("ready") => raw.variant().map(Self::Ready),
+            Some("invalid") | Some("unsupported") | Some("limit") | Some("timeout") => {
+                raw.variant().map(Self::Variant2)
+            }
+            _ => raw.unknown().map(Self::Unknown),
+        }
+    }
+}
+
+impl FileSystemArchive {
+    /// The `status` tag, also of an unknown member.
+    pub fn tag(&self) -> &str {
+        match self {
+            Self::Ready(value) => value.status.as_str(),
+            Self::Variant2(value) => value.status.as_str(),
+            Self::Unknown(value) => value.get("status").and_then(serde_json::Value::as_str).unwrap_or_default(),
+        }
+    }
+
+    /// The `size` field, also of an unknown member.
+    pub fn size(&self) -> i64 {
+        match self {
+            Self::Ready(value) => value.size,
+            Self::Variant2(value) => value.size,
+            Self::Unknown(value) => value.get("size").and_then(serde_json::Value::as_i64).unwrap_or_default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FileArchiveOutput {
+    pub location: LocationPublicRef,
+    pub data: FileSystemArchive,
 }
 
 /// Input of `Client::file_read`.
@@ -8964,6 +9076,8 @@ pub struct ProjectUpdatedData {
     pub vcs: Option<ProjectVcs>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    #[serde(rename = "myTodo", default, skip_serializing_if = "Option::is_none")]
+    pub my_todo: Option<MyTodoProject>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<ProjectIcon>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -13576,6 +13690,3229 @@ pub struct DebugAgentExecuteToolOutput {
     pub data: AgentToolResult,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusRunInputUntil {
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempts: Option<i64>,
+}
+
+/// Input of `Client::experimental_nexus_run`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalNexusRunInput {
+    pub key: String,
+    pub prompt: String,
+    pub workspace: Option<String>,
+    pub model: Option<String>,
+    pub runner: Option<Option<String>>,
+    pub agent: Option<String>,
+    pub instructions: Option<String>,
+    pub directory: Option<String>,
+    pub attachments: Option<Vec<String>>,
+    pub code_mode: Option<bool>,
+    pub timeout_ms: Option<i64>,
+    pub until: Option<ExperimentalNexusRunInputUntil>,
+}
+
+/// Output of `Client::experimental_nexus_run`.
+pub type ExperimentalNexusRunOutput = IndexMap<String, serde_json::Value>;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusExtensionsOutputItemCommandDetailsItem {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_schema: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusExtensionsOutputItemWebui {
+    pub version: String,
+    pub entry: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusExtensionsOutputItem {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub configuration_version: i64,
+    pub configuration_schema: serde_json::Value,
+    pub enabled: bool,
+    pub active: bool,
+    pub ready: bool,
+    pub restart_required: bool,
+    pub configuration: IndexMap<String, serde_json::Value>,
+    pub diagnostics: Vec<String>,
+    pub tools: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commands: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command_details: Option<Vec<ExperimentalNexusExtensionsOutputItemCommandDetailsItem>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agents: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requires: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_source: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub webui: Option<ExperimentalNexusExtensionsOutputItemWebui>,
+}
+
+/// Output of `Client::experimental_nexus_extensions`.
+pub type ExperimentalNexusExtensionsOutput = Vec<ExperimentalNexusExtensionsOutputItem>;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusConfigureExtensionInputOperationsItemSet {
+    pub op: tag::Set,
+    pub path: Vec<String>,
+    pub value: serde_json::Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusConfigureExtensionInputOperationsItemUnset {
+    pub op: tag::Unset,
+    pub path: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ExperimentalNexusConfigureExtensionInputOperationsItem {
+    Set(ExperimentalNexusConfigureExtensionInputOperationsItemSet),
+    Unset(ExperimentalNexusConfigureExtensionInputOperationsItemUnset),
+    /// A member this client does not know, kept as it arrived.
+    Unknown(serde_json::Value),
+}
+
+impl<'de> Deserialize<'de> for ExperimentalNexusConfigureExtensionInputOperationsItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        crate::de::union(deserializer, Self::from_raw)
+    }
+}
+
+impl ExperimentalNexusConfigureExtensionInputOperationsItem {
+    pub fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
+        match raw.field("op").as_str() {
+            Some("set") => raw.variant().map(Self::Set),
+            Some("unset") => raw.variant().map(Self::Unset),
+            _ => raw.unknown().map(Self::Unknown),
+        }
+    }
+}
+
+impl ExperimentalNexusConfigureExtensionInputOperationsItem {
+    /// The `op` tag, also of an unknown member.
+    pub fn tag(&self) -> &str {
+        match self {
+            Self::Set(value) => value.op.as_str(),
+            Self::Unset(value) => value.op.as_str(),
+            Self::Unknown(value) => value.get("op").and_then(serde_json::Value::as_str).unwrap_or_default(),
+        }
+    }
+
+    /// The `path` field, of the members that have it.
+    pub fn path(&self) -> Option<&[String]> {
+        match self {
+            Self::Set(value) => Some(value.path.as_slice()),
+            Self::Unset(value) => Some(value.path.as_slice()),
+            Self::Unknown(_) => None,
+        }
+    }
+}
+
+/// Input of `Client::experimental_nexus_configure_extension`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalNexusConfigureExtensionInput {
+    pub id: String,
+    pub enabled: Option<bool>,
+    pub operations: Option<Vec<ExperimentalNexusConfigureExtensionInputOperationsItem>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusConfigureExtensionOutput {
+    pub saved: bool,
+    pub applied: bool,
+    pub published: bool,
+    pub restart_required: bool,
+}
+
+literal_enum! {
+ExperimentalNexusStatusOutputState {
+    Unpaired => "unpaired",
+    Pairing => "pairing",
+    Connecting => "connecting",
+    Ready => "ready",
+    Error => "error",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusStatusOutputIdentity {
+    pub agent: String,
+    pub name: String,
+    pub runner: String,
+    pub workspace: String,
+    #[serde(rename = "workspaceName")]
+    pub workspace_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusStatusOutputPairing {
+    pub code: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct NexusExecutorStatusIssue {
+    pub r#type: String,
+    #[serde(default)]
+    pub code: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct NexusExecutorStatus {
+    pub running: bool,
+    pub in_flight: i64,
+    pub starting: i64,
+    pub startup_limit: i64,
+    pub claimed: i64,
+    pub swept: i64,
+    pub nudged: i64,
+    pub canceled: i64,
+    #[serde(default)]
+    pub issue: Option<NexusExecutorStatusIssue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExperimentalNexusStatusOutput {
+    pub origin: String,
+    pub model: String,
+    pub workspace: String,
+    pub directory: String,
+    pub state: ExperimentalNexusStatusOutputState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<ExperimentalNexusStatusOutputIdentity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pairing: Option<ExperimentalNexusStatusOutputPairing>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executor: Option<NexusExecutorStatus>,
+}
+
+/// Input of `Client::experimental_nexus_pair`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalNexusPairInput {
+    pub origin: String,
+    pub model: String,
+    pub workspace: String,
+    pub directory: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExperimentalNexusPairOutput {
+    pub origin: String,
+    pub model: String,
+    pub workspace: String,
+    pub directory: String,
+    pub state: ExperimentalNexusStatusOutputState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<ExperimentalNexusStatusOutputIdentity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pairing: Option<ExperimentalNexusStatusOutputPairing>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executor: Option<NexusExecutorStatus>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExperimentalNexusDisconnectOutput {
+    pub origin: String,
+    pub model: String,
+    pub workspace: String,
+    pub directory: String,
+    pub state: ExperimentalNexusStatusOutputState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<ExperimentalNexusStatusOutputIdentity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pairing: Option<ExperimentalNexusStatusOutputPairing>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executor: Option<NexusExecutorStatus>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusLoginOutput {
+    pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusAccountOutput2 {
+    pub id: String,
+    pub role: String,
+}
+
+/// Output of `Client::experimental_nexus_account`.
+pub type ExperimentalNexusAccountOutput = Option<ExperimentalNexusAccountOutput2>;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusOperatorInputOperationFilesBytes {
+    pub tool: tag::FilesBytes,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusOperatorInputOperationCheckpointRestore {
+    pub tool: tag::CheckpointRestore,
+    pub run: String,
+    pub task: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ExperimentalNexusOperatorInputOperation {
+    FilesBytes(ExperimentalNexusOperatorInputOperationFilesBytes),
+    CheckpointRestore(ExperimentalNexusOperatorInputOperationCheckpointRestore),
+    /// A member this client does not know, kept as it arrived.
+    Unknown(serde_json::Value),
+}
+
+impl<'de> Deserialize<'de> for ExperimentalNexusOperatorInputOperation {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        crate::de::union(deserializer, Self::from_raw)
+    }
+}
+
+impl ExperimentalNexusOperatorInputOperation {
+    pub fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
+        match raw.field("tool").as_str() {
+            Some("files_bytes") => raw.variant().map(Self::FilesBytes),
+            Some("checkpoint_restore") => raw.variant().map(Self::CheckpointRestore),
+            _ => raw.unknown().map(Self::Unknown),
+        }
+    }
+}
+
+impl ExperimentalNexusOperatorInputOperation {
+    /// The `tool` tag, also of an unknown member.
+    pub fn tag(&self) -> &str {
+        match self {
+            Self::FilesBytes(value) => value.tool.as_str(),
+            Self::CheckpointRestore(value) => value.tool.as_str(),
+            Self::Unknown(value) => value.get("tool").and_then(serde_json::Value::as_str).unwrap_or_default(),
+        }
+    }
+}
+
+/// Input of `Client::experimental_nexus_operator`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExperimentalNexusOperatorInput {
+    pub workspace: String,
+    pub conversation: String,
+    pub runner: String,
+    pub receipt: String,
+    pub operation: ExperimentalNexusOperatorInputOperation,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusOperatorOutput {
+    #[serde(default)]
+    pub upload: Option<String>,
+}
+
+literal_enum! {
+ExperimentalNexusManageInputPayloadInferenceCreateWorkload {
+    Decision => "decision",
+    TextGeneration => "text_generation",
+    Embedding => "embedding",
+    ImageGeneration => "image_generation",
+    SpeechGeneration => "speech_generation",
+    Transcription => "transcription",
+}
+}
+
+literal_enum! {
+ExperimentalNexusManageInputPayloadInferenceCreateModelSelectionSource {
+    Default => "default",
+    Inherited => "inherited",
+    Explicit => "explicit",
+}
+}
+
+literal_enum! {
+ExperimentalNexusManageInputPayloadInferenceCreateModelSelectionConstraint {
+    Any => "any",
+    Model => "model",
+    Provider => "provider",
+    Route => "route",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExperimentalNexusManageInputPayloadInferenceCreateModelSelection {
+    pub source: ExperimentalNexusManageInputPayloadInferenceCreateModelSelectionSource,
+    pub model: String,
+    pub constraint: ExperimentalNexusManageInputPayloadInferenceCreateModelSelectionConstraint,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub alternatives: Option<Option<Vec<String>>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadInferenceCreate {
+    pub action: tag::InferenceCreate,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<Option<String>>,
+    pub key: String,
+    pub model: String,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub workload: Option<Option<ExperimentalNexusManageInputPayloadInferenceCreateWorkload>>,
+    pub input: serde_json::Value,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub live: Option<Option<bool>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub configuration: Option<Option<IndexMap<String, serde_json::Value>>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub reasoning_enabled: Option<Option<bool>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub upload_public_ids: Option<Option<Vec<String>>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub billing_subject: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub fallback_models: Option<Option<Vec<String>>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub model_selection: Option<Option<ExperimentalNexusManageInputPayloadInferenceCreateModelSelection>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadInferenceList {
+    pub action: tag::InferenceList,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<Option<String>>,
+}
+
+literal_enum! {
+ExperimentalNexusManageInputPayloadVariant3Action {
+    InferenceSubscribe => "inference.subscribe",
+    InferenceUnsubscribe => "inference.unsubscribe",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExperimentalNexusManageInputPayloadVariant3 {
+    pub action: ExperimentalNexusManageInputPayloadVariant3Action,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<Option<String>>,
+    pub request: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadWorkspaceList {
+    pub action: tag::WorkspaceList,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadWorkspaceCreate {
+    pub action: tag::WorkspaceCreate,
+    pub name: String,
+    pub key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadWorkspaceUse {
+    pub action: tag::WorkspaceUse,
+    pub workspace: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadSettingsRead {
+    pub action: tag::SettingsRead,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadSettingsUpdatePatch {
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub default_model: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_models: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kernel_tools: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent_default: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adaptations: Option<String>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub adaptations_dir: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub conversation_title_model: Option<Option<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadSettingsUpdate {
+    pub action: tag::SettingsUpdate,
+    pub patch: ExperimentalNexusManageInputPayloadSettingsUpdatePatch,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadConnectionImport {
+    pub action: tag::ConnectionImport,
+    pub origin: String,
+    pub model: String,
+    pub workspace: String,
+    pub directory: String,
+    pub access_token: String,
+    pub executor_access_token: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPresetTools {
+    pub action: tag::PresetTools,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPresetList {
+    pub action: tag::PresetList,
+}
+
+literal_enum! {
+ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationModelMode {
+    Default => "default",
+    Follow => "follow",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationMcpDisabledConnectionsItemNexus {
+    pub source: tag::Nexus,
+    pub connection_public_id: String,
+    #[serde(flatten)]
+    pub extra: IndexMap<String, serde_json::Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationMcpDisabledConnectionsItemExecutor {
+    pub source: tag::Executor,
+    pub executor_public_id: String,
+    pub server_key: String,
+    #[serde(flatten)]
+    pub extra: IndexMap<String, serde_json::Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationMcpDisabledConnectionsItem {
+    Nexus(ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationMcpDisabledConnectionsItemNexus),
+    Executor(ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationMcpDisabledConnectionsItemExecutor),
+    /// A member this client does not know, kept as it arrived.
+    Unknown(serde_json::Value),
+}
+
+impl<'de> Deserialize<'de>
+    for ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationMcpDisabledConnectionsItem
+{
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        crate::de::union(deserializer, Self::from_raw)
+    }
+}
+
+impl ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationMcpDisabledConnectionsItem {
+    pub fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
+        match raw.field("source").as_str() {
+            Some("nexus") => raw.variant().map(Self::Nexus),
+            Some("executor") => raw.variant().map(Self::Executor),
+            _ => raw.unknown().map(Self::Unknown),
+        }
+    }
+}
+
+impl ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationMcpDisabledConnectionsItem {
+    /// The `source` tag, also of an unknown member.
+    pub fn tag(&self) -> &str {
+        match self {
+            Self::Nexus(value) => value.source.as_str(),
+            Self::Executor(value) => value.source.as_str(),
+            Self::Unknown(value) => value.get("source").and_then(serde_json::Value::as_str).unwrap_or_default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationMcpDisabledToolsItemNexus {
+    pub source: tag::Nexus,
+    pub connection_public_id: String,
+    pub tool_name: String,
+    #[serde(flatten)]
+    pub extra: IndexMap<String, serde_json::Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationMcpDisabledToolsItemExecutor {
+    pub source: tag::Executor,
+    pub executor_public_id: String,
+    pub server_key: String,
+    pub tool_name: String,
+    #[serde(flatten)]
+    pub extra: IndexMap<String, serde_json::Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationMcpDisabledToolsItem {
+    Nexus(ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationMcpDisabledToolsItemNexus),
+    Executor(ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationMcpDisabledToolsItemExecutor),
+    /// A member this client does not know, kept as it arrived.
+    Unknown(serde_json::Value),
+}
+
+impl<'de> Deserialize<'de> for ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationMcpDisabledToolsItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        crate::de::union(deserializer, Self::from_raw)
+    }
+}
+
+impl ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationMcpDisabledToolsItem {
+    pub fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
+        match raw.field("source").as_str() {
+            Some("nexus") => raw.variant().map(Self::Nexus),
+            Some("executor") => raw.variant().map(Self::Executor),
+            _ => raw.unknown().map(Self::Unknown),
+        }
+    }
+}
+
+impl ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationMcpDisabledToolsItem {
+    /// The `source` tag, also of an unknown member.
+    pub fn tag(&self) -> &str {
+        match self {
+            Self::Nexus(value) => value.source.as_str(),
+            Self::Executor(value) => value.source.as_str(),
+            Self::Unknown(value) => value.get("source").and_then(serde_json::Value::as_str).unwrap_or_default(),
+        }
+    }
+
+    /// The `tool_name` field, also of an unknown member.
+    pub fn tool_name(&self) -> &str {
+        match self {
+            Self::Nexus(value) => value.tool_name.as_str(),
+            Self::Executor(value) => value.tool_name.as_str(),
+            Self::Unknown(value) => value.get("tool_name").and_then(serde_json::Value::as_str).unwrap_or_default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationMcp {
+    pub disabled_connections:
+        Vec<ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationMcpDisabledConnectionsItem>,
+    pub disabled_tools: Vec<ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationMcpDisabledToolsItem>,
+    #[serde(flatten)]
+    pub extra: IndexMap<String, serde_json::Value>,
+}
+
+literal_enum! {
+ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationApprovalMode {
+    Bypass => "bypass",
+    Ask => "ask",
+    Rules => "rules",
+}
+}
+
+literal_enum! {
+ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationMemoryContextLimitBindingsItemName {
+    Conversation => "conversation",
+    Workspace => "workspace",
+    User => "user",
+    Agent => "agent",
+    Speaker => "speaker",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationMemoryContextLimitBindingsItemSource {
+    pub scope: ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationMemoryContextLimitBindingsItemName,
+}
+
+literal_enum! {
+ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationMemoryContextLimitBindingsItemAccess {
+    Read => "read",
+    ReadWrite => "read_write",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationMemoryContextLimitBindingsItem {
+    pub name: ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationMemoryContextLimitBindingsItemName,
+    pub source: ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationMemoryContextLimitBindingsItemSource,
+    pub access: ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationMemoryContextLimitBindingsItemAccess,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationMemoryContextLimit {
+    pub bindings: Vec<ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationMemoryContextLimitBindingsItem>,
+}
+
+literal_enum! {
+ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationConversationReach {
+    Workspace => "workspace",
+    Subtree => "subtree",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPresetCreateValueConfiguration {
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub system_prompt: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub model: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_mode: Option<ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationModelMode>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub fallback_models: Option<Option<Vec<String>>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub tools: Option<Option<Vec<String>>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub runner_tool_names: Option<Option<Vec<String>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp: Option<ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationMcp>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub prompt_template: Option<Option<IndexMap<String, serde_json::Value>>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub approval_mode: Option<Option<ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationApprovalMode>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub approval_rules: Option<Option<Vec<IndexMap<String, serde_json::Value>>>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub compaction_policy: Option<Option<IndexMap<String, serde_json::Value>>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub lifecycle_hooks: Option<Option<IndexMap<String, serde_json::Value>>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub memory_context_limit:
+        Option<Option<ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationMemoryContextLimit>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub conversation_reach:
+        Option<Option<ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationConversationReach>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPresetCreateValue {
+    pub name: String,
+    pub description: String,
+    pub configuration: ExperimentalNexusManageInputPayloadPresetCreateValueConfiguration,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPresetCreate {
+    pub action: tag::PresetCreate,
+    pub value: ExperimentalNexusManageInputPayloadPresetCreateValue,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPresetReplace {
+    pub action: tag::PresetReplace,
+    pub id: String,
+    pub value: ExperimentalNexusManageInputPayloadPresetCreateValue,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPresetDuplicate {
+    pub action: tag::PresetDuplicate,
+    pub id: String,
+    pub name: String,
+}
+
+literal_enum! {
+ExperimentalNexusManageInputPayloadVariant15Action {
+    PresetRead => "preset.read",
+    PresetRemove => "preset.remove",
+    PresetUnpublish => "preset.unpublish",
+    PresetSelectMain => "preset.select-main",
+    PresetSelectDefaultBot => "preset.select-default-bot",
+    PresetExport => "preset.export",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExperimentalNexusManageInputPayloadVariant15 {
+    pub action: ExperimentalNexusManageInputPayloadVariant15Action,
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPresetPublishRole {
+    pub name: String,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPresetPublish {
+    pub action: tag::PresetPublish,
+    pub id: String,
+    pub role: ExperimentalNexusManageInputPayloadPresetPublishRole,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPresetImport {
+    pub action: tag::PresetImport,
+    pub value: ExperimentalNexusManageInputPayloadPresetCreateValue,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPresetImportProject {
+    pub action: tag::PresetImportProject,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub names: Option<Vec<String>>,
+}
+
+literal_enum! {
+ExperimentalNexusManageInputPayloadPresetImportDocumentFormat {
+    Md => "md",
+    Json => "json",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExperimentalNexusManageInputPayloadPresetImportDocument {
+    pub action: tag::PresetImportDocument,
+    pub content: String,
+    pub format: ExperimentalNexusManageInputPayloadPresetImportDocumentFormat,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filename: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExperimentalNexusManageInputPayloadPresetExportDocument {
+    pub action: tag::PresetExportDocument,
+    pub id: String,
+    pub format: ExperimentalNexusManageInputPayloadPresetImportDocumentFormat,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPresetDefaults {
+    pub action: tag::PresetDefaults,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub main_preset_public_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_bot_preset_public_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadBotList {
+    pub action: tag::BotList,
+}
+
+literal_enum! {
+ExperimentalNexusManageInputPayloadBotCreateSettingsAudience {
+    Owner => "owner",
+    External => "external",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadBotCreateSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<ExperimentalNexusManageInputPayloadBotCreateSettingsAudience>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub home_workspace_public_id: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset_public_id: Option<String>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub welcome_message: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadBotCreate {
+    pub action: tag::BotCreate,
+    pub name: String,
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    pub settings: ExperimentalNexusManageInputPayloadBotCreateSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadBotConfigure {
+    pub action: tag::BotConfigure,
+    pub id: String,
+    pub settings: ExperimentalNexusManageInputPayloadBotCreateSettings,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadBotDuplicate {
+    pub action: tag::BotDuplicate,
+    pub id: String,
+    pub name: String,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<ExperimentalNexusManageInputPayloadBotCreateSettingsAudience>,
+}
+
+literal_enum! {
+ExperimentalNexusManageInputPayloadBotSubmitDelivery {
+    Queue => "queue",
+    Steer => "steer",
+    SteerNow => "steer_now",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadBotSubmit {
+    pub action: tag::BotSubmit,
+    pub id: String,
+    pub workspace: String,
+    pub conversation: String,
+    pub key: String,
+    pub text: String,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub model: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<ExperimentalNexusManageInputPayloadBotSubmitDelivery>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observe: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deliver_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_steering_run_public_id: Option<String>,
+}
+
+literal_enum! {
+ExperimentalNexusManageInputPayloadVariant27Action {
+    BotRead => "bot.read",
+    BotRemove => "bot.remove",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExperimentalNexusManageInputPayloadVariant27 {
+    pub action: ExperimentalNexusManageInputPayloadVariant27Action,
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadBotHistory {
+    pub action: tag::BotHistory,
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
+literal_enum! {
+ExperimentalNexusManageInputPayloadVariant29Action {
+    BotCurrent => "bot.current",
+    BotNew => "bot.new",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExperimentalNexusManageInputPayloadVariant29 {
+    pub action: ExperimentalNexusManageInputPayloadVariant29Action,
+    pub id: String,
+    pub key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadBotWorkspace {
+    pub action: tag::BotWorkspace,
+    pub id: String,
+    pub key: String,
+    pub workspace: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadBotResume {
+    pub action: tag::BotResume,
+    pub id: String,
+    pub key: String,
+    pub conversation: String,
+    pub workspace: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadBotFork {
+    pub action: tag::BotFork,
+    pub id: String,
+    pub key: String,
+    pub conversation: String,
+    pub workspace: String,
+    pub turn: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant: Option<String>,
+}
+
+literal_enum! {
+ExperimentalNexusManageInputPayloadVariant33Action {
+    AcpList => "acp.list",
+    AcpSessions => "acp.sessions",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExperimentalNexusManageInputPayloadVariant33 {
+    pub action: ExperimentalNexusManageInputPayloadVariant33Action,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadAcpProbe {
+    pub action: tag::AcpProbe,
+    pub agent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workdir: Option<String>,
+}
+
+literal_enum! {
+ExperimentalNexusManageInputPayloadVariant35Action {
+    AcpKill => "acp.kill",
+    AcpLogs => "acp.logs",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExperimentalNexusManageInputPayloadVariant35 {
+    pub action: ExperimentalNexusManageInputPayloadVariant35Action,
+    pub session: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadAcpRelease {
+    pub action: tag::AcpRelease,
+    pub workspace: String,
+    pub conversation: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadApplicationAccepted {
+    pub action: tag::ApplicationAccepted,
+    pub workspace: String,
+    pub conversation: String,
+    pub input: String,
+    pub text: String,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub model: Option<Option<String>>,
+    pub replayed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadApplicationSkills {
+    pub action: tag::ApplicationSkills,
+}
+
+literal_enum! {
+ExperimentalNexusManageInputPayloadApplicationMemoryFormat {
+    Text => "text",
+    Json => "json",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadApplicationMemory {
+    pub action: tag::ApplicationMemory,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<Option<String>>,
+    pub conversation: String,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<Option<String>>,
+    pub command: String,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub format: Option<Option<ExperimentalNexusManageInputPayloadApplicationMemoryFormat>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadApplicationApprove {
+    pub action: tag::ApplicationApprove,
+    pub workspace: String,
+    pub conversation: String,
+    pub run: String,
+    pub task: String,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub always: Option<Option<bool>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPersonaRead {
+    pub action: tag::PersonaRead,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPersonaReset {
+    pub action: tag::PersonaReset,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPersonaWrite {
+    pub action: tag::PersonaWrite,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadApplicationOpenEnvironment {
+    pub root: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directories: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadApplicationOpen {
+    pub action: tag::ApplicationOpen,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<Option<String>>,
+    pub key: String,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub model: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub title: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub runner: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub environment: Option<Option<ExperimentalNexusManageInputPayloadApplicationOpenEnvironment>>,
+}
+
+literal_enum! {
+ExperimentalNexusManageInputPayloadVariant45Action {
+    ApplicationPrepare => "application.prepare",
+    ApplicationSubmit => "application.submit",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadVariant45Until {
+    pub command: String,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub attempts: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub directory: Option<Option<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExperimentalNexusManageInputPayloadVariant45 {
+    pub action: ExperimentalNexusManageInputPayloadVariant45Action,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub addressed: Option<Option<bool>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub answering_user_public_id: Option<Option<String>>,
+    pub key: String,
+    pub workspace: String,
+    pub conversation: String,
+    pub text: String,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<Option<Vec<String>>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub until: Option<Option<ExperimentalNexusManageInputPayloadVariant45Until>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub model: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub preset: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub approval: Option<Option<ExperimentalNexusManageInputPayloadPresetCreateValueConfigurationApprovalMode>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub target: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<Option<ExperimentalNexusManageInputPayloadBotSubmitDelivery>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadApplicationResult {
+    pub action: tag::ApplicationResult,
+    pub workspace: String,
+    pub conversation: String,
+    pub input: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadExtensionList {
+    pub action: tag::ExtensionList,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadExtensionAsset {
+    pub action: tag::ExtensionAsset,
+    pub id: String,
+    pub version: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadApplicationDefaults {
+    pub action: tag::ApplicationDefaults,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadApplicationOperation {
+    pub action: tag::ApplicationOperation,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<Option<String>>,
+    pub operation: serde_json::Value,
+}
+
+literal_enum! {
+ExperimentalNexusManageInputPayloadPlatformRequestMethod {
+    GET => "GET",
+    POST => "POST",
+    PUT => "PUT",
+    PATCH => "PATCH",
+    DELETE => "DELETE",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExperimentalNexusManageInputPayloadPlatformRequest {
+    pub action: tag::PlatformRequest,
+    pub principal: String,
+    pub path: String,
+    pub method: ExperimentalNexusManageInputPayloadPlatformRequestMethod,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub body: Option<Option<serde_json::Value>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub key: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub headers: Option<Option<IndexMap<String, String>>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::de::double_option",
+        serialize_with = "crate::ser::double_option_number",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub timeout: Option<Option<f64>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub response: Option<Option<bool>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderList {
+    pub action: tag::ProviderList,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderConfiguration {
+    pub action: tag::ProviderConfiguration,
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderLane {
+    pub action: tag::ProviderLane,
+    pub id: String,
+    #[serde(default)]
+    pub expected_lock_version: Option<i64>,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderKeyInstall {
+    pub action: tag::ProviderKeyInstall,
+    pub id: String,
+    pub api_key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderKeyRemove {
+    pub action: tag::ProviderKeyRemove,
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderAuthorizationStart {
+    pub action: tag::ProviderAuthorizationStart,
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderAuthorizationClear {
+    pub action: tag::ProviderAuthorizationClear,
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderAuthorizationSession {
+    pub action: tag::ProviderAuthorizationSession,
+    pub id: String,
+    pub session: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderDefinitionSet {
+    pub action: tag::ProviderDefinitionSet,
+    pub id: String,
+    #[serde(default)]
+    pub expected_lock_version: Option<i64>,
+    pub definition: IndexMap<String, serde_json::Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderDefinitionReset {
+    pub action: tag::ProviderDefinitionReset,
+    pub id: String,
+    #[serde(default)]
+    pub expected_lock_version: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderModelsDiscover {
+    pub action: tag::ProviderModelsDiscover,
+    pub id: String,
+    #[serde(default)]
+    pub expected_lock_version: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderModelSet {
+    pub action: tag::ProviderModelSet,
+    pub id: String,
+    #[serde(default)]
+    pub expected_lock_version: Option<i64>,
+    pub model: String,
+    pub definition: IndexMap<String, serde_json::Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderModelReset {
+    pub action: tag::ProviderModelReset,
+    pub id: String,
+    #[serde(default)]
+    pub expected_lock_version: Option<i64>,
+    pub model: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderModelRemove {
+    pub action: tag::ProviderModelRemove,
+    pub id: String,
+    #[serde(default)]
+    pub expected_lock_version: Option<i64>,
+    pub model: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderModelVisibility {
+    pub action: tag::ProviderModelVisibility,
+    pub id: String,
+    #[serde(default)]
+    pub expected_lock_version: Option<i64>,
+    pub model: String,
+    pub visible: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderModelAvailability {
+    pub action: tag::ProviderModelAvailability,
+    pub id: String,
+    #[serde(default)]
+    pub expected_lock_version: Option<i64>,
+    pub model: String,
+    pub available: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderModelTest {
+    pub action: tag::ProviderModelTest,
+    pub id: String,
+    #[serde(default)]
+    pub expected_lock_version: Option<i64>,
+    pub model: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPlatformCommandOperationDeploymentGet {
+    pub action: tag::DeploymentGet,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPlatformCommandOperationDeploymentReleaseCheck {
+    pub action: tag::DeploymentReleaseCheck,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub tag: Option<Option<String>>,
+    pub backup: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPlatformCommandOperationDeploymentUpgradeCandidateImagesItem {
+    pub name: String,
+    pub reference: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPlatformCommandOperationDeploymentUpgradeCandidate {
+    pub release: String,
+    pub images: Vec<ExperimentalNexusManageInputPayloadPlatformCommandOperationDeploymentUpgradeCandidateImagesItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPlatformCommandOperationDeploymentUpgrade {
+    pub action: tag::DeploymentUpgrade,
+    pub key: String,
+    pub candidate: ExperimentalNexusManageInputPayloadPlatformCommandOperationDeploymentUpgradeCandidate,
+    pub backup: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadPlatformCommandOperationDeploymentLog {
+    pub action: tag::DeploymentLog,
+    pub id: String,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<Option<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ExperimentalNexusManageInputPayloadPlatformCommandOperation {
+    ProviderList(ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderList),
+    ProviderConfiguration(ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderConfiguration),
+    ProviderLane(ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderLane),
+    ProviderKeyInstall(ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderKeyInstall),
+    ProviderKeyRemove(ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderKeyRemove),
+    ProviderAuthorizationStart(ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderAuthorizationStart),
+    ProviderAuthorizationClear(ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderAuthorizationClear),
+    ProviderAuthorizationSession(
+        ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderAuthorizationSession,
+    ),
+    ProviderDefinitionSet(ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderDefinitionSet),
+    ProviderDefinitionReset(ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderDefinitionReset),
+    ProviderModelsDiscover(ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderModelsDiscover),
+    ProviderModelSet(ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderModelSet),
+    ProviderModelReset(ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderModelReset),
+    ProviderModelRemove(ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderModelRemove),
+    ProviderModelVisibility(ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderModelVisibility),
+    ProviderModelAvailability(ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderModelAvailability),
+    ProviderModelTest(ExperimentalNexusManageInputPayloadPlatformCommandOperationProviderModelTest),
+    DeploymentGet(ExperimentalNexusManageInputPayloadPlatformCommandOperationDeploymentGet),
+    DeploymentReleaseCheck(ExperimentalNexusManageInputPayloadPlatformCommandOperationDeploymentReleaseCheck),
+    DeploymentUpgrade(ExperimentalNexusManageInputPayloadPlatformCommandOperationDeploymentUpgrade),
+    DeploymentLog(ExperimentalNexusManageInputPayloadPlatformCommandOperationDeploymentLog),
+    /// A member this client does not know, kept as it arrived.
+    Unknown(serde_json::Value),
+}
+
+impl<'de> Deserialize<'de> for ExperimentalNexusManageInputPayloadPlatformCommandOperation {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        crate::de::union(deserializer, Self::from_raw)
+    }
+}
+
+impl ExperimentalNexusManageInputPayloadPlatformCommandOperation {
+    pub fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
+        match raw.field("action").as_str() {
+            Some("provider.list") => raw.variant().map(Self::ProviderList),
+            Some("provider.configuration") => raw.variant().map(Self::ProviderConfiguration),
+            Some("provider.lane") => raw.variant().map(Self::ProviderLane),
+            Some("provider.key.install") => raw.variant().map(Self::ProviderKeyInstall),
+            Some("provider.key.remove") => raw.variant().map(Self::ProviderKeyRemove),
+            Some("provider.authorization.start") => raw.variant().map(Self::ProviderAuthorizationStart),
+            Some("provider.authorization.clear") => raw.variant().map(Self::ProviderAuthorizationClear),
+            Some("provider.authorization.session") => raw.variant().map(Self::ProviderAuthorizationSession),
+            Some("provider.definition.set") => raw.variant().map(Self::ProviderDefinitionSet),
+            Some("provider.definition.reset") => raw.variant().map(Self::ProviderDefinitionReset),
+            Some("provider.models.discover") => raw.variant().map(Self::ProviderModelsDiscover),
+            Some("provider.model.set") => raw.variant().map(Self::ProviderModelSet),
+            Some("provider.model.reset") => raw.variant().map(Self::ProviderModelReset),
+            Some("provider.model.remove") => raw.variant().map(Self::ProviderModelRemove),
+            Some("provider.model.visibility") => raw.variant().map(Self::ProviderModelVisibility),
+            Some("provider.model.availability") => raw.variant().map(Self::ProviderModelAvailability),
+            Some("provider.model.test") => raw.variant().map(Self::ProviderModelTest),
+            Some("deployment.get") => raw.variant().map(Self::DeploymentGet),
+            Some("deployment.release.check") => raw.variant().map(Self::DeploymentReleaseCheck),
+            Some("deployment.upgrade") => raw.variant().map(Self::DeploymentUpgrade),
+            Some("deployment.log") => raw.variant().map(Self::DeploymentLog),
+            _ => raw.unknown().map(Self::Unknown),
+        }
+    }
+}
+
+impl ExperimentalNexusManageInputPayloadPlatformCommandOperation {
+    /// The `action` tag, also of an unknown member.
+    pub fn tag(&self) -> &str {
+        match self {
+            Self::ProviderList(value) => value.action.as_str(),
+            Self::ProviderConfiguration(value) => value.action.as_str(),
+            Self::ProviderLane(value) => value.action.as_str(),
+            Self::ProviderKeyInstall(value) => value.action.as_str(),
+            Self::ProviderKeyRemove(value) => value.action.as_str(),
+            Self::ProviderAuthorizationStart(value) => value.action.as_str(),
+            Self::ProviderAuthorizationClear(value) => value.action.as_str(),
+            Self::ProviderAuthorizationSession(value) => value.action.as_str(),
+            Self::ProviderDefinitionSet(value) => value.action.as_str(),
+            Self::ProviderDefinitionReset(value) => value.action.as_str(),
+            Self::ProviderModelsDiscover(value) => value.action.as_str(),
+            Self::ProviderModelSet(value) => value.action.as_str(),
+            Self::ProviderModelReset(value) => value.action.as_str(),
+            Self::ProviderModelRemove(value) => value.action.as_str(),
+            Self::ProviderModelVisibility(value) => value.action.as_str(),
+            Self::ProviderModelAvailability(value) => value.action.as_str(),
+            Self::ProviderModelTest(value) => value.action.as_str(),
+            Self::DeploymentGet(value) => value.action.as_str(),
+            Self::DeploymentReleaseCheck(value) => value.action.as_str(),
+            Self::DeploymentUpgrade(value) => value.action.as_str(),
+            Self::DeploymentLog(value) => value.action.as_str(),
+            Self::Unknown(value) => value.get("action").and_then(serde_json::Value::as_str).unwrap_or_default(),
+        }
+    }
+
+    /// The `id` field, of the members that have it.
+    pub fn id(&self) -> Option<&str> {
+        match self {
+            Self::ProviderConfiguration(value) => Some(value.id.as_str()),
+            Self::ProviderLane(value) => Some(value.id.as_str()),
+            Self::ProviderKeyInstall(value) => Some(value.id.as_str()),
+            Self::ProviderKeyRemove(value) => Some(value.id.as_str()),
+            Self::ProviderAuthorizationStart(value) => Some(value.id.as_str()),
+            Self::ProviderAuthorizationClear(value) => Some(value.id.as_str()),
+            Self::ProviderAuthorizationSession(value) => Some(value.id.as_str()),
+            Self::ProviderDefinitionSet(value) => Some(value.id.as_str()),
+            Self::ProviderDefinitionReset(value) => Some(value.id.as_str()),
+            Self::ProviderModelsDiscover(value) => Some(value.id.as_str()),
+            Self::ProviderModelSet(value) => Some(value.id.as_str()),
+            Self::ProviderModelReset(value) => Some(value.id.as_str()),
+            Self::ProviderModelRemove(value) => Some(value.id.as_str()),
+            Self::ProviderModelVisibility(value) => Some(value.id.as_str()),
+            Self::ProviderModelAvailability(value) => Some(value.id.as_str()),
+            Self::ProviderModelTest(value) => Some(value.id.as_str()),
+            Self::DeploymentLog(value) => Some(value.id.as_str()),
+            Self::ProviderList(_)
+            | Self::DeploymentGet(_)
+            | Self::DeploymentReleaseCheck(_)
+            | Self::DeploymentUpgrade(_)
+            | Self::Unknown(_) => None,
+        }
+    }
+
+    /// The `expected_lock_version` field, of the members that have it.
+    pub fn expected_lock_version(&self) -> Option<i64> {
+        match self {
+            Self::ProviderLane(value) => value.expected_lock_version,
+            Self::ProviderDefinitionSet(value) => value.expected_lock_version,
+            Self::ProviderDefinitionReset(value) => value.expected_lock_version,
+            Self::ProviderModelsDiscover(value) => value.expected_lock_version,
+            Self::ProviderModelSet(value) => value.expected_lock_version,
+            Self::ProviderModelReset(value) => value.expected_lock_version,
+            Self::ProviderModelRemove(value) => value.expected_lock_version,
+            Self::ProviderModelVisibility(value) => value.expected_lock_version,
+            Self::ProviderModelAvailability(value) => value.expected_lock_version,
+            Self::ProviderModelTest(value) => value.expected_lock_version,
+            Self::ProviderList(_)
+            | Self::ProviderConfiguration(_)
+            | Self::ProviderKeyInstall(_)
+            | Self::ProviderKeyRemove(_)
+            | Self::ProviderAuthorizationStart(_)
+            | Self::ProviderAuthorizationClear(_)
+            | Self::ProviderAuthorizationSession(_)
+            | Self::DeploymentGet(_)
+            | Self::DeploymentReleaseCheck(_)
+            | Self::DeploymentUpgrade(_)
+            | Self::DeploymentLog(_)
+            | Self::Unknown(_) => None,
+        }
+    }
+
+    /// The `definition` field, of the members that have it.
+    pub fn definition(&self) -> Option<&IndexMap<String, serde_json::Value>> {
+        match self {
+            Self::ProviderDefinitionSet(value) => Some(&value.definition),
+            Self::ProviderModelSet(value) => Some(&value.definition),
+            Self::ProviderList(_)
+            | Self::ProviderConfiguration(_)
+            | Self::ProviderLane(_)
+            | Self::ProviderKeyInstall(_)
+            | Self::ProviderKeyRemove(_)
+            | Self::ProviderAuthorizationStart(_)
+            | Self::ProviderAuthorizationClear(_)
+            | Self::ProviderAuthorizationSession(_)
+            | Self::ProviderDefinitionReset(_)
+            | Self::ProviderModelsDiscover(_)
+            | Self::ProviderModelReset(_)
+            | Self::ProviderModelRemove(_)
+            | Self::ProviderModelVisibility(_)
+            | Self::ProviderModelAvailability(_)
+            | Self::ProviderModelTest(_)
+            | Self::DeploymentGet(_)
+            | Self::DeploymentReleaseCheck(_)
+            | Self::DeploymentUpgrade(_)
+            | Self::DeploymentLog(_)
+            | Self::Unknown(_) => None,
+        }
+    }
+
+    /// The `model` field, of the members that have it.
+    pub fn model(&self) -> Option<&str> {
+        match self {
+            Self::ProviderModelSet(value) => Some(value.model.as_str()),
+            Self::ProviderModelReset(value) => Some(value.model.as_str()),
+            Self::ProviderModelRemove(value) => Some(value.model.as_str()),
+            Self::ProviderModelVisibility(value) => Some(value.model.as_str()),
+            Self::ProviderModelAvailability(value) => Some(value.model.as_str()),
+            Self::ProviderModelTest(value) => Some(value.model.as_str()),
+            Self::ProviderList(_)
+            | Self::ProviderConfiguration(_)
+            | Self::ProviderLane(_)
+            | Self::ProviderKeyInstall(_)
+            | Self::ProviderKeyRemove(_)
+            | Self::ProviderAuthorizationStart(_)
+            | Self::ProviderAuthorizationClear(_)
+            | Self::ProviderAuthorizationSession(_)
+            | Self::ProviderDefinitionSet(_)
+            | Self::ProviderDefinitionReset(_)
+            | Self::ProviderModelsDiscover(_)
+            | Self::DeploymentGet(_)
+            | Self::DeploymentReleaseCheck(_)
+            | Self::DeploymentUpgrade(_)
+            | Self::DeploymentLog(_)
+            | Self::Unknown(_) => None,
+        }
+    }
+
+    /// The `backup` field, of the members that have it.
+    pub fn backup(&self) -> Option<bool> {
+        match self {
+            Self::DeploymentReleaseCheck(value) => Some(value.backup),
+            Self::DeploymentUpgrade(value) => Some(value.backup),
+            Self::ProviderList(_)
+            | Self::ProviderConfiguration(_)
+            | Self::ProviderLane(_)
+            | Self::ProviderKeyInstall(_)
+            | Self::ProviderKeyRemove(_)
+            | Self::ProviderAuthorizationStart(_)
+            | Self::ProviderAuthorizationClear(_)
+            | Self::ProviderAuthorizationSession(_)
+            | Self::ProviderDefinitionSet(_)
+            | Self::ProviderDefinitionReset(_)
+            | Self::ProviderModelsDiscover(_)
+            | Self::ProviderModelSet(_)
+            | Self::ProviderModelReset(_)
+            | Self::ProviderModelRemove(_)
+            | Self::ProviderModelVisibility(_)
+            | Self::ProviderModelAvailability(_)
+            | Self::ProviderModelTest(_)
+            | Self::DeploymentGet(_)
+            | Self::DeploymentLog(_)
+            | Self::Unknown(_) => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExperimentalNexusManageInputPayloadPlatformCommand {
+    pub action: tag::PlatformCommand,
+    pub principal: String,
+    pub operation: ExperimentalNexusManageInputPayloadPlatformCommandOperation,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadMemoryConversationList {
+    pub action: tag::MemoryConversationList,
+    pub workspace: String,
+    pub conversation: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadMemoryConversationRead {
+    pub action: tag::MemoryConversationRead,
+    pub workspace: String,
+    pub conversation: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadMemoryConversationWrite {
+    pub action: tag::MemoryConversationWrite,
+    pub workspace: String,
+    pub conversation: String,
+    pub path: String,
+    pub content: String,
+    #[serde(default)]
+    pub collection: Option<String>,
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub version: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadMemoryConversationDelete {
+    pub action: tag::MemoryConversationDelete,
+    pub workspace: String,
+    pub conversation: String,
+    pub path: String,
+    pub collection: String,
+    pub id: String,
+    pub version: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadLoginDevice {
+    pub action: tag::LoginDevice,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadExtensionConfigureChange {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operations: Option<Vec<ExperimentalNexusConfigureExtensionInputOperationsItem>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadExtensionConfigure {
+    pub action: tag::ExtensionConfigure,
+    pub change: ExperimentalNexusManageInputPayloadExtensionConfigureChange,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadExtensionCall {
+    pub action: tag::ExtensionCall,
+    pub name: String,
+    pub input: serde_json::Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadScheduleList {
+    pub action: tag::ScheduleList,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub after: Option<Option<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadMemoryCollections {
+    pub action: tag::MemoryCollections,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<Option<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadScheduleDefaults {
+    pub action: tag::ScheduleDefaults,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<Option<String>>,
+    pub conversation: String,
+}
+
+literal_enum! {
+ExperimentalNexusManageInputPayloadScheduleCreateWake {
+    Auto => "auto",
+    Passive => "passive",
+}
+}
+
+literal_enum! {
+ExperimentalNexusManageInputPayloadScheduleCreateApproval {
+    Ask => "ask",
+    Rules => "rules",
+    Bypass => "bypass",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadScheduleCreateRuleOnce {
+    pub kind: tag::Once,
+    pub run_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadScheduleCreateRuleInterval {
+    pub kind: tag::Interval,
+    pub starts_at: String,
+    pub every_seconds: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadScheduleCreateRuleDaily {
+    pub kind: tag::Daily,
+    pub local_time: String,
+    pub time_zone: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ExperimentalNexusManageInputPayloadScheduleCreateRule {
+    Once(ExperimentalNexusManageInputPayloadScheduleCreateRuleOnce),
+    Interval(ExperimentalNexusManageInputPayloadScheduleCreateRuleInterval),
+    Daily(ExperimentalNexusManageInputPayloadScheduleCreateRuleDaily),
+    /// A member this client does not know, kept as it arrived.
+    Unknown(serde_json::Value),
+}
+
+impl<'de> Deserialize<'de> for ExperimentalNexusManageInputPayloadScheduleCreateRule {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        crate::de::union(deserializer, Self::from_raw)
+    }
+}
+
+impl ExperimentalNexusManageInputPayloadScheduleCreateRule {
+    pub fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
+        match raw.field("kind").as_str() {
+            Some("once") => raw.variant().map(Self::Once),
+            Some("interval") => raw.variant().map(Self::Interval),
+            Some("daily") => raw.variant().map(Self::Daily),
+            _ => raw.unknown().map(Self::Unknown),
+        }
+    }
+}
+
+impl ExperimentalNexusManageInputPayloadScheduleCreateRule {
+    /// The `kind` tag, also of an unknown member.
+    pub fn tag(&self) -> &str {
+        match self {
+            Self::Once(value) => value.kind.as_str(),
+            Self::Interval(value) => value.kind.as_str(),
+            Self::Daily(value) => value.kind.as_str(),
+            Self::Unknown(value) => value.get("kind").and_then(serde_json::Value::as_str).unwrap_or_default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExperimentalNexusManageInputPayloadScheduleCreate {
+    pub action: tag::ScheduleCreate,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub model: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub reasoning_enabled: Option<Option<bool>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub fallback_models: Option<Option<Vec<String>>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub tool_names: Option<Option<Vec<String>>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub wake: Option<Option<ExperimentalNexusManageInputPayloadScheduleCreateWake>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub approval: Option<Option<ExperimentalNexusManageInputPayloadScheduleCreateApproval>>,
+    pub conversation: String,
+    pub key: String,
+    pub prompt: String,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub name: Option<Option<String>>,
+    pub rule: ExperimentalNexusManageInputPayloadScheduleCreateRule,
+}
+
+literal_enum! {
+ExperimentalNexusManageInputPayloadRoutineCreateDoes {
+    Act => "act",
+    CheckIn => "check_in",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExperimentalNexusManageInputPayloadRoutineCreate {
+    pub action: tag::RoutineCreate,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub model: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub reasoning_enabled: Option<Option<bool>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub fallback_models: Option<Option<Vec<String>>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub tool_names: Option<Option<Vec<String>>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub approval: Option<Option<ExperimentalNexusManageInputPayloadScheduleCreateApproval>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub key: Option<Option<String>>,
+    pub what: String,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub does: Option<Option<ExperimentalNexusManageInputPayloadRoutineCreateDoes>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub name: Option<Option<String>>,
+    pub rule: ExperimentalNexusManageInputPayloadScheduleCreateRule,
+}
+
+literal_enum! {
+ExperimentalNexusManageInputPayloadVariant65Action {
+    SchedulePause => "schedule.pause",
+    ScheduleResume => "schedule.resume",
+    ScheduleCancel => "schedule.cancel",
+    ScheduleRun => "schedule.run",
+    ScheduleRead => "schedule.read",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExperimentalNexusManageInputPayloadVariant65 {
+    pub action: ExperimentalNexusManageInputPayloadVariant65Action,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<Option<String>>,
+    pub conversation: String,
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadScheduleExecutions {
+    pub action: tag::ScheduleExecutions,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<Option<String>>,
+    pub conversation: String,
+    pub id: String,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub after: Option<Option<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadScheduleUpdate {
+    pub action: tag::ScheduleUpdate,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub model: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub reasoning_enabled: Option<Option<bool>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub fallback_models: Option<Option<Vec<String>>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub tool_names: Option<Option<Vec<String>>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub wake: Option<Option<ExperimentalNexusManageInputPayloadScheduleCreateWake>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<Option<String>>,
+    pub conversation: String,
+    pub id: String,
+    pub version: i64,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub name: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub approval: Option<Option<ExperimentalNexusManageInputPayloadScheduleCreateApproval>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub rule: Option<Option<ExperimentalNexusManageInputPayloadScheduleCreateRule>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadMemoryCreate {
+    pub action: tag::MemoryCreate,
+    pub name: String,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<Option<String>>,
+}
+
+literal_enum! {
+ExperimentalNexusManageInputPayloadVariant69Action {
+    MemoryList => "memory.list",
+    MemoryRead => "memory.read",
+    MemoryGrep => "memory.grep",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExperimentalNexusManageInputPayloadVariant69 {
+    pub action: ExperimentalNexusManageInputPayloadVariant69Action,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<Option<String>>,
+    pub collection: String,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub path: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<Option<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadMemoryWrite {
+    pub action: tag::MemoryWrite,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<Option<String>>,
+    pub collection: String,
+    pub path: String,
+    pub content: String,
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub version: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusManageInputPayloadMemoryDelete {
+    pub action: tag::MemoryDelete,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<Option<String>>,
+    pub collection: String,
+    pub path: String,
+    pub id: String,
+    pub version: i64,
+}
+
+literal_enum! {
+ExperimentalNexusManageInputPayloadVariant72Action {
+    MemoryArchive => "memory.archive",
+    MemoryRestore => "memory.restore",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExperimentalNexusManageInputPayloadVariant72 {
+    pub action: ExperimentalNexusManageInputPayloadVariant72Action,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<Option<String>>,
+    pub collection: String,
+    pub version: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ExperimentalNexusManageInputPayload {
+    InferenceCreate(ExperimentalNexusManageInputPayloadInferenceCreate),
+    InferenceList(ExperimentalNexusManageInputPayloadInferenceList),
+    Variant3(ExperimentalNexusManageInputPayloadVariant3),
+    WorkspaceList(ExperimentalNexusManageInputPayloadWorkspaceList),
+    WorkspaceCreate(ExperimentalNexusManageInputPayloadWorkspaceCreate),
+    WorkspaceUse(ExperimentalNexusManageInputPayloadWorkspaceUse),
+    SettingsRead(ExperimentalNexusManageInputPayloadSettingsRead),
+    SettingsUpdate(ExperimentalNexusManageInputPayloadSettingsUpdate),
+    ConnectionImport(ExperimentalNexusManageInputPayloadConnectionImport),
+    PresetTools(ExperimentalNexusManageInputPayloadPresetTools),
+    PresetList(ExperimentalNexusManageInputPayloadPresetList),
+    PresetCreate(ExperimentalNexusManageInputPayloadPresetCreate),
+    PresetReplace(ExperimentalNexusManageInputPayloadPresetReplace),
+    PresetDuplicate(ExperimentalNexusManageInputPayloadPresetDuplicate),
+    Variant15(ExperimentalNexusManageInputPayloadVariant15),
+    PresetPublish(ExperimentalNexusManageInputPayloadPresetPublish),
+    PresetImport(ExperimentalNexusManageInputPayloadPresetImport),
+    PresetImportProject(ExperimentalNexusManageInputPayloadPresetImportProject),
+    PresetImportDocument(ExperimentalNexusManageInputPayloadPresetImportDocument),
+    PresetExportDocument(ExperimentalNexusManageInputPayloadPresetExportDocument),
+    PresetDefaults(ExperimentalNexusManageInputPayloadPresetDefaults),
+    BotList(ExperimentalNexusManageInputPayloadBotList),
+    BotCreate(ExperimentalNexusManageInputPayloadBotCreate),
+    BotConfigure(ExperimentalNexusManageInputPayloadBotConfigure),
+    BotDuplicate(ExperimentalNexusManageInputPayloadBotDuplicate),
+    BotSubmit(ExperimentalNexusManageInputPayloadBotSubmit),
+    Variant27(ExperimentalNexusManageInputPayloadVariant27),
+    BotHistory(ExperimentalNexusManageInputPayloadBotHistory),
+    Variant29(ExperimentalNexusManageInputPayloadVariant29),
+    BotWorkspace(ExperimentalNexusManageInputPayloadBotWorkspace),
+    BotResume(ExperimentalNexusManageInputPayloadBotResume),
+    BotFork(ExperimentalNexusManageInputPayloadBotFork),
+    Variant33(ExperimentalNexusManageInputPayloadVariant33),
+    AcpProbe(ExperimentalNexusManageInputPayloadAcpProbe),
+    Variant35(ExperimentalNexusManageInputPayloadVariant35),
+    AcpRelease(ExperimentalNexusManageInputPayloadAcpRelease),
+    ApplicationAccepted(ExperimentalNexusManageInputPayloadApplicationAccepted),
+    ApplicationSkills(ExperimentalNexusManageInputPayloadApplicationSkills),
+    ApplicationMemory(ExperimentalNexusManageInputPayloadApplicationMemory),
+    ApplicationApprove(ExperimentalNexusManageInputPayloadApplicationApprove),
+    PersonaRead(ExperimentalNexusManageInputPayloadPersonaRead),
+    PersonaReset(ExperimentalNexusManageInputPayloadPersonaReset),
+    PersonaWrite(ExperimentalNexusManageInputPayloadPersonaWrite),
+    ApplicationOpen(ExperimentalNexusManageInputPayloadApplicationOpen),
+    Variant45(ExperimentalNexusManageInputPayloadVariant45),
+    ApplicationResult(ExperimentalNexusManageInputPayloadApplicationResult),
+    ExtensionList(ExperimentalNexusManageInputPayloadExtensionList),
+    ExtensionAsset(ExperimentalNexusManageInputPayloadExtensionAsset),
+    ApplicationDefaults(ExperimentalNexusManageInputPayloadApplicationDefaults),
+    ApplicationOperation(ExperimentalNexusManageInputPayloadApplicationOperation),
+    PlatformRequest(ExperimentalNexusManageInputPayloadPlatformRequest),
+    PlatformCommand(ExperimentalNexusManageInputPayloadPlatformCommand),
+    MemoryConversationList(ExperimentalNexusManageInputPayloadMemoryConversationList),
+    MemoryConversationRead(ExperimentalNexusManageInputPayloadMemoryConversationRead),
+    MemoryConversationWrite(ExperimentalNexusManageInputPayloadMemoryConversationWrite),
+    MemoryConversationDelete(ExperimentalNexusManageInputPayloadMemoryConversationDelete),
+    LoginDevice(ExperimentalNexusManageInputPayloadLoginDevice),
+    ExtensionConfigure(ExperimentalNexusManageInputPayloadExtensionConfigure),
+    ExtensionCall(ExperimentalNexusManageInputPayloadExtensionCall),
+    ScheduleList(ExperimentalNexusManageInputPayloadScheduleList),
+    MemoryCollections(ExperimentalNexusManageInputPayloadMemoryCollections),
+    ScheduleDefaults(ExperimentalNexusManageInputPayloadScheduleDefaults),
+    ScheduleCreate(ExperimentalNexusManageInputPayloadScheduleCreate),
+    RoutineCreate(ExperimentalNexusManageInputPayloadRoutineCreate),
+    Variant65(ExperimentalNexusManageInputPayloadVariant65),
+    ScheduleExecutions(ExperimentalNexusManageInputPayloadScheduleExecutions),
+    ScheduleUpdate(ExperimentalNexusManageInputPayloadScheduleUpdate),
+    MemoryCreate(ExperimentalNexusManageInputPayloadMemoryCreate),
+    Variant69(ExperimentalNexusManageInputPayloadVariant69),
+    MemoryWrite(ExperimentalNexusManageInputPayloadMemoryWrite),
+    MemoryDelete(ExperimentalNexusManageInputPayloadMemoryDelete),
+    Variant72(ExperimentalNexusManageInputPayloadVariant72),
+    /// A member this client does not know, kept as it arrived.
+    Unknown(serde_json::Value),
+}
+
+impl<'de> Deserialize<'de> for ExperimentalNexusManageInputPayload {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        crate::de::union(deserializer, Self::from_raw)
+    }
+}
+
+impl ExperimentalNexusManageInputPayload {
+    pub fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
+        match raw.field("action").as_str() {
+            Some("inference.create") => raw.variant().map(Self::InferenceCreate),
+            Some("inference.list") => raw.variant().map(Self::InferenceList),
+            Some("inference.subscribe") | Some("inference.unsubscribe") => raw.variant().map(Self::Variant3),
+            Some("workspace.list") => raw.variant().map(Self::WorkspaceList),
+            Some("workspace.create") => raw.variant().map(Self::WorkspaceCreate),
+            Some("workspace.use") => raw.variant().map(Self::WorkspaceUse),
+            Some("settings.read") => raw.variant().map(Self::SettingsRead),
+            Some("settings.update") => raw.variant().map(Self::SettingsUpdate),
+            Some("connection.import") => raw.variant().map(Self::ConnectionImport),
+            Some("preset.tools") => raw.variant().map(Self::PresetTools),
+            Some("preset.list") => raw.variant().map(Self::PresetList),
+            Some("preset.create") => raw.variant().map(Self::PresetCreate),
+            Some("preset.replace") => raw.variant().map(Self::PresetReplace),
+            Some("preset.duplicate") => raw.variant().map(Self::PresetDuplicate),
+            Some("preset.read")
+            | Some("preset.remove")
+            | Some("preset.unpublish")
+            | Some("preset.select-main")
+            | Some("preset.select-default-bot")
+            | Some("preset.export") => raw.variant().map(Self::Variant15),
+            Some("preset.publish") => raw.variant().map(Self::PresetPublish),
+            Some("preset.import") => raw.variant().map(Self::PresetImport),
+            Some("preset.import-project") => raw.variant().map(Self::PresetImportProject),
+            Some("preset.import-document") => raw.variant().map(Self::PresetImportDocument),
+            Some("preset.export-document") => raw.variant().map(Self::PresetExportDocument),
+            Some("preset.defaults") => raw.variant().map(Self::PresetDefaults),
+            Some("bot.list") => raw.variant().map(Self::BotList),
+            Some("bot.create") => raw.variant().map(Self::BotCreate),
+            Some("bot.configure") => raw.variant().map(Self::BotConfigure),
+            Some("bot.duplicate") => raw.variant().map(Self::BotDuplicate),
+            Some("bot.submit") => raw.variant().map(Self::BotSubmit),
+            Some("bot.read") | Some("bot.remove") => raw.variant().map(Self::Variant27),
+            Some("bot.history") => raw.variant().map(Self::BotHistory),
+            Some("bot.current") | Some("bot.new") => raw.variant().map(Self::Variant29),
+            Some("bot.workspace") => raw.variant().map(Self::BotWorkspace),
+            Some("bot.resume") => raw.variant().map(Self::BotResume),
+            Some("bot.fork") => raw.variant().map(Self::BotFork),
+            Some("acp.list") | Some("acp.sessions") => raw.variant().map(Self::Variant33),
+            Some("acp.probe") => raw.variant().map(Self::AcpProbe),
+            Some("acp.kill") | Some("acp.logs") => raw.variant().map(Self::Variant35),
+            Some("acp.release") => raw.variant().map(Self::AcpRelease),
+            Some("application.accepted") => raw.variant().map(Self::ApplicationAccepted),
+            Some("application.skills") => raw.variant().map(Self::ApplicationSkills),
+            Some("application.memory") => raw.variant().map(Self::ApplicationMemory),
+            Some("application.approve") => raw.variant().map(Self::ApplicationApprove),
+            Some("persona.read") => raw.variant().map(Self::PersonaRead),
+            Some("persona.reset") => raw.variant().map(Self::PersonaReset),
+            Some("persona.write") => raw.variant().map(Self::PersonaWrite),
+            Some("application.open") => raw.variant().map(Self::ApplicationOpen),
+            Some("application.prepare") | Some("application.submit") => raw.variant().map(Self::Variant45),
+            Some("application.result") => raw.variant().map(Self::ApplicationResult),
+            Some("extension.list") => raw.variant().map(Self::ExtensionList),
+            Some("extension.asset") => raw.variant().map(Self::ExtensionAsset),
+            Some("application.defaults") => raw.variant().map(Self::ApplicationDefaults),
+            Some("application.operation") => raw.variant().map(Self::ApplicationOperation),
+            Some("platform.request") => raw.variant().map(Self::PlatformRequest),
+            Some("platform.command") => raw.variant().map(Self::PlatformCommand),
+            Some("memory.conversation.list") => raw.variant().map(Self::MemoryConversationList),
+            Some("memory.conversation.read") => raw.variant().map(Self::MemoryConversationRead),
+            Some("memory.conversation.write") => raw.variant().map(Self::MemoryConversationWrite),
+            Some("memory.conversation.delete") => raw.variant().map(Self::MemoryConversationDelete),
+            Some("login.device") => raw.variant().map(Self::LoginDevice),
+            Some("extension.configure") => raw.variant().map(Self::ExtensionConfigure),
+            Some("extension.call") => raw.variant().map(Self::ExtensionCall),
+            Some("schedule.list") => raw.variant().map(Self::ScheduleList),
+            Some("memory.collections") => raw.variant().map(Self::MemoryCollections),
+            Some("schedule.defaults") => raw.variant().map(Self::ScheduleDefaults),
+            Some("schedule.create") => raw.variant().map(Self::ScheduleCreate),
+            Some("routine.create") => raw.variant().map(Self::RoutineCreate),
+            Some("schedule.pause")
+            | Some("schedule.resume")
+            | Some("schedule.cancel")
+            | Some("schedule.run")
+            | Some("schedule.read") => raw.variant().map(Self::Variant65),
+            Some("schedule.executions") => raw.variant().map(Self::ScheduleExecutions),
+            Some("schedule.update") => raw.variant().map(Self::ScheduleUpdate),
+            Some("memory.create") => raw.variant().map(Self::MemoryCreate),
+            Some("memory.list") | Some("memory.read") | Some("memory.grep") => raw.variant().map(Self::Variant69),
+            Some("memory.write") => raw.variant().map(Self::MemoryWrite),
+            Some("memory.delete") => raw.variant().map(Self::MemoryDelete),
+            Some("memory.archive") | Some("memory.restore") => raw.variant().map(Self::Variant72),
+            _ => raw.unknown().map(Self::Unknown),
+        }
+    }
+}
+
+impl ExperimentalNexusManageInputPayload {
+    /// The `action` tag, also of an unknown member.
+    pub fn tag(&self) -> &str {
+        match self {
+            Self::InferenceCreate(value) => value.action.as_str(),
+            Self::InferenceList(value) => value.action.as_str(),
+            Self::Variant3(value) => value.action.as_str(),
+            Self::WorkspaceList(value) => value.action.as_str(),
+            Self::WorkspaceCreate(value) => value.action.as_str(),
+            Self::WorkspaceUse(value) => value.action.as_str(),
+            Self::SettingsRead(value) => value.action.as_str(),
+            Self::SettingsUpdate(value) => value.action.as_str(),
+            Self::ConnectionImport(value) => value.action.as_str(),
+            Self::PresetTools(value) => value.action.as_str(),
+            Self::PresetList(value) => value.action.as_str(),
+            Self::PresetCreate(value) => value.action.as_str(),
+            Self::PresetReplace(value) => value.action.as_str(),
+            Self::PresetDuplicate(value) => value.action.as_str(),
+            Self::Variant15(value) => value.action.as_str(),
+            Self::PresetPublish(value) => value.action.as_str(),
+            Self::PresetImport(value) => value.action.as_str(),
+            Self::PresetImportProject(value) => value.action.as_str(),
+            Self::PresetImportDocument(value) => value.action.as_str(),
+            Self::PresetExportDocument(value) => value.action.as_str(),
+            Self::PresetDefaults(value) => value.action.as_str(),
+            Self::BotList(value) => value.action.as_str(),
+            Self::BotCreate(value) => value.action.as_str(),
+            Self::BotConfigure(value) => value.action.as_str(),
+            Self::BotDuplicate(value) => value.action.as_str(),
+            Self::BotSubmit(value) => value.action.as_str(),
+            Self::Variant27(value) => value.action.as_str(),
+            Self::BotHistory(value) => value.action.as_str(),
+            Self::Variant29(value) => value.action.as_str(),
+            Self::BotWorkspace(value) => value.action.as_str(),
+            Self::BotResume(value) => value.action.as_str(),
+            Self::BotFork(value) => value.action.as_str(),
+            Self::Variant33(value) => value.action.as_str(),
+            Self::AcpProbe(value) => value.action.as_str(),
+            Self::Variant35(value) => value.action.as_str(),
+            Self::AcpRelease(value) => value.action.as_str(),
+            Self::ApplicationAccepted(value) => value.action.as_str(),
+            Self::ApplicationSkills(value) => value.action.as_str(),
+            Self::ApplicationMemory(value) => value.action.as_str(),
+            Self::ApplicationApprove(value) => value.action.as_str(),
+            Self::PersonaRead(value) => value.action.as_str(),
+            Self::PersonaReset(value) => value.action.as_str(),
+            Self::PersonaWrite(value) => value.action.as_str(),
+            Self::ApplicationOpen(value) => value.action.as_str(),
+            Self::Variant45(value) => value.action.as_str(),
+            Self::ApplicationResult(value) => value.action.as_str(),
+            Self::ExtensionList(value) => value.action.as_str(),
+            Self::ExtensionAsset(value) => value.action.as_str(),
+            Self::ApplicationDefaults(value) => value.action.as_str(),
+            Self::ApplicationOperation(value) => value.action.as_str(),
+            Self::PlatformRequest(value) => value.action.as_str(),
+            Self::PlatformCommand(value) => value.action.as_str(),
+            Self::MemoryConversationList(value) => value.action.as_str(),
+            Self::MemoryConversationRead(value) => value.action.as_str(),
+            Self::MemoryConversationWrite(value) => value.action.as_str(),
+            Self::MemoryConversationDelete(value) => value.action.as_str(),
+            Self::LoginDevice(value) => value.action.as_str(),
+            Self::ExtensionConfigure(value) => value.action.as_str(),
+            Self::ExtensionCall(value) => value.action.as_str(),
+            Self::ScheduleList(value) => value.action.as_str(),
+            Self::MemoryCollections(value) => value.action.as_str(),
+            Self::ScheduleDefaults(value) => value.action.as_str(),
+            Self::ScheduleCreate(value) => value.action.as_str(),
+            Self::RoutineCreate(value) => value.action.as_str(),
+            Self::Variant65(value) => value.action.as_str(),
+            Self::ScheduleExecutions(value) => value.action.as_str(),
+            Self::ScheduleUpdate(value) => value.action.as_str(),
+            Self::MemoryCreate(value) => value.action.as_str(),
+            Self::Variant69(value) => value.action.as_str(),
+            Self::MemoryWrite(value) => value.action.as_str(),
+            Self::MemoryDelete(value) => value.action.as_str(),
+            Self::Variant72(value) => value.action.as_str(),
+            Self::Unknown(value) => value.get("action").and_then(serde_json::Value::as_str).unwrap_or_default(),
+        }
+    }
+
+    /// The `value` field, of the members that have it.
+    pub fn value(&self) -> Option<&ExperimentalNexusManageInputPayloadPresetCreateValue> {
+        match self {
+            Self::PresetCreate(value) => Some(&value.value),
+            Self::PresetReplace(value) => Some(&value.value),
+            Self::PresetImport(value) => Some(&value.value),
+            Self::InferenceCreate(_)
+            | Self::InferenceList(_)
+            | Self::Variant3(_)
+            | Self::WorkspaceList(_)
+            | Self::WorkspaceCreate(_)
+            | Self::WorkspaceUse(_)
+            | Self::SettingsRead(_)
+            | Self::SettingsUpdate(_)
+            | Self::ConnectionImport(_)
+            | Self::PresetTools(_)
+            | Self::PresetList(_)
+            | Self::PresetDuplicate(_)
+            | Self::Variant15(_)
+            | Self::PresetPublish(_)
+            | Self::PresetImportProject(_)
+            | Self::PresetImportDocument(_)
+            | Self::PresetExportDocument(_)
+            | Self::PresetDefaults(_)
+            | Self::BotList(_)
+            | Self::BotCreate(_)
+            | Self::BotConfigure(_)
+            | Self::BotDuplicate(_)
+            | Self::BotSubmit(_)
+            | Self::Variant27(_)
+            | Self::BotHistory(_)
+            | Self::Variant29(_)
+            | Self::BotWorkspace(_)
+            | Self::BotResume(_)
+            | Self::BotFork(_)
+            | Self::Variant33(_)
+            | Self::AcpProbe(_)
+            | Self::Variant35(_)
+            | Self::AcpRelease(_)
+            | Self::ApplicationAccepted(_)
+            | Self::ApplicationSkills(_)
+            | Self::ApplicationMemory(_)
+            | Self::ApplicationApprove(_)
+            | Self::PersonaRead(_)
+            | Self::PersonaReset(_)
+            | Self::PersonaWrite(_)
+            | Self::ApplicationOpen(_)
+            | Self::Variant45(_)
+            | Self::ApplicationResult(_)
+            | Self::ExtensionList(_)
+            | Self::ExtensionAsset(_)
+            | Self::ApplicationDefaults(_)
+            | Self::ApplicationOperation(_)
+            | Self::PlatformRequest(_)
+            | Self::PlatformCommand(_)
+            | Self::MemoryConversationList(_)
+            | Self::MemoryConversationRead(_)
+            | Self::MemoryConversationWrite(_)
+            | Self::MemoryConversationDelete(_)
+            | Self::LoginDevice(_)
+            | Self::ExtensionConfigure(_)
+            | Self::ExtensionCall(_)
+            | Self::ScheduleList(_)
+            | Self::MemoryCollections(_)
+            | Self::ScheduleDefaults(_)
+            | Self::ScheduleCreate(_)
+            | Self::RoutineCreate(_)
+            | Self::Variant65(_)
+            | Self::ScheduleExecutions(_)
+            | Self::ScheduleUpdate(_)
+            | Self::MemoryCreate(_)
+            | Self::Variant69(_)
+            | Self::MemoryWrite(_)
+            | Self::MemoryDelete(_)
+            | Self::Variant72(_)
+            | Self::Unknown(_) => None,
+        }
+    }
+
+    /// The `value.name` field, of the members that have it.
+    pub fn value_name(&self) -> Option<&str> {
+        match self {
+            Self::PresetCreate(value) => Some(value.value.name.as_str()),
+            Self::PresetReplace(value) => Some(value.value.name.as_str()),
+            Self::PresetImport(value) => Some(value.value.name.as_str()),
+            Self::InferenceCreate(_)
+            | Self::InferenceList(_)
+            | Self::Variant3(_)
+            | Self::WorkspaceList(_)
+            | Self::WorkspaceCreate(_)
+            | Self::WorkspaceUse(_)
+            | Self::SettingsRead(_)
+            | Self::SettingsUpdate(_)
+            | Self::ConnectionImport(_)
+            | Self::PresetTools(_)
+            | Self::PresetList(_)
+            | Self::PresetDuplicate(_)
+            | Self::Variant15(_)
+            | Self::PresetPublish(_)
+            | Self::PresetImportProject(_)
+            | Self::PresetImportDocument(_)
+            | Self::PresetExportDocument(_)
+            | Self::PresetDefaults(_)
+            | Self::BotList(_)
+            | Self::BotCreate(_)
+            | Self::BotConfigure(_)
+            | Self::BotDuplicate(_)
+            | Self::BotSubmit(_)
+            | Self::Variant27(_)
+            | Self::BotHistory(_)
+            | Self::Variant29(_)
+            | Self::BotWorkspace(_)
+            | Self::BotResume(_)
+            | Self::BotFork(_)
+            | Self::Variant33(_)
+            | Self::AcpProbe(_)
+            | Self::Variant35(_)
+            | Self::AcpRelease(_)
+            | Self::ApplicationAccepted(_)
+            | Self::ApplicationSkills(_)
+            | Self::ApplicationMemory(_)
+            | Self::ApplicationApprove(_)
+            | Self::PersonaRead(_)
+            | Self::PersonaReset(_)
+            | Self::PersonaWrite(_)
+            | Self::ApplicationOpen(_)
+            | Self::Variant45(_)
+            | Self::ApplicationResult(_)
+            | Self::ExtensionList(_)
+            | Self::ExtensionAsset(_)
+            | Self::ApplicationDefaults(_)
+            | Self::ApplicationOperation(_)
+            | Self::PlatformRequest(_)
+            | Self::PlatformCommand(_)
+            | Self::MemoryConversationList(_)
+            | Self::MemoryConversationRead(_)
+            | Self::MemoryConversationWrite(_)
+            | Self::MemoryConversationDelete(_)
+            | Self::LoginDevice(_)
+            | Self::ExtensionConfigure(_)
+            | Self::ExtensionCall(_)
+            | Self::ScheduleList(_)
+            | Self::MemoryCollections(_)
+            | Self::ScheduleDefaults(_)
+            | Self::ScheduleCreate(_)
+            | Self::RoutineCreate(_)
+            | Self::Variant65(_)
+            | Self::ScheduleExecutions(_)
+            | Self::ScheduleUpdate(_)
+            | Self::MemoryCreate(_)
+            | Self::Variant69(_)
+            | Self::MemoryWrite(_)
+            | Self::MemoryDelete(_)
+            | Self::Variant72(_)
+            | Self::Unknown(_) => None,
+        }
+    }
+
+    /// The `value.description` field, of the members that have it.
+    pub fn value_description(&self) -> Option<&str> {
+        match self {
+            Self::PresetCreate(value) => Some(value.value.description.as_str()),
+            Self::PresetReplace(value) => Some(value.value.description.as_str()),
+            Self::PresetImport(value) => Some(value.value.description.as_str()),
+            Self::InferenceCreate(_)
+            | Self::InferenceList(_)
+            | Self::Variant3(_)
+            | Self::WorkspaceList(_)
+            | Self::WorkspaceCreate(_)
+            | Self::WorkspaceUse(_)
+            | Self::SettingsRead(_)
+            | Self::SettingsUpdate(_)
+            | Self::ConnectionImport(_)
+            | Self::PresetTools(_)
+            | Self::PresetList(_)
+            | Self::PresetDuplicate(_)
+            | Self::Variant15(_)
+            | Self::PresetPublish(_)
+            | Self::PresetImportProject(_)
+            | Self::PresetImportDocument(_)
+            | Self::PresetExportDocument(_)
+            | Self::PresetDefaults(_)
+            | Self::BotList(_)
+            | Self::BotCreate(_)
+            | Self::BotConfigure(_)
+            | Self::BotDuplicate(_)
+            | Self::BotSubmit(_)
+            | Self::Variant27(_)
+            | Self::BotHistory(_)
+            | Self::Variant29(_)
+            | Self::BotWorkspace(_)
+            | Self::BotResume(_)
+            | Self::BotFork(_)
+            | Self::Variant33(_)
+            | Self::AcpProbe(_)
+            | Self::Variant35(_)
+            | Self::AcpRelease(_)
+            | Self::ApplicationAccepted(_)
+            | Self::ApplicationSkills(_)
+            | Self::ApplicationMemory(_)
+            | Self::ApplicationApprove(_)
+            | Self::PersonaRead(_)
+            | Self::PersonaReset(_)
+            | Self::PersonaWrite(_)
+            | Self::ApplicationOpen(_)
+            | Self::Variant45(_)
+            | Self::ApplicationResult(_)
+            | Self::ExtensionList(_)
+            | Self::ExtensionAsset(_)
+            | Self::ApplicationDefaults(_)
+            | Self::ApplicationOperation(_)
+            | Self::PlatformRequest(_)
+            | Self::PlatformCommand(_)
+            | Self::MemoryConversationList(_)
+            | Self::MemoryConversationRead(_)
+            | Self::MemoryConversationWrite(_)
+            | Self::MemoryConversationDelete(_)
+            | Self::LoginDevice(_)
+            | Self::ExtensionConfigure(_)
+            | Self::ExtensionCall(_)
+            | Self::ScheduleList(_)
+            | Self::MemoryCollections(_)
+            | Self::ScheduleDefaults(_)
+            | Self::ScheduleCreate(_)
+            | Self::RoutineCreate(_)
+            | Self::Variant65(_)
+            | Self::ScheduleExecutions(_)
+            | Self::ScheduleUpdate(_)
+            | Self::MemoryCreate(_)
+            | Self::Variant69(_)
+            | Self::MemoryWrite(_)
+            | Self::MemoryDelete(_)
+            | Self::Variant72(_)
+            | Self::Unknown(_) => None,
+        }
+    }
+
+    /// The `value.configuration` field, of the members that have it.
+    pub fn value_configuration(&self) -> Option<&ExperimentalNexusManageInputPayloadPresetCreateValueConfiguration> {
+        match self {
+            Self::PresetCreate(value) => Some(&value.value.configuration),
+            Self::PresetReplace(value) => Some(&value.value.configuration),
+            Self::PresetImport(value) => Some(&value.value.configuration),
+            Self::InferenceCreate(_)
+            | Self::InferenceList(_)
+            | Self::Variant3(_)
+            | Self::WorkspaceList(_)
+            | Self::WorkspaceCreate(_)
+            | Self::WorkspaceUse(_)
+            | Self::SettingsRead(_)
+            | Self::SettingsUpdate(_)
+            | Self::ConnectionImport(_)
+            | Self::PresetTools(_)
+            | Self::PresetList(_)
+            | Self::PresetDuplicate(_)
+            | Self::Variant15(_)
+            | Self::PresetPublish(_)
+            | Self::PresetImportProject(_)
+            | Self::PresetImportDocument(_)
+            | Self::PresetExportDocument(_)
+            | Self::PresetDefaults(_)
+            | Self::BotList(_)
+            | Self::BotCreate(_)
+            | Self::BotConfigure(_)
+            | Self::BotDuplicate(_)
+            | Self::BotSubmit(_)
+            | Self::Variant27(_)
+            | Self::BotHistory(_)
+            | Self::Variant29(_)
+            | Self::BotWorkspace(_)
+            | Self::BotResume(_)
+            | Self::BotFork(_)
+            | Self::Variant33(_)
+            | Self::AcpProbe(_)
+            | Self::Variant35(_)
+            | Self::AcpRelease(_)
+            | Self::ApplicationAccepted(_)
+            | Self::ApplicationSkills(_)
+            | Self::ApplicationMemory(_)
+            | Self::ApplicationApprove(_)
+            | Self::PersonaRead(_)
+            | Self::PersonaReset(_)
+            | Self::PersonaWrite(_)
+            | Self::ApplicationOpen(_)
+            | Self::Variant45(_)
+            | Self::ApplicationResult(_)
+            | Self::ExtensionList(_)
+            | Self::ExtensionAsset(_)
+            | Self::ApplicationDefaults(_)
+            | Self::ApplicationOperation(_)
+            | Self::PlatformRequest(_)
+            | Self::PlatformCommand(_)
+            | Self::MemoryConversationList(_)
+            | Self::MemoryConversationRead(_)
+            | Self::MemoryConversationWrite(_)
+            | Self::MemoryConversationDelete(_)
+            | Self::LoginDevice(_)
+            | Self::ExtensionConfigure(_)
+            | Self::ExtensionCall(_)
+            | Self::ScheduleList(_)
+            | Self::MemoryCollections(_)
+            | Self::ScheduleDefaults(_)
+            | Self::ScheduleCreate(_)
+            | Self::RoutineCreate(_)
+            | Self::Variant65(_)
+            | Self::ScheduleExecutions(_)
+            | Self::ScheduleUpdate(_)
+            | Self::MemoryCreate(_)
+            | Self::Variant69(_)
+            | Self::MemoryWrite(_)
+            | Self::MemoryDelete(_)
+            | Self::Variant72(_)
+            | Self::Unknown(_) => None,
+        }
+    }
+
+    /// The `content` field, of the members that have it.
+    pub fn content(&self) -> Option<&str> {
+        match self {
+            Self::PresetImportDocument(value) => Some(value.content.as_str()),
+            Self::PersonaWrite(value) => Some(value.content.as_str()),
+            Self::MemoryConversationWrite(value) => Some(value.content.as_str()),
+            Self::MemoryWrite(value) => Some(value.content.as_str()),
+            Self::InferenceCreate(_)
+            | Self::InferenceList(_)
+            | Self::Variant3(_)
+            | Self::WorkspaceList(_)
+            | Self::WorkspaceCreate(_)
+            | Self::WorkspaceUse(_)
+            | Self::SettingsRead(_)
+            | Self::SettingsUpdate(_)
+            | Self::ConnectionImport(_)
+            | Self::PresetTools(_)
+            | Self::PresetList(_)
+            | Self::PresetCreate(_)
+            | Self::PresetReplace(_)
+            | Self::PresetDuplicate(_)
+            | Self::Variant15(_)
+            | Self::PresetPublish(_)
+            | Self::PresetImport(_)
+            | Self::PresetImportProject(_)
+            | Self::PresetExportDocument(_)
+            | Self::PresetDefaults(_)
+            | Self::BotList(_)
+            | Self::BotCreate(_)
+            | Self::BotConfigure(_)
+            | Self::BotDuplicate(_)
+            | Self::BotSubmit(_)
+            | Self::Variant27(_)
+            | Self::BotHistory(_)
+            | Self::Variant29(_)
+            | Self::BotWorkspace(_)
+            | Self::BotResume(_)
+            | Self::BotFork(_)
+            | Self::Variant33(_)
+            | Self::AcpProbe(_)
+            | Self::Variant35(_)
+            | Self::AcpRelease(_)
+            | Self::ApplicationAccepted(_)
+            | Self::ApplicationSkills(_)
+            | Self::ApplicationMemory(_)
+            | Self::ApplicationApprove(_)
+            | Self::PersonaRead(_)
+            | Self::PersonaReset(_)
+            | Self::ApplicationOpen(_)
+            | Self::Variant45(_)
+            | Self::ApplicationResult(_)
+            | Self::ExtensionList(_)
+            | Self::ExtensionAsset(_)
+            | Self::ApplicationDefaults(_)
+            | Self::ApplicationOperation(_)
+            | Self::PlatformRequest(_)
+            | Self::PlatformCommand(_)
+            | Self::MemoryConversationList(_)
+            | Self::MemoryConversationRead(_)
+            | Self::MemoryConversationDelete(_)
+            | Self::LoginDevice(_)
+            | Self::ExtensionConfigure(_)
+            | Self::ExtensionCall(_)
+            | Self::ScheduleList(_)
+            | Self::MemoryCollections(_)
+            | Self::ScheduleDefaults(_)
+            | Self::ScheduleCreate(_)
+            | Self::RoutineCreate(_)
+            | Self::Variant65(_)
+            | Self::ScheduleExecutions(_)
+            | Self::ScheduleUpdate(_)
+            | Self::MemoryCreate(_)
+            | Self::Variant69(_)
+            | Self::MemoryDelete(_)
+            | Self::Variant72(_)
+            | Self::Unknown(_) => None,
+        }
+    }
+
+    /// The `settings` field, of the members that have it.
+    pub fn settings(&self) -> Option<&ExperimentalNexusManageInputPayloadBotCreateSettings> {
+        match self {
+            Self::BotCreate(value) => Some(&value.settings),
+            Self::BotConfigure(value) => Some(&value.settings),
+            Self::InferenceCreate(_)
+            | Self::InferenceList(_)
+            | Self::Variant3(_)
+            | Self::WorkspaceList(_)
+            | Self::WorkspaceCreate(_)
+            | Self::WorkspaceUse(_)
+            | Self::SettingsRead(_)
+            | Self::SettingsUpdate(_)
+            | Self::ConnectionImport(_)
+            | Self::PresetTools(_)
+            | Self::PresetList(_)
+            | Self::PresetCreate(_)
+            | Self::PresetReplace(_)
+            | Self::PresetDuplicate(_)
+            | Self::Variant15(_)
+            | Self::PresetPublish(_)
+            | Self::PresetImport(_)
+            | Self::PresetImportProject(_)
+            | Self::PresetImportDocument(_)
+            | Self::PresetExportDocument(_)
+            | Self::PresetDefaults(_)
+            | Self::BotList(_)
+            | Self::BotDuplicate(_)
+            | Self::BotSubmit(_)
+            | Self::Variant27(_)
+            | Self::BotHistory(_)
+            | Self::Variant29(_)
+            | Self::BotWorkspace(_)
+            | Self::BotResume(_)
+            | Self::BotFork(_)
+            | Self::Variant33(_)
+            | Self::AcpProbe(_)
+            | Self::Variant35(_)
+            | Self::AcpRelease(_)
+            | Self::ApplicationAccepted(_)
+            | Self::ApplicationSkills(_)
+            | Self::ApplicationMemory(_)
+            | Self::ApplicationApprove(_)
+            | Self::PersonaRead(_)
+            | Self::PersonaReset(_)
+            | Self::PersonaWrite(_)
+            | Self::ApplicationOpen(_)
+            | Self::Variant45(_)
+            | Self::ApplicationResult(_)
+            | Self::ExtensionList(_)
+            | Self::ExtensionAsset(_)
+            | Self::ApplicationDefaults(_)
+            | Self::ApplicationOperation(_)
+            | Self::PlatformRequest(_)
+            | Self::PlatformCommand(_)
+            | Self::MemoryConversationList(_)
+            | Self::MemoryConversationRead(_)
+            | Self::MemoryConversationWrite(_)
+            | Self::MemoryConversationDelete(_)
+            | Self::LoginDevice(_)
+            | Self::ExtensionConfigure(_)
+            | Self::ExtensionCall(_)
+            | Self::ScheduleList(_)
+            | Self::MemoryCollections(_)
+            | Self::ScheduleDefaults(_)
+            | Self::ScheduleCreate(_)
+            | Self::RoutineCreate(_)
+            | Self::Variant65(_)
+            | Self::ScheduleExecutions(_)
+            | Self::ScheduleUpdate(_)
+            | Self::MemoryCreate(_)
+            | Self::Variant69(_)
+            | Self::MemoryWrite(_)
+            | Self::MemoryDelete(_)
+            | Self::Variant72(_)
+            | Self::Unknown(_) => None,
+        }
+    }
+
+    /// The `settings.audience` field, of the members that have it.
+    pub fn settings_audience(&self) -> Option<&ExperimentalNexusManageInputPayloadBotCreateSettingsAudience> {
+        match self {
+            Self::BotCreate(value) => value.settings.audience.as_ref(),
+            Self::BotConfigure(value) => value.settings.audience.as_ref(),
+            Self::InferenceCreate(_)
+            | Self::InferenceList(_)
+            | Self::Variant3(_)
+            | Self::WorkspaceList(_)
+            | Self::WorkspaceCreate(_)
+            | Self::WorkspaceUse(_)
+            | Self::SettingsRead(_)
+            | Self::SettingsUpdate(_)
+            | Self::ConnectionImport(_)
+            | Self::PresetTools(_)
+            | Self::PresetList(_)
+            | Self::PresetCreate(_)
+            | Self::PresetReplace(_)
+            | Self::PresetDuplicate(_)
+            | Self::Variant15(_)
+            | Self::PresetPublish(_)
+            | Self::PresetImport(_)
+            | Self::PresetImportProject(_)
+            | Self::PresetImportDocument(_)
+            | Self::PresetExportDocument(_)
+            | Self::PresetDefaults(_)
+            | Self::BotList(_)
+            | Self::BotDuplicate(_)
+            | Self::BotSubmit(_)
+            | Self::Variant27(_)
+            | Self::BotHistory(_)
+            | Self::Variant29(_)
+            | Self::BotWorkspace(_)
+            | Self::BotResume(_)
+            | Self::BotFork(_)
+            | Self::Variant33(_)
+            | Self::AcpProbe(_)
+            | Self::Variant35(_)
+            | Self::AcpRelease(_)
+            | Self::ApplicationAccepted(_)
+            | Self::ApplicationSkills(_)
+            | Self::ApplicationMemory(_)
+            | Self::ApplicationApprove(_)
+            | Self::PersonaRead(_)
+            | Self::PersonaReset(_)
+            | Self::PersonaWrite(_)
+            | Self::ApplicationOpen(_)
+            | Self::Variant45(_)
+            | Self::ApplicationResult(_)
+            | Self::ExtensionList(_)
+            | Self::ExtensionAsset(_)
+            | Self::ApplicationDefaults(_)
+            | Self::ApplicationOperation(_)
+            | Self::PlatformRequest(_)
+            | Self::PlatformCommand(_)
+            | Self::MemoryConversationList(_)
+            | Self::MemoryConversationRead(_)
+            | Self::MemoryConversationWrite(_)
+            | Self::MemoryConversationDelete(_)
+            | Self::LoginDevice(_)
+            | Self::ExtensionConfigure(_)
+            | Self::ExtensionCall(_)
+            | Self::ScheduleList(_)
+            | Self::MemoryCollections(_)
+            | Self::ScheduleDefaults(_)
+            | Self::ScheduleCreate(_)
+            | Self::RoutineCreate(_)
+            | Self::Variant65(_)
+            | Self::ScheduleExecutions(_)
+            | Self::ScheduleUpdate(_)
+            | Self::MemoryCreate(_)
+            | Self::Variant69(_)
+            | Self::MemoryWrite(_)
+            | Self::MemoryDelete(_)
+            | Self::Variant72(_)
+            | Self::Unknown(_) => None,
+        }
+    }
+
+    /// The `settings.preset_public_id` field, of the members that have it.
+    pub fn settings_preset_public_id(&self) -> Option<&str> {
+        match self {
+            Self::BotCreate(value) => value.settings.preset_public_id.as_deref(),
+            Self::BotConfigure(value) => value.settings.preset_public_id.as_deref(),
+            Self::InferenceCreate(_)
+            | Self::InferenceList(_)
+            | Self::Variant3(_)
+            | Self::WorkspaceList(_)
+            | Self::WorkspaceCreate(_)
+            | Self::WorkspaceUse(_)
+            | Self::SettingsRead(_)
+            | Self::SettingsUpdate(_)
+            | Self::ConnectionImport(_)
+            | Self::PresetTools(_)
+            | Self::PresetList(_)
+            | Self::PresetCreate(_)
+            | Self::PresetReplace(_)
+            | Self::PresetDuplicate(_)
+            | Self::Variant15(_)
+            | Self::PresetPublish(_)
+            | Self::PresetImport(_)
+            | Self::PresetImportProject(_)
+            | Self::PresetImportDocument(_)
+            | Self::PresetExportDocument(_)
+            | Self::PresetDefaults(_)
+            | Self::BotList(_)
+            | Self::BotDuplicate(_)
+            | Self::BotSubmit(_)
+            | Self::Variant27(_)
+            | Self::BotHistory(_)
+            | Self::Variant29(_)
+            | Self::BotWorkspace(_)
+            | Self::BotResume(_)
+            | Self::BotFork(_)
+            | Self::Variant33(_)
+            | Self::AcpProbe(_)
+            | Self::Variant35(_)
+            | Self::AcpRelease(_)
+            | Self::ApplicationAccepted(_)
+            | Self::ApplicationSkills(_)
+            | Self::ApplicationMemory(_)
+            | Self::ApplicationApprove(_)
+            | Self::PersonaRead(_)
+            | Self::PersonaReset(_)
+            | Self::PersonaWrite(_)
+            | Self::ApplicationOpen(_)
+            | Self::Variant45(_)
+            | Self::ApplicationResult(_)
+            | Self::ExtensionList(_)
+            | Self::ExtensionAsset(_)
+            | Self::ApplicationDefaults(_)
+            | Self::ApplicationOperation(_)
+            | Self::PlatformRequest(_)
+            | Self::PlatformCommand(_)
+            | Self::MemoryConversationList(_)
+            | Self::MemoryConversationRead(_)
+            | Self::MemoryConversationWrite(_)
+            | Self::MemoryConversationDelete(_)
+            | Self::LoginDevice(_)
+            | Self::ExtensionConfigure(_)
+            | Self::ExtensionCall(_)
+            | Self::ScheduleList(_)
+            | Self::MemoryCollections(_)
+            | Self::ScheduleDefaults(_)
+            | Self::ScheduleCreate(_)
+            | Self::RoutineCreate(_)
+            | Self::Variant65(_)
+            | Self::ScheduleExecutions(_)
+            | Self::ScheduleUpdate(_)
+            | Self::MemoryCreate(_)
+            | Self::Variant69(_)
+            | Self::MemoryWrite(_)
+            | Self::MemoryDelete(_)
+            | Self::Variant72(_)
+            | Self::Unknown(_) => None,
+        }
+    }
+
+    /// The `settings.subagent` field, of the members that have it.
+    pub fn settings_subagent(&self) -> Option<bool> {
+        match self {
+            Self::BotCreate(value) => value.settings.subagent,
+            Self::BotConfigure(value) => value.settings.subagent,
+            Self::InferenceCreate(_)
+            | Self::InferenceList(_)
+            | Self::Variant3(_)
+            | Self::WorkspaceList(_)
+            | Self::WorkspaceCreate(_)
+            | Self::WorkspaceUse(_)
+            | Self::SettingsRead(_)
+            | Self::SettingsUpdate(_)
+            | Self::ConnectionImport(_)
+            | Self::PresetTools(_)
+            | Self::PresetList(_)
+            | Self::PresetCreate(_)
+            | Self::PresetReplace(_)
+            | Self::PresetDuplicate(_)
+            | Self::Variant15(_)
+            | Self::PresetPublish(_)
+            | Self::PresetImport(_)
+            | Self::PresetImportProject(_)
+            | Self::PresetImportDocument(_)
+            | Self::PresetExportDocument(_)
+            | Self::PresetDefaults(_)
+            | Self::BotList(_)
+            | Self::BotDuplicate(_)
+            | Self::BotSubmit(_)
+            | Self::Variant27(_)
+            | Self::BotHistory(_)
+            | Self::Variant29(_)
+            | Self::BotWorkspace(_)
+            | Self::BotResume(_)
+            | Self::BotFork(_)
+            | Self::Variant33(_)
+            | Self::AcpProbe(_)
+            | Self::Variant35(_)
+            | Self::AcpRelease(_)
+            | Self::ApplicationAccepted(_)
+            | Self::ApplicationSkills(_)
+            | Self::ApplicationMemory(_)
+            | Self::ApplicationApprove(_)
+            | Self::PersonaRead(_)
+            | Self::PersonaReset(_)
+            | Self::PersonaWrite(_)
+            | Self::ApplicationOpen(_)
+            | Self::Variant45(_)
+            | Self::ApplicationResult(_)
+            | Self::ExtensionList(_)
+            | Self::ExtensionAsset(_)
+            | Self::ApplicationDefaults(_)
+            | Self::ApplicationOperation(_)
+            | Self::PlatformRequest(_)
+            | Self::PlatformCommand(_)
+            | Self::MemoryConversationList(_)
+            | Self::MemoryConversationRead(_)
+            | Self::MemoryConversationWrite(_)
+            | Self::MemoryConversationDelete(_)
+            | Self::LoginDevice(_)
+            | Self::ExtensionConfigure(_)
+            | Self::ExtensionCall(_)
+            | Self::ScheduleList(_)
+            | Self::MemoryCollections(_)
+            | Self::ScheduleDefaults(_)
+            | Self::ScheduleCreate(_)
+            | Self::RoutineCreate(_)
+            | Self::Variant65(_)
+            | Self::ScheduleExecutions(_)
+            | Self::ScheduleUpdate(_)
+            | Self::MemoryCreate(_)
+            | Self::Variant69(_)
+            | Self::MemoryWrite(_)
+            | Self::MemoryDelete(_)
+            | Self::Variant72(_)
+            | Self::Unknown(_) => None,
+        }
+    }
+
+    /// The `text` field, of the members that have it.
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            Self::BotSubmit(value) => Some(value.text.as_str()),
+            Self::ApplicationAccepted(value) => Some(value.text.as_str()),
+            Self::Variant45(value) => Some(value.text.as_str()),
+            Self::InferenceCreate(_)
+            | Self::InferenceList(_)
+            | Self::Variant3(_)
+            | Self::WorkspaceList(_)
+            | Self::WorkspaceCreate(_)
+            | Self::WorkspaceUse(_)
+            | Self::SettingsRead(_)
+            | Self::SettingsUpdate(_)
+            | Self::ConnectionImport(_)
+            | Self::PresetTools(_)
+            | Self::PresetList(_)
+            | Self::PresetCreate(_)
+            | Self::PresetReplace(_)
+            | Self::PresetDuplicate(_)
+            | Self::Variant15(_)
+            | Self::PresetPublish(_)
+            | Self::PresetImport(_)
+            | Self::PresetImportProject(_)
+            | Self::PresetImportDocument(_)
+            | Self::PresetExportDocument(_)
+            | Self::PresetDefaults(_)
+            | Self::BotList(_)
+            | Self::BotCreate(_)
+            | Self::BotConfigure(_)
+            | Self::BotDuplicate(_)
+            | Self::Variant27(_)
+            | Self::BotHistory(_)
+            | Self::Variant29(_)
+            | Self::BotWorkspace(_)
+            | Self::BotResume(_)
+            | Self::BotFork(_)
+            | Self::Variant33(_)
+            | Self::AcpProbe(_)
+            | Self::Variant35(_)
+            | Self::AcpRelease(_)
+            | Self::ApplicationSkills(_)
+            | Self::ApplicationMemory(_)
+            | Self::ApplicationApprove(_)
+            | Self::PersonaRead(_)
+            | Self::PersonaReset(_)
+            | Self::PersonaWrite(_)
+            | Self::ApplicationOpen(_)
+            | Self::ApplicationResult(_)
+            | Self::ExtensionList(_)
+            | Self::ExtensionAsset(_)
+            | Self::ApplicationDefaults(_)
+            | Self::ApplicationOperation(_)
+            | Self::PlatformRequest(_)
+            | Self::PlatformCommand(_)
+            | Self::MemoryConversationList(_)
+            | Self::MemoryConversationRead(_)
+            | Self::MemoryConversationWrite(_)
+            | Self::MemoryConversationDelete(_)
+            | Self::LoginDevice(_)
+            | Self::ExtensionConfigure(_)
+            | Self::ExtensionCall(_)
+            | Self::ScheduleList(_)
+            | Self::MemoryCollections(_)
+            | Self::ScheduleDefaults(_)
+            | Self::ScheduleCreate(_)
+            | Self::RoutineCreate(_)
+            | Self::Variant65(_)
+            | Self::ScheduleExecutions(_)
+            | Self::ScheduleUpdate(_)
+            | Self::MemoryCreate(_)
+            | Self::Variant69(_)
+            | Self::MemoryWrite(_)
+            | Self::MemoryDelete(_)
+            | Self::Variant72(_)
+            | Self::Unknown(_) => None,
+        }
+    }
+
+    /// The `principal` field, of the members that have it.
+    pub fn principal(&self) -> Option<&str> {
+        match self {
+            Self::PlatformRequest(value) => Some(value.principal.as_str()),
+            Self::PlatformCommand(value) => Some(value.principal.as_str()),
+            Self::InferenceCreate(_)
+            | Self::InferenceList(_)
+            | Self::Variant3(_)
+            | Self::WorkspaceList(_)
+            | Self::WorkspaceCreate(_)
+            | Self::WorkspaceUse(_)
+            | Self::SettingsRead(_)
+            | Self::SettingsUpdate(_)
+            | Self::ConnectionImport(_)
+            | Self::PresetTools(_)
+            | Self::PresetList(_)
+            | Self::PresetCreate(_)
+            | Self::PresetReplace(_)
+            | Self::PresetDuplicate(_)
+            | Self::Variant15(_)
+            | Self::PresetPublish(_)
+            | Self::PresetImport(_)
+            | Self::PresetImportProject(_)
+            | Self::PresetImportDocument(_)
+            | Self::PresetExportDocument(_)
+            | Self::PresetDefaults(_)
+            | Self::BotList(_)
+            | Self::BotCreate(_)
+            | Self::BotConfigure(_)
+            | Self::BotDuplicate(_)
+            | Self::BotSubmit(_)
+            | Self::Variant27(_)
+            | Self::BotHistory(_)
+            | Self::Variant29(_)
+            | Self::BotWorkspace(_)
+            | Self::BotResume(_)
+            | Self::BotFork(_)
+            | Self::Variant33(_)
+            | Self::AcpProbe(_)
+            | Self::Variant35(_)
+            | Self::AcpRelease(_)
+            | Self::ApplicationAccepted(_)
+            | Self::ApplicationSkills(_)
+            | Self::ApplicationMemory(_)
+            | Self::ApplicationApprove(_)
+            | Self::PersonaRead(_)
+            | Self::PersonaReset(_)
+            | Self::PersonaWrite(_)
+            | Self::ApplicationOpen(_)
+            | Self::Variant45(_)
+            | Self::ApplicationResult(_)
+            | Self::ExtensionList(_)
+            | Self::ExtensionAsset(_)
+            | Self::ApplicationDefaults(_)
+            | Self::ApplicationOperation(_)
+            | Self::MemoryConversationList(_)
+            | Self::MemoryConversationRead(_)
+            | Self::MemoryConversationWrite(_)
+            | Self::MemoryConversationDelete(_)
+            | Self::LoginDevice(_)
+            | Self::ExtensionConfigure(_)
+            | Self::ExtensionCall(_)
+            | Self::ScheduleList(_)
+            | Self::MemoryCollections(_)
+            | Self::ScheduleDefaults(_)
+            | Self::ScheduleCreate(_)
+            | Self::RoutineCreate(_)
+            | Self::Variant65(_)
+            | Self::ScheduleExecutions(_)
+            | Self::ScheduleUpdate(_)
+            | Self::MemoryCreate(_)
+            | Self::Variant69(_)
+            | Self::MemoryWrite(_)
+            | Self::MemoryDelete(_)
+            | Self::Variant72(_)
+            | Self::Unknown(_) => None,
+        }
+    }
+}
+
+/// Input of `Client::experimental_nexus_manage`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExperimentalNexusManageInput {
+    pub x_nexus_origin: Option<String>,
+    pub x_nexus_member_token: Option<String>,
+    pub payload: ExperimentalNexusManageInputPayload,
+}
+
+/// Output of `Client::experimental_nexus_manage`.
+pub type ExperimentalNexusManageOutput = serde_json::Value;
+
+literal_enum! {
+ExperimentalNexusCatalogInputKind {
+    Schedules => "schedules",
+    Memory => "memory",
+    Mcp => "mcp",
+}
+}
+
+/// Input of `Client::experimental_nexus_catalog`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExperimentalNexusCatalogInput {
+    pub kind: ExperimentalNexusCatalogInputKind,
+    pub after: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusCatalogOutputItemsItem {
+    pub id: String,
+    pub name: String,
+    pub state: String,
+    #[serde(default)]
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusCatalogOutput {
+    pub items: Vec<ExperimentalNexusCatalogOutputItemsItem>,
+    #[serde(default)]
+    pub next: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusRunnersOutputItem {
+    pub id: String,
+    pub name: String,
+}
+
+/// Output of `Client::experimental_nexus_runners`.
+pub type ExperimentalNexusRunnersOutput = Vec<ExperimentalNexusRunnersOutputItem>;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusModesInputPatch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_mode: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent: Option<bool>,
+}
+
+/// Input of `Client::experimental_nexus_modes`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalNexusModesInput {
+    pub workspace: String,
+    pub conversation: String,
+    pub patch: Option<ExperimentalNexusModesInputPatch>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusModesOutput {
+    pub code_mode: bool,
+    pub subagent: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub available: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_mode_available: Option<bool>,
+}
+
+/// Input of `Client::experimental_nexus_grant`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalNexusGrantInput {
+    pub workspace: String,
+    pub conversation: String,
+    pub run: String,
+    pub task: String,
+}
+
+/// Input of `Client::experimental_nexus_policy`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalNexusPolicyInput {
+    pub workspace: String,
+    pub conversation: String,
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalNexusPolicyOutput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executor_contexts: Option<IndexMap<String, IndexMap<String, serde_json::Value>>>,
+    pub tools: Vec<String>,
+    #[serde(default)]
+    pub directory: Option<String>,
+    #[serde(default)]
+    pub runner: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_configuration: Option<IndexMap<String, serde_json::Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_models: Option<Vec<String>>,
+}
+
 literal_enum! {
 ExperimentalMigrationV1StatusOutput2Variant1Status {
     Required => "required",
@@ -14641,6 +17978,19 @@ impl ConfigEntryDocumentInfoIdentitiesValue {
     }
 }
 
+literal_enum! {
+ConfigEntryDocumentInfoExperimentalWebfetchProvider {
+    Direct => "direct",
+    Kimi => "kimi",
+    Exa => "exa",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConfigEntryDocumentInfoExperimentalWebfetch {
+    pub provider: ConfigEntryDocumentInfoExperimentalWebfetchProvider,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ConfigEntryDocumentInfoExperimentalVideoGenerateObject {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -14731,6 +18081,8 @@ impl ConfigEntryDocumentInfoExperimentalMachineRelays {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ConfigEntryDocumentInfoExperimental {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub webfetch: Option<ConfigEntryDocumentInfoExperimentalWebfetch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub portable_shell_scanner: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codemode_vm: Option<bool>,
@@ -14739,7 +18091,11 @@ pub struct ConfigEntryDocumentInfoExperimental {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub todo: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nexus_runtime: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media_blob: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kimi_weekly_quota_retry: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub artifacts: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -14938,27 +18294,168 @@ pub type GlobalConfig = IndexMap<String, serde_json::Value>;
 /// Output of `Client::config_global`.
 pub type ConfigGlobalOutput = GlobalConfig;
 
+literal_enum! {
+ExperimentalConfigUpdateInputTarget {
+    Global => "global",
+    User => "user",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ConfigExperimentalPatch {
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub mcp_apps: Option<Option<bool>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub env_secrets: Option<Option<bool>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub webfetch: Option<Option<ConfigEntryDocumentInfoExperimentalWebfetch>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub image_generate: Option<Option<ConfigEntryDocumentInfoExperimentalVideoGenerate>>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ExperimentalConfigUpdateInputAgentsValue {
     #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
     pub model: Option<Option<ConfigModelShort>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-pub struct ExperimentalConfigUpdateInputExperimental {
-    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
-    pub mcp_apps: Option<Option<bool>>,
-    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
-    pub env_secrets: Option<Option<bool>>,
-}
-
 /// Input of `Client::experimental_config_update`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ExperimentalConfigUpdateInput {
+    pub location: Option<LocationQueryInput>,
+    pub target: Option<ExperimentalConfigUpdateInputTarget>,
+    pub experimental: Option<ConfigExperimentalPatch>,
     pub shell: Option<Option<String>>,
     pub agents: Option<IndexMap<String, ExperimentalConfigUpdateInputAgentsValue>>,
-    pub experimental: Option<ExperimentalConfigUpdateInputExperimental>,
+    pub websearch: Option<Option<ConfigEntryDocumentInfoWebsearch>>,
 }
+
+literal_enum! {
+AudioStatusState {
+    Idle => "idle",
+    Starting => "starting",
+    Recording => "recording",
+    Stopping => "stopping",
+    Completed => "completed",
+    Failed => "failed",
+}
+}
+
+literal_enum! {
+AudioStatusBackend {
+    Native => "native",
+    Arecord => "arecord",
+}
+}
+
+literal_enum! {
+AudioStatusEndReason {
+    Manual => "manual",
+    UnexpectedBackendEnd => "unexpected-backend-end",
+    MaxDuration => "max-duration",
+}
+}
+
+literal_enum! {
+AudioStatusPermission {
+    NotDetermined => "not-determined",
+    Restricted => "restricted",
+    Denied => "denied",
+    Authorized => "authorized",
+    Unknown2 => "unknown",
+}
+}
+
+literal_enum! {
+AudioStatusEnvironment {
+    Local => "local",
+    Remote => "remote",
+    Wsl => "wsl",
+    Headless => "headless",
+}
+}
+
+literal_enum! {
+AudioStatusErrorCode {
+    RECORDERBUSY => "RECORDER_BUSY",
+    RECORDERDISPOSED => "RECORDER_DISPOSED",
+    RECORDINGIDMISMATCH => "RECORDING_ID_MISMATCH",
+    RECORDINGNOTACTIVE => "RECORDING_NOT_ACTIVE",
+    REMOTEENVIRONMENT => "REMOTE_ENVIRONMENT",
+    UNSUPPORTEDPLATFORM => "UNSUPPORTED_PLATFORM",
+    UNSUPPORTEDARCHITECTURE => "UNSUPPORTED_ARCHITECTURE",
+    NATIVEADDONMISSING => "NATIVE_ADDON_MISSING",
+    MICROPHONEPERMISSIONRESTRICTED => "MICROPHONE_PERMISSION_RESTRICTED",
+    MICROPHONEPERMISSIONDENIED => "MICROPHONE_PERMISSION_DENIED",
+    AUDIOBACKENDUNAVAILABLE => "AUDIO_BACKEND_UNAVAILABLE",
+    STALENATIVERECORDING => "STALE_NATIVE_RECORDING",
+    CAPTURESTARTFAILED => "CAPTURE_START_FAILED",
+    BACKENDENDEDUNEXPECTEDLY => "BACKEND_ENDED_UNEXPECTEDLY",
+    PCMENCODINGFAILED => "PCM_ENCODING_FAILED",
+    MP3FINALIZATIONFAILED => "MP3_FINALIZATION_FAILED",
+    INVALIDMP3ARTIFACT => "INVALID_MP3_ARTIFACT",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AudioStatus {
+    pub state: AudioStatusState,
+    #[serde(rename = "recordingID", default)]
+    pub recording_id: Option<String>,
+    pub active: bool,
+    #[serde(default)]
+    pub backend: Option<AudioStatusBackend>,
+    #[serde(rename = "startedAt", default, serialize_with = "crate::ser::option_number")]
+    pub started_at: Option<f64>,
+    #[serde(rename = "endedAt", default, serialize_with = "crate::ser::option_number")]
+    pub ended_at: Option<f64>,
+    #[serde(rename = "endReason", default)]
+    pub end_reason: Option<AudioStatusEndReason>,
+    #[serde(rename = "pcmBytes")]
+    pub pcm_bytes: i64,
+    #[serde(rename = "mp3Bytes")]
+    pub mp3_bytes: i64,
+    #[serde(rename = "durationMs", serialize_with = "crate::ser::number")]
+    pub duration_ms: f64,
+    pub progress: String,
+    pub availability: bool,
+    pub permission: AudioStatusPermission,
+    pub environment: AudioStatusEnvironment,
+    #[serde(rename = "errorCode", default)]
+    pub error_code: Option<AudioStatusErrorCode>,
+    #[serde(rename = "errorMessage", default)]
+    pub error_message: Option<String>,
+    #[serde(default)]
+    pub guidance: Option<String>,
+}
+
+/// Output of `Client::audio_recording_start`.
+pub type AudioRecordingStartOutput = AudioStatus;
+
+/// Input of `Client::audio_recording_stop`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AudioRecordingStopInput {
+    pub recording_id: String,
+}
+
+/// Input of `Client::audio_recording_release`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AudioRecordingReleaseInput {
+    pub recording_id: String,
+}
+
+/// Output of `Client::audio_recording_status`.
+pub type AudioRecordingStatusOutput = AudioStatus;
+
+/// Input of `Client::audio_transcriptions`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AudioTranscriptionsInput {
+    pub session_id: SessionID,
+    pub payload: bytes::Bytes,
+}
+
+/// Output of `Client::audio_transcriptions`.
+pub type AudioTranscriptionsOutput = SessionMessageAssistant;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct InvalidRequestError {
@@ -14998,18 +18495,6 @@ impl crate::TaggedError for ForbiddenError {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-pub struct LocationNotFoundError {
-    #[serde(rename = "_tag")]
-    pub tag: String,
-    pub location: LocationPublicRef,
-    pub message: String,
-}
-
-impl crate::TaggedError for LocationNotFoundError {
-    const TAG: &'static str = "LocationNotFoundError";
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ServiceUnavailableError {
     #[serde(rename = "_tag")]
     pub tag: String,
@@ -15020,6 +18505,18 @@ pub struct ServiceUnavailableError {
 
 impl crate::TaggedError for ServiceUnavailableError {
     const TAG: &'static str = "ServiceUnavailableError";
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct LocationNotFoundError {
+    #[serde(rename = "_tag")]
+    pub tag: String,
+    pub location: LocationPublicRef,
+    pub message: String,
+}
+
+impl crate::TaggedError for LocationNotFoundError {
+    const TAG: &'static str = "LocationNotFoundError";
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -15759,43 +19256,78 @@ impl SessionCompactionDeltaView<'_> {
 /// Union members' tags. Each serializes as its literal and decodes from any string, since the union has picked the member.
 pub mod tag {
     tags! {
-        Active = "active", AgentSwitched = "agent-switched", AgentUpdated = "agent.updated", Answered = "answered",
-        ArtifactUpdated = "artifact.updated", Assistant = "assistant", At = "at", Audio = "audio", Before = "before",
-        Blob = "blob", Boolean = "boolean", Builtin = "builtin", Busy = "busy", Cancelled = "cancelled",
-        Choice = "choice", Code = "code", Codemode = "codemode", Command = "command",
-        CommandUpdated = "command.updated", Compaction = "compaction", Complete = "complete", Completed = "completed",
-        ConfigUpdated = "config.updated", Connected = "connected", Credential = "credential",
-        CredentialSwitched = "credential.switched", CredentialUpdated = "credential.updated", Cron = "cron",
-        Delta = "delta", Detail = "detail", Directory = "directory", Disabled = "disabled", Document = "document",
-        Env = "env", EnvSecretUpdated = "env_secret.updated", Error = "error", Event = "event", Every = "every",
-        ExperimentalJobUpdated = "experimental.job.updated", ExperimentalMcpEvent = "experimental.mcp.event",
-        ExperimentalPushUpdated = "experimental.push.updated", ExperimentalSpaceDeleted = "experimental.space.deleted",
-        ExperimentalSpaceResync = "experimental.space.resync", ExperimentalSpaceUpdated = "experimental.space.updated",
-        Expired = "expired", External = "external", Failed = "failed", File = "file",
-        FilesystemChanged = "filesystem.changed", FormCancelled = "form.cancelled", FormCreated = "form.created",
-        FormReplied = "form.replied", Git = "git", Idle = "idle", Image = "image", Incompatible = "incompatible",
-        Inline = "inline", InstallationUpdateAvailable = "installation.update-available",
-        InstallationUpdated = "installation.updated", Integer = "integer",
-        IntegrationConnectionSwitched = "integration.connection.switched", IntegrationUpdated = "integration.updated",
-        Iroh = "iroh", Json = "json", Key = "key", Local = "local", LocationShutdown = "location.shutdown",
-        LocationSwitched = "location-switched", LogSynced = "log.synced", McpResourcesChanged = "mcp.resources.changed",
-        McpStatusChanged = "mcp.status.changed", ModelSwitched = "model-switched", ModelUpdated = "model.updated",
-        ModelsDevRefreshed = "models-dev.refreshed", Move = "move", Multiselect = "multiselect", Native = "native",
-        NeedsAuth = "needs_auth", None = "none", Number = "number", Oauth = "oauth", Offline = "offline", Oidc = "oidc",
+        AcpProbe = "acp.probe", AcpRelease = "acp.release", Active = "active", AgentSwitched = "agent-switched",
+        AgentUpdated = "agent.updated", Answered = "answered", ApplicationAccepted = "application.accepted",
+        ApplicationApprove = "application.approve", ApplicationDefaults = "application.defaults",
+        ApplicationMemory = "application.memory", ApplicationOpen = "application.open",
+        ApplicationOperation = "application.operation", ApplicationResult = "application.result",
+        ApplicationSkills = "application.skills", ArtifactUpdated = "artifact.updated", Assistant = "assistant",
+        At = "at", Audio = "audio", Before = "before", Blob = "blob", Boolean = "boolean",
+        BotConfigure = "bot.configure", BotCreate = "bot.create", BotDuplicate = "bot.duplicate", BotFork = "bot.fork",
+        BotHistory = "bot.history", BotList = "bot.list", BotResume = "bot.resume", BotSubmit = "bot.submit",
+        BotWorkspace = "bot.workspace", Builtin = "builtin", Busy = "busy", Cancelled = "cancelled",
+        CheckpointRestore = "checkpoint_restore", Choice = "choice", Code = "code", Codemode = "codemode",
+        Command = "command", CommandUpdated = "command.updated", Compaction = "compaction", Complete = "complete",
+        Completed = "completed", ConfigUpdated = "config.updated", Connected = "connected",
+        ConnectionImport = "connection.import", Credential = "credential", CredentialSwitched = "credential.switched",
+        CredentialUpdated = "credential.updated", Cron = "cron", Daily = "daily", Delta = "delta",
+        DeploymentGet = "deployment.get", DeploymentLog = "deployment.log",
+        DeploymentReleaseCheck = "deployment.release.check", DeploymentUpgrade = "deployment.upgrade",
+        Detail = "detail", Directory = "directory", Disabled = "disabled", Document = "document", Env = "env",
+        EnvSecretUpdated = "env_secret.updated", Error = "error", Event = "event", Every = "every",
+        Executor = "executor", ExperimentalJobUpdated = "experimental.job.updated",
+        ExperimentalMcpEvent = "experimental.mcp.event", ExperimentalPushUpdated = "experimental.push.updated",
+        ExperimentalSpaceDeleted = "experimental.space.deleted", ExperimentalSpaceResync = "experimental.space.resync",
+        ExperimentalSpaceUpdated = "experimental.space.updated", Expired = "expired",
+        ExtensionAsset = "extension.asset", ExtensionCall = "extension.call",
+        ExtensionConfigure = "extension.configure", ExtensionList = "extension.list", External = "external",
+        Failed = "failed", File = "file", FilesBytes = "files_bytes", FilesystemChanged = "filesystem.changed",
+        FormCancelled = "form.cancelled", FormCreated = "form.created", FormReplied = "form.replied", Git = "git",
+        Idle = "idle", Image = "image", Incompatible = "incompatible", InferenceCreate = "inference.create",
+        InferenceList = "inference.list", Inline = "inline",
+        InstallationUpdateAvailable = "installation.update-available", InstallationUpdated = "installation.updated",
+        Integer = "integer", IntegrationConnectionSwitched = "integration.connection.switched",
+        IntegrationUpdated = "integration.updated", Interval = "interval", Iroh = "iroh", Json = "json", Key = "key",
+        Local = "local", LocationShutdown = "location.shutdown", LocationSwitched = "location-switched",
+        LogSynced = "log.synced", LoginDevice = "login.device", McpResourcesChanged = "mcp.resources.changed",
+        McpStatusChanged = "mcp.status.changed", MemoryCollections = "memory.collections",
+        MemoryConversationDelete = "memory.conversation.delete", MemoryConversationList = "memory.conversation.list",
+        MemoryConversationRead = "memory.conversation.read", MemoryConversationWrite = "memory.conversation.write",
+        MemoryCreate = "memory.create", MemoryDelete = "memory.delete", MemoryWrite = "memory.write",
+        ModelSwitched = "model-switched", ModelUpdated = "model.updated", ModelsDevRefreshed = "models-dev.refreshed",
+        Move = "move", Multiselect = "multiselect", Native = "native", NeedsAuth = "needs_auth", Nexus = "nexus",
+        None = "none", Number = "number", Oauth = "oauth", Offline = "offline", Oidc = "oidc", Once = "once",
         Online = "online", Package = "package", Pending = "pending", PermissionAsked = "permission.asked",
         PermissionReplied = "permission.replied", PersistentPtyAdded = "persistent-pty.added",
         PersistentPtyRemoved = "persistent-pty.removed", PersistentPtyUpdated = "persistent-pty.updated",
-        PluginUpdated = "plugin.updated", Predicate = "predicate", ProjectUpdated = "project.updated",
+        PersonaRead = "persona.read", PersonaReset = "persona.reset", PersonaWrite = "persona.write",
+        PlatformCommand = "platform.command", PlatformRequest = "platform.request", PluginUpdated = "plugin.updated",
+        Predicate = "predicate", PresetCreate = "preset.create", PresetDefaults = "preset.defaults",
+        PresetDuplicate = "preset.duplicate", PresetExportDocument = "preset.export-document",
+        PresetImport = "preset.import", PresetImportDocument = "preset.import-document",
+        PresetImportProject = "preset.import-project", PresetList = "preset.list", PresetPublish = "preset.publish",
+        PresetReplace = "preset.replace", PresetTools = "preset.tools", ProjectUpdated = "project.updated",
         Prompt = "prompt", ProtocolError = "protocol-error", ProtocolMismatch = "protocol-mismatch",
-        ProviderUpdated = "provider.updated", PtyCreated = "pty.created", PtyDeleted = "pty.deleted",
-        PtyExited = "pty.exited", PtyUpdated = "pty.updated", Reasoning = "reasoning",
-        ReferenceUpdated = "reference.updated", Remote = "remote", Retry = "retry", Running = "running",
-        Score = "score", Sdk = "sdk", ServerConnected = "server.connected",
-        SessionAgentSelected = "session.agent.selected", SessionArchived = "session.archived",
-        SessionCompactionDelta = "session.compaction.delta", SessionCompactionEnded = "session.compaction.ended",
-        SessionCompactionFailed = "session.compaction.failed", SessionCompactionStarted = "session.compaction.started",
-        SessionCreated = "session.created", SessionDeleted = "session.deleted",
-        SessionExecutionFailed = "session.execution.failed",
+        ProviderAuthorizationClear = "provider.authorization.clear",
+        ProviderAuthorizationSession = "provider.authorization.session",
+        ProviderAuthorizationStart = "provider.authorization.start", ProviderConfiguration = "provider.configuration",
+        ProviderDefinitionReset = "provider.definition.reset", ProviderDefinitionSet = "provider.definition.set",
+        ProviderKeyInstall = "provider.key.install", ProviderKeyRemove = "provider.key.remove",
+        ProviderLane = "provider.lane", ProviderList = "provider.list",
+        ProviderModelAvailability = "provider.model.availability", ProviderModelRemove = "provider.model.remove",
+        ProviderModelReset = "provider.model.reset", ProviderModelSet = "provider.model.set",
+        ProviderModelTest = "provider.model.test", ProviderModelVisibility = "provider.model.visibility",
+        ProviderModelsDiscover = "provider.models.discover", ProviderUpdated = "provider.updated",
+        PtyCreated = "pty.created", PtyDeleted = "pty.deleted", PtyExited = "pty.exited", PtyUpdated = "pty.updated",
+        Ready = "ready", Reasoning = "reasoning", ReferenceUpdated = "reference.updated", Remote = "remote",
+        Retry = "retry", RoutineCreate = "routine.create", Running = "running", ScheduleCreate = "schedule.create",
+        ScheduleDefaults = "schedule.defaults", ScheduleExecutions = "schedule.executions",
+        ScheduleList = "schedule.list", ScheduleUpdate = "schedule.update", Score = "score", Sdk = "sdk",
+        ServerConnected = "server.connected", SessionAgentSelected = "session.agent.selected",
+        SessionArchived = "session.archived", SessionCompactionDelta = "session.compaction.delta",
+        SessionCompactionEnded = "session.compaction.ended", SessionCompactionFailed = "session.compaction.failed",
+        SessionCompactionStarted = "session.compaction.started", SessionCreated = "session.created",
+        SessionDeleted = "session.deleted", SessionExecutionFailed = "session.execution.failed",
         SessionExecutionInterrupted = "session.execution.interrupted",
         SessionExecutionStarted = "session.execution.started",
         SessionExecutionSucceeded = "session.execution.succeeded", SessionFileGenerated = "session.file.generated",
@@ -15822,14 +19354,16 @@ pub mod tag {
         SessionToolInputStarted = "session.tool.input.started", SessionToolProgress = "session.tool.progress",
         SessionToolSuccess = "session.tool.success", SessionUnarchived = "session.unarchived",
         SessionUsageRecorded = "session.usage.recorded", SessionUsageUpdated = "session.usage.updated",
-        SessionViewed = "session.viewed", Shell = "shell", ShellCreated = "shell.created",
+        SessionViewed = "session.viewed", Set = "set", SettingsRead = "settings.read",
+        SettingsUpdate = "settings.update", Shell = "shell", ShellCreated = "shell.created",
         ShellDeleted = "shell.deleted", ShellExited = "shell.exited", Skill = "skill", SkillUpdated = "skill.updated",
         Snapshot = "snapshot", Streaming = "streaming", String = "string", Subagent = "subagent", Summary = "summary",
         Synthetic = "synthetic", System = "system", Text = "text", Through = "through", Tool = "tool",
         TuiCommandExecute = "tui.command.execute", TuiPromptAppend = "tui.prompt.append",
-        TuiSessionSelect = "tui.session.select", TuiToastShow = "tui.toast.show", Unpaired = "unpaired", Uri = "uri",
-        Url = "url", User = "user", VcsBranchUpdated = "vcs.branch.updated", Video = "video", Webrtc = "webrtc",
-        WebsearchUpdated = "websearch.updated", Websocket = "websocket", WorktreeResolved = "worktree.resolved",
-        WorktreeUpdated = "worktree.updated",
+        TuiSessionSelect = "tui.session.select", TuiToastShow = "tui.toast.show", Unpaired = "unpaired",
+        Unset = "unset", Uri = "uri", Url = "url", User = "user", VcsBranchUpdated = "vcs.branch.updated",
+        Video = "video", Webrtc = "webrtc", WebsearchUpdated = "websearch.updated", Websocket = "websocket",
+        WorkspaceCreate = "workspace.create", WorkspaceList = "workspace.list", WorkspaceUse = "workspace.use",
+        WorktreeResolved = "worktree.resolved", WorktreeUpdated = "worktree.updated",
     }
 }

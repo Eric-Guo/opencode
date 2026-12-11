@@ -675,7 +675,7 @@ mod tests {
             message: "refused".to_owned(),
             status: Some(status),
             response: Some(SessionStructuredErrorResponse { body: body.to_owned() }),
-            retry_after_ms: None,
+            ..Default::default()
         }
     }
 

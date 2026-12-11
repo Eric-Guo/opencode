@@ -1127,6 +1127,26 @@ declare module "opencode:plugin" {
 
   export type ArtifactVisibility = "local" | "private" | "public"
 
+  export type AudioStatus = {
+    state: "idle" | "starting" | "recording" | "stopping" | "completed" | "failed"
+    recordingID: string | null
+    active: boolean
+    backend: "native" | "arecord" | null
+    startedAt: number | null
+    endedAt: number | null
+    endReason: "manual" | "unexpected-backend-end" | "max-duration" | null
+    pcmBytes: number
+    mp3Bytes: number
+    durationMs: number
+    progress: string
+    availability: boolean
+    permission: "not-determined" | "restricted" | "denied" | "authorized" | "unknown"
+    environment: "local" | "remote" | "wsl" | "headless"
+    errorCode: "RECORDER_BUSY" | "RECORDER_DISPOSED" | "RECORDING_ID_MISMATCH" | "RECORDING_NOT_ACTIVE" | "REMOTE_ENVIRONMENT" | "UNSUPPORTED_PLATFORM" | "UNSUPPORTED_ARCHITECTURE" | "NATIVE_ADDON_MISSING" | "MICROPHONE_PERMISSION_RESTRICTED" | "MICROPHONE_PERMISSION_DENIED" | "AUDIO_BACKEND_UNAVAILABLE" | "STALE_NATIVE_RECORDING" | "CAPTURE_START_FAILED" | "BACKEND_ENDED_UNEXPECTEDLY" | "PCM_ENCODING_FAILED" | "MP3_FINALIZATION_FAILED" | "INVALID_MP3_ARTIFACT" | null
+    errorMessage: string | null
+    guidance: string | null
+  }
+
   export type AutomationAction = AutomationActionPrompt | AutomationActionCode | AutomationActionShell
 
   export type AutomationActionCode = {
@@ -1380,6 +1400,21 @@ declare module "opencode:plugin" {
 
   export type ConfigEntry = ConfigDocumentEncoded | ConfigDirectoryEncoded
 
+  export type ConfigExperimentalPatch = {
+    mcp_apps?: boolean | null
+    env_secrets?: boolean | null
+    webfetch?: {
+      provider: "direct" | "kimi" | "exa"
+    } | null
+    image_generate?: boolean | {
+      model?: ConfigModelShort | {
+        providerID: string
+        model: string
+        variant?: string
+      }
+    } | null
+  }
+
   export type ConfigFormatterEntryEncoded = {
     disabled?: boolean
     command?: string[]
@@ -1480,11 +1515,16 @@ declare module "opencode:plugin" {
     providers?: Record<string, ConfigProviderEncoded>
     identities?: Record<string, ConfigIdentityOidcEncoded | ConfigIdentityCommandEncoded>
     experimental?: {
+      webfetch?: {
+        provider: "direct" | "kimi" | "exa"
+      }
       portable_shell_scanner?: boolean
       codemode_vm?: boolean
       all_flags?: boolean
       todo?: boolean
+      nexus_runtime?: boolean
       media_blob?: boolean
+      kimi_weekly_quota_retry?: boolean
       artifacts?: boolean
       console_watches?: boolean
       model_promotions?: boolean
@@ -1801,6 +1841,26 @@ declare module "opencode:plugin" {
     deletions: number
     status: "added" | "deleted" | "modified"
     more?: true
+  }
+
+  export type FileSystemArchive = {
+    status: "ready"
+    size: number
+    entries: FileSystemArchiveEntry[]
+  } | {
+    status: "invalid" | "unsupported" | "limit" | "timeout"
+    size: number
+  }
+
+  export type FileSystemArchiveEntry = {
+    id: number
+    name: string
+    directory: boolean
+    size: number
+    compressedSize: number
+    encrypted: boolean
+    symlink: boolean
+    compressionMethod: number
   }
 
   export type FileSystemEntry = {
@@ -2348,6 +2408,12 @@ declare module "opencode:plugin" {
     command: string[]
   }
 
+  export type IntegrationConnectionSwitched = _Event1<"integration.connection.switched", {
+    integrationID: IntegrationID
+    previous: ConnectionInfo
+    promoted: ConnectionInfo
+  }>
+
   export type IntegrationEnvMethod = {
     type: "env"
     names: string[]
@@ -2788,6 +2854,27 @@ declare module "opencode:plugin" {
 
   export type MoneyUSDPerMillionTokens = number
 
+  export type MyTodoProject = {
+    project_id: number
+    project_name: string
+    work_package_id: number
+  }
+
+  export type NexusExecutorStatus = {
+    running: boolean
+    in_flight: number
+    starting: number
+    startup_limit: number
+    claimed: number
+    swept: number
+    nudged: number
+    canceled: number
+    issue: {
+      type: string
+      code: string | null
+    } | null
+  }
+
   export type PairingCode = {
     code: string
     expires_in: number
@@ -2980,6 +3067,7 @@ declare module "opencode:plugin" {
     canonical: AbsolutePath
     vcs?: ProjectVcs
     name?: string
+    myTodo?: MyTodoProject
     icon?: ProjectIcon
     commands?: ProjectCommands
     time: ProjectTime
@@ -3010,6 +3098,7 @@ declare module "opencode:plugin" {
     canonical: AbsolutePath
     vcs?: ProjectVcs
     name?: string
+    myTodo?: MyTodoProject
     icon?: ProjectIcon
     commands?: ProjectCommands
     time: ProjectTime
@@ -3429,6 +3518,16 @@ declare module "opencode:plugin" {
   export type SessionDeleted = _Event3<"session.deleted", {
     sessionID: SessionID
   }>
+
+  export type SessionErrorConnectionFallbackRecovery = {
+    type: "connection-fallback"
+    integrationID: IntegrationID
+    previous: ConnectionInfo
+    promoted: ConnectionInfo
+    unavailableUntil: number
+  }
+
+  export type SessionErrorRecovery = SessionErrorConnectionFallbackRecovery
 
   export type SessionExecutionFailed = _Event2<"session.execution.failed", {
     sessionID: SessionID
@@ -4127,6 +4226,7 @@ declare module "opencode:plugin" {
       body: string
     }
     retryAfterMs?: number
+    recovery?: SessionErrorRecovery
   }
 
   export type SessionSynthetic = _Event2<"session.synthetic", {
@@ -4445,7 +4545,7 @@ declare module "opencode:plugin" {
     resetsAt: number
   }
 
-  export type V2Event = LocationShutdown | ModelsDevRefreshed | CredentialUpdated | CredentialSwitched | IntegrationUpdated | ProviderUpdated | ModelUpdated | AgentUpdated | SessionCreated | SessionAgentSelected | SessionModelSelected | SessionMoved | SessionRenamed | SessionMetadataUpdated | SessionPermissions | SessionViewed | SessionArchived | SessionUnarchived | SessionUsageUpdated | SessionDeleted | SessionForked | SessionInboxDelivered | SessionInboxEnqueued | SessionInboxCancelled | SessionInboxDeliveryChanged | SessionExecutionStarted | SessionExecutionSucceeded | SessionExecutionFailed | SessionExecutionInterrupted | SessionInstructionsUpdated | SessionSynthetic | SessionSkillActivated | SessionShellStarted | SessionShellEnded | SessionStepStarted | SessionStepFirstToken | SessionStepStreamed | SessionStepEnded | SessionStepFailed | SessionTextStarted | SessionTextDelta | SessionTextEnded | SessionReasoningStarted | SessionReasoningDelta | SessionReasoningEnded | SessionFileGenerated | SessionToolInputStarted | SessionToolInputDelta | SessionToolInputEnded | SessionToolCalled | SessionToolDurable | SessionToolProgress | SessionToolSuccess | SessionToolFailed | SessionRetryScheduled | SessionCompactionStarted | SessionCompactionDelta | SessionCompactionEnded | SessionCompactionFailed | SessionRevertStaged | SessionRevertCleared | SessionRevertCommitted | FilesystemChanged | ReferenceUpdated | PermissionAsked | PermissionReplied | PluginUpdated | ProjectUpdated | WorktreeUpdated | WorktreeResolved | CommandUpdated | ConfigUpdated | SkillUpdated | PtyCreated | PtyUpdated | PtyExited | PtyDeleted | PersistentPtyAdded | PersistentPtyRemoved | PersistentPtyUpdated | ShellCreated | ShellExited | ShellDeleted | ExperimentalJobUpdated | FormCreated | FormReplied | FormCancelled | WebsearchUpdated | ExperimentalPushUpdated | ArtifactUpdated | EnvSecretUpdated | SessionStatusUpdated | SessionIdle | TuiPromptAppend | TuiCommandExecute | TuiToastShow | TuiSessionSelect | InstallationUpdated | InstallationUpdateAvailable | VcsBranchUpdated | McpStatusChanged | McpResourcesChanged | ExperimentalMcpEvent | ExperimentalSpaceResync | ExperimentalSpaceUpdated | ExperimentalSpaceDeleted | V2EventRpc | V2EventServerConnected
+  export type V2Event = LocationShutdown | ModelsDevRefreshed | CredentialUpdated | CredentialSwitched | IntegrationUpdated | IntegrationConnectionSwitched | ProviderUpdated | ModelUpdated | AgentUpdated | SessionCreated | SessionAgentSelected | SessionModelSelected | SessionMoved | SessionRenamed | SessionMetadataUpdated | SessionPermissions | SessionViewed | SessionArchived | SessionUnarchived | SessionUsageUpdated | SessionDeleted | SessionForked | SessionInboxDelivered | SessionInboxEnqueued | SessionInboxCancelled | SessionInboxDeliveryChanged | SessionExecutionStarted | SessionExecutionSucceeded | SessionExecutionFailed | SessionExecutionInterrupted | SessionInstructionsUpdated | SessionSynthetic | SessionSkillActivated | SessionShellStarted | SessionShellEnded | SessionStepStarted | SessionStepFirstToken | SessionStepStreamed | SessionStepEnded | SessionStepFailed | SessionTextStarted | SessionTextDelta | SessionTextEnded | SessionReasoningStarted | SessionReasoningDelta | SessionReasoningEnded | SessionFileGenerated | SessionToolInputStarted | SessionToolInputDelta | SessionToolInputEnded | SessionToolCalled | SessionToolDurable | SessionToolProgress | SessionToolSuccess | SessionToolFailed | SessionRetryScheduled | SessionCompactionStarted | SessionCompactionDelta | SessionCompactionEnded | SessionCompactionFailed | SessionRevertStaged | SessionRevertCleared | SessionRevertCommitted | FilesystemChanged | ReferenceUpdated | PermissionAsked | PermissionReplied | PluginUpdated | ProjectUpdated | WorktreeUpdated | WorktreeResolved | CommandUpdated | ConfigUpdated | SkillUpdated | PtyCreated | PtyUpdated | PtyExited | PtyDeleted | PersistentPtyAdded | PersistentPtyRemoved | PersistentPtyUpdated | ShellCreated | ShellExited | ShellDeleted | ExperimentalJobUpdated | FormCreated | FormReplied | FormCancelled | WebsearchUpdated | ExperimentalPushUpdated | ArtifactUpdated | EnvSecretUpdated | SessionStatusUpdated | SessionIdle | TuiPromptAppend | TuiCommandExecute | TuiToastShow | TuiSessionSelect | InstallationUpdated | InstallationUpdateAvailable | VcsBranchUpdated | McpStatusChanged | McpResourcesChanged | ExperimentalMcpEvent | ExperimentalSpaceResync | ExperimentalSpaceUpdated | ExperimentalSpaceDeleted | V2EventRpc | V2EventServerConnected
 
   export type V2EventRpc = {
     id: EventID
@@ -4846,6 +4946,22 @@ declare module "opencode:plugin" {
         data: AgentInfo[]
       }>
     }
+    audio: {
+      recording: {
+        release: (input: {
+          recordingID: string
+        }) => Promise<void>
+        start: (input?: {}) => Promise<AudioStatus>
+        status: (input?: {}) => Promise<AudioStatus>
+        stop: (input: {
+          recordingID: string
+        }) => Promise<string>
+      }
+      transcriptions: (input: {
+        sessionID: string
+        payload: string
+      }) => Promise<SessionMessageAssistant>
+    }
     command: {
       list: (input?: {
         location?: { directory?: string }
@@ -5053,14 +5169,14 @@ declare module "opencode:plugin" {
       }
       config: {
         update: (input?: {
+          location?: { directory?: string }
+          target?: "global" | "user"
+          experimental?: ConfigExperimentalPatch
           shell?: string | null
           agents?: Record<string, {
             model?: ConfigModelShort | null
           }>
-          experimental?: {
-            mcp_apps?: boolean | null
-            env_secrets?: boolean | null
-          }
+          websearch?: false | ConfigWebSearchInfoEncoded | null
         }) => Promise<void>
       }
       file: {
@@ -5102,6 +5218,8 @@ declare module "opencode:plugin" {
           n?: number
           aspect?: GenerateImageAspect
           resolution?: GenerateImageResolution
+          providerOptions?: Record<string, unknown>
+          mask?: GenerateFile
         }) => Promise<GenerateImageResult>
         speech: (input: {
           model: ModelRef
@@ -5259,6 +5377,853 @@ declare module "opencode:plugin" {
             error: string
           }>
         }
+      }
+      nexus: {
+        account: (input?: {}) => Promise<{
+          id: string
+          role: string
+        } | null>
+        catalog: (input: {
+          kind: "schedules" | "memory" | "mcp"
+          after?: string
+        }) => Promise<{
+          items: Array<{
+            id: string
+            name: string
+            state: string
+            detail: string | null
+          }>
+          next: string | null
+        }>
+        configureExtension: (input: {
+          id: string
+          enabled?: boolean
+          operations?: Array<{
+            op: "set"
+            path: [string, ...string[]]
+            value: unknown
+          } | {
+            op: "unset"
+            path: [string, ...string[]]
+          }>
+        }) => Promise<{
+          saved: boolean
+          applied: boolean
+          published: boolean
+          restart_required: boolean
+        }>
+        disconnect: (input?: {}) => Promise<{
+          origin: string
+          model: string
+          workspace: string
+          directory: string
+          state: "unpaired" | "pairing" | "connecting" | "ready" | "error"
+          identity?: {
+            agent: string
+            name: string
+            runner: string
+            workspace: string
+            workspaceName: string
+          }
+          pairing?: {
+            code: string
+            url: string
+          }
+          error?: string
+          executor?: NexusExecutorStatus
+        }>
+        extensions: (input?: {}) => Promise<Array<{
+          id: string
+          name: string
+          description: string
+          configuration_version: number
+          configuration_schema: unknown
+          enabled: boolean
+          active: boolean
+          ready: boolean
+          restart_required: boolean
+          configuration: Record<string, unknown>
+          diagnostics: string[]
+          tools: string[]
+          commands?: string[]
+          command_details?: Array<{
+            name: string
+            description?: string
+            input_schema?: unknown
+          }>
+          agents?: string[]
+          requires?: string[]
+          source?: unknown
+          active_source?: unknown
+          webui?: {
+            version: string
+            entry: string
+          }
+        }>>
+        grant: (input: {
+          workspace: string
+          conversation: string
+          run: string
+          task: string
+        }) => Promise<void>
+        login: (input?: {}) => Promise<{
+          url: string
+        }>
+        logout: (input?: {}) => Promise<void>
+        manage: (input: {
+          "x-nexus-origin"?: string
+          "x-nexus-member-token"?: string
+          payload: {
+            action: "inference.create"
+            workspace?: string | null
+            key: string
+            model: string
+            workload?: "decision" | "text_generation" | "embedding" | "image_generation" | "speech_generation" | "transcription" | null
+            input: unknown
+            live?: boolean | null
+            configuration?: Record<string, unknown> | null
+            reasoning_effort?: string | null
+            reasoning_enabled?: boolean | null
+            upload_public_ids?: string[] | null
+            billing_subject?: string | null
+            fallback_models?: string[] | null
+            model_selection?: {
+              source: "default" | "inherited" | "explicit"
+              model: string
+              constraint: "any" | "model" | "provider" | "route"
+              alternatives?: string[] | null
+            } | null
+          } | {
+            action: "inference.list"
+            workspace?: string | null
+          } | {
+            action: "inference.subscribe" | "inference.unsubscribe"
+            workspace?: string | null
+            request: string
+          } | {
+            action: "workspace.list"
+          } | {
+            action: "workspace.create"
+            name: string
+            key: string
+          } | {
+            action: "workspace.use"
+            workspace: string
+          } | {
+            action: "settings.read"
+          } | {
+            action: "settings.update"
+            patch: {
+              default_model?: string | null
+              fallback_models?: string[]
+              kernel_tools?: string[]
+              subagent_default?: boolean
+              adaptations?: string
+              adaptations_dir?: string | null
+              conversation_title_model?: string | null
+            }
+          } | {
+            action: "connection.import"
+            origin: string
+            model: string
+            workspace: string
+            directory: string
+            access_token: string
+            executor_access_token: string
+          } | {
+            action: "preset.tools"
+          } | {
+            action: "preset.list"
+          } | {
+            action: "preset.create"
+            value: {
+              name: string
+              description: string
+              configuration: {
+                system_prompt?: string | null
+                model?: string | null
+                model_mode?: "default" | "follow"
+                fallback_models?: string[] | null
+                tools?: string[] | null
+                runner_tool_names?: string[] | null
+                mcp?: Record<string, unknown>
+                prompt_template?: Record<string, unknown> | null
+                approval_mode?: "bypass" | "ask" | "rules" | null
+                approval_rules?: Array<Record<string, unknown>> | null
+                compaction_policy?: Record<string, unknown> | null
+                lifecycle_hooks?: Record<string, unknown> | null
+                memory_context_limit?: {
+                  bindings: Array<{
+                    name: "conversation" | "workspace" | "user" | "agent" | "speaker"
+                    source: {
+                      scope: "conversation" | "workspace" | "user" | "agent" | "speaker"
+                    }
+                    access: "read" | "read_write"
+                  }>
+                } | null
+                conversation_reach?: "workspace" | "subtree" | null
+              }
+            }
+          } | {
+            action: "preset.replace"
+            id: string
+            value: {
+              name: string
+              description: string
+              configuration: {
+                system_prompt?: string | null
+                model?: string | null
+                model_mode?: "default" | "follow"
+                fallback_models?: string[] | null
+                tools?: string[] | null
+                runner_tool_names?: string[] | null
+                mcp?: Record<string, unknown>
+                prompt_template?: Record<string, unknown> | null
+                approval_mode?: "bypass" | "ask" | "rules" | null
+                approval_rules?: Array<Record<string, unknown>> | null
+                compaction_policy?: Record<string, unknown> | null
+                lifecycle_hooks?: Record<string, unknown> | null
+                memory_context_limit?: {
+                  bindings: Array<{
+                    name: "conversation" | "workspace" | "user" | "agent" | "speaker"
+                    source: {
+                      scope: "conversation" | "workspace" | "user" | "agent" | "speaker"
+                    }
+                    access: "read" | "read_write"
+                  }>
+                } | null
+                conversation_reach?: "workspace" | "subtree" | null
+              }
+            }
+          } | {
+            action: "preset.duplicate"
+            id: string
+            name: string
+          } | {
+            action: "preset.read" | "preset.remove" | "preset.unpublish" | "preset.select-main" | "preset.select-default-bot" | "preset.export"
+            id: string
+          } | {
+            action: "preset.publish"
+            id: string
+            role: {
+              name: string
+              description: string
+            }
+          } | {
+            action: "preset.import"
+            value: {
+              name: string
+              description: string
+              configuration: {
+                system_prompt?: string | null
+                model?: string | null
+                model_mode?: "default" | "follow"
+                fallback_models?: string[] | null
+                tools?: string[] | null
+                runner_tool_names?: string[] | null
+                mcp?: Record<string, unknown>
+                prompt_template?: Record<string, unknown> | null
+                approval_mode?: "bypass" | "ask" | "rules" | null
+                approval_rules?: Array<Record<string, unknown>> | null
+                compaction_policy?: Record<string, unknown> | null
+                lifecycle_hooks?: Record<string, unknown> | null
+                memory_context_limit?: {
+                  bindings: Array<{
+                    name: "conversation" | "workspace" | "user" | "agent" | "speaker"
+                    source: {
+                      scope: "conversation" | "workspace" | "user" | "agent" | "speaker"
+                    }
+                    access: "read" | "read_write"
+                  }>
+                } | null
+                conversation_reach?: "workspace" | "subtree" | null
+              }
+            }
+          } | {
+            action: "preset.import-project"
+            names?: string[]
+          } | {
+            action: "preset.import-document"
+            content: string
+            format: "md" | "json"
+            filename?: string
+            name?: string
+          } | {
+            action: "preset.export-document"
+            id: string
+            format: "md" | "json"
+          } | {
+            action: "preset.defaults"
+            main_preset_public_id?: string
+            default_bot_preset_public_id?: string
+          } | {
+            action: "bot.list"
+          } | {
+            action: "bot.create"
+            name: string
+            description: string
+            display_name?: string
+            settings: {
+              audience?: "owner" | "external"
+              home_workspace_public_id?: string | null
+              preset_public_id?: string
+              welcome_message?: string | null
+              subagent?: boolean
+            }
+          } | {
+            action: "bot.configure"
+            id: string
+            settings: {
+              audience?: "owner" | "external"
+              home_workspace_public_id?: string | null
+              preset_public_id?: string
+              welcome_message?: string | null
+              subagent?: boolean
+            }
+            display_name?: string
+            description?: string
+          } | {
+            action: "bot.duplicate"
+            id: string
+            name: string
+            display_name?: string | null
+            audience?: "owner" | "external"
+          } | {
+            action: "bot.submit"
+            id: string
+            workspace: string
+            conversation: string
+            key: string
+            text: string
+            model?: string | null
+            speaker?: string
+            attachments?: string[]
+            delivery?: "queue" | "steer" | "steer_now"
+            observe?: boolean
+            deliver_at?: string
+            expected_steering_run_public_id?: string
+          } | {
+            action: "bot.read" | "bot.remove"
+            id: string
+          } | {
+            action: "bot.history"
+            id: string
+            after?: string
+            archived?: boolean
+            limit?: number
+          } | {
+            action: "bot.current" | "bot.new"
+            id: string
+            key: string
+          } | {
+            action: "bot.workspace"
+            id: string
+            key: string
+            workspace: string
+          } | {
+            action: "bot.resume"
+            id: string
+            key: string
+            conversation: string
+            workspace: string
+          } | {
+            action: "bot.fork"
+            id: string
+            key: string
+            conversation: string
+            workspace: string
+            turn: string
+            variant?: string
+          } | {
+            action: "acp.list" | "acp.sessions"
+          } | {
+            action: "acp.probe"
+            agent: string
+            workdir?: string
+          } | {
+            action: "acp.kill" | "acp.logs"
+            session: string
+          } | {
+            action: "acp.release"
+            workspace: string
+            conversation: string
+          } | {
+            action: "application.accepted"
+            workspace: string
+            conversation: string
+            input: string
+            text: string
+            model?: string | null
+            replayed: boolean
+          } | {
+            action: "application.skills"
+          } | {
+            action: "application.memory"
+            workspace?: string | null
+            conversation: string
+            speaker?: string | null
+            command: string
+            format?: "text" | "json" | null
+          } | {
+            action: "application.approve"
+            workspace: string
+            conversation: string
+            run: string
+            task: string
+            always?: boolean | null
+          } | {
+            action: "persona.read"
+          } | {
+            action: "persona.reset"
+          } | {
+            action: "persona.write"
+            content: string
+          } | {
+            action: "application.open"
+            workspace?: string | null
+            key: string
+            model?: string | null
+            title?: string | null
+            runner?: string | null
+            environment?: {
+              root: string
+              directories?: string[]
+            } | null
+          } | {
+            action: "application.prepare" | "application.submit"
+            addressed?: boolean | null
+            answering_user_public_id?: string | null
+            key: string
+            workspace: string
+            conversation: string
+            text: string
+            attachments?: string[] | null
+            until?: {
+              command: string
+              attempts?: number | null
+              directory?: string | null
+            } | null
+            model?: string | null
+            preset?: string | null
+            approval?: "bypass" | "ask" | "rules" | null
+            target?: string | null
+            instructions?: string | null
+            delivery?: "queue" | "steer" | "steer_now" | null
+          } | {
+            action: "application.result"
+            workspace: string
+            conversation: string
+            input: string
+          } | {
+            action: "extension.list"
+          } | {
+            action: "extension.asset"
+            id: string
+            version: string
+            path: string
+          } | {
+            action: "application.defaults"
+          } | {
+            action: "application.operation"
+            workspace?: string | null
+            operation: unknown
+          } | {
+            action: "platform.request"
+            principal: string
+            path: string
+            method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
+            body?: unknown
+            key?: string | null
+            headers?: Record<string, string> | null
+            timeout?: number | null
+            response?: boolean | null
+          } | {
+            action: "platform.command"
+            principal: string
+            operation: {
+              action: "provider.list"
+            } | {
+              action: "provider.configuration"
+              id: string
+            } | {
+              action: "provider.lane"
+              id: string
+              expected_lock_version: number | null
+              enabled: boolean
+            } | {
+              action: "provider.key.install"
+              id: string
+              api_key: string
+            } | {
+              action: "provider.key.remove"
+              id: string
+            } | {
+              action: "provider.authorization.start"
+              id: string
+            } | {
+              action: "provider.authorization.clear"
+              id: string
+            } | {
+              action: "provider.authorization.session"
+              id: string
+              session: string
+            } | {
+              action: "provider.definition.set"
+              id: string
+              expected_lock_version: number | null
+              definition: Record<string, unknown>
+            } | {
+              action: "provider.definition.reset"
+              id: string
+              expected_lock_version: number | null
+            } | {
+              action: "provider.models.discover"
+              id: string
+              expected_lock_version: number | null
+            } | {
+              action: "provider.model.set"
+              id: string
+              expected_lock_version: number | null
+              model: string
+              definition: Record<string, unknown>
+            } | {
+              action: "provider.model.reset"
+              id: string
+              expected_lock_version: number | null
+              model: string
+            } | {
+              action: "provider.model.remove"
+              id: string
+              expected_lock_version: number | null
+              model: string
+            } | {
+              action: "provider.model.visibility"
+              id: string
+              expected_lock_version: number | null
+              model: string
+              visible: boolean
+            } | {
+              action: "provider.model.availability"
+              id: string
+              expected_lock_version: number | null
+              model: string
+              available: boolean
+            } | {
+              action: "provider.model.test"
+              id: string
+              expected_lock_version: number | null
+              model: string
+            } | {
+              action: "deployment.get"
+            } | {
+              action: "deployment.release.check"
+              tag?: string | null
+              backup: boolean
+            } | {
+              action: "deployment.upgrade"
+              key: string
+              candidate: {
+                release: string
+                images: Array<{
+                  name: string
+                  reference: string
+                }>
+              }
+              backup: boolean
+            } | {
+              action: "deployment.log"
+              id: string
+              cursor?: string | null
+            }
+          } | {
+            action: "memory.conversation.list"
+            workspace: string
+            conversation: string
+          } | {
+            action: "memory.conversation.read"
+            workspace: string
+            conversation: string
+            path: string
+          } | {
+            action: "memory.conversation.write"
+            workspace: string
+            conversation: string
+            path: string
+            content: string
+            collection: string | null
+            id: string | null
+            version: number | null
+          } | {
+            action: "memory.conversation.delete"
+            workspace: string
+            conversation: string
+            path: string
+            collection: string
+            id: string
+            version: number
+          } | {
+            action: "login.device"
+          } | {
+            action: "extension.configure"
+            change: {
+              id: string
+              enabled?: boolean
+              operations?: Array<{
+                op: "set"
+                path: [string, ...string[]]
+                value: unknown
+              } | {
+                op: "unset"
+                path: [string, ...string[]]
+              }>
+            }
+          } | {
+            action: "extension.call"
+            name: string
+            input: unknown
+          } | {
+            action: "schedule.list"
+            workspace?: string | null
+            conversation?: string | null
+            after?: string | null
+          } | {
+            action: "memory.collections"
+            workspace?: string | null
+          } | {
+            action: "schedule.defaults"
+            workspace?: string | null
+            conversation: string
+          } | {
+            action: "schedule.create"
+            model?: string | null
+            reasoning_effort?: string | null
+            reasoning_enabled?: boolean | null
+            fallback_models?: string[] | null
+            tool_names?: string[] | null
+            wake?: "auto" | "passive" | null
+            workspace?: string | null
+            approval?: "ask" | "rules" | "bypass" | null
+            conversation: string
+            key: string
+            prompt: string
+            name?: string | null
+            rule: {
+              kind: "once"
+              run_at: string
+            } | {
+              kind: "interval"
+              starts_at: string
+              every_seconds: number
+            } | {
+              kind: "daily"
+              local_time: string
+              time_zone: string
+            }
+          } | {
+            action: "routine.create"
+            model?: string | null
+            reasoning_effort?: string | null
+            reasoning_enabled?: boolean | null
+            fallback_models?: string[] | null
+            tool_names?: string[] | null
+            workspace?: string | null
+            conversation?: string | null
+            approval?: "ask" | "rules" | "bypass" | null
+            key?: string | null
+            what: string
+            does?: "act" | "check_in" | null
+            name?: string | null
+            rule: {
+              kind: "once"
+              run_at: string
+            } | {
+              kind: "interval"
+              starts_at: string
+              every_seconds: number
+            } | {
+              kind: "daily"
+              local_time: string
+              time_zone: string
+            }
+          } | {
+            action: "schedule.pause" | "schedule.resume" | "schedule.cancel" | "schedule.run" | "schedule.read"
+            workspace?: string | null
+            conversation: string
+            id: string
+          } | {
+            action: "schedule.executions"
+            workspace?: string | null
+            conversation: string
+            id: string
+            after?: string | null
+          } | {
+            action: "schedule.update"
+            model?: string | null
+            reasoning_effort?: string | null
+            reasoning_enabled?: boolean | null
+            fallback_models?: string[] | null
+            tool_names?: string[] | null
+            wake?: "auto" | "passive" | null
+            workspace?: string | null
+            conversation: string
+            id: string
+            version: number
+            name?: string | null
+            approval?: "ask" | "rules" | "bypass" | null
+            prompt?: string | null
+            rule?: {
+              kind: "once"
+              run_at: string
+            } | {
+              kind: "interval"
+              starts_at: string
+              every_seconds: number
+            } | {
+              kind: "daily"
+              local_time: string
+              time_zone: string
+            } | null
+          } | {
+            action: "memory.create"
+            name: string
+            workspace?: string | null
+          } | {
+            action: "memory.list" | "memory.read" | "memory.grep"
+            workspace?: string | null
+            collection: string
+            path?: string | null
+            pattern?: string | null
+          } | {
+            action: "memory.write"
+            workspace?: string | null
+            collection: string
+            path: string
+            content: string
+            id: string | null
+            version: number | null
+          } | {
+            action: "memory.delete"
+            workspace?: string | null
+            collection: string
+            path: string
+            id: string
+            version: number
+          } | {
+            action: "memory.archive" | "memory.restore"
+            workspace?: string | null
+            collection: string
+            version: number
+          }
+        }) => Promise<unknown>
+        modes: (input: {
+          workspace: string
+          conversation: string
+          patch?: {
+            code_mode?: boolean | null
+            subagent?: boolean | null
+          } | null
+        }) => Promise<{
+          code_mode: boolean
+          subagent: boolean
+          available?: boolean | null
+          code_mode_available?: boolean | null
+        }>
+        operator: (input: {
+          workspace: string
+          conversation: string
+          runner: string
+          receipt: string
+          operation: {
+            tool: "files_bytes"
+            path: string
+          } | {
+            tool: "checkpoint_restore"
+            run: string
+            task: string
+          }
+        }) => Promise<{
+          upload: string | null
+        }>
+        pair: (input: {
+          origin: string
+          model: string
+          workspace: string
+          directory: string
+        }) => Promise<{
+          origin: string
+          model: string
+          workspace: string
+          directory: string
+          state: "unpaired" | "pairing" | "connecting" | "ready" | "error"
+          identity?: {
+            agent: string
+            name: string
+            runner: string
+            workspace: string
+            workspaceName: string
+          }
+          pairing?: {
+            code: string
+            url: string
+          }
+          error?: string
+          executor?: NexusExecutorStatus
+        }>
+        policy: (input: {
+          workspace: string
+          conversation: string
+          model?: string | null
+        }) => Promise<{
+          instructions?: string | null
+          executor_contexts?: Record<string, Record<string, unknown>> | null
+          tools: string[]
+          directory: string | null
+          runner: string | null
+          agent_configuration?: Record<string, unknown> | null
+          model?: string | null
+          fallback_models?: string[] | null
+        }>
+        run: (input: {
+          key: string
+          prompt: string
+          workspace?: string
+          model?: string
+          runner?: string | null
+          agent?: string
+          instructions?: string
+          directory?: string
+          attachments?: string[]
+          code_mode?: boolean
+          timeout_ms?: number
+          until?: {
+            command: string
+            attempts?: number
+          }
+        }) => Promise<void>
+        runners: (input?: {}) => Promise<Array<{
+          id: string
+          name: string
+        }>>
+        status: (input?: {}) => Promise<{
+          origin: string
+          model: string
+          workspace: string
+          directory: string
+          state: "unpaired" | "pairing" | "connecting" | "ready" | "error"
+          identity?: {
+            agent: string
+            name: string
+            runner: string
+            workspace: string
+            workspaceName: string
+          }
+          pairing?: {
+            code: string
+            url: string
+          }
+          error?: string
+          executor?: NexusExecutorStatus
+        }>
       }
       persistentPty: {
         connectToken: (input: {
@@ -5491,6 +6456,13 @@ declare module "opencode:plugin" {
       }
     }
     file: {
+      archive: (input: {
+        location?: { directory?: string }
+        path: string
+      }) => Promise<{
+        location: LocationPublicRef
+        data: FileSystemArchive
+      }>
       find: (input: {
         location?: { directory?: string }
         query: string
@@ -5735,6 +6707,7 @@ declare module "opencode:plugin" {
         projectID: string
         canonical?: AbsolutePath
         name?: string
+        myTodo?: MyTodoProject
         icon?: ProjectIcon
         commands?: ProjectCommands
       }) => Promise<Project>
@@ -5827,6 +6800,7 @@ declare module "opencode:plugin" {
         code: string
       }) => Promise<PairingSession>
       info: (input?: {}) => Promise<ServerInfo>
+      myTodoProjects: (input?: {}) => Promise<MyTodoProject[]>
       pair: (input?: {}) => Promise<PairingCode>
     }
     session: {
