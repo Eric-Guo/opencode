@@ -1,3 +1,4 @@
+// VIPAI falls back to its configured endpoint when the supplied base URL is empty.
 import { Config, Effect } from "effect"
 import { VIPAIImages } from "../../protocols/vipai-images.js"
 import { Provider } from "../../provider.js"
