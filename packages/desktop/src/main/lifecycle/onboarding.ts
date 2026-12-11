@@ -68,7 +68,9 @@ export const finishFirstLaunchOnboarding = Effect.fn("Onboarding.finish")(functi
   const path = yield* Path.Path
 
   const defaultProject = createDefaultProject
-    ? path.join(app.getPath("documents"), nativeT("desktop.onboarding.defaultProject"))
+    ? process.platform === "darwin"
+      ? path.join(app.getPath("home"), "agent7777")
+      : path.join(app.getPath("documents"), nativeT("desktop.onboarding.defaultProject"))
     : null
 
   // Claimed before the first await, so a second window finishing meanwhile neither creates the project nor opens a draft.
