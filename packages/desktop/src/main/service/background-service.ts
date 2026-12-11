@@ -15,6 +15,7 @@ import { cleanStages } from "./cli-stages"
 import { serviceFile } from "./cli-version"
 import { DesktopCli } from "./desktop-cli"
 import { getKeepServiceRunning } from "./keep-running"
+import { ServiceOptions } from "./service-options"
 import { SidecarCredentials } from "./sidecar-credentials"
 import { DesktopProxy } from "../network"
 import { ensureProxyService } from "./proxy"
@@ -121,26 +122,23 @@ const connect = Effect.fn("BackgroundService.connect")(function* (
     yield* Effect.logInfo("v2 CLI command completed", { command, ...configured })
   }
 
+  const file = reuse ? process.env.OPENCODE_DESKTOP_REUSE_SERVICE_FILE || undefined : registrationFile(path, cli.version)
+  const { fallback } = yield* Effect.promise(() => import("@opencode/client/service"))
+  const env = yield* ServiceOptions.env(file ?? fallback())
+
   const service = yield* Effect.tryPromise(() =>
     ensureProxyService(
       proxy,
-      {
-        file: reuse
-          ? process.env.OPENCODE_DESKTOP_REUSE_SERVICE_FILE || undefined
-          : registrationFile(path, cli.version),
+      ServiceOptions.ensure({
+        cli,
+        file,
         version,
-        env: proxy.environment(),
-        // A fixed port makes a second contender fail to bind and back off; port 0 never collides, so two
-        // services could boot against the same database.
-        command: [
-          ...cli.command,
-          "serve",
-          "--service",
-          ...(isolated ? ["--hostname", "0.0.0.0", "--port", String(0x0c0c)] : []),
-        ],
+        isolated,
+        // Match the CLI's precedence when it applies its saved environment after startup.
+        env: { ...proxy.environment(), ...env },
         onStart: (reason, previousVersion) =>
           runFork(Effect.logInfo("v2 CLI background service starting", { reason, previousVersion })),
-      },
+      }),
       mode,
     ),
   )
