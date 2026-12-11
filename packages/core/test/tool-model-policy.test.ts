@@ -224,9 +224,10 @@ const selectExplore = Effect.gen(function* () {
   const { context } = yield* setupContext
   const agents = yield* Agent.Service
   const sessions = yield* Session.Service
+  const location = yield* Location.Service
   yield* AgentPlugin.Plugin.effect(host({ agent: agentHost(agents) }))
   const session = yield* sessions.create({
-    location: Location.Ref.make({ directory: AbsolutePath.make("/project") }),
+    location: Location.Ref.make({ directory: location.directory }),
     agent: Agent.ID.make("explore"),
     model: Model.Ref.make({ providerID: Provider.ID.make("anthropic"), id: Model.ID.make("claude-sonnet-4-5") }),
   })
