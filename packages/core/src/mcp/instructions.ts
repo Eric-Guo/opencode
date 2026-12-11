@@ -2,7 +2,7 @@ export * as McpInstructions from "./instructions.js"
 
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Context, Effect, Layer, Schema } from "effect"
-import type { CodeModeCatalog } from "../codemode/catalog.js"
+import { CodeModeCatalog } from "../codemode/catalog.js"
 import type { Tool } from "../tool.js"
 import { McpTool } from "../tool/mcp.js"
 import { normalizedName } from "../tool/runtime.js"
@@ -44,16 +44,6 @@ const update = Instructions.listUpdate<Summary>({
   },
 })
 
-function catalogPaths(
-  items: ReadonlyArray<CodeModeCatalog.Tool | CodeModeCatalog.Namespace>,
-  prefix = "",
-): ReadonlyArray<string> {
-  return items.flatMap((item) => {
-    const path = prefix ? `${prefix}.${item.name}` : item.name
-    return item.type === "tool" ? [path] : catalogPaths(item.tools, path)
-  })
-}
-
 export interface Interface {
   /** Lists instructions for MCP servers that have at least one tool in the Session's tool snapshot. */
   readonly load: (tools: Pick<Tool.Snapshot, "definitions" | "codeModeCatalog">) => Effect.Effect<Instructions.List>
@@ -83,7 +73,7 @@ export const layer = Layer.effect(
           concurrency: "unbounded",
         })
         const direct = new Set(snapshot.definitions.map((tool) => tool.name))
-        const codemode = new Set(snapshot.codeModeCatalog ? catalogPaths(snapshot.codeModeCatalog.tools) : [])
+        const codemode = new Set(snapshot.codeModeCatalog ? CodeModeCatalog.paths(snapshot.codeModeCatalog.tools) : [])
         // Instructions are useful only when this Session can reach at least one server tool.
         const visible = instructions
           .flatMap((item) => {
