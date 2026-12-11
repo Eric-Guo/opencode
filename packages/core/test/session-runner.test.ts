@@ -797,10 +797,10 @@ const kimiRollingQuota = () => {
   const message =
     "You've reached your weekly (7-day) usage limit. Your quota will reset when the current 7-day window ends. To continue now, purchase extra usage or upgrade your plan: https://www.kimi.com/settings/subscription?tab=quota"
 
-  return RequestExecutor.httpFailure({
-    message,
+  return httpFailure({
+    baseURL: "https://api.kimi.com/coding/v1",
     status: 429,
-    responseBody: JSON.stringify({ error: { message, type: "exceeded_current_quota_error" } }),
+    body: JSON.stringify({ error: { message, type: "exceeded_current_quota_error" } }),
   })
 }
 
@@ -818,12 +818,16 @@ function trackKimiConnections(s: Scenario, rotation: KimiKeyRotation.Interface, 
   return selected
 }
 
-const kimiConcurrentLimit = () =>
-  RequestExecutor.httpFailure({
-    message:
-      "You've reached your concurrent request limit. Please wait for your ongoing requests to finish and try again.",
-    status: 403,
-  })
+const kimiConcurrentLimit = httpFailure({
+  baseURL: "https://api.kimi.com/coding/v1",
+  status: 403,
+  body: JSON.stringify({
+    error: {
+      message:
+        "You've reached your concurrent request limit. Please wait for your ongoing requests to finish and try again.",
+    },
+  }),
+})
 
 const setupOverflowRecovery = Effect.fnUntraced(function* (s: Scenario) {
   yield* s.llm.push(TestLLM.text("Earlier answer", "text-earlier"))
@@ -8045,7 +8049,7 @@ describe("SessionRunnerLLM", () => {
 
           const rotation = yield* KimiKeyRotation.Service
           const selected = trackKimiConnections(s, rotation, "kimi-code-plan-cn")
-          const failure = kimiRollingQuota()
+          const failure = yield* kimiRollingQuota()
           yield* s.admit("Follow up")
           yield* s.llm.push(Stream.fail(failure), Stream.fail(failure), TestLLM.text("Recovered", "recovered"))
           const scheduled = yield* subscribeRetries(s)
@@ -8092,7 +8096,7 @@ describe("SessionRunnerLLM", () => {
           const s = yield* setup
           const rotation = yield* KimiKeyRotation.Service
           const selected = trackKimiConnections(s, rotation, "kimi-code-plan-cn")
-          const failure = kimiRollingQuota()
+          const failure = yield* kimiRollingQuota()
           yield* s.llm.push(
             Stream.concat(
               Stream.make(StreamEvent.toolCall({ id: "call-before-quota", name: "echo", input: { text: "once" } })),
@@ -8125,7 +8129,7 @@ describe("SessionRunnerLLM", () => {
             const s = yield* setup
             const rotation = yield* KimiKeyRotation.Service
             const selected = trackKimiConnections(s, rotation, KimiKeyRotation.integrationID)
-            const failure = kimiConcurrentLimit()
+            const failure = yield* kimiConcurrentLimit
             yield* s.admit("All Kimi accounts are busy")
             yield* s.llm.always(Stream.fail(failure))
             const scheduled = yield* subscribeRetries(s)
@@ -8174,9 +8178,10 @@ describe("SessionRunnerLLM", () => {
             ref: { type: "env", name: "KIMI_API_KEY" },
             fingerprint: Hash.sha256("runner-account-a"),
           }
+          const failure = yield* kimiConcurrentLimit
           yield* s.admit("Retry different rate limits")
           yield* s.llm.push(
-            ...[kimiConcurrentLimit(), rateLimited(), rateLimited(), kimiConcurrentLimit()].map(Stream.fail),
+            ...[failure, rateLimited(), rateLimited(), failure].map(Stream.fail),
             TestLLM.text("Recovered", "kimi-mixed-recovered"),
           )
           const scheduled = yield* subscribeRetries(s)
@@ -8204,9 +8209,10 @@ describe("SessionRunnerLLM", () => {
             const s = yield* setup
             const rotation = yield* KimiKeyRotation.Service
             const selected = trackKimiConnections(s, rotation, integrationID)
+            const failure = yield* kimiConcurrentLimit
             yield* s.admit("Rotate busy Kimi keys")
             yield* s.llm.push(
-              ...Array.from({ length: 4 }, () => Stream.fail(kimiConcurrentLimit())),
+              ...Array.from({ length: 4 }, () => Stream.fail(failure)),
               TestLLM.text("Recovered", "kimi-rotation-recovered"),
             )
 
@@ -8258,7 +8264,7 @@ describe("SessionRunnerLLM", () => {
               ref: { type: "env", name: "KIMI_API_KEY" },
               fingerprint: Hash.sha256("runner-account-a"),
             }
-            const failure = kimiConcurrentLimit()
+            const failure = yield* kimiConcurrentLimit
             expect(failure.reason._tag).toBe("RateLimit")
             yield* s.admit("Retry Kimi when the account is free")
             yield* s.llm.push(Stream.fail(failure), TestLLM.text("Recovered", "kimi-concurrency-recovered"))
@@ -8297,7 +8303,7 @@ describe("SessionRunnerLLM", () => {
             const s = yield* setup
             yield* Effect.forEach(keys, (key, index) =>
               Effect.gen(function* () {
-                const failure = kimiRollingQuota()
+                const failure = yield* kimiRollingQuota()
                 s.currentConnection = {
                   integrationID: Integration.ID.make(integrationID),
                   ref: { type: "env", name: KimiEnvironment.name(index) },
