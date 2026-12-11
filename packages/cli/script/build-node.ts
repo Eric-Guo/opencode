@@ -20,7 +20,7 @@ import { bundledModelsSnapshotText } from "../../core/script/models-snapshot"
 import { collectFiles } from "./files"
 import { ssoKey } from "./sso-key"
 
-const NODE_VERSION = "26.13.1"
+const NODE_VERSION = "26.15.0"
 const dir = path.resolve(import.meta.dirname, "..")
 const outdir = path.resolve(
   dir,
