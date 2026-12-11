@@ -2389,7 +2389,7 @@ fn shape(message: &SessionMessageInfo) -> u64 {
                     SessionMessageAssistantContentItem::Tool(tool) => {
                         (2u8, &tool.id, &tool.name, grouping::delegation(tool)).hash(&mut hasher)
                     }
-                    SessionMessageAssistantContentItem::Unknown(_) => {}
+                    SessionMessageAssistantContentItem::File(_) | SessionMessageAssistantContentItem::Unknown(_) => {}
                 }
             }
             (terminal(assistant), assistant.retry.is_some(), assistant.error.as_ref().map(error)).hash(&mut hasher);
@@ -2696,7 +2696,9 @@ pub fn reduce(messages: Messages<'_>, turn_tokens: bool) -> Vec<Spec> {
                     Part::Reasoning(reasonings - 1)
                 }
                 SessionMessageAssistantContentItem::Tool(_) => Part::Tool(index),
-                SessionMessageAssistantContentItem::Unknown(_) => continue,
+                SessionMessageAssistantContentItem::File(_) | SessionMessageAssistantContentItem::Unknown(_) => {
+                    continue;
+                }
             };
             rows.push(Spec::Part { message: key, part });
         }
