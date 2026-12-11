@@ -535,7 +535,7 @@ test("a Go-active free limit restores the prompt and opens Go's models", async (
         },
       ],
       connected: ["opencode", "opencode-go"],
-      default: { build: "opencode/big-pickle" },
+      default: { providerID: model.providerID, modelID: model.id },
     }),
     pageMessages: () => ({
       items: [

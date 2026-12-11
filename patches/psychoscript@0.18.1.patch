@@ -1,5 +1,5 @@
 diff --git a/dist/runtime/execute.d.ts b/dist/runtime/execute.d.ts
-index 32f0a7d..597fde3 100644
+index 875536d..f357c37 100644
 --- a/dist/runtime/execute.d.ts
 +++ b/dist/runtime/execute.d.ts
 @@ -48,6 +48,7 @@ export type Result = {
@@ -19,10 +19,10 @@ index 32f0a7d..597fde3 100644
      /** Turns what a plain host function (one inside a result, or among the globals) returned into a value, a Promise or `HostWork`. */
      readonly adapt?: ((value: unknown, call: Call) => unknown) | undefined;
 diff --git a/dist/runtime/execute.js b/dist/runtime/execute.js
-index e51d345..d8bec50 100644
+index 58d09df..a40584a 100644
 --- a/dist/runtime/execute.js
 +++ b/dist/runtime/execute.js
-@@ -241,6 +241,7 @@ export const instantiate = (setup, run, bindings, cell = false, hostNames) => {
+@@ -300,6 +300,7 @@ const bindGlobalObject = (ctx, option) => {
  // What binds a runtime to one run: the host globals made for it, its module names and its bindings.
  const runOptions = (setup, run, bindings, hostNames) => ({
      modules: setup.modules,
@@ -30,10 +30,10 @@ index e51d345..d8bec50 100644
      globals: (ctx) => {
          const entries = [
              ...(setup.programGlobals?.(ctx) ?? []),
-@@ -398,16 +399,16 @@ export class Running {
+@@ -459,15 +460,15 @@ export class Running {
+                 this.settled = driver.idle;
                  if (!outcome.ok)
                      return failed(normalizeError(outcome.error));
-                 const settled = driver.idle;
 -                const result = outcome.value ?? null;
 +                const result = outcome.value === undefined ? { value: null, valueAbsent: true } : { value: outcome.value };
                  const vm = this.ctx.vm;
@@ -42,7 +42,6 @@ index e51d345..d8bec50 100644
                  // Host work the program left running is interrupted, not awaited.
                  await driver.interrupt();
                  const warnings = vm.diagnostics();
-                 this.settled = settled;
                  return {
                      ok: true,
 -                    value: result,
@@ -50,7 +49,7 @@ index e51d345..d8bec50 100644
                      ...(warnings.length > 0 ? { warnings } : {}),
                      ...logged(),
                      metadata: metadata(),
-@@ -427,7 +428,7 @@ export class Running {
+@@ -487,7 +488,7 @@ export class Running {
              // Keep the timeout warning first so truncation preserves it.
              return {
                  ok: true,
@@ -59,7 +58,7 @@ index e51d345..d8bec50 100644
                  warnings: [
                      {
                          kind: "TimeoutExceeded",
-@@ -727,6 +728,6 @@ export const boundOutput = (result, maxOutputBytes) => {
+@@ -848,6 +849,6 @@ export const boundOutput = (result, maxOutputBytes) => {
      const warningsPart = keptWarnings.length > 0 ? { warnings: keptWarnings } : {};
      const logsPart = kept.length > 0 ? { logs: kept } : {};
      return result.ok
@@ -124,10 +123,10 @@ index 04c3d1a..39460b8 100644
              this.logs = options.logs;
          this.moduleGlobals = options.modules ?? {};
 diff --git a/dist/runtime/options.d.ts b/dist/runtime/options.d.ts
-index 76a70de..cb1b89b 100644
+index bdae920..36c2582 100644
 --- a/dist/runtime/options.d.ts
 +++ b/dist/runtime/options.d.ts
-@@ -50,6 +50,8 @@ export type Options<G extends Globals = Globals> = {
+@@ -62,6 +62,8 @@ export type Options<G extends Globals = Globals> = {
      readonly modules?: Readonly<Record<string, string>> | undefined;
      /** Budgets every run gets; none by default. */
      readonly limits?: Limits | undefined;
@@ -137,10 +136,10 @@ index 76a70de..cb1b89b 100644
      readonly translate?: Translate | undefined;
      /**
 diff --git a/dist/runtime/options.js b/dist/runtime/options.js
-index 32481b7..6ccfd7c 100644
+index 1424f2a..77db113 100644
 --- a/dist/runtime/options.js
 +++ b/dist/runtime/options.js
-@@ -12,6 +12,7 @@ export const makeSetup = (options) => {
+@@ -13,6 +13,7 @@ export const makeSetup = (options) => {
              maxValueDepth: validateLimit("maxValueDepth", options.limits?.maxValueDepth, 1, MAX_VALUE_DEPTH_LIMIT),
          },
          globals: options.globals,
@@ -149,7 +148,7 @@ index 32481b7..6ccfd7c 100644
          translate: {
              functions: options.translate?.functions ?? "error",
 diff --git a/dist/snapshot/codec.js b/dist/snapshot/codec.js
-index c3b7093..205d953 100644
+index 5504262..839eb18 100644
 --- a/dist/snapshot/codec.js
 +++ b/dist/snapshot/codec.js
 @@ -190,7 +190,7 @@ const builtinSpecs = () => [

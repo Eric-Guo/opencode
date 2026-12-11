@@ -9,11 +9,10 @@ import { Provider } from "../../provider.js"
 import { Protocol } from "../../route/protocol.js"
 import type { HttpMiddleware, Transport } from "../../route/transport/index.js"
 import { Finish, MediaEvent, StepFinish, type StreamEvent } from "../../schema/index.js"
-import { openai, type Settings } from "../openai.js"
+import { openai } from "../openai.js"
 
+export type Settings = Provider.SettingsOf<typeof openai, "openai-images">
 export const model = Provider.entrypoint(openai, { api: "openai-images" })
-
-export type { Settings } from "../openai.js"
 
 // Images endpoints return one JSON response, even when the caller consumes LLM.stream.
 // Reuse the media route so authentication, multipart edits, timeouts, and decoding have one owner.
