@@ -157,9 +157,7 @@ const toolIDs = (snapshot: Tool.Snapshot) =>
     ...snapshot.definitions.map((tool) => tool.name),
     ...(snapshot.codeModeCatalog === undefined
       ? []
-      : CodeModeCatalog.summarize(snapshot.codeModeCatalog, { budget: Infinity }).namespaces.flatMap((namespace) =>
-          namespace.entries.map((tool) => tool.path.replaceAll(".", "_")),
-        )),
+      : CodeModeCatalog.paths(snapshot.codeModeCatalog.tools).map((path) => path.replaceAll(".", "_"))),
   ]
     .filter((name) => !["execute", "tool_search"].includes(name))
     .toSorted()
