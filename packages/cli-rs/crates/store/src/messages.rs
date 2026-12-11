@@ -368,6 +368,7 @@ fn drop_unread(message: &mut SessionMessageInfo) {
                 match part {
                     SessionMessageAssistantContentItem::Text(text) => text.native = None,
                     SessionMessageAssistantContentItem::Reasoning(reasoning) => reasoning.native = None,
+                    SessionMessageAssistantContentItem::File(file) => file.native = None,
                     SessionMessageAssistantContentItem::Tool(tool) => {
                         tool.native = None;
                         if let SessionMessageAssistantToolState::Running(state) = &mut tool.state {

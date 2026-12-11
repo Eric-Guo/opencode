@@ -3,7 +3,9 @@
 /// Every feature flag, in registry order.
 pub const FLAGS: &[&str] = &[
     "todo",
+    "nexus_runtime",
     "media_blob",
+    "kimi_weekly_quota_retry",
     "artifacts",
     "console_watches",
     "model_promotions",
