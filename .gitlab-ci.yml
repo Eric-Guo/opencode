@@ -58,6 +58,8 @@ default:
         if (expected !== process.env.PLAYWRIGHT_VERSION)
           throw new Error(`Set PLAYWRIGHT_VERSION in .gitlab-ci.yml to ${expected}`);
       '
+    # The Shanghai runner cannot reliably reach codeload.github.com.
+    - bun .gitlab/cache-ghostty.ts
     # The root job user can differ from the owner of the runner's checkout.
     - git config --global --add safe.directory "$CI_PROJECT_DIR"
     - git config --global user.email "bot@opencode.ai"
