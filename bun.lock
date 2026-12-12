@@ -746,6 +746,7 @@
         "@opencode/thape": "workspace:*",
         "@opencode/ui": "workspace:*",
         "@opencode/util": "workspace:*",
+        "@pierre/trees": "1.0.0-beta.6",
         "@solid-primitives/event-listener": "catalog:",
         "@tanstack/solid-virtual": "catalog:",
         "effect": "catalog:",
