@@ -199,14 +199,18 @@ const isEnded = (error: Error) =>
   error instanceof EventsUnavailableError
 
 type Data = {
-  clients: Map<ServerName, McpConnection.ClientOptions>
+  clients: Map<ServerName, { options: McpConnection.ClientOptions; startupSignal?: AbortSignal }>
   servers: Map<ServerName, Types.DeepMutable<Mcp.ServerConfig>>
 }
 
 export type Editor = {
   list: () => readonly [ServerName, Types.DeepMutable<Mcp.ServerConfig>][]
   get: (server: ServerName | string) => Types.DeepMutable<Mcp.ServerConfig> | undefined
-  set: (server: ServerName | string, config: Mcp.ServerConfig, clientOptions?: McpConnection.ClientOptions) => void
+  set: (
+    server: ServerName | string,
+    config: Mcp.ServerConfig,
+    clientOptions?: McpConnection.ClientOptions & { readonly startupSignal?: AbortSignal },
+  ) => void
   update: (server: ServerName | string, update: (config: Types.DeepMutable<Mcp.ServerConfig>) => void) => void
   remove: (server: ServerName | string) => void
 }
@@ -924,7 +928,7 @@ export const layer = (options?: Options) =>
 
       const makeEntry = (name: ServerName, config: Mcp.ServerConfig, started: number): ServerEntry => {
         const identity = identityOf(config)
-        const clientOptions = state.get().clients.get(name)
+        const clientOptions = state.get().clients.get(name)?.options
         // Remote servers share unless they opt out. Local servers run on this Location's execution plane, so
         // only Locations on the host share them, and only when they opt in. A server that uses an identity is never
         // shared: the same identity name can stand for another account elsewhere.
@@ -1128,6 +1132,16 @@ export const layer = (options?: Options) =>
         if (entry.registration) yield* entry.registration.dispose
       })
 
+      // Reconciliation outlives the registering fiber and holds the server lock. Let a retiring
+      // owner interrupt the handshake so scope disposal can acquire that lock and remove the entry.
+      const startServer = (name: ServerName, entry: ServerEntry) => {
+        const signal = state.get().clients.get(name)?.startupSignal
+        if (!signal) return entry.connection.start
+        if (signal.aborted) return entry.startup.open
+
+        return entry.connection.start.pipe(Effect.raceFirst(waitForAbort(signal).pipe(Effect.ignore)))
+      }
+
       const replaceServer = Effect.fnUntraced(function* (name: ServerName, serverConfig: Mcp.ServerConfig) {
         const previous = entries.get(name)
         if (previous) yield* disposeServer(name, previous)
@@ -1141,7 +1155,7 @@ export const layer = (options?: Options) =>
             yield* bus.publish(McpEvent.StatusChanged, { server: name })
             return
           }
-          yield* entry.connection.start
+          yield* startServer(name, entry)
         }).pipe(
           // Settle startup even when registration fails or replacement is interrupted, so readers cannot hang.
           Effect.ensuring(
@@ -1286,7 +1300,7 @@ export const layer = (options?: Options) =>
               Effect.gen(function* () {
                 // connect() or disconnect() may have settled the server while this startup waited to run.
                 if (!McpLifecycle.starting(entry.phase)) return yield* entry.startup.open
-                yield* entry.connection.start
+                yield* startServer(name, entry)
               }).pipe(locks.withLock(name)),
             )
           }
@@ -1297,7 +1311,7 @@ export const layer = (options?: Options) =>
           const updated = servers.get(name)
           if (
             isDeepStrictEqual(entry.config, updated) &&
-            isDeepStrictEqual(entry.clientOptions, state.get().clients.get(name))
+            isDeepStrictEqual(entry.clientOptions, state.get().clients.get(name)?.options)
           )
             continue
           yield* (updated ? replaceServer(name, updated) : removeServer(name, entry)).pipe(locks.withLock(name))
@@ -1349,8 +1363,14 @@ export const layer = (options?: Options) =>
             const name = ServerName.make(server)
             if (overrides.get(name) === false) return
             editor.servers.set(name, cloneConfig(serverConfig))
-            if (clientOptions) editor.clients.set(name, { ...clientOptions })
-            else editor.clients.delete(name)
+            if (!clientOptions) {
+              editor.clients.delete(name)
+              return
+            }
+
+            // A new owner of an otherwise identical registration reuses its live connection.
+            const { startupSignal, ...options } = clientOptions
+            editor.clients.set(name, { options, startupSignal })
           },
           update: (server, update) => {
             const current = editor.servers.get(ServerName.make(server))
