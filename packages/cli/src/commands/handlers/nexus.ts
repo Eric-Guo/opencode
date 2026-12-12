@@ -1,4 +1,4 @@
-import { OpenCode } from "@opencode/client/promise"
+import { isInvalidRequestError, OpenCode } from "@opencode/client/promise"
 import { Service } from "@opencode/client/effect/service"
 import { Effect, Option, Schema } from "effect"
 import { basename, resolve } from "node:path"
@@ -180,7 +180,7 @@ export default Runtime.handler(
     }
     if (input.action === "acp") {
       return yield* Effect.tryPromise(async () => {
-        const { ndJsonStream } = await import("@agentclientprotocol/sdk")
+        const { ndJsonStream, RequestError } = await import("@agentclientprotocol/sdk")
         const { Readable, Writable } = await import("node:stream")
         const { editor, authenticateEditorTerminal } = await import("@opencode/nexus-runtime/editor")
         const current = { status: await nexus.status() }
@@ -205,9 +205,19 @@ export default Runtime.handler(
             if (process.env.NEXUS_URL === current.status.origin && process.env.NEXUS_MEMBER_TOKEN)
               return process.env.NEXUS_MEMBER_TOKEN
 
-            return Schema.decodeUnknownSync(Schema.NullOr(Schema.String))(
-              await nexus.manage({ payload: { action: "extension.call", name: "editor.auth.credential", input: {} } }),
-            )
+            const credential = await nexus
+              .manage({ payload: { action: "extension.call", name: "editor.auth.credential", input: {} } })
+              .catch((error: unknown) => {
+                if (!isInvalidRequestError(error) || error.message !== "Connection has no member credential")
+                  throw error
+
+                throw RequestError.authRequired(
+                  undefined,
+                  "Set NEXUS_URL to the paired origin and NEXUS_MEMBER_TOKEN to your Human member token in the editor.",
+                )
+              })
+
+            return Schema.decodeUnknownSync(Schema.NullOr(Schema.String))(credential)
           },
           start: async () => {
             if (!current.status.origin) {
@@ -237,7 +247,7 @@ export default Runtime.handler(
               process.stdout.write(message + "\n")
             },
             AbortSignal.timeout(10 * 60000),
-          )
+          ).catch(reportError)
           return
         }
 
