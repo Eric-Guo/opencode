@@ -7,6 +7,19 @@ import { Service } from "@opencode/client/effect/service"
 import { OPENCODE_VERSION } from "../src/version"
 import { Commands } from "../src/commands/commands"
 
+async function register(home: string, url: string) {
+  await Bun.write(
+    join(home, "state", "opencode", "service-local.json"),
+    JSON.stringify({
+      id: "nexus-cli-test",
+      version: OPENCODE_VERSION,
+      url,
+      pid: process.pid,
+      provenance: await Effect.runPromise(Service.provenance),
+    }),
+  )
+}
+
 test("Nexus production commands parse one-shot policy and API-key stdin without requiring a prompt", async () => {
   const received: unknown[] = []
   const command = Commands.commands.nexus.spec.pipe(
@@ -66,6 +79,47 @@ test("Nexus ACP parses launch mode, model and runner independently of pairing op
   expect(received).toEqual([{ action: "acp", mode: "rules", model: "provider/model", runner: "remote" }])
 })
 
+test("Nexus ACP explains missing Human member access without restarting a platform login", async () => {
+  const { isolatedEnv } = await import("./fixture/environment")
+  const { tmpdir } = await import("./fixture/tmpdir")
+  await using home = await tmpdir()
+  const commands: unknown[] = []
+  using server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const url = new URL(request.url)
+      if (url.pathname === "/api/info")
+        return Response.json({ version: OPENCODE_VERSION, pid: process.pid, urls: [], paths: { tmp: home.path } })
+      if (url.pathname.endsWith("/nexus/status"))
+        return Response.json({
+          state: "ready",
+          origin: url.origin,
+          model: "model",
+          directory: home.path,
+          workspace: "w",
+        })
+
+      commands.push(await request.json())
+      return Response.json(
+        { _tag: "InvalidRequestError", message: "Connection has no member credential" },
+        { status: 400 },
+      )
+    },
+  })
+  await register(home.path, server.url.href)
+  const child = Bun.spawn([process.execPath, "run", "src/index.ts", "nexus", "acp"], {
+    cwd: join(import.meta.dir, ".."),
+    env: isolatedEnv(home.path, { OPENCODE_NEXUS_ACP_AUTH: "1", NEXUS_MEMBER_TOKEN: undefined, NEXUS_URL: undefined }),
+    stderr: "pipe",
+  })
+  const error = await new Response(child.stderr).text()
+  expect(error).toContain("NEXUS_MEMBER_TOKEN")
+  expect(error).not.toContain("UnknownError")
+  expect(await child.exited).toBe(1)
+  expect(commands).toEqual([{ action: "extension.call", name: "editor.auth.credential", input: {} }])
+})
+
 test("jobs, web-fetch and persona preserve their positional arguments and flags", async () => {
   const parsed: unknown[] = []
   const command = Commands.commands.nexus.spec.pipe(
@@ -97,7 +151,6 @@ test.skipIf(process.platform === "win32")(
     const { isolatedEnv } = await import("./fixture/environment")
     const { tmpdir } = await import("./fixture/tmpdir")
     await using home = await tmpdir()
-    const provenance = await Effect.runPromise(Service.provenance)
     for (const scenario of [
       { signal: "SIGINT", code: 130 },
       { signal: "SIGTERM", code: 143 },
@@ -115,16 +168,7 @@ test.skipIf(process.platform === "win32")(
           return Response.json({ version: OPENCODE_VERSION, pid: process.pid, urls: [], paths: { tmp: home.path } })
         },
       })
-      await Bun.write(
-        join(home.path, "state", "opencode", "service-local.json"),
-        JSON.stringify({
-          id: "nexus-cli-test",
-          version: OPENCODE_VERSION,
-          url: server.url.href,
-          pid: process.pid,
-          provenance,
-        }),
-      )
+      await register(home.path, server.url.href)
       const finished = Promise.withResolvers<void>()
       const decoder = new TextDecoder()
       let output = ""
