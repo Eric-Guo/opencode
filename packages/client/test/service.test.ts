@@ -459,10 +459,17 @@ test("reports a contender terminated by a signal", async () => {
 
 test.skipIf(process.platform === "win32")("points an illegal instruction at the CPU requirements", async () => {
   await using fixture = await serviceFixture()
-  await expect(
-    // A shell, not the Bun fixture: Bun's crash handler intercepts SIGILL.
-    run(ensure({ file: fixture.registration, version: "test", command: ["sh", "-c", "kill -ILL $$"] })),
-  ).rejects.toThrow(/terminated by SIGILL\. .*#illegal-instruction-at-startup/)
+
+  // Bun intercepts SIGILL, so let the shell receive it. Linux reserves a one-byte core limit
+  // to suppress even piped core dumps, which can delay the shell's exit past the test timeout.
+  const command =
+    process.platform === "linux"
+      ? ["prlimit", "--core=1:", "--", "sh", "-c", "kill -ILL $$"]
+      : ["sh", "-c", "ulimit -c 0 && kill -ILL $$"]
+
+  await expect(run(ensure({ file: fixture.registration, version: "test", command }))).rejects.toThrow(
+    /terminated by SIGILL\. .*#illegal-instruction-at-startup/,
+  )
 })
 
 test("reports a slow contender that eventually fails", async () => {
