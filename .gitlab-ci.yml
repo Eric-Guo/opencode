@@ -125,9 +125,9 @@ unit:
     # Electron's binary download uses a separate mirror from the npm registry.
     ELECTRON_MIRROR: "https://npmmirror.com/mirrors/electron/"
   before_script:
-    # Unit tests use prebuilt native dependencies and need rg on PATH.
+    # Unit tests need rg, and the Electron installer below uses the system unzip.
     - !reference [.apt-update, before_script]
-    - apt-get install -y --no-install-recommends ripgrep
+    - apt-get install -y --no-install-recommends ripgrep unzip
     - !reference [default, before_script]
     - bun install --frozen-lockfile
   script:
@@ -136,7 +136,7 @@ unit:
     - runuser -u pwuser -- git config --global user.email "bot@opencode.ai"
     - runuser -u pwuser -- git config --global user.name "opencode"
     # Electron downloads on first import. Install it before the timed Electron fixtures start.
-    - runuser -u pwuser -- bun run --cwd packages/gui-plugins install-electron
+    - runuser -u pwuser -- node .gitlab/install-electron.mjs
     # Turbo invokes each package's test command; the root bun test command is deliberately disabled.
     - runuser -u pwuser -- bun turbo test --concurrency=2
 
