@@ -77,23 +77,38 @@ describe("slow-input linear-time bounds", () => {
   })
 
   test(
-    "1 MB reply streamed 1 char at a time bounds scanning to the active line",
+    "character appends scan only the active line after 1 MiB of markdown",
     () => {
-      const unit =
-        "## Section Heading\n\nParagraph with **bold**, *italic*, `code`, and [link](https://example.com).\n\n- item one\n- item two\n\n```ts\nconst x = 1;\n```\n\n"
-      const full = unit.repeat(Math.ceil(1_048_576 / unit.length)).slice(0, 1_048_576)
+      const lines = [
+        "## Section Heading\n",
+        "\n",
+        "Paragraph with **bold**, *italic*, `code`, and [link](https://example.com).\n",
+        "\n",
+        "- item one\n",
+        "- item two\n",
+        "\n",
+        "```ts\n",
+        "const x = 1;\n",
+        "```\n",
+        "\n",
+      ]
+      const sectionsPerChunk = 64
+      const chunk = lines.join("").repeat(sectionsPerChunk)
+      const chunks = Math.ceil(1_048_576 / chunk.length)
       const stream = createMarkdownStream({ renderHtml: false })
-      let scanned = 0
 
-      for (let i = 0; i < full.length; i++) {
-        scanned += stream.append(full[i]!).charsScanned
+      // Build parser history in batches, then exercise every character boundary in the next section.
+      for (let i = 0; i < chunks; i++) stream.append(chunk)
+
+      for (const line of lines) {
+        for (let i = 0; i < line.length; i++) {
+          expect(stream.append(line[i]!).charsScanned).toBeLessThanOrEqual(i + 1)
+        }
       }
 
-      const done = stream.finalize()
-      expect(done.blocks.length).toBeGreaterThan(20_000)
-      // Count work rather than machine load; the timeout still catches catastrophic regressions.
-      expect(scanned).toBeLessThan(full.length * unit.length)
+      expect(stream.finalize().blocks).toHaveLength((chunks * sectionsPerChunk + 1) * 4)
     },
+    // A cold runner still parses 1 MiB of markdown during setup.
     15_000,
   )
 })
