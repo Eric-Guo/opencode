@@ -11,7 +11,7 @@ if (lock.packages["ghostty-web"][2] !== "sha512-" + digest.toString("base64")) {
   throw new Error("Refresh .gitlab/ghostty-web.tgz from the ghostty-web URL in bun.lock")
 }
 
-// Bun 1.4.4 keys remote tarballs by the first 16 bytes of their SHA-512 digest.
+// Bun keys this remote tarball by the first 16 bytes of its SHA-512 digest.
 const dir = `${process.env.BUN_INSTALL_CACHE_DIR}/@T@sha512-${digest.toString("hex").slice(0, 32)}@@@1`
 
 await mkdir(dir, { recursive: true })
