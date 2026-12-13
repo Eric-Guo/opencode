@@ -12,6 +12,7 @@ import {
   type ProtocolBurstEvent,
 } from "./protocol-machine"
 import { rendererHost, rendererProtocol } from "./scheme"
+import { cliAssets } from "./cli-assets"
 
 const native = createRequire(import.meta.url)
 
@@ -96,23 +97,28 @@ export function cancelRendererAssetsServed() {
 
 export function registerRendererProtocol(rendererRoot: string, target?: Protocol) {
   // SAFETY: Desktop main loads Electron's real CommonJS export, which implements its declared API.
-  const protocol = target ?? (native("electron") as typeof electron).protocol
+  const runtime = native("electron") as typeof electron
+  const protocol = target ?? runtime.protocol
 
   if (protocol.isProtocolHandled(rendererProtocol)) return
 
+  const assets = runtime.app.isPackaged
+    ? cliAssets(path.join(rendererRoot, "../main"), process.resourcesPath)
+    : undefined
+
   protocol.handle(rendererProtocol, async (request) => {
-    if (isProtocolBurstSettled(burst.state)) return serve(request, rendererRoot)
+    if (isProtocolBurstSettled(burst.state)) return serve(request, rendererRoot, assets)
     dispatch({ type: "request.started" })
 
     try {
-      return await serve(request, rendererRoot)
+      return await serve(request, rendererRoot, assets)
     } finally {
       dispatch({ type: "request.finished" })
     }
   })
 }
 
-async function serve(request: Request, rendererRoot: string) {
+async function serve(request: Request, rendererRoot: string, assets: ReturnType<typeof cliAssets>) {
   const url = new URL(request.url)
 
   if (url.host !== rendererHost) {
@@ -131,6 +137,10 @@ async function serve(request: Request, rendererRoot: string) {
   }
 
   try {
+    const shared = assets?.(rel.replaceAll(path.sep, "/"), request)
+
+    if (shared) return await shared
+
     const range = request.headers.get("range")
 
     // SAFETY: Desktop main loads Electron's real CommonJS export, which implements its declared API.
