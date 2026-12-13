@@ -3,7 +3,7 @@ import { $ } from "bun"
 import path from "node:path"
 import { verifyBundles } from "./verify-bundles"
 import { buildExtension } from "./build-extension"
-import { buildCliToResources, resolveChannel } from "./utils"
+import { buildCliToResources, getCliResourcePath, resolveChannel } from "./utils"
 
 // Prepare distribution assets and the development CLI before building the desktop bundle.
 const dir = path.resolve(import.meta.dir, "..")
@@ -30,3 +30,11 @@ if (channel === "dev") await buildCliToResources()
 await $`bunx electron-vite build`.env({ ...process.env, NODE_OPTIONS: "--max-old-space-size=16384" })
 
 await verifyBundles(path.join(dir, "out"))
+
+if (channel === "dev") {
+  const { indexCliAssets } = await import("./cli-assets")
+  const archive = Buffer.from(await Bun.file("../cli/dist-node/assets/app-archive.bin").arrayBuffer())
+  const index = await indexCliAssets(getCliResourcePath(), archive, "out/renderer")
+
+  await Bun.write("out/main/cli-assets.json", JSON.stringify(index))
+}

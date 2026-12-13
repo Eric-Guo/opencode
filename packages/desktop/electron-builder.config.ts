@@ -1,7 +1,8 @@
 import { Match } from "effect"
 
 import { execFile } from "node:child_process"
-import { copyFile, mkdir, readdir, stat, writeFile } from "node:fs/promises"
+import { createHash } from "node:crypto"
+import { copyFile, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
@@ -9,7 +10,8 @@ import { promisify } from "node:util"
 import { Arch, type Configuration } from "electron-builder"
 import { NativeArch } from "../../script/native-arch"
 import { DESKTOP_NATIVE_ENGLISH } from "@opencode/app/i18n/desktop-native"
-import { CLI_BINARIES, getCurrentCli, nodePtyPackage } from "./script/utils"
+import { CLI_BINARIES, getCliResourcePath, getCurrentCli, nodePtyPackage } from "./script/utils"
+import { readCliAssets } from "./src/shared/cli-assets"
 import { previewBinding, verifyPreviewBinding } from "./script/preview-binding"
 import { setMachOUuid } from "./script/macho-uuid"
 
@@ -170,10 +172,12 @@ const getBase = (appId: string, updateUrl: string): Configuration => {
   const channel = resolveChannel()
   const iconChannel = channel === "dev" ? "prod" : channel
   const iconDir = `icons/${iconChannel}`
+  const shared = channel === "dev" ? readCliAssets(path.join(packageDir, "out/main")) : undefined
 
   // Keep only the target platform's node-pty prebuild when cross-packaging with --cpu=*.
   const platformFiles = [
     ...appFiles,
+    ...(shared ? Object.keys(shared.files).map((file) => `!out/renderer/${file}`) : ["!out/main/cli-assets.json"]),
     `!**/node_modules/@yuuang/ffi-rs-!(${binding}){,/**/*}`,
     ...CLI_BINARIES.filter((item) => item.os !== target.os || item.cpu !== target.cpu).map(
       (item) => `!**/node_modules/@lydell/node-pty-${item.os}-${item.cpu}{,/**/*}`,
@@ -186,6 +190,13 @@ const getBase = (appId: string, updateUrl: string): Configuration => {
     // prevents packaging another platform because node-gyp does not support cross-compilation.
     npmRebuild: false,
     beforePack: async () => {
+      if (shared) {
+        const binary = await readFile(path.join(packageDir, getCliResourcePath(target)))
+
+        if (createHash("sha256").update(binary).digest("hex") !== shared.sha256)
+          throw new Error("The bundled CLI changed since the renderer was built. Run bun run build again.")
+      }
+
       await execFileAsync("bun", ["install", "--cwd", thapeConfigDir])
 
       // The CLI build can install target binaries without linking the desktop workspace's optional dependencies.
