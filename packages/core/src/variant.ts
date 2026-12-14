@@ -6,6 +6,13 @@ import { Model } from "./model.js"
 import { Provider } from "./provider.js"
 import { ProviderPackages } from "./provider-packages.js"
 
+export function isPersistent(model: Model.Ref) {
+  return (
+    model.variant === "persistent" &&
+    (model.providerID === "openai" || (model.providerID === "vipai" && model.id === "gpt-6.3-astra"))
+  )
+}
+
 export type Support =
   | { readonly type: "effort"; readonly values?: readonly string[] }
   | { readonly type: "toggle" }
