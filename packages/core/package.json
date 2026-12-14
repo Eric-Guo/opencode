@@ -127,7 +127,8 @@
     "@types/which": "3.0.4",
     "drizzle-kit": "catalog:",
     "fast-check": "catalog:",
-    "miniflare": "4.20260708.1"
+    "miniflare": "4.20260708.1",
+    "@types/ws": "8.18.2"
   },
   "dependencies": {
     "@ai-sdk/provider": "3.0.19",
@@ -167,7 +168,10 @@
     "mime-types": "3.0.2",
     "undici": "8.12.3",
     "which": "6.0.1",
-    "zod": "catalog:"
+    "zod": "catalog:",
+    "@opencode/thape": "workspace:*",
+    "@zip.js/zip.js": "2.7.62",
+    "ws": "8.22.0"
   },
   "optionalDependencies": {
     "@number0/iroh": "1.2.0"

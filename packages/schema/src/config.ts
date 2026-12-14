@@ -60,6 +60,9 @@ export class Info extends Schema.Class<Info>("Config.Info")({
     description:
       "Run prompts, shell commands or Code Mode actions on a timer, on a cron schedule, or on push events from connected MCP servers. Defaults to true; set false to disable.",
   }),
+  clerk_code: Schema.String.pipe(optional).annotate({
+    description: "Employee code displayed with the configured username",
+  }),
   permissions: Permission.Ruleset.pipe(optional).annotate({
     description: "Ordered tool permission rules applied to agent tool use",
   }),
@@ -125,13 +128,26 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   experimental: ConfigExperimental.Info.pipe(optional),
 }) {}
 
+export const UpdateTarget = Schema.Literals(["global", "user"])
+export type UpdateTarget = typeof UpdateTarget.Type
+
 const AgentPatch = Schema.Struct({
   model: Schema.NullOr(ConfigModel.Short).pipe(optional),
 })
 
+export const ExperimentalPatch = Schema.Struct({
+  mcp_apps: Schema.NullOr(Schema.Boolean).pipe(optional),
+  env_secrets: Schema.NullOr(Schema.Boolean).pipe(optional),
+  webfetch: Schema.NullOr(ConfigExperimental.Info.fields.webfetch).pipe(optional),
+  image_generate: Schema.NullOr(ConfigExperimental.Info.fields.image_generate).pipe(optional),
+}).annotate({ identifier: "Config.ExperimentalPatch" })
+export interface ExperimentalPatch extends Schema.Schema.Type<typeof ExperimentalPatch> {}
+
 export const Patch = Schema.Struct({
+  experimental: ExperimentalPatch.pipe(optional),
   shell: Schema.NullOr(Schema.String).pipe(optional),
   agents: Schema.Record(Schema.NonEmptyString, AgentPatch).pipe(optional),
+  websearch: Schema.NullOr(ConfigWebSearch.Selection).pipe(optional),
   experimental: Schema.Struct({
     mcp_apps: Schema.NullOr(Schema.Boolean).pipe(optional),
   }).pipe(optional),

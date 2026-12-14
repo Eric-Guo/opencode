@@ -898,6 +898,7 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
           ])
         continue
       }
+      if (item.type === "file") continue
       renderTool(message.id, item, render)
     }
     if (quietWhole) {

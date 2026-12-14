@@ -2520,6 +2520,24 @@ test("reconnect waits for the full text of an untouched open block after a sibli
   expect(setup.assistant().content[1]).toEqual({ type: "text", text: "Hello" })
 })
 
+test("reconnect keeps generated files from the snapshot and live stream once per ID", async () => {
+  using setup = stream()
+  setup.start()
+  const first = { type: "file", id: "first", mime: "image/png", url: "file:///first.png" } as const
+  const second = { ...first, id: "second", url: "file:///second.png" }
+  const third = { ...first, id: "third", url: "file:///third.png" }
+  setup.server.messages.push({ ...setup.assistant(), content: [first, second] })
+  const release = await setup.hold()
+  setup.send("session.file.generated", { file: second })
+  const generated = setup.send("session.file.generated", { file: third })
+  setup.send("session.text.started", { ordinal: 0 })
+  setup.send("session.text.ended", { ordinal: 0, text: "Done" })
+  await release()
+  expect(setup.assistant().content).toEqual([first, second, third, { type: "text", text: "Done" }])
+  setup.emit(generated)
+  expect(setup.assistant().content).toHaveLength(4)
+})
+
 test("reconnect merges only live tool progress and settlements over the snapshot", async () => {
   using setup = stream()
   setup.start()

@@ -9,6 +9,7 @@ import { Context, type Effect, type Exit } from "effect"
 export interface Interface {
   readonly activate: (plugins: readonly Generation[], failures?: readonly Failure[]) => Effect.Effect<void>
   readonly list: () => Effect.Effect<Plugin.Info[]>
+  readonly electron: (id: Plugin.ID) => Effect.Effect<Plugin.ElectronBundle | undefined>
   /** An active plugin's `./gui-experimental` descriptor, or undefined when it exports none. */
   readonly gui: (
     id: Plugin.ID,
@@ -33,6 +34,7 @@ export type Generation = PluginDefinition & {
    * reloads the GUI in the app without restarting the server entry.
    */
   readonly gui?: Plugin.GuiBundle
+  readonly electron?: Plugin.ElectronBundle
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Plugin") {}
