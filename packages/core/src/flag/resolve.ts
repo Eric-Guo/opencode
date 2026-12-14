@@ -39,6 +39,7 @@ const latest = (entries: readonly Entry[], key: ConfigFlag.Key | "all_flags") =>
 export function resolve(input: {
   readonly entries: readonly Entry[]
   readonly channel: string
+  readonly branch?: string
   readonly overrides?: string
 }) {
   const env = new Map(
@@ -49,6 +50,7 @@ export function resolve(input: {
       .map((item): [string, boolean] => (item.startsWith("-") ? [item.slice(1), false] : [item, true])),
   )
   const all = env.get(ConfigFlag.wildcard) === true
+  const ericDev = input.channel === "eric_dev" || input.branch === "eric_dev"
   const allFlags = latest(input.entries, "all_flags") === true
   return Record.map(ConfigFlag.registry, (_, key): State => {
     if (ConfigFlag.localOnly.has(key) && !onByDefault(input.channel)) return { enabled: false, source: "default" }
@@ -57,12 +59,14 @@ export function resolve(input: {
     const value = latest(input.entries, key)
     // A per-model `full_codemode` map keeps the flag on; `fullCodeMode` decides which models use it.
     const configured = (typeof value === "object" ? true : value) ?? (allFlags && !optInOnly ? true : undefined)
+    const defaultOn =
+      ConfigFlag.defaultOn.has(key) || onByDefault(input.channel) || (ericDev && ConfigFlag.ericDevDefaults.has(key))
     const [enabled, source]: [boolean, State["source"]] =
       override !== undefined
         ? [override, "env"]
         : configured !== undefined
           ? [configured, "config"]
-          : [!optInOnly && (ConfigFlag.defaultOn.has(key) || onByDefault(input.channel)), "default"]
+          : [!optInOnly && defaultOn, "default"]
     return { enabled, source }
   })
 }

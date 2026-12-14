@@ -6,8 +6,12 @@ import { NonNegativeInt, optional } from "../schema.js"
 import { ConfigFlag } from "./flag.js"
 import { ConfigModel } from "./model.js"
 import { ConfigPolicy } from "./policy.js"
+import { ConfigWebFetch } from "./webfetch.js"
 
 export class Info extends Schema.Class<Info>("ConfigExperimental.Info")({
+  webfetch: ConfigWebFetch.Info.pipe(optional).annotate({
+    description: "Provider for Markdown web fetches. Defaults to direct. Plain text and HTML always use direct HTTP.",
+  }),
   portable_shell_scanner: Schema.Boolean.pipe(optional).annotate({
     description: "Deprecated: the built-in shell permission scanner is now always enabled.",
   }),
@@ -26,7 +30,9 @@ export class Info extends Schema.Class<Info>("ConfigExperimental.Info")({
       description:
         ConfigFlag.optInOnly.has(key) || ConfigFlag.localOnly.has(key)
           ? description
-          : `${description} Defaults to on in local and dev builds and off in releases.`,
+          : ConfigFlag.ericDevDefaults.has(key)
+            ? `${description} Defaults to on in local, dev and eric_dev builds, including releases built from eric_dev.`
+            : `${description} Defaults to on in local and dev builds and off in releases.`,
     }),
   ),
   full_codemode: Schema.Union([Schema.Boolean, Schema.Record(Schema.String, Schema.Boolean)])
