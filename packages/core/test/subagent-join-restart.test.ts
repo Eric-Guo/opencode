@@ -111,6 +111,7 @@ describe("subagent_join held subagent restart recovery", () => {
           activate: () => Effect.void,
           list: () => Effect.succeed([]),
           gui: () => Effect.succeed(undefined),
+          electron: () => Effect.succeed(undefined),
           close: () => Effect.void,
           awaitActivation: Effect.void,
           hold: () => Effect.succeed(Effect.void),

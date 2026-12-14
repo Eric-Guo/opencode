@@ -56,9 +56,15 @@ import {
 } from "../promise"
 import { createStore, produce, reconcile } from "solid-js/store"
 import type { SessionInbox } from "@opencode/schema/session-inbox"
-import { batch, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
+import { batch, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js"
 
 export type DataSessionStatus = "idle" | "running"
+
+type ActiveSnapshot =
+  | { status: "pending" }
+  | { status: "loading"; updates: Map<string, DataSessionStatus | undefined> }
+  | { status: "settled" }
+
 /**
  * Where a pending user prompt stands relative to the runner: `starting` is promoted at the next idle boundary,
  * `steering` waits for the next step boundary of an execution that already delivered input, `stranded` outlived an
@@ -174,6 +180,13 @@ type CatalogEvent = (typeof catalogEvents)[number]
 
 function isCatalogEvent(type: string): type is CatalogEvent {
   return catalogEvents.some((catalog) => catalog === type)
+}
+
+function locationFromKey(key: string): LocationRef | undefined {
+  const ref: unknown = JSON.parse(key)
+  if (!Array.isArray(ref) || typeof ref[0] !== "string") return
+  if (ref[1] !== undefined && ref[1] !== null && typeof ref[1] !== "string") return
+  return { directory: ref[0], ...(ref[1] ? { workspaceID: ref[1] } : {}) }
 }
 
 function locationQuery(ref: LocationRef) {
@@ -438,14 +451,15 @@ export function createData(config: CreateDataInput) {
     typeof config.omitToolFileData === "function" ? config.omitToolFileData() : config.omitToolFileData === true
   const stored = (message: SessionMessageInfo) => (omitFiles() ? omitMessageFileData(message) : message)
   const sync = createSync()
-  let activeUpdates: Map<string, DataSessionStatus | undefined> | undefined
+  const [activeSnapshot, setActiveSnapshot] = createSignal<ActiveSnapshot>({ status: "pending" })
   // Job events that arrive while a tree's list is in flight, applied over its response: the latest info, or undefined
   // once settled.
   const jobUpdates = new Map<string, Map<string, JobInfo | undefined>>()
   const pendingUpdates = new Map<string, Map<string, SessionInboxInfo | SessionInbox.Delivery | undefined>>()
 
   function setSessionActive(sessionID: string, status: DataSessionStatus) {
-    activeUpdates?.set(sessionID, status)
+    const snapshot = untrack(activeSnapshot)
+    if (snapshot.status === "loading") snapshot.updates.set(sessionID, status)
     setStore("session", "active", sessionID, status)
   }
 
@@ -814,7 +828,8 @@ export function createData(config: CreateDataInput) {
   }
 
   function removeSession(sessionID: string) {
-    activeUpdates?.set(sessionID, undefined)
+    const snapshot = untrack(activeSnapshot)
+    if (snapshot.status === "loading") snapshot.updates.set(sessionID, undefined)
     removeJobTree(sessionID)
     store.session.pending[sessionID]?.forEach((item) => outbox.delete(item.id))
     messageIndex.delete(sessionID)
@@ -849,21 +864,23 @@ export function createData(config: CreateDataInput) {
   function handleEvent(event: OpenCodeEvent) {
     switch (event.type) {
       case "server.connected": {
-        const updates = new Map<string, DataSessionStatus | undefined>()
-        activeUpdates = updates
+        const load = { status: "loading", updates: new Map<string, DataSessionStatus | undefined>() } as const
+        setActiveSnapshot(load)
         refresh(() =>
           api()
             .session.active()
             .then((active) => {
-              if (activeUpdates !== updates) return
+              if (activeSnapshot() !== load) return
               // Lifecycle events received during hydration supersede the snapshot.
               const snapshot = new Map<string, DataSessionStatus>(Object.keys(active).map((id) => [id, "running"]))
-              updates.forEach((status, id) => {
+              load.updates.forEach((status, id) => {
                 if (status === undefined) return snapshot.delete(id)
                 snapshot.set(id, status)
               })
-              activeUpdates = undefined
-              setStore("session", "active", reconcile(Object.fromEntries(snapshot)))
+              batch(() => {
+                setStore("session", "active", reconcile(Object.fromEntries(snapshot)))
+                setActiveSnapshot({ status: "settled" })
+              })
               // Sessions created before this connection (while disconnected, or before the client started)
               // never delivered `session.created`; without their info a running child never joins its root's family.
               snapshot.forEach((status, id) => {
@@ -871,7 +888,7 @@ export function createData(config: CreateDataInput) {
               })
             })
             .catch(() => {
-              if (activeUpdates === updates) activeUpdates = undefined
+              if (activeSnapshot() === load) setActiveSnapshot({ status: "settled" })
             }),
         )
         refresh(() =>
@@ -1337,6 +1354,12 @@ export function createData(config: CreateDataInput) {
           if (event.data.native !== undefined) reasoning.native = event.data.native
         })
         return
+      case "session.file.generated":
+        message.editAssistant(event.data.sessionID, event.data.assistantMessageID, (assistant) => {
+          if (assistant.content.some((content) => content.type === "file" && content.id === event.data.file.id)) return
+          assistant.content.push(event.data.file)
+        })
+        return
       case "session.retry.scheduled":
         message.editAssistant(event.data.sessionID, event.data.assistantMessageID, (assistant) => {
           assistant.retry = { attempt: event.data.attempt, at: event.data.at, error: event.data.error }
@@ -1534,10 +1557,27 @@ export function createData(config: CreateDataInput) {
         return
     }
 
+    if (event.type === "integration.connection.switched") {
+      Object.keys(store.location).forEach((key) => {
+        const location = locationFromKey(key)
+        if (!location) return
+        result.location.integration.invalidate(location)
+        result.location.model.invalidate(location)
+        result.location.provider.invalidate(location)
+        void Promise.all([
+          result.location.integration.sync(location),
+          result.location.model.sync(location),
+          result.location.provider.sync(location),
+        ])
+      })
+      return
+    }
+
     if (event.type === "credential.updated" || event.type === "credential.switched") {
       Object.keys(store.location).forEach((key) => {
-        const ref = JSON.parse(key) as [string, string | null]
-        const location = { directory: ref[0], workspaceID: ref[1] ?? undefined }
+        const location = locationFromKey(key)
+        if (!location) return
+
         refreshUsageLimits(location)
         if (event.type === "credential.updated") {
           refreshLocation("integration", result.location.integration, location)
@@ -1852,6 +1892,9 @@ export function createData(config: CreateDataInput) {
         return Object.entries(store.session.active).flatMap(([sessionID, status]) =>
           status === "running" ? [sessionID] : [],
         )
+      },
+      activeSnapshotSettled() {
+        return activeSnapshot().status === "settled"
       },
       // Inputs are the pending user and synthetic items; compactions are control items.
       input: {

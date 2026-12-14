@@ -421,6 +421,8 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent): Effe
           if (event.data.native !== undefined) match.native = event.data.native
         },
       )
+    case "session.file.generated":
+      return adapter.appendAssistantPart(event.data.assistantMessageID, event.data.file)
     case "session.retry.scheduled":
       return updateOwnedAssistant(event.data.assistantMessageID, (draft) => {
         draft.retry = {

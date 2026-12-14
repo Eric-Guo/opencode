@@ -6,7 +6,7 @@ import { isIconName, resolveIconName } from "../src/icons/catalog"
 
 type ArtworkName = ReturnType<typeof resolveIconName>
 
-const roots = ["ui"].map((name) => `packages/${name}/src`)
+const roots = ["app", "desktop-electron", "gui-plugins", "session-ui", "ui"].map((name) => `packages/${name}/src`)
 
 const sourceFiles = new Bun.Glob("**/*.{ts,tsx}")
 
@@ -26,6 +26,7 @@ const iconBinding = /^(?:icon|iconName|\w*Icons?|[A-Z_]*ICONS?)$/
 
 // These suppliers compute a catalog name but aren't named after their output.
 const iconSuppliers = {
+  "packages/app/src/shell/notifications/toast.tsx": ["resolveIcon"],
   "packages/ui/src/components/card.tsx": ["pick"],
 } satisfies Record<string, string[]>
 
