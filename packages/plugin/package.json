@@ -21,7 +21,17 @@
     "./gui-experimental/plugin.schema.json": "./gui-experimental/plugin.schema.json",
     "./gui-experimental/opencode.d.ts": "./gui-experimental/opencode.d.ts",
     "./gui-experimental/types/*": "./gui-experimental/types/*",
-    "./*": "./src/*.ts"
+    "./*": "./src/*.ts",
+    "./gui": "./src/gui/index.ts",
+    "./gui/main": "./src/gui/main.ts",
+    "./gui/host": "./src/gui/host.ts",
+    "./gui/builtin": "./src/gui/builtin.ts",
+    "./gui/file": "./src/gui/file.ts",
+    "./gui/review": "./src/gui/review.ts",
+    "./gui/browser": "./src/gui/browser.ts",
+    "./gui/updater": "./src/gui/updater.ts",
+    "./gui/vite": "./src/gui/vite.ts",
+    "./gui/*": null
   },
   "imports": {
     "#plugin-source": {
@@ -47,7 +57,10 @@
     "@opencode/theme": "workspace:*",
     "@opentui/core": ">=0.8.0",
     "@opentui/solid": ">=0.8.0",
-    "solid-js": ">=1.9.0"
+    "solid-js": ">=1.9.0",
+    "electron": "*",
+    "vite": ">=6",
+    "vite-plugin-solid": ">=2.11"
   },
   "peerDependenciesMeta": {
     "@opencode/theme": {
@@ -61,6 +74,15 @@
     },
     "solid-js": {
       "optional": true
+    },
+    "electron": {
+      "optional": true
+    },
+    "vite": {
+      "optional": true
+    },
+    "vite-plugin-solid": {
+      "optional": true
     }
   },
   "devDependencies": {
@@ -72,7 +94,10 @@
     "@types/node": "catalog:",
     "solid-js": "catalog:",
     "typescript": "catalog:",
-    "@typescript/native": "catalog:"
+    "@typescript/native": "catalog:",
+    "electron": "44.9.1",
+    "vite": "catalog:",
+    "vite-plugin-solid": "catalog:"
   },
   "repository": {
     "type": "git",

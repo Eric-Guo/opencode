@@ -34,6 +34,7 @@ type Active = {
   cursor: number
   subscribers: Map<object, Subscriber>
   listeners: Disp[]
+  observer?: ByteObserver
 }
 
 export const ID = Pty.ID
@@ -51,6 +52,11 @@ export const UpdateInput = Pty.UpdateInput
 export type UpdateInput = typeof UpdateInput.Type
 
 export { Event } from "@opencode/schema/pty"
+
+export type ByteObserver = {
+  readonly onData: (chunk: Uint8Array) => void
+  readonly onEnd: (event: { exitCode?: number }) => void
+}
 
 export type AttachInput = {
   // Absolute output cursor to replay from. -1 tails from the current end; omitted replays the full retained buffer.
@@ -88,10 +94,11 @@ export class UnavailableError extends Schema.TaggedError<UnavailableError>()("Pt
 export interface Interface {
   readonly list: () => Effect.Effect<Info[]>
   readonly get: (id: ID) => Effect.Effect<Info, NotFoundError>
-  readonly create: (input: CreateInput) => Effect.Effect<Info, UnavailableError>
+  readonly create: (input: CreateInput, observer?: ByteObserver) => Effect.Effect<Info, UnavailableError>
   readonly update: (id: ID, input: UpdateInput) => Effect.Effect<Info, NotFoundError>
   readonly remove: (id: ID) => Effect.Effect<void, NotFoundError>
   readonly write: (id: ID, data: string) => Effect.Effect<void, NotFoundError>
+  readonly writeBytes: (id: ID, data: Uint8Array) => Effect.Effect<void, NotFoundError>
   readonly attach: (id: ID, input: AttachInput) => Effect.Effect<Attachment, NotFoundError | ExitedError>
 }
 
@@ -111,6 +118,11 @@ const layer = Layer.effect(
     const exitOrder: ID[] = []
 
     function notifyEnd(session: Active, event: { exitCode?: number }) {
+      const observer = session.observer
+      session.observer = undefined
+      try {
+        observer?.onEnd(event)
+      } catch {}
       for (const subscriber of session.subscribers.values()) {
         if (!subscriber.active) {
           subscriber.end = event
@@ -172,7 +184,7 @@ const layer = Layer.effect(
       return (yield* requireSession(id)).info
     })
 
-    const create = Effect.fn("Pty.create")(function* (input: CreateInput) {
+    const create = Effect.fn("Pty.create")(function* (input: CreateInput, observer?: ByteObserver) {
       if (!host.available)
         return yield* new UnavailableError({ message: "PTY sessions are not available in this runtime" })
       if (!environment.local)
@@ -194,7 +206,14 @@ const layer = Layer.effect(
       }
       yield* Effect.logInfo("creating session", { id, cmd: command, args, cwd })
       const { spawn } = yield* Effect.promise(() => pty())
-      const proc = yield* Effect.sync(() => spawn(command, args, { name: "xterm-256color", cwd, env }))
+      const onBytes = observer
+        ? (bytes: Uint8Array) => {
+            try {
+              observer.onData(bytes)
+            } catch {}
+          }
+        : undefined
+      const proc = yield* Effect.sync(() => spawn(command, args, { name: "xterm-256color", cwd, env, onBytes }))
       const info: Info = {
         id,
         title: input.title || `Terminal ${id.slice(-4)}`,
@@ -211,6 +230,7 @@ const layer = Layer.effect(
         cursor: 0,
         subscribers: new Map(),
         listeners: [],
+        observer,
       }
       sessions.set(id, session)
       session.listeners.push(
@@ -267,6 +287,11 @@ const layer = Layer.effect(
       if (session.info.status === "running") session.process.write(data)
     })
 
+    const writeBytes = Effect.fn("Pty.writeBytes")(function* (id: ID, data: Uint8Array) {
+      const session = yield* requireSession(id)
+      if (session.info.status === "running") session.process.write(data)
+    })
+
     const attach = Effect.fn("Pty.attach")(function* (id: ID, input: AttachInput) {
       const session = yield* requireSession(id)
       if (session.info.status !== "running") return yield* new ExitedError({ ptyID: id })
@@ -313,7 +338,7 @@ const layer = Layer.effect(
       }
     })
 
-    return Service.of({ list, get, create, update, remove, write, attach })
+    return Service.of({ list, get, create, update, remove, write, writeBytes, attach })
   }),
 )
 

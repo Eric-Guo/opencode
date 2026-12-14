@@ -13,6 +13,13 @@ export const AppOptions = Schema.Struct({
       channel: Schema.optional(Schema.String),
     }),
   ),
+  audio: Schema.optional(
+    Schema.Struct({
+      allowRemote: Schema.optional(Schema.Boolean),
+      maxDurationMs: Schema.optional(Schema.Finite.check(Schema.isGreaterThan(0))),
+      remoteEnvironmentHint: Schema.optional(Schema.Boolean),
+    }),
+  ),
   database: Schema.optional(Database.Options),
   pty: Schema.optional(PersistentPty.Options),
   events: Schema.optional(
@@ -30,6 +37,8 @@ export const AppOptions = Schema.Struct({
   config: Schema.optional(
     Schema.Struct({
       directory: Schema.optional(Schema.String),
+      defaults: Schema.optional(Schema.String),
+      user: Schema.optional(Schema.String),
       project: Schema.optional(Schema.Boolean),
       claude: Schema.optional(Schema.Boolean),
       file: Schema.optional(Schema.String),
@@ -51,6 +60,7 @@ export const AppOptions = Schema.Struct({
     Schema.Struct({
       filewatcher: Schema.optional(Schema.Boolean),
       fff: Schema.optional(Schema.Boolean),
+      createDirectories: Schema.optional(Schema.Boolean),
     }),
   ),
 })

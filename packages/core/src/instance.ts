@@ -27,6 +27,7 @@ import { Form } from "./form.js"
 import { Image } from "./image.js"
 import { LocationWatcher } from "./filesystem/location-watcher.js"
 import { Integration } from "./integration.js"
+import { Ripgrep } from "./ripgrep.js"
 import { Location } from "./location.js"
 import { CodeModeRepl } from "./codemode/repl.js"
 import { LocationLifecycle } from "./location-lifecycle.js"
@@ -94,6 +95,7 @@ const nodes = [
   WorktreeStrategies.node,
   FileSystemSearch.node,
   FileSystem.node,
+  Ripgrep.node,
   ShellSelect.node,
   Pty.node,
   Shell.node,

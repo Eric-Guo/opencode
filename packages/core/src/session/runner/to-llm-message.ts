@@ -288,7 +288,9 @@ const assistant = (
         cut &&
         !items
           .slice(index + 1)
-          .some((after) => after.type === "tool" || (after.type === "text" && after.text.trim() !== ""))
+          .some(
+            (after) => after.type === "tool" || after.type === "file" || (after.type === "text" && after.text.trim() !== ""),
+          )
       )
         return []
       return canReplay
@@ -303,6 +305,15 @@ const assistant = (
           ? [{ type: "reasoning", text: item.text }]
           : []
     }
+    if (item.type === "file")
+      return [
+        {
+          type: "media",
+          media: Media.parseDataUrl(item.url) ?? Media.url(item.url, { mediaType: item.mime }),
+          filename: item.filename,
+          native: sameModel && item !== tail ? nativeMetadata(metadataKey, item.native) : undefined,
+        },
+      ]
     const hostedJson = item.executed === true && item.native?.[HOSTED_JSON_RESULT_KEY] === true
     const toolNative = stripHostedJsonMarker(item.native)
     // Call-side metadata is model-scoped proof of generation (Gemini thought

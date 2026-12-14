@@ -1,10 +1,11 @@
 export * as FileSystem from "./filesystem.js"
 
-import { Entry, FileSystem, FindInput, Write } from "@opencode/schema/filesystem"
+import { Archive, Entry, FileSystem, FindInput, Write } from "@opencode/schema/filesystem"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Context, Effect, Layer, Option, PlatformError, Schema, Stream } from "effect"
 import { Environment } from "./environment/index.js"
+import { readArchive } from "./filesystem/archive.js"
 import { UnavailableError } from "./filesystem/error.js"
 import { FileSystemSearch } from "./filesystem/search.js"
 import { Location } from "./location.js"
@@ -97,6 +98,7 @@ export interface File {
 }
 
 export interface Interface {
+  readonly archive: (input: ReadInput) => Effect.Effect<Archive, NotFoundError | UnavailableError>
   readonly read: (input: ReadInput) => Effect.Effect<File, NotFoundError | UnavailableError>
   /** Fails with `NotFoundError` when the path is missing or is not a directory. */
   readonly list: (input?: ListInput) => Effect.Effect<Entry[], NotFoundError | UnavailableError>
@@ -167,9 +169,50 @@ const baseLayer = Layer.effect(
         )
       : location.directory
 
+    const resolve = Effect.fnUntraced(function* (input: RelativePath) {
+      if (input.includes("\u0000")) return yield* new NotFoundError({ path: input })
+      const absolute = envPath.resolve(location.directory, input)
+      if (!FSUtil.contains(location.directory, absolute, envPath)) return yield* new NotFoundError({ path: input })
+      const realpath = environment.local ? environment.files.realpath : undefined
+      const target = realpath ? yield* mapMissing(realpath(absolute), input) : absolute
+      if (realpath && !FSUtil.contains(root, target, envPath)) return yield* new NotFoundError({ path: input })
+      return target
+    })
+
     return Service.of({
       find: (input) =>
         unavailable ? Effect.fail(new UnavailableError({ message: UNAVAILABLE_MESSAGE })) : search.find(input),
+      archive: Effect.fn("FileSystem.archive")(function* (input) {
+        if (unavailable) return yield* new UnavailableError({ message: UNAVAILABLE_MESSAGE })
+        if (!environment.local) {
+          const target = yield* resolve(input.path)
+          const file = yield* mapMissing(environment.files.read(target, { offset: 0, length: 0 }), input.path)
+          return { status: "unsupported", size: file.info.size } satisfies Archive
+        }
+
+        const real = yield* resolve(input.path)
+        const info = yield* fs.stat(real).pipe(
+          Effect.catchReason(
+            "PlatformError",
+            "NotFound",
+            () => Effect.fail(new NotFoundError({ path: input.path })),
+            (_, error) => Effect.die(error),
+          ),
+        )
+
+        if (info.type !== "File") return { status: "unsupported", size: 0 } satisfies Archive
+
+        const file = yield* fs.open(real, { flag: "r" }).pipe(
+          Effect.catchReason(
+            "PlatformError",
+            "NotFound",
+            () => Effect.fail(new NotFoundError({ path: input.path })),
+            (_, error) => Effect.die(error),
+          ),
+        )
+
+        return yield* readArchive(file)
+      }, Effect.scoped),
       read: Effect.fn("FileSystem.read")(function* (input) {
         if (unavailable) return yield* new UnavailableError({ message: UNAVAILABLE_MESSAGE })
         if (input.path.includes("\u0000")) return yield* new NotFoundError({ path: input.path })

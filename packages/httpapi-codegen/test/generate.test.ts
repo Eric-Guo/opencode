@@ -1103,7 +1103,7 @@ describe("HttpApiCodegen.generate", () => {
       compileContract(
         api(
           HttpApiEndpoint.get("get", "/session", {
-            success: Schema.Json,
+            success: Schema.Struct({ frozen: Schema.Json, mutable: Schema.MutableJson }),
           }),
         ),
       ),
@@ -1113,6 +1113,7 @@ describe("HttpApiCodegen.generate", () => {
     expect(types).toContain("export type JsonValue =")
     expect(types).toContain("{ readonly [key: string]: JsonValue }")
     expect(types).not.toContain("Schema.Json")
+    expect(types).not.toContain("Schema.MutableJson")
   })
 
   test("emits an optional Promise input when every field is optional", () => {
@@ -1206,6 +1207,28 @@ describe("HttpApiCodegen.generate", () => {
     })
 
     expect(await client.session.interrupt({ sessionID: "session" })).toBeUndefined()
+    expect(output.files.find((file) => file.path === "client.ts")?.content).toContain("successStatus: 204")
+  })
+
+  test("accepts the same success body at multiple statuses", async () => {
+    const Status = Schema.Struct({ state: Schema.String })
+    const output = emitPromise(
+      compileContract(
+        api(
+          HttpApiEndpoint.post("start", "/recording/start", {
+            success: [Status, Status.pipe(HttpApiSchema.status(201))],
+          }),
+        ),
+      ),
+    )
+    await using emitted = await emittedModule(output)
+    const client = emitted.module.OpenCode.make({
+      baseUrl: "https://example.com",
+      fetch: async () => Response.json({ state: "recording" }, { status: 201 }),
+    })
+
+    expect(await client.session.start()).toEqual({ state: "recording" })
+    expect(output.files.find((file) => file.path === "client.ts")?.content).toContain("successStatuses: [200, 201]")
   })
 
   test("executes an emitted binary wildcard GET through fetch", async () => {
@@ -1234,6 +1257,36 @@ describe("HttpApiCodegen.generate", () => {
     expect(Array.from(result)).toEqual([1, 2, 3])
     expect(request?.method).toBe("GET")
     expect(request?.url).toBe("https://example.com/file/src/a%20b%23c.ts?token=x%2Fy")
+  })
+
+  test("sends an emitted Uint8Array payload as a binary request body", async () => {
+    const output = emitPromise(
+      compileContract(
+        api(
+          HttpApiEndpoint.post("upload", "/session/:sessionID/audio", {
+            params: { sessionID: Schema.String },
+            payload: Schema.Uint8Array.pipe(HttpApiSchema.asUint8Array({ contentType: "audio/mpeg" })),
+            success: Schema.Struct({ data: Schema.String }),
+          }),
+        ),
+      ),
+    )
+    await using emitted = await emittedModule(output)
+    let request: Request | undefined
+    const client = emitted.module.OpenCode.make({
+      baseUrl: "https://example.com",
+      fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+        request = new Request(input, init)
+        return Response.json({ data: "uploaded" })
+      },
+    })
+
+    const bytes = new Uint8Array([0x49, 0x44, 0x33])
+    expect(await client.session.upload({ sessionID: "session", payload: bytes })).toBe("uploaded")
+    expect(request?.headers.get("content-type")).toBe("audio/mpeg")
+    const body = await request?.arrayBuffer()
+    expect(body).toBeDefined()
+    expect(new Uint8Array(body ?? new ArrayBuffer(0))).toEqual(bytes)
   })
 
   test("serializes flattened query, header, and JSON payload inputs", async () => {
@@ -1504,6 +1557,30 @@ describe("HttpApiCodegen.generate", () => {
       'readonly "payload": { readonly "type": "local", readonly "command": ReadonlyArray<string> } | { readonly "type": "remote", readonly "url": string }',
     )
     expect(promise.files.find((file) => file.path === "client.ts")?.content).toContain('body: input["payload"]')
+  })
+
+  test("emits closed Promise object types when required properties exhaust the object count", () => {
+    const fields = Schema.Struct({ source: Schema.Literal("known"), id: Schema.String })
+    const open = Schema.StructWithRest(fields, [Schema.Record(Schema.String, Schema.Json)])
+    const closed = open.check(Schema.isMaxProperties(2)).pipe(Schema.decodeTo(Schema.toType(fields)))
+    const output = emitPromise(
+      compileContract(
+        api(
+          HttpApiEndpoint.post("set", "/session", {
+            payload: Schema.Struct({ closed, open: open.check(Schema.isMaxProperties(3)) }),
+            success: HttpApiSchema.NoContent,
+          }),
+        ),
+      ),
+    )
+    const types = output.files.find((file) => file.path === "types.ts")?.content
+
+    expect(types).toContain('readonly "closed": { readonly "source": "known", readonly "id": string }')
+    expect(types).toContain('readonly "open": { readonly "source": "known", readonly "id": string } &')
+    expect(types?.match(/readonly \[x: string\]: JsonValue/g)).toHaveLength(1)
+    expect(
+      Schema.decodeUnknownOption(Schema.toCodecJson(closed))({ source: "known", id: "id", extra: "wrong" })._tag,
+    ).toBe("None")
   })
 
   test("routes arrays, primitives, and index-signature records through the opaque payload path", () => {
