@@ -18,3 +18,7 @@ pub fn option_number<S: Serializer>(value: &Option<f64>, serializer: S) -> Resul
         None => serializer.serialize_none(),
     }
 }
+
+pub fn double_option_number<S: Serializer>(value: &Option<Option<f64>>, serializer: S) -> Result<S::Ok, S::Error> {
+    option_number(&value.flatten(), serializer)
+}
