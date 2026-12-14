@@ -254,8 +254,12 @@ function init(container: () => HTMLElement | undefined) {
   return {
     dispatch,
     active: () => selectTopDialog(machine()),
-    /** Stacked dialogs render under the owner of the dialog below, so they see the same context. */
-    base: () => layers().at(-1)?.owner,
+    /** Stacked dialogs inherit the top open dialog's owner. Exiting layers may belong to a previous route. */
+    base: () => {
+      const active = selectTopDialog(machine())
+
+      return active && layers().find((layer) => layer.attempt === active.attempt)?.owner
+    },
     open: (mode: "show" | "push", request: DialogRequest, id: string | undefined, aborted: boolean) => {
       const focus = captureFocus()
 
