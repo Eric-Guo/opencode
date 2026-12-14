@@ -17,7 +17,9 @@ const names = [
   "client",
   "plugin",
   "plugin-browser",
+  "thape",
   "core",
+  "nexus-runtime",
   "simulation",
   "server",
   "sdk",
@@ -229,17 +231,52 @@ for (const module of envModules) {
 }
 `,
     ),
+    Bun.write(
+      join(consumer, "nexus.mjs"),
+      `import { NexusRuntime, hostTools } from "@opencode/nexus-runtime"
+import { editor } from "@opencode/nexus-runtime/editor"
+
+const runtime = new NexusRuntime("/unused-nexus-storage")
+if (runtime.status().state !== "unpaired" || typeof hostTools !== "function" || typeof editor !== "function") {
+  throw new Error("Packed Nexus runtime entrypoints are incomplete")
+}
+await runtime.close()
+`,
+    ),
   ])
 
   const sdk = archives.get("@opencode/sdk")
   if (!sdk) throw new Error("Packed SDK archive was not created")
-  await $`npm install --ignore-scripts --no-audit --no-fund --package-lock=false ${sdk} wrangler@4.110.0`.cwd(consumer)
+
+  const install = async (options: string[] = []) => {
+    await $`npm install --ignore-scripts --include=optional --no-audit --no-fund --package-lock=false --color=false ${options} ${sdk} wrangler@4.110.0`.cwd(
+      consumer,
+    )
+    // npm can exit successfully after skipping an unavailable optional binary.
+    await $`node -e 'require("workerd")'`.cwd(consumer).quiet()
+  }
+
+  await install().catch((error: unknown) => {
+    if (!(error instanceof $.ShellError)) throw error
+
+    const stderr = error.stderr.toString()
+    const reason =
+      stderr.match(/^npm (?:error|ERR!) code ECONNRESET$/m) ??
+      stderr.match(/^Error: The package "@cloudflare\/workerd-[^"]+" could not be found, and is needed by workerd\.$/m)
+    if (!reason) throw error
+
+    console.warn(`Retrying packed SDK npm install once after: ${reason[0]}`)
+    return install(["--prefer-offline"])
+  })
+
   const runtimes = (await $`npm ls effect --all --parseable`.cwd(consumer).text()).trim().split("\n")
   if (runtimes.length !== 1) {
     throw new Error(`Packed SDK consumer resolved multiple Effect runtimes:\n${runtimes.join("\n")}`)
   }
   await $`bun imports.mjs`.cwd(consumer)
   await $`node imports.mjs`.cwd(consumer)
+  await $`bun nexus.mjs`.cwd(consumer)
+  await $`node nexus.mjs`.cwd(consumer)
   await $`bun --conditions=workerd imports.mjs`.cwd(consumer)
   await $`node_modules/.bin/wrangler deploy --dry-run --config wrangler.jsonc --outdir dist`.cwd(consumer)
 
