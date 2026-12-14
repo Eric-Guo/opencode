@@ -85,7 +85,16 @@ if (singleProcess) {
       const { directory, environment } = await createIsolatedEnv(`oc-s${index}-`)
       await using _cleanup = directory
       const child = Bun.spawn({
-        cmd: [process.execPath, "test", "--only-failures", "--timeout=30000", ...args, ...shardFiles],
+        // Each shard runs concurrently. Cap concurrent cases to limit competition among Git subprocesses.
+        cmd: [
+          process.execPath,
+          "test",
+          "--only-failures",
+          "--timeout=30000",
+          "--max-concurrency=4",
+          ...args,
+          ...shardFiles,
+        ],
         env: environment,
         stdin: "ignore",
         stdout: shardCount === 1 ? "inherit" : "pipe",
