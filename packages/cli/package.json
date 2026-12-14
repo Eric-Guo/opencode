@@ -49,7 +49,11 @@
     "picocolors": "1.1.1",
     "solid-js": "catalog:",
     "web-tree-sitter": "0.25.10",
-    "ws": "8.21.0"
+    "ws": "8.21.0",
+    "@opencode/core": "workspace:*",
+    "@opencode/nexus-runtime": "workspace:*",
+    "@opencode/thape": "workspace:*",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@opencode/script": "workspace:*",
@@ -80,7 +84,11 @@
     "@parcel/watcher-win32-x64": "2.5.1",
     "solid-refresh": "0.6.3",
     "vite": "catalog:",
-    "vite-plugin-solid": "catalog:"
+    "vite-plugin-solid": "catalog:",
+    "@mixtint/audio-recorder-node": "1.1.0",
+    "@ff-labs/fff-bin-darwin-x64": "0.10.5",
+    "@yuuang/ffi-rs-darwin-x64": "1.3.2",
+    "@parcel/watcher-darwin-x64": "2.5.1"
   },
   "repository": {
     "type": "git",
