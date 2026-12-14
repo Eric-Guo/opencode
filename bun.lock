@@ -1302,6 +1302,7 @@
     "app-builder-lib@26.15.7": "patches/app-builder-lib@26.15.7.patch",
     "@corvu/drawer@0.2.4": "patches/@corvu%2Fdrawer@0.2.4.patch",
     "@dnd-kit/dom@0.5.0": "patches/@dnd-kit%2Fdom@0.5.0.patch",
+    "psychoscript@0.20.0": "patches/psychoscript@0.20.0.patch",
     "solid-js@1.9.17": "patches/solid-js@1.9.17.patch",
   },
   "overrides": {
