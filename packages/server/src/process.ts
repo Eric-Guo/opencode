@@ -13,6 +13,10 @@ import { hasBrowserTunnelUpgrade } from "@opencode/protocol/groups/experimental/
 import { hasMcpClientTicketURL } from "@opencode/protocol/groups/mcp"
 import { hasMachineFileTicketURL, isMachineLinkUpgrade } from "@opencode/protocol/groups/machine"
 import { isPairingConnectURL } from "@opencode/protocol/groups/server"
+import { join } from "node:path"
+import type { NexusRuntime } from "@opencode/nexus-runtime"
+import { LocationServiceMap } from "@opencode/core/location-services"
+import { Session } from "@opencode/core/session"
 import { Global } from "@opencode/util/global"
 import { Cause, Context, Effect, Exit, Latch, Layer, Option, Ref, Scope } from "effect"
 import { HttpMiddleware, HttpRouter, HttpServerRequest, HttpServerResponse, UrlParams } from "effect/http"
@@ -29,6 +33,8 @@ import { createRoutes } from "./routes"
 import { ServerInfo } from "./server-info"
 import { Status } from "./service-status"
 import type { ServerOptions } from "./options"
+import { AudioRecording } from "./audio"
+import { AudioRecordingNode } from "./audio-node"
 
 export interface Lifecycle<E = never, R = never> {
   readonly onListen: (
@@ -120,6 +126,21 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
   // Built without the startup span: route handlers and background fibers capture this context, and would
   // otherwise nest every request and session turn for the life of the process under one trace.
   const boot = Effect.gen(function* () {
+    let runtime: Promise<NexusRuntime> | undefined
+    const storage = join(Global.Path.data, "nexus-runtime")
+    const get = () =>
+      (runtime ??= (async () => {
+        const { NexusRuntime, hostTools } = await import("@opencode/nexus-runtime")
+        const nexus = new NexusRuntime(
+          storage,
+          hostTools(Context.get(context, LocationServiceMap.Service), Context.get(context, Session.Service)),
+        )
+        await nexus.restore()
+        return nexus
+      })().catch((cause) => {
+        runtime = undefined
+        throw cause
+      }))
     const context = yield* Layer.buildWithScope(
       createRoutes(
         {
@@ -127,10 +148,26 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
           password,
         },
         urls,
+        [
+          AudioRecording.node.replace(
+            AudioRecordingNode.layer({
+              nativeAddonPath: process.env.OPENCODE_AUDIO_RECORDER_PATH,
+              maxDurationMs: options.audio?.maxDurationMs,
+              remoteEnvironmentHint: options.audio?.remoteEnvironmentHint,
+            }).pipe(Layer.orDie),
+          ),
+        ],
+        lifecycle ? { get } : undefined,
       ).pipe(Layer.provideMerge(NodeHttpServer.layerHttpServices)),
       applicationScope,
     )
     if (lifecycle) {
+      yield* Scope.addFinalizer(
+        applicationScope,
+        Effect.promise(async () => {
+          await (await runtime?.catch(() => undefined))?.close()
+        }),
+      )
       yield* installRestartContinuity(Context.get(context, SessionRestart.Service)).pipe(
         Effect.provideService(Scope.Scope, applicationScope),
       )
@@ -223,6 +260,7 @@ function dispatch(
   return Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest
     const url = rawRequestURL(request.url)
+    const publicAudioStatus = request.method === "GET" && url?.pathname === "/api/audio/recording/status"
     const state = yield* status.current
     const app = yield* Ref.get(application)
     const machines = yield* Ref.get(machinesFlag)
@@ -240,6 +278,7 @@ function dispatch(
         ((request.method === "GET" || request.method === "HEAD") && hasMachineFileTicketURL(url)))
     if (
       !(url !== undefined && isPairingConnectURL(url)) &&
+      !publicAudioStatus &&
       (!ready ||
         (!ticket &&
           !hasBrowserTunnelUpgrade(request) &&

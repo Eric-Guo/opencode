@@ -1,0 +1,187 @@
+import { Predicate } from "effect"
+import { describe, expect, test } from "bun:test"
+import type { OpenCodeEvent } from "@opencode/client/promise"
+import { createRoot } from "solid-js"
+import { QueryClient } from "@tanstack/solid-query"
+import { createServer } from "node:http"
+import { createOpenCodeEventSource, createServerTransport } from "./client"
+import { loadGlobalConfigQuery } from "./global-sync/bootstrap"
+import { ServerScope } from "./scope"
+
+const permission = {
+  id: "evt_permission",
+  created: 1,
+  type: "permission.asked",
+  location: { directory: "/repo", workspaceID: "workspace_1" },
+  data: {
+    id: "perm_1",
+    sessionID: "ses_1",
+    action: "read",
+    resources: ["src/**"],
+    source: { type: "tool", messageID: "msg_1", id: "call_1" },
+  },
+} satisfies Extract<OpenCodeEvent, { type: "permission.asked" }>
+
+function setup() {
+  return createRoot((dispose) => ({ ...createOpenCodeEventSource(), dispose }))
+}
+
+describe("server event stream", () => {
+  test("publishes the original current event with exact data", () => {
+    const server = setup()
+    const received: OpenCodeEvent[] = []
+    let requestID: string | undefined
+
+    server.event.on("permission.asked", (event) => {
+      requestID = event.data.id
+    })
+    server.event.listen((event) => received.push(event))
+    server.publish(permission)
+
+    expect(requestID).toBe("perm_1")
+    expect(received).toEqual([permission])
+    expect(received[0]).toBe(permission)
+    server.dispose()
+  })
+
+  test("filters locations without changing workspace identity", () => {
+    const server = setup()
+    const repo: OpenCodeEvent[] = []
+    const other: OpenCodeEvent[] = []
+    const all: OpenCodeEvent[] = []
+    let workspaceID: string | undefined
+
+    const global = {
+      id: "evt_connected",
+      type: "server.connected",
+      data: {},
+    } satisfies Extract<OpenCodeEvent, { type: "server.connected" }>
+
+    const repoEvents = server.event.location("/repo")
+    repoEvents.on("permission.asked", (event) => {
+      workspaceID = event.location?.workspaceID
+    })
+    repoEvents.listen((event) => repo.push(event))
+    server.event.location("/other").listen((event) => other.push(event))
+    server.event.listen((event) => all.push(event))
+    server.publish(permission)
+    server.publish(global)
+
+    expect(repo).toEqual([permission])
+    expect(workspaceID).toBe("workspace_1")
+    expect(other).toEqual([])
+    expect(all).toEqual([permission, global])
+    server.dispose()
+  })
+
+  test("isolates servers and clears subscriptions with their owner", () => {
+    const first = setup()
+    const second = setup()
+    const received = { first: 0, second: 0 }
+
+    first.event.listen(() => received.first++)
+    second.event.listen(() => received.second++)
+    first.publish(permission)
+    first.dispose()
+    first.publish(permission)
+    second.publish(permission)
+
+    expect(received).toEqual({ first: 1, second: 1 })
+    second.dispose()
+  })
+})
+
+test("keeps the HTTP client across endpoint changes", async () => {
+  const requests: Array<{ url: string; authorization: string | null }> = []
+
+  const fetch = Object.assign(
+    async (input: string | URL | Request, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init)
+      requests.push({ url: request.url, authorization: request.headers.get("authorization") })
+
+      return Response.json({
+        version: "2.0.0-test",
+        pid: 1,
+        urls: [request.url],
+        paths: { tmp: "/tmp/opencode" },
+      })
+    },
+    { preconnect() {} },
+  )
+
+  const transport = createServerTransport({
+    http: { url: "http://127.0.0.1:4100", password: "first" },
+    fetch,
+  })
+
+  await transport.api.server.info()
+
+  const replacement = transport.update({
+    url: "http://127.0.0.1:4200",
+    password: "second",
+  })
+
+  await transport.api.server.info()
+
+  expect(replacement).toBe(transport.api)
+  expect(transport.url).toBe("http://127.0.0.1:4200")
+  expect(requests).toEqual([
+    {
+      url: "http://127.0.0.1:4100/api/info",
+      authorization: `Basic ${btoa("opencode:first")}`,
+    },
+    {
+      url: "http://127.0.0.1:4200/api/info",
+      authorization: `Basic ${btoa("opencode:second")}`,
+    },
+  ])
+})
+
+test("cached config queries use the reconnected endpoint and credentials", async () => {
+  const requests: Array<{ port: string; authorization: string | null }> = []
+  // Happy DOM replaces Response, so use node:http for real listeners in the browser test environment.
+
+  const servers = await Promise.all(
+    ["first", "second"].map(async (shell) => {
+      const server = createServer((request, response) => {
+        response.setHeader("access-control-allow-origin", "*")
+        response.setHeader("access-control-allow-headers", "authorization")
+
+        if (request.method === "OPTIONS") return response.end()
+        requests.push({ port: String(request.socket.localPort), authorization: request.headers.authorization ?? null })
+        response.setHeader("content-type", "application/json")
+        response.end(JSON.stringify({ shell }))
+      })
+
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+      const address = server.address()
+
+      if (!address || Predicate.isString(address)) throw new Error("Expected a TCP listener")
+
+      return { server, port: String(address.port), url: `http://127.0.0.1:${address.port}` }
+    }),
+  )
+
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const transport = createServerTransport({ http: { url: servers[0]!.url, password: "first" } })
+  const query = loadGlobalConfigQuery(ServerScope.local, transport.api.config)
+
+  try {
+    expect(await queryClient.fetchQuery(query)).toEqual({ shell: "first" })
+    transport.update({ url: servers[1]!.url, password: "second" })
+    expect(await queryClient.fetchQuery(query)).toEqual({ shell: "second" })
+    transport.update({ url: servers[1]!.url })
+    await queryClient.fetchQuery(query)
+    expect(requests).toEqual([
+      { port: String(servers[0]!.port), authorization: `Basic ${btoa("opencode:first")}` },
+      { port: String(servers[1]!.port), authorization: `Basic ${btoa("opencode:second")}` },
+      { port: String(servers[1]!.port), authorization: null },
+    ])
+  } finally {
+    queryClient.clear()
+    servers.forEach(({ server }) => {
+      server.closeAllConnections()
+      server.close()
+    })
+  }
+})

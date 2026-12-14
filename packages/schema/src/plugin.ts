@@ -27,6 +27,7 @@ export const Features = Schema.Struct({
   rpc: Schema.Literal(true).pipe(optional),
   /** The package exports `./gui-experimental`, the GUI entrypoint the desktop app inspects. */
   gui: Schema.Literal(true).pipe(optional),
+  experimental: Schema.Struct({ electron: Schema.Literal(true) }).pipe(optional),
 }).annotate({ identifier: "Plugin.Features" })
 export type Features = typeof Features.Type
 
@@ -42,6 +43,13 @@ export const GuiBundle = Schema.Struct({
   /** The plugin's options from its `opencode.json` entry, as its server entry receives them. */
   options: Schema.Record(Schema.String, Schema.Json),
 }).annotate({ identifier: "Plugin.GuiBundle" })
+
+export const ElectronBundle = Schema.Struct({
+  code: Schema.String,
+  revision: Schema.String,
+  options: GuiBundle.fields.options,
+}).annotate({ identifier: "Plugin.ElectronBundle" })
+export type ElectronBundle = typeof ElectronBundle.Type
 
 export const State = Schema.Union([
   Schema.Struct({ status: Schema.Literal("active") }),
