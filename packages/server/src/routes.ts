@@ -1,3 +1,4 @@
+import { MyTodo } from "@opencode/core/my-todo"
 import { Database } from "@opencode/core/database/database"
 import { V1Migration } from "@opencode/core/database/v1-migration"
 import { App } from "@opencode/core/app"
@@ -75,6 +76,8 @@ import { formLocationLayer } from "./middleware/form-location"
 import { sessionLocationLayer } from "./middleware/session-location"
 import { ServerInfo } from "./server-info"
 import { REDACTED_URL_PARAMS } from "./request-tracing"
+import { NexusHost } from "./handlers/nexus"
+import { AudioRecording } from "./audio"
 import type { EmbeddedRoutesOptions, ServerOptions } from "./options"
 
 const applicationServiceNodes = [
@@ -138,6 +141,7 @@ const applicationServiceNodes = [
   PushList.node,
   PushSender.node,
   PushWatcher.node,
+  AudioRecording.node,
 ] as const
 const applicationServices = LayerNode.group(applicationServiceNodes)
 
@@ -145,8 +149,19 @@ export function createRoutes(
   options: ServerOptions = {},
   serviceURLs: () => ReadonlyArray<string> = () => [],
   overrides: LayerNode.Replacements = [],
+  nexus?: typeof NexusHost.Service,
+  catalog?: typeof MyTodo.Catalog.Service,
+  clientPassword?: ServerAuth.Info["clientPassword"],
 ) {
-  return makeRoutes(options.password ? Option.some(options.password) : Option.none(), options, serviceURLs, overrides)
+  return makeRoutes(
+    options.password ? Option.some(options.password) : Option.none(),
+    options,
+    serviceURLs,
+    overrides,
+    nexus,
+    catalog,
+    clientPassword,
+  )
 }
 
 type InstanceNode = LayerNode.Provider<Instance.Service, never, typeof Node.tags.values.global>
@@ -175,8 +190,11 @@ function makeRoutes(
   serviceURLs: () => ReadonlyArray<string>,
   // Runtime-profile replacements (e.g. workerd) applied after the standard set, so later entries win.
   overrides: LayerNode.Replacements,
+  nexus?: typeof NexusHost.Service,
+  catalog?: typeof MyTodo.Catalog.Service,
+  clientPassword?: ServerAuth.Info["clientPassword"],
 ) {
-  const auth = ServerAuth.Config.configLayer({ password })
+  const auth = ServerAuth.Config.configLayer({ password, clientPassword })
   // Code Mode `opencode://` fetches go straight to this router, set once the router below is built. They carry the
   // server's own credential, added here after the script handed the request over, so the script never sees it.
   const credential = Option.map(password, (value) => `Basic ${Base64.encode(`opencode:${value}`)}`)
@@ -222,6 +240,8 @@ function makeRoutes(
     Global.node.replace(Global.layerWith(options.config?.directory ? { config: options.config.directory } : {})),
     Config.node.replace(
       Config.configured({
+        user: options.config?.user,
+        defaults: options.config?.defaults,
         project: options.config?.project,
         claude: options.config?.claude,
         file: options.config?.file,
@@ -273,7 +293,15 @@ function makeRoutes(
         ServerInfo.layer(serviceURLs, Context.get(context, Global.Service).tmp, options.app),
       )
       const api = HttpApiBuilder.layer(Api, { openapiPath: "/openapi.json" }).pipe(
-        Layer.provide(handlers.pipe(Layer.provide(services), Layer.provide(Layer.succeed(CorsConfig, options)))),
+        Layer.provide(
+          handlers.pipe(
+            Layer.provide(services),
+            Layer.provide(Layer.succeed(MyTodo.Catalog, catalog)),
+            Layer.provide(Layer.succeed(NexusHost, nexus ?? null)),
+            Layer.provide(Layer.succeed(CorsConfig, options)),
+            Layer.provide(Layer.succeed(AudioRecording.Config, options.audio)),
+          ),
+        ),
         Layer.provide(formLocationLayer),
         Layer.provide(sessionLocationLayer),
         Layer.provide(locationLayer(options.fs?.createDirectories)),

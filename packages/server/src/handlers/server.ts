@@ -1,7 +1,8 @@
+import { MyTodo } from "@opencode/core/my-todo"
 import { hostname } from "node:os"
 import { Devices } from "@opencode/core/device"
 import { PersistentPty } from "@opencode/core/persistent-pty"
-import { ForbiddenError, UnauthorizedError } from "@opencode/protocol/errors"
+import { ForbiddenError, ServiceUnavailableError, UnauthorizedError } from "@opencode/protocol/errors"
 import { Effect } from "effect"
 import { HttpEffect, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
@@ -114,6 +115,21 @@ export const ServerHandler = HttpApiBuilder.group(Api, "server.server", (handler
           }
           return { token }
         }),
+      )
+      .handle("server.myTodoProjects", () =>
+        MyTodo.list().pipe(
+          Effect.mapError(
+            (reason) =>
+              new ServiceUnavailableError({
+                message: {
+                  missing: "PLM sign-in required",
+                  denied: "PLM access denied",
+                  unavailable: "Unable to load PLM projects",
+                }[reason],
+                service: "plm",
+              }),
+          ),
+        ),
       )
   }),
 )
