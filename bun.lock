@@ -1299,12 +1299,12 @@
     "@pierre/trees@1.0.0-beta.6": "patches/@pierre%2Ftrees@1.0.0-beta.6.patch",
     "@lydell/node-pty-win32-arm64@1.2.0-beta.12": "patches/@lydell%2Fnode-pty-win32@1.2.0-beta.12.patch",
     "@lydell/node-pty-win32-x64@1.2.0-beta.12": "patches/@lydell%2Fnode-pty-win32@1.2.0-beta.12.patch",
-    "psychoscript@0.20.0": "patches/psychoscript@0.20.0.patch",
     "vite@8.2.4": "patches/vite@8.2.4.patch",
     "@ff-labs/fff-bun@0.10.5": "patches/@ff-labs%2Ffff-bun@0.10.5.patch",
     "app-builder-lib@26.15.7": "patches/app-builder-lib@26.15.7.patch",
     "@corvu/drawer@0.2.4": "patches/@corvu%2Fdrawer@0.2.4.patch",
     "@dnd-kit/dom@0.5.0": "patches/@dnd-kit%2Fdom@0.5.0.patch",
+    "psychoscript@0.20.0": "patches/psychoscript@0.20.0.patch",
     "solid-js@1.9.17": "patches/solid-js@1.9.17.patch",
   },
   "overrides": {
