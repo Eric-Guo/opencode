@@ -9,8 +9,8 @@ test("exposes every standard HTTP API group", () => {
     "location",
     "agent",
     "plugin",
-    "session",
     "experimental",
+    "session",
     "message",
     "model",
     "provider",
@@ -33,8 +33,10 @@ test("exposes every standard HTTP API group", () => {
     "debug",
     "websearch",
     "config",
+    "audio",
     "generate",
     "voice",
+    "nexus",
     "migration",
     "usage",
   ])
@@ -46,13 +48,14 @@ test("exposes every standard HTTP API group", () => {
   expect(Object.keys(client.integration.oauth)).toEqual(["connect", "status", "complete", "cancel"])
   expect(Object.keys(client.integration.command)).toEqual(["connect", "status", "cancel"])
   expect(Object.keys(client.websearch)).toEqual(["providers", "query"])
-  expect(Object.keys(client.file)).toEqual(["read", "list", "find", "write", "watch", "unwatch"])
+  expect(Object.keys(client.file)).toEqual(["archive", "read", "list", "find", "write", "watch", "unwatch"])
   expect(Object.keys(client.mcp)).toEqual(["list", "resource", "add", "remove", "connect", "disconnect", "client"])
-  expect(Object.keys(client.config)).toEqual(["get", "shells", "update"])
+  expect(Object.keys(client.config)).toEqual(["get", "shells", "global", "update"])
   expect(Object.keys(client.vcs)).toEqual(["init", "get", "base", "status", "branch", "diff"])
   expect(Object.keys(client.pty)).toEqual(["list", "create", "get", "update", "remove", "connect"])
   expect(Object.keys(client.pty.connect)).toEqual(["token"])
   expect(Object.keys(client.experimental)).toEqual([
+    "plugin",
     "session",
     "generate",
     "voice",
@@ -70,6 +73,7 @@ test("exposes every standard HTTP API group", () => {
     "machine",
     "push",
     "space",
+    "nexus",
     "migration",
     "usage",
     "flag",
@@ -105,6 +109,24 @@ test("exposes every standard HTTP API group", () => {
     "resume",
     "run",
     "delete",
+  ])
+  expect(Object.keys(client.experimental.nexus)).toEqual([
+    "run",
+    "extensions",
+    "configureExtension",
+    "status",
+    "pair",
+    "disconnect",
+    "login",
+    "account",
+    "logout",
+    "operator",
+    "manage",
+    "catalog",
+    "runners",
+    "modes",
+    "grant",
+    "policy",
   ])
   expect(client.experimental.persistentPty.read).toBeFunction()
 })
@@ -177,6 +199,22 @@ test("nests a method under client.experimental exactly when its route is experim
     "mcp.disconnect",
     "mcp.remove",
     "migration.v1.status",
+    "nexus.account",
+    "nexus.catalog",
+    "nexus.configureExtension",
+    "nexus.disconnect",
+    "nexus.extensions",
+    "nexus.grant",
+    "nexus.login",
+    "nexus.logout",
+    "nexus.manage",
+    "nexus.modes",
+    "nexus.operator",
+    "nexus.pair",
+    "nexus.policy",
+    "nexus.run",
+    "nexus.runners",
+    "nexus.status",
     "session.export",
     "session.import",
     "session.instructions.entry.list",
@@ -193,6 +231,50 @@ test("nests a method under client.experimental exactly when its route is experim
   expect(Object.keys(client.shell)).toEqual(["list", "create", "get", "output", "remove"])
   expect(Object.keys(client.project)).toEqual(["list", "update"])
   expect(Object.keys(client.worktree)).toEqual(["list", "create", "remove", "refresh"])
+  expect(Object.keys(client.audio.recording)).toEqual(["start", "stop", "release", "status"])
+  expect(client.audio.transcriptions).toBeFunction()
+})
+
+test("audio recording accepts created starts and returns MP3 bytes", async () => {
+  const requests: Request[] = []
+  const client = OpenCode.make({
+    baseUrl: "http://localhost:3000",
+    fetch: async (input, init) => {
+      const request = input instanceof Request ? input : new Request(input, init)
+      requests.push(request)
+      if (request.url.endsWith("/start")) return Response.json({ state: "recording" }, { status: 201 })
+      if (request.url.endsWith("/release")) return new Response(null, { status: 204 })
+      return new Response(new Uint8Array([0x49, 0x44, 0x33]), { headers: { "content-type": "audio/mpeg" } })
+    },
+  })
+
+  expect(await client.audio.recording.start()).toEqual({ state: "recording" })
+  expect(Array.from(await client.audio.recording.stop({ recordingID: "recording-1" }))).toEqual([0x49, 0x44, 0x33])
+  await client.audio.recording.release({ recordingID: "recording-1" })
+  expect(requests.map((request) => [request.method, new URL(request.url).pathname])).toEqual([
+    ["POST", "/api/audio/recording/start"],
+    ["POST", "/api/audio/recording/recording-1/stop"],
+    ["POST", "/api/audio/recording/recording-1/release"],
+  ])
+})
+
+test("audio transcriptions sends native bytes without JSON encoding", async () => {
+  let request: Request | undefined
+  const assistant = { id: "msg_audio", type: "assistant", content: [] }
+  const client = OpenCode.make({
+    baseUrl: "http://localhost:3000",
+    fetch: async (input, init) => {
+      request = new Request(input, init)
+      return Response.json({ data: assistant })
+    },
+  })
+  const bytes = new Uint8Array([0x49, 0x44, 0x33])
+
+  expect(await client.audio.transcriptions({ sessionID: "ses_audio", payload: bytes })).toEqual(assistant)
+  expect(request?.headers.get("content-type")).toBe("audio/mpeg")
+  const body = await request?.arrayBuffer()
+  expect(body).toBeDefined()
+  expect(new Uint8Array(body ?? new ArrayBuffer(0))).toEqual(bytes)
 })
 
 test("config.get returns ordered config entries for a location", async () => {
@@ -551,6 +633,21 @@ test("MCP resource catalog uses the public HTTP contract", async () => {
   expect(result.data.resources[0]?.uri).toBe("docs://readme")
   expect(request?.method).toBe("GET")
   expect(request?.url).toBe("http://localhost:3000/api/mcp/resource?location%5Bdirectory%5D=%2Ftmp%2Fproject")
+})
+
+test("experimental.file.write passes the original File to the upload transport", async () => {
+  const file = new File(["upload"], "upload.txt")
+  const client = OpenCode.make({
+    baseUrl: "http://localhost:3000",
+    fetch: async (_input, init) => {
+      expect(init?.body).toBe(file)
+      expect(new Headers(init?.headers).get("content-type")).toBe("application/octet-stream")
+      return Response.json({ data: { path: "/tmp/upload.txt" } })
+    },
+  })
+
+  const result = await client.experimental.file.write({ path: "/tmp/upload.txt", payload: file })
+  expect(result.data.path).toBe("/tmp/upload.txt")
 })
 
 test("file.read returns binary content from the public HTTP contract", async () => {
