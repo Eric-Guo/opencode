@@ -142,7 +142,11 @@ export async function buildCliToResources(dest?: string, stateHome?: string) {
     await Bun.write(archive, await buildAppArchive(channel, version))
 
     // Host dependencies are already installed. Cross-builds also need the target binaries.
-    const flags = cli.os === process.platform && cli.cpu === process.arch ? ["--skip-install"] : []
+    const flags =
+      process.argv.includes("--skip-install") || (cli.os === process.platform && cli.cpu === process.arch)
+        ? ["--skip-install"]
+        : []
+
     await $`bun ${join(import.meta.dirname, "../../cli/script/build-node.ts")} --outdir=${directory} ${flags}`.env({
       ...process.env,
       OPENCODE_APP_ARCHIVE: archive,

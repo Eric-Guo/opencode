@@ -232,7 +232,8 @@ build:
     # Install desktop's Windows prebuilds too; the CLI build's filtered install only links its own dependencies.
     - bun install --frozen-lockfile --os=linux --os=win32 --cpu=x64
   script:
-    - bun run --cwd packages/desktop-electron build
+    # The frozen install above already includes the Linux host and Windows target prebuilds.
+    - bun run --cwd packages/desktop-electron build --skip-install
     - bun run --cwd packages/desktop-electron pack
     # Electron Builder emits builder-debug.yml only with debug logging enabled.
     - DEBUG=electron-builder OPENCODE_DESKTOP_APP="$CI_PROJECT_DIR/dist/desktop/app" bun run --cwd packages/desktop-electron pack
