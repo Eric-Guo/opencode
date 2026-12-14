@@ -1,0 +1,21 @@
+[submodule "packages/desktop-electron/resources/thape-config"]
+  path = packages/desktop-electron/resources/thape-config
+  url = https://git.thape.com.cn/ai/opencode-thape.git
+
+[submodule "packages/7777"]
+  path = packages/7777
+  url = https://git.thape.com.cn/ai/opencode-agent-7777.git
+
+[submodule "packages/desktop-tab"]
+  path = packages/desktop-tab
+  url = https://git.thape.com.cn/ai/opencode-desktop-tab.git
+
+[submodule "packages/nexus-runtime"]
+  path = packages/nexus-runtime
+  url = https://git.thape.com.cn/ai/opencode-nexus-runtime.git
+[submodule "packages/desktop-bridge"]
+	path = packages/desktop-bridge
+	url = ../thape-desktop-bridge.git
+[submodule "packages/thape-web"]
+	path = packages/thape-web
+	url = ../thape-opencode-web.git

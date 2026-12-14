@@ -45,6 +45,9 @@
             opencode = final.callPackage ./nix/opencode.nix {
               inherit node_modules;
             };
+            opencode-desktop-electron = final.callPackage ./nix/desktop-electron.nix {
+              inherit opencode;
+            };
             opencode-desktop = final.callPackage ./nix/desktop.nix {
               inherit opencode rev;
             };
@@ -67,6 +70,9 @@
             inherit opencode rev;
           };
           opencode-desktop = desktop;
+          opencode-desktop-electron = pkgs.callPackage ./nix/desktop-electron.nix {
+            inherit opencode;
+          };
           # Updater derivation with fakeHash - build fails and reveals correct hash.
           # Desktop FOD updaters live under desktop.passthru.updaters so packages.<system> stays flat.
           node_modules_updater = node_modules.override {

@@ -9,6 +9,7 @@ import type {
   ServerPairOutput,
   ServerConnectInput,
   ServerConnectOutput,
+  ServerMyTodoProjectsOutput,
   LocationGetInput,
   LocationGetOutput,
   LocationReloadOutput,
@@ -24,6 +25,8 @@ import type {
   PluginCheckOutput,
   PluginUpdateInput,
   PluginUpdateOutput,
+  ExperimentalPluginElectronInput,
+  ExperimentalPluginElectronOutput,
   SessionListInput,
   SessionListOutput,
   SessionCreateInput,
@@ -215,6 +218,8 @@ import type {
   PermissionGetOutput,
   PermissionReplyInput,
   PermissionReplyOutput,
+  FileArchiveInput,
+  FileArchiveOutput,
   FileListInput,
   FileListOutput,
   FileFindInput,
@@ -382,6 +387,31 @@ import type {
   DebugLocationListOutput,
   DebugLocationEvictInput,
   DebugLocationEvictOutput,
+  ExperimentalNexusRunInput,
+  ExperimentalNexusRunOutput,
+  ExperimentalNexusExtensionsOutput,
+  ExperimentalNexusConfigureExtensionInput,
+  ExperimentalNexusConfigureExtensionOutput,
+  ExperimentalNexusStatusOutput,
+  ExperimentalNexusPairInput,
+  ExperimentalNexusPairOutput,
+  ExperimentalNexusDisconnectOutput,
+  ExperimentalNexusLoginOutput,
+  ExperimentalNexusAccountOutput,
+  ExperimentalNexusLogoutOutput,
+  ExperimentalNexusOperatorInput,
+  ExperimentalNexusOperatorOutput,
+  ExperimentalNexusManageInput,
+  ExperimentalNexusManageOutput,
+  ExperimentalNexusCatalogInput,
+  ExperimentalNexusCatalogOutput,
+  ExperimentalNexusRunnersOutput,
+  ExperimentalNexusModesInput,
+  ExperimentalNexusModesOutput,
+  ExperimentalNexusGrantInput,
+  ExperimentalNexusGrantOutput,
+  ExperimentalNexusPolicyInput,
+  ExperimentalNexusPolicyOutput,
   ExperimentalMigrationV1StatusOutput,
   WebsearchProvidersInput,
   WebsearchProvidersOutput,
@@ -394,8 +424,17 @@ import type {
   ConfigGetInput,
   ConfigGetOutput,
   ConfigShellsOutput,
+  ConfigGlobalOutput,
   ExperimentalConfigUpdateInput,
   ExperimentalConfigUpdateOutput,
+  AudioRecordingStartOutput,
+  AudioRecordingStopInput,
+  AudioRecordingStopOutput,
+  AudioRecordingReleaseInput,
+  AudioRecordingReleaseOutput,
+  AudioRecordingStatusOutput,
+  AudioTranscriptionsInput,
+  AudioTranscriptionsOutput,
 } from "../api/api.js"
 import { ClientError } from "./client-error.js"
 
@@ -436,10 +475,14 @@ const EndpointServerConnect = (raw: RawClient["server.server"]) => (input: Serve
     raw["server.connect"]({ params: { code: input["code"] } }).pipe(Effect.mapError(mapClientError)),
   )
 
+const EndpointServerMyTodoProjects = (raw: RawClient["server.server"]) => () =>
+  preserveEffect<ServerMyTodoProjectsOutput>()(raw["server.myTodoProjects"]({}).pipe(Effect.mapError(mapClientError)))
+
 const adaptGroupServer = (raw: RawClient["server.server"]) => ({
   info: EndpointServerInfo(raw),
   pair: EndpointServerPair(raw),
   connect: EndpointServerConnect(raw),
+  myTodoProjects: EndpointServerMyTodoProjects(raw),
 })
 
 const EndpointLocationGet = (raw: RawClient["server.location"]) => (input?: LocationGetInput) =>
@@ -503,6 +546,18 @@ const adaptGroupPlugin = (raw: RawClient["server.plugin"]) => ({
   gui: EndpointPluginGui(raw),
   check: EndpointPluginCheck(raw),
   update: EndpointPluginUpdate(raw),
+})
+
+const EndpointExperimentalPluginElectron =
+  (raw: RawClient["server.plugin"]) => (input: ExperimentalPluginElectronInput) =>
+    preserveEffect<ExperimentalPluginElectronOutput>()(
+      raw["experimental.plugin.electron"]({ query: { location: input["location"], id: input["id"] } }).pipe(
+        Effect.mapError(mapClientError),
+      ),
+    )
+
+const adaptGroupExperimentalPlugin = (raw: RawClient["server.plugin"]) => ({
+  electron: EndpointExperimentalPluginElectron(raw),
 })
 
 const EndpointSessionList = (raw: RawClient["server.session"]) => (input?: SessionListInput) =>
@@ -1465,7 +1520,13 @@ const EndpointProjectUpdate = (raw: RawClient["server.project"]) => (input: Proj
   preserveEffect<ProjectUpdateOutput>()(
     raw["project.update"]({
       params: { projectID: input["projectID"] },
-      payload: { canonical: input["canonical"], name: input["name"], icon: input["icon"], commands: input["commands"] },
+      payload: {
+        canonical: input["canonical"],
+        name: input["name"],
+        myTodo: input["myTodo"],
+        icon: input["icon"],
+        commands: input["commands"],
+      },
     }).pipe(Effect.mapError(mapClientError)),
   )
 
@@ -1566,6 +1627,13 @@ const adaptGroupPermission = (raw: RawClient["server.permission"]) => ({
   reply: EndpointPermissionReply(raw),
 })
 
+const EndpointFileArchive = (raw: RawClient["server.fs"]) => (input: FileArchiveInput) =>
+  preserveEffect<FileArchiveOutput>()(
+    raw["fs.archive"]({ query: { location: input["location"], path: input["path"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
+
 const EndpointFileList = (raw: RawClient["server.fs"]) => (input?: FileListInput) =>
   preserveEffect<FileListOutput>()(
     raw["fs.list"]({ query: { location: input?.["location"], path: input?.["path"] } }).pipe(
@@ -1580,7 +1648,11 @@ const EndpointFileFind = (raw: RawClient["server.fs"]) => (input: FileFindInput)
     }).pipe(Effect.mapError(mapClientError)),
   )
 
-const adaptGroupFile = (raw: RawClient["server.fs"]) => ({ list: EndpointFileList(raw), find: EndpointFileFind(raw) })
+const adaptGroupFile = (raw: RawClient["server.fs"]) => ({
+  archive: EndpointFileArchive(raw),
+  list: EndpointFileList(raw),
+  find: EndpointFileFind(raw),
+})
 
 const EndpointExperimentalFileWatch = (raw: RawClient["server.fs"]) => (input: ExperimentalFileWatchInput) =>
   preserveEffect<ExperimentalFileWatchOutput>()(
@@ -2441,6 +2513,148 @@ const adaptGroupDebug = (raw: RawClient["server.debug"]) => ({
   location: { list: EndpointDebugLocationList(raw), evict: EndpointDebugLocationEvict(raw) },
 })
 
+const EndpointExperimentalNexusRun = (raw: RawClient["server.nexus"]) => (input: ExperimentalNexusRunInput) =>
+  preserveStream<ExperimentalNexusRunOutput>()(
+    Stream.unwrap(
+      raw["nexus.run"]({
+        payload: {
+          key: input["key"],
+          prompt: input["prompt"],
+          workspace: input["workspace"],
+          model: input["model"],
+          runner: input["runner"],
+          agent: input["agent"],
+          instructions: input["instructions"],
+          directory: input["directory"],
+          attachments: input["attachments"],
+          code_mode: input["code_mode"],
+          timeout_ms: input["timeout_ms"],
+          until: input["until"],
+        },
+      }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((stream) => stream.pipe(Stream.mapError(mapClientError))),
+      ),
+    ),
+  )
+
+const EndpointExperimentalNexusExtensions = (raw: RawClient["server.nexus"]) => () =>
+  preserveEffect<ExperimentalNexusExtensionsOutput>()(raw["nexus.extensions"]({}).pipe(Effect.mapError(mapClientError)))
+
+const EndpointExperimentalNexusConfigureExtension =
+  (raw: RawClient["server.nexus"]) => (input: ExperimentalNexusConfigureExtensionInput) =>
+    preserveEffect<ExperimentalNexusConfigureExtensionOutput>()(
+      raw["nexus.configureExtension"]({
+        payload: { id: input["id"], enabled: input["enabled"], operations: input["operations"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalNexusStatus = (raw: RawClient["server.nexus"]) => () =>
+  preserveEffect<ExperimentalNexusStatusOutput>()(raw["nexus.status"]({}).pipe(Effect.mapError(mapClientError)))
+
+const EndpointExperimentalNexusPair = (raw: RawClient["server.nexus"]) => (input: ExperimentalNexusPairInput) =>
+  preserveEffect<ExperimentalNexusPairOutput>()(
+    raw["nexus.pair"]({
+      payload: {
+        origin: input["origin"],
+        model: input["model"],
+        workspace: input["workspace"],
+        directory: input["directory"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointExperimentalNexusDisconnect = (raw: RawClient["server.nexus"]) => () =>
+  preserveEffect<ExperimentalNexusDisconnectOutput>()(raw["nexus.disconnect"]({}).pipe(Effect.mapError(mapClientError)))
+
+const EndpointExperimentalNexusLogin = (raw: RawClient["server.nexus"]) => () =>
+  preserveEffect<ExperimentalNexusLoginOutput>()(raw["nexus.login"]({}).pipe(Effect.mapError(mapClientError)))
+
+const EndpointExperimentalNexusAccount = (raw: RawClient["server.nexus"]) => () =>
+  preserveEffect<ExperimentalNexusAccountOutput>()(raw["nexus.account"]({}).pipe(Effect.mapError(mapClientError)))
+
+const EndpointExperimentalNexusLogout = (raw: RawClient["server.nexus"]) => () =>
+  preserveEffect<ExperimentalNexusLogoutOutput>()(raw["nexus.logout"]({}).pipe(Effect.mapError(mapClientError)))
+
+const EndpointExperimentalNexusOperator = (raw: RawClient["server.nexus"]) => (input: ExperimentalNexusOperatorInput) =>
+  preserveEffect<ExperimentalNexusOperatorOutput>()(
+    raw["nexus.operator"]({
+      payload: {
+        workspace: input["workspace"],
+        conversation: input["conversation"],
+        runner: input["runner"],
+        receipt: input["receipt"],
+        operation: input["operation"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+type ExperimentalNexusManageRequest = Parameters<RawClient["server.nexus"]["nexus.manage"]>[0] & {
+  readonly responseMode?: "decoded-only"
+}
+const EndpointExperimentalNexusManage = (raw: RawClient["server.nexus"]) => (input: ExperimentalNexusManageInput) =>
+  preserveEffect<ExperimentalNexusManageOutput>()(
+    raw["nexus.manage"]({
+      headers: { "x-nexus-origin": input["x-nexus-origin"], "x-nexus-member-token": input["x-nexus-member-token"] },
+      payload: input["payload"],
+    } as ExperimentalNexusManageRequest).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointExperimentalNexusCatalog = (raw: RawClient["server.nexus"]) => (input: ExperimentalNexusCatalogInput) =>
+  preserveEffect<ExperimentalNexusCatalogOutput>()(
+    raw["nexus.catalog"]({ query: { kind: input["kind"], after: input["after"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
+
+const EndpointExperimentalNexusRunners = (raw: RawClient["server.nexus"]) => () =>
+  preserveEffect<ExperimentalNexusRunnersOutput>()(raw["nexus.runners"]({}).pipe(Effect.mapError(mapClientError)))
+
+const EndpointExperimentalNexusModes = (raw: RawClient["server.nexus"]) => (input: ExperimentalNexusModesInput) =>
+  preserveEffect<ExperimentalNexusModesOutput>()(
+    raw["nexus.modes"]({
+      payload: { workspace: input["workspace"], conversation: input["conversation"], patch: input["patch"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointExperimentalNexusGrant = (raw: RawClient["server.nexus"]) => (input: ExperimentalNexusGrantInput) =>
+  preserveEffect<ExperimentalNexusGrantOutput>()(
+    raw["nexus.grant"]({
+      payload: {
+        workspace: input["workspace"],
+        conversation: input["conversation"],
+        run: input["run"],
+        task: input["task"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointExperimentalNexusPolicy = (raw: RawClient["server.nexus"]) => (input: ExperimentalNexusPolicyInput) =>
+  preserveEffect<ExperimentalNexusPolicyOutput>()(
+    raw["nexus.policy"]({
+      payload: { workspace: input["workspace"], conversation: input["conversation"], model: input["model"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const adaptGroupExperimentalNexus = (raw: RawClient["server.nexus"]) => ({
+  run: EndpointExperimentalNexusRun(raw),
+  extensions: EndpointExperimentalNexusExtensions(raw),
+  configureExtension: EndpointExperimentalNexusConfigureExtension(raw),
+  status: EndpointExperimentalNexusStatus(raw),
+  pair: EndpointExperimentalNexusPair(raw),
+  disconnect: EndpointExperimentalNexusDisconnect(raw),
+  login: EndpointExperimentalNexusLogin(raw),
+  account: EndpointExperimentalNexusAccount(raw),
+  logout: EndpointExperimentalNexusLogout(raw),
+  operator: EndpointExperimentalNexusOperator(raw),
+  manage: EndpointExperimentalNexusManage(raw),
+  catalog: EndpointExperimentalNexusCatalog(raw),
+  runners: EndpointExperimentalNexusRunners(raw),
+  modes: EndpointExperimentalNexusModes(raw),
+  grant: EndpointExperimentalNexusGrant(raw),
+  policy: EndpointExperimentalNexusPolicy(raw),
+})
+
 const EndpointExperimentalMigrationV1Status = (raw: RawClient["server.migration"]) => () =>
   preserveEffect<ExperimentalMigrationV1StatusOutput>()(
     raw["migration.v1.status"]({}).pipe(Effect.mapError(mapClientError)),
@@ -2492,20 +2706,74 @@ const EndpointConfigGet = (raw: RawClient["server.config"]) => (input?: ConfigGe
 const EndpointConfigShells = (raw: RawClient["server.config"]) => () =>
   preserveEffect<ConfigShellsOutput>()(raw["config.shells"]({}).pipe(Effect.mapError(mapClientError)))
 
+const EndpointConfigGlobal = (raw: RawClient["server.config"]) => () =>
+  preserveEffect<ConfigGlobalOutput>()(raw["config.global"]({}).pipe(Effect.mapError(mapClientError)))
+
 const adaptGroupConfig = (raw: RawClient["server.config"]) => ({
   get: EndpointConfigGet(raw),
   shells: EndpointConfigShells(raw),
+  global: EndpointConfigGlobal(raw),
 })
 
 const EndpointExperimentalConfigUpdate = (raw: RawClient["server.config"]) => (input?: ExperimentalConfigUpdateInput) =>
   preserveEffect<ExperimentalConfigUpdateOutput>()(
     raw["config.update"]({
-      payload: { shell: input?.["shell"], agents: input?.["agents"], experimental: input?.["experimental"] },
+      query: { location: input?.["location"], target: input?.["target"] },
+      payload: {
+        experimental: input?.["experimental"],
+        shell: input?.["shell"],
+        agents: input?.["agents"],
+        websearch: input?.["websearch"],
+      },
     }).pipe(Effect.mapError(mapClientError)),
   )
 
 const adaptGroupExperimentalConfig = (raw: RawClient["server.config"]) => ({
   update: EndpointExperimentalConfigUpdate(raw),
+})
+
+const EndpointAudioRecordingStart = (raw: RawClient["server.audio"]) => () =>
+  preserveEffect<AudioRecordingStartOutput>()(raw["audio.recording.start"]({}).pipe(Effect.mapError(mapClientError)))
+
+const EndpointAudioRecordingStop = (raw: RawClient["server.audio"]) => (input: AudioRecordingStopInput) =>
+  preserveEffect<AudioRecordingStopOutput>()(
+    raw["audio.recording.stop"]({ params: { recordingID: input["recordingID"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
+
+const EndpointAudioRecordingRelease = (raw: RawClient["server.audio"]) => (input: AudioRecordingReleaseInput) =>
+  preserveEffect<AudioRecordingReleaseOutput>()(
+    raw["audio.recording.release"]({ params: { recordingID: input["recordingID"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
+
+const EndpointAudioRecordingStatus = (raw: RawClient["server.audio"]) => () =>
+  preserveEffect<AudioRecordingStatusOutput>()(raw["audio.recording.status"]({}).pipe(Effect.mapError(mapClientError)))
+
+type AudioTranscriptionsRequest = Parameters<RawClient["server.audio"]["audio.transcriptions"]>[0] & {
+  readonly responseMode?: "decoded-only"
+}
+const EndpointAudioTranscriptions = (raw: RawClient["server.audio"]) => (input: AudioTranscriptionsInput) =>
+  preserveEffect<AudioTranscriptionsOutput>()(
+    raw["audio.transcriptions"]({
+      params: { sessionID: input["sessionID"] },
+      payload: input["payload"],
+    } as AudioTranscriptionsRequest).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const adaptGroupAudio = (raw: RawClient["server.audio"]) => ({
+  recording: {
+    start: EndpointAudioRecordingStart(raw),
+    stop: EndpointAudioRecordingStop(raw),
+    release: EndpointAudioRecordingRelease(raw),
+    status: EndpointAudioRecordingStatus(raw),
+  },
+  transcriptions: EndpointAudioTranscriptions(raw),
 })
 
 const adaptClient = (raw: RawClient) => {
@@ -2514,20 +2782,22 @@ const adaptClient = (raw: RawClient) => {
     location: adaptGroupLocation(raw["server.location"]),
     agent: adaptGroupAgent(raw["server.agent"]),
     plugin: adaptGroupPlugin(raw["server.plugin"]),
-    session: adaptGroupSession(raw["server.session"]),
     experimental: {
       ...adaptGroupExperimental(raw["server.experimental"]),
+      plugin: adaptGroupExperimentalPlugin(raw["server.plugin"]),
       session: adaptGroupExperimentalSession(raw["server.session"]),
       generate: adaptGroupExperimentalGenerate(raw["server.generate"]),
       voice: adaptGroupExperimentalVoice(raw["server.voice"]),
       integration: adaptGroupExperimentalIntegration(raw["server.integration"]),
       mcp: adaptGroupExperimentalMcp(raw["server.mcp"]),
       file: adaptGroupExperimentalFile(raw["server.fs"]),
+      nexus: adaptGroupExperimentalNexus(raw["server.nexus"]),
       migration: adaptGroupExperimentalMigration(raw["server.migration"]),
       usage: adaptGroupExperimentalUsage(raw["server.usage"]),
       flag: adaptGroupExperimentalFlag(raw["server.flag"]),
       config: adaptGroupExperimentalConfig(raw["server.config"]),
     },
+    session: adaptGroupSession(raw["server.session"]),
     message: adaptGroupMessage(raw["server.message"]),
     model: adaptGroupModel(raw["server.model"]),
     provider: adaptGroupProvider(raw["server.provider"]),
@@ -2550,6 +2820,7 @@ const adaptClient = (raw: RawClient) => {
     debug: adaptGroupDebug(raw["server.debug"]),
     websearch: adaptGroupWebsearch(raw["server.websearch"]),
     config: adaptGroupConfig(raw["server.config"]),
+    audio: adaptGroupAudio(raw["server.audio"]),
   }
   return {
     ...client,
@@ -2626,6 +2897,41 @@ const adaptClient = (raw: RawClient) => {
       watch: client.experimental.file.watch,
       /** @deprecated Use `client.experimental.file.unwatch`. Removed in the next minor. */
       unwatch: client.experimental.file.unwatch,
+    },
+    /** @deprecated Use `client.experimental.nexus`. Removed in the next minor. */
+    nexus: {
+      /** @deprecated Use `client.experimental.nexus.run`. Removed in the next minor. */
+      run: client.experimental.nexus.run,
+      /** @deprecated Use `client.experimental.nexus.extensions`. Removed in the next minor. */
+      extensions: client.experimental.nexus.extensions,
+      /** @deprecated Use `client.experimental.nexus.configureExtension`. Removed in the next minor. */
+      configureExtension: client.experimental.nexus.configureExtension,
+      /** @deprecated Use `client.experimental.nexus.status`. Removed in the next minor. */
+      status: client.experimental.nexus.status,
+      /** @deprecated Use `client.experimental.nexus.pair`. Removed in the next minor. */
+      pair: client.experimental.nexus.pair,
+      /** @deprecated Use `client.experimental.nexus.disconnect`. Removed in the next minor. */
+      disconnect: client.experimental.nexus.disconnect,
+      /** @deprecated Use `client.experimental.nexus.login`. Removed in the next minor. */
+      login: client.experimental.nexus.login,
+      /** @deprecated Use `client.experimental.nexus.account`. Removed in the next minor. */
+      account: client.experimental.nexus.account,
+      /** @deprecated Use `client.experimental.nexus.logout`. Removed in the next minor. */
+      logout: client.experimental.nexus.logout,
+      /** @deprecated Use `client.experimental.nexus.operator`. Removed in the next minor. */
+      operator: client.experimental.nexus.operator,
+      /** @deprecated Use `client.experimental.nexus.manage`. Removed in the next minor. */
+      manage: client.experimental.nexus.manage,
+      /** @deprecated Use `client.experimental.nexus.catalog`. Removed in the next minor. */
+      catalog: client.experimental.nexus.catalog,
+      /** @deprecated Use `client.experimental.nexus.runners`. Removed in the next minor. */
+      runners: client.experimental.nexus.runners,
+      /** @deprecated Use `client.experimental.nexus.modes`. Removed in the next minor. */
+      modes: client.experimental.nexus.modes,
+      /** @deprecated Use `client.experimental.nexus.grant`. Removed in the next minor. */
+      grant: client.experimental.nexus.grant,
+      /** @deprecated Use `client.experimental.nexus.policy`. Removed in the next minor. */
+      policy: client.experimental.nexus.policy,
     },
     /** @deprecated Use `client.experimental.migration`. Removed in the next minor. */
     migration: {

@@ -35,7 +35,10 @@
     "@opencode/schema": "workspace:*",
     "@opencode/simulation": "workspace:*",
     "@opencode/util": "workspace:*",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "@opencode/nexus-runtime": "workspace:*",
+    "@mixtint/audio-recorder-node": "1.1.0",
+    "@opencode/thape": "workspace:*"
   },
   "devDependencies": {
     "@opencode/pty": "0.6.1",
