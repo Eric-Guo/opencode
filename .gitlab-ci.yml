@@ -1,0 +1,423 @@
+# Linux jobs use unprivileged Docker. The opt-in Windows job uses a native PowerShell runner.
+variables:
+  GIT_STRATEGY: clone
+  GIT_SUBMODULE_STRATEGY: recursive
+  # Both renderers regularly rebase onto the 7777 main branch.
+  NEXUS_UI_BRANCH: "nexus_backend"
+  PLM_MEETING_BRANCH: "plm-meeting"
+  # Keep this version aligned with the @playwright/test catalog entry in package.json.
+  PLAYWRIGHT_VERSION: "1.65.1"
+  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+  # Shanghai Jiao Tong University mirror for the Shanghai runner.
+  UBUNTU_APT_MIRROR: "https://mirror.sjtu.edu.cn"
+  # Use the same Shanghai mirror for the pinned Rust toolchain and Windows target.
+  RUST_MIRROR: "https://mirror.sjtu.edu.cn/rust-static"
+  BUN_INSTALL_CACHE_DIR: "$CI_PROJECT_DIR/.cache/bun"
+  NPM_CONFIG_CACHE: "$CI_PROJECT_DIR/.cache/npm"
+  HUSKY: "0"
+  GITHUB_ACTIONS: "false"
+  TURBO_TELEMETRY_DISABLED: "1"
+  RAYON_NUM_THREADS: "2"
+
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    # Replace duplicate branch-push pipelines with the merge request pipeline.
+    - if: '$CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS && $CI_PIPELINE_SOURCE == "push"'
+      when: never
+    - if: "$CI_COMMIT_BRANCH"
+    - if: "$CI_COMMIT_TAG"
+
+stages:
+  - check
+  - test
+  - build
+  - release
+
+default:
+  image: "mcr.microsoft.com/playwright:v${PLAYWRIGHT_VERSION}-noble"
+  interruptible: true
+  hooks:
+    pre_get_sources_script:
+      # Reused worktrees can still contain build outputs from before Nexus runtime became a submodule.
+      - |
+        runtime="$CI_PROJECT_DIR/packages/nexus-runtime"
+        if [ -d "$runtime" ] && [ ! -e "$runtime/.git" ]; then
+          rm -rf -- "$runtime"
+        fi
+  cache:
+    key:
+      prefix: linux-bun
+      files:
+        - bun.lock
+        - package.json
+    paths:
+      - .cache/bun/
+      - .cache/npm/
+  before_script:
+    # Set NPM_CONFIG_REGISTRY in GitLab to use a nearby mirror for npm and Bun.
+    - bash .gitlab/install-bun.sh
+    - |
+      node -e '
+        const expected = require("./package.json").workspaces.catalog["@playwright/test"];
+        if (expected !== process.env.PLAYWRIGHT_VERSION)
+          throw new Error(`Set PLAYWRIGHT_VERSION in .gitlab-ci.yml to ${expected}`);
+      '
+    # The Shanghai runner cannot reliably reach codeload.github.com.
+    - bun .gitlab/cache-ghostty.ts
+    # The root job user can differ from the owner of the runner's checkout.
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
+    - git config --global user.email "bot@opencode.ai"
+    - git config --global user.name "opencode"
+    # The Nexus UI uses a separate 7777 worktree and the SDK archived in nexus-runtime.
+    - rm -rf packages/nexus-ui
+    - git clone --no-checkout "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/ai/opencode-agent-7777.git" packages/nexus-ui
+    - NEXUS_UI_REV=$(git -C packages/nexus-ui rev-parse --verify "refs/remotes/origin/$NEXUS_UI_BRANCH")
+    - export NEXUS_UI_REV
+    - git -C packages/nexus-ui checkout --detach "$NEXUS_UI_REV"
+
+.apt-update:
+  before_script:
+    # Keep /ubuntu/ on amd64 and /ubuntu-ports/ on arm64.
+    - 'sed -Ei "s|^URIs: https?://([[:alnum:].-]+\.)?ubuntu\.com/|URIs: ${UBUNTU_APT_MIRROR%/}/|" /etc/apt/sources.list.d/ubuntu.sources'
+    - apt-get update -qq
+
+.ci:
+  # Allow dependency installation and job scripts to share a one-hour budget.
+  timeout: 3600 seconds
+  before_script:
+    - !reference [.apt-update, before_script]
+    - apt-get install -y --no-install-recommends build-essential python3-setuptools ripgrep unzip
+    - !reference [default, before_script]
+    - bun install --frozen-lockfile
+  # All jobs participate in the pipeline types allowed by workflow, including merge requests.
+  rules:
+    - when: on_success
+
+.rust:
+  script:
+    - &rust_setup |
+      setup_rust() {
+        export RUSTUP_TOOLCHAIN="$(sed -n 's/^channel = "\(.*\)"/\1/p' packages/cli-rs/rust-toolchain.toml)"
+        export RUSTUP_DIST_SERVER="${RUST_MIRROR%/}"
+        # Use the runner's Ubuntu mirror instead of a second download for rustup-init.
+        apt-get install -y --no-install-recommends rustup
+        export PATH="$HOME/.cargo/bin:$PATH"
+        install_toolchain() {
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --no-self-update --profile minimal --component "${RUST_COMPONENTS:-rustfmt}"
+        }
+        install_toolchain && return 0
+        echo "Rust installation failed, retrying $RUSTUP_DIST_SERVER" >&2
+        sleep 5
+        install_toolchain && return 0
+        echo "Rust installation from $RUSTUP_DIST_SERVER failed, retrying from static.rust-lang.org" >&2
+        unset RUSTUP_DIST_SERVER
+        install_toolchain || exit 1
+      }
+    - setup_rust
+    # Seed the installer's SHA-256-verified cache when GitHub releases are unreachable.
+    - |
+      cache="${XDG_CACHE_HOME:-$HOME/.cache}/opencode/opentui-native"
+      mkdir -p "$cache"
+      cp .gitlab/opentui-native-*-linux-x64.zip "$cache/"
+
+check-lint:
+  extends: .ci
+  stage: check
+  variables:
+    # lint:changed needs the MR diff base even when it predates the shallow checkout.
+    GIT_DEPTH: "0"
+  script:
+    # Check the two versions with the same generator and validators as packaging.
+    - bash script/build-sigma-desktop.sh --version
+    - bun run lint
+    - |
+      if [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then
+        bun run lint:changed "$CI_MERGE_REQUEST_DIFF_BASE_SHA"
+      fi
+    - bun run test:lint-rules
+    - bun run test:effect-simplification-rules
+    - bun run lint:effect-simplifications
+
+typecheck:
+  extends: .ci
+  stage: check
+  script:
+    - bun run typecheck
+    - bun run --cwd packages/thape-web/app typecheck:e2e
+
+check-generated:
+  extends: .ci
+  stage: check
+  script:
+    - !reference [.rust, script]
+    - bun run --cwd packages/client generate
+    - git diff --exit-code -- packages/client packages/cli-rs
+    - bun run --cwd services/site generate
+
+check-cli-rs:
+  extends: .ci
+  stage: check
+  # The fallback Rust download alone took 44 minutes on the Shanghai runner.
+  timeout: 5400 seconds
+  variables:
+    RUST_COMPONENTS: rustfmt,clippy
+  script:
+    - !reference [.rust, script]
+    - cd packages/cli-rs
+    - bun run cargo fmt --check
+    - bun run cargo clippy --locked --workspace --all-targets -- -D warnings
+    - bun run check:drift
+
+.test:
+  extends: .ci
+  stage: test
+  # Tests can start alongside checks. Release builds wait for both stages.
+  needs: []
+
+unit:
+  extends: .test
+  # Leave room for the serialized Core and CLI suites alongside dependency installation.
+  timeout: 5400 seconds
+  variables:
+    # Electron's binary download uses a separate mirror from the npm registry.
+    ELECTRON_MIRROR: "https://npmmirror.com/mirrors/electron/"
+  before_script:
+    # Unit tests need rg, and the Electron installer below uses the system unzip.
+    - !reference [.apt-update, before_script]
+    - apt-get install -y --no-install-recommends ripgrep unzip
+    - !reference [default, before_script]
+    - bun install --frozen-lockfile
+  script:
+    # Permission-denial tests need an ordinary user; the Playwright image starts as root.
+    - chown -R pwuser:pwuser "$CI_PROJECT_DIR"
+    - runuser -u pwuser -- git config --global user.email "bot@opencode.ai"
+    - runuser -u pwuser -- git config --global user.name "opencode"
+    # Electron downloads on first import. Install it before the timed Electron fixtures start.
+    - runuser -u pwuser -- node .gitlab/install-electron.mjs
+    # Both SDK shards start embedded servers. Keep them out of contention with CLI subprocesses.
+    - runuser -u pwuser -- bun turbo test --filter=@opencode/sdk
+    # The extension build tests launch several Bun scripts in sequence and can exceed 5s under load.
+    - runuser -u pwuser -- bun turbo test --filter=@opencode/desktop-tab -- --timeout=30000
+    # Nested executor claims and MCP startup can exceed 5s under load.
+    - runuser -u pwuser -- bun turbo test --filter=@opencode/nexus-runtime -- --timeout=30000
+    # Core defaults to three shards and CLI to two workers. Run one suite, worker and test at a time
+    # because concurrent service tests each launch several CLI processes with startup deadlines.
+    - runuser -u pwuser -- bun turbo test --concurrency=1 --filter=@opencode/core --filter=@opencode/cli -- --parallel=1 --no-isolate --max-concurrency=1
+    - runuser -u pwuser -- bun turbo test --concurrency=2 --filter='!@opencode/sdk' --filter='!@opencode/desktop-tab' --filter='!@opencode/nexus-runtime' --filter='!@opencode/core' --filter='!@opencode/cli'
+
+.unit-rs:
+  extends: .test
+  # Leave room for a cold Rust build and the parity suites on the Shanghai runner.
+  timeout: 5400 seconds
+  variables:
+    OPENCODE_RS_REQUIRE_TS: "1"
+    # Limit contention between timing-sensitive TUI and file watcher tests.
+    RUST_TEST_THREADS: "2"
+  before_script:
+    - !reference [.ci, before_script]
+    # Plugin approval files must not be writable by other users, even on runners with umask 0000.
+    - umask 022
+    - !reference [.rust, script]
+    # Plugin interop tests run the TypeScript CLI as its embedded Bun runtime.
+    - bun run --cwd packages/cli build --single --skip-install --skip-web-ui --skip-ripgrep
+    - export PATH="$CI_PROJECT_DIR/packages/cli/dist/cli-linux-$(node -p process.arch)/bin:$PATH"
+    - cd packages/cli-rs
+
+windows-cli-rs:
+  stage: test
+  tags: [windows]
+  inherit:
+    default: false
+  rules:
+    - if: '$SIGMA_WINDOWS_CI == "1"'
+  timeout: 5400 seconds
+  variables:
+    GIT_STRATEGY: clone
+    OPENCODE_RS_REQUIRE_TS: "1"
+    RUST_TEST_THREADS: "1"
+  script:
+    - |
+      if ($env:OS -ne "Windows_NT") { throw "Native Windows required" }
+      if ("bun@$(bun --version)" -ne (Get-Content -Raw package.json | ConvertFrom-Json).packageManager) {
+        throw "Install the Bun version pinned in package.json"
+      }
+    - bun .gitlab/cache-ghostty.ts
+    - git clone --no-checkout "https://gitlab-ci-token:${env:CI_JOB_TOKEN}@${env:CI_SERVER_HOST}/ai/opencode-agent-7777.git" packages/nexus-ui
+    - git -C packages/nexus-ui checkout --detach "refs/remotes/origin/$env:NEXUS_UI_BRANCH"
+    - bun install --frozen-lockfile
+    - Set-Location packages/cli-rs
+    - bun ../../.gitlab/windows-cli-rs.ts
+  artifacts:
+    when: always
+    expire_in: 7 days
+    paths:
+      - reports/windows-cli-rs/
+
+unit-cli-rs:
+  extends: .unit-rs
+  script:
+    # Keep the 8-second diagram rendering limit viable on shared runners.
+    - bun run cargo test --config profile.test.package.opencode-mermaid.opt-level=3 --locked --workspace --exclude opencode-tui --exclude opencode-tui-ui --no-fail-fast
+    - PARITY_REPORT_DIR="$CI_PROJECT_DIR/reports/cli-rs" bun run parity:phase1
+  artifacts:
+    when: always
+    expire_in: 7 days
+    paths:
+      - reports/cli-rs/
+
+unit-tui-rs:
+  extends: .unit-rs
+  script:
+    - bun run cargo test --locked -p opencode-tui -p opencode-tui-ui --no-fail-fast
+    - bun run parity:machines
+
+packages:
+  extends: .test
+  # The package smoke tests use prebuilt dependencies. Skip the native toolchain setup.
+  before_script:
+    - !reference [default, before_script]
+    - bun install --frozen-lockfile
+  script:
+    - bun run --cwd packages/codemode pack
+    - bun turbo verify:package --filter=@opencode/sdk
+
+.browser:
+  extends: .test
+  # A cold install on the Shanghai runner can consume most of the default one-hour budget.
+  timeout: 7200 seconds
+  # Browser fixtures need no native toolchain. Downloading it on every shard can
+  # exhaust the job timeout before Playwright gets to run.
+  before_script:
+    - !reference [default, before_script]
+    - bun install --frozen-lockfile
+  variables:
+    ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    PLAYWRIGHT_JUNIT_OUTPUT_FILE: "$CI_PROJECT_DIR/reports/playwright.xml"
+    PLAYWRIGHT_HTML_OUTPUT_DIR: "$CI_PROJECT_DIR/reports/html"
+  artifacts:
+    when: always
+    expire_in: 7 days
+    reports:
+      junit: reports/*.xml
+    paths:
+      - reports/
+      - packages/thape-web/app/e2e/test-results/
+      - packages/thape-web/app/component-tests/test-results/
+      - packages/thape-web/session-ui/component-tests/test-results/
+
+app-e2e:
+  extends: .browser
+  parallel: 2
+  # Avoid the renderer crashes seen with five Chromium workers on this runner.
+  variables:
+    PLAYWRIGHT_WORKERS: "2"
+  script:
+    # Both Playwright projects run, including the touch-scroll project.
+    - bun run --cwd packages/thape-web/app test:e2e:built --shard="$CI_NODE_INDEX/$CI_NODE_TOTAL" --reporter=line,html,junit
+    # Reuse shard 2's production build without replacing its test report.
+    - |
+      if [ "$CI_NODE_INDEX" = "2" ]; then
+        cd packages/thape-web/app
+        PLAYWRIGHT_JUNIT_OUTPUT_FILE="$CI_PROJECT_DIR/reports/service-worker.xml" \
+          bunx playwright test --config e2e/service-worker/playwright.config.ts --reporter=line,junit
+      fi
+
+components:
+  extends: .browser
+  variables:
+    # Chromium workers share the runner's CPU budget with the Lab dev server.
+    PLAYWRIGHT_WORKERS: "2"
+  parallel:
+    matrix:
+      - PACKAGE: [app, session-ui]
+  script:
+    - bun run --cwd "packages/thape-web/$PACKAGE" test:components --reporter=line,html,junit
+
+build:
+  extends: .ci
+  stage: build
+  timeout: 10800 seconds
+  rules:
+    - if: &rehearsal '$CI_COMMIT_BRANCH == "disk-builds"'
+      when: never
+    - when: on_success
+  # The build does not consume test reports.
+  dependencies: []
+  variables:
+    OPENCODE_TARGET: windows-x64
+    OPENCODE_CHANNEL: dev
+    # Rendering the Meeting UI with source maps exceeds Node's 2 GiB heap here.
+    NODE_OPTIONS: "--max-old-space-size=4096"
+  before_script:
+    # Check availability before downloading the Windows toolchain.
+    - ': "${SIGMA_AES_128_ECB_KEY:?Missing SigmaAgents build key}"'
+    - !reference [default, before_script]
+    # NSIS uses a 32-bit bootstrapper even for x64 installers, so Wine needs its i386 runtime.
+    - dpkg --add-architecture i386
+    - !reference [.apt-update, before_script]
+    - apt-get install -y --no-install-recommends build-essential python3-setuptools ripgrep unzip libc6:amd64 libstdc++6:amd64 libgcc-s1:amd64 zlib1g:amd64 wine:amd64 wine32:i386 wine64:amd64 wine32-preloader:i386 wine64-preloader:amd64 xvfb xauth clang lld llvm pkg-config libssl-dev xz-utils patch libdigest-sha-perl
+    # Host, web, bridge, desktop-tab, 7777 and configuration use the parent commit's submodule pins.
+    - rm -rf packages/plm-meeting
+    - git clone --no-checkout "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/ai/opencode-agent-7777.git" packages/plm-meeting
+    - PLM_MEETING_REV=$(git -C packages/plm-meeting rev-parse --verify "refs/remotes/origin/$PLM_MEETING_BRANCH")
+    - export PLM_MEETING_REV
+    - git -C packages/plm-meeting checkout --detach "$PLM_MEETING_REV"
+    # Install desktop's Windows prebuilds too; the CLI build's filtered install only links its own dependencies.
+    - bun install --frozen-lockfile --os=linux --os=win32 --cpu=x64
+  script:
+    - *rust_setup
+    - setup_rust
+    - bash .gitlab/sigma-linux.sh
+  artifacts:
+    expire_in: 7 days
+    paths:
+      - dist/desktop/SigmaAgents-win-x64.exe
+      - dist/desktop/SigmaAgents-win-x64.exe.blockmap
+      - dist/desktop/builder-debug.yml
+      - dist/desktop/latest.yml
+
+# This runner leaves a conditional empty needs list waiting for all earlier stages.
+# Use the same job with a static dependency list on the non-release rehearsal branch.
+build-rehearsal:
+  extends: build
+  needs: []
+  rules:
+    - if: *rehearsal
+
+release:
+  stage: release
+  needs:
+    - job: build
+      artifacts: true
+  rules:
+    - if: "$CI_COMMIT_TAG"
+  variables:
+    RELEASE_PACKAGE_URL: "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/sigma-agents/${CI_COMMIT_TAG}"
+  before_script: []
+  script:
+    - |
+      for file in \
+        "SigmaAgents-win-x64.exe" \
+        "SigmaAgents-win-x64.exe.blockmap" \
+        "builder-debug.yml" \
+        "latest.yml"
+      do
+        curl --fail --show-error --silent \
+          --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+          --upload-file "${CI_PROJECT_DIR}/dist/desktop/${file}" \
+          "${RELEASE_PACKAGE_URL}/${file}"
+      done
+    - |
+      node <<'NODE'
+      const { CI_API_V4_URL, CI_PROJECT_ID, CI_JOB_TOKEN, CI_COMMIT_TAG, RELEASE_PACKAGE_URL } = process.env
+      const links = ["SigmaAgents-win-x64.exe", "SigmaAgents-win-x64.exe.blockmap", "builder-debug.yml", "latest.yml"]
+        .map(name => ({ name, url: RELEASE_PACKAGE_URL + "/" + name, link_type: "package" }))
+      fetch(CI_API_V4_URL + "/projects/" + CI_PROJECT_ID + "/releases", {
+        method: "POST",
+        headers: { "JOB-TOKEN": CI_JOB_TOKEN, "Content-Type": "application/json" },
+        body: JSON.stringify({ tag_name: CI_COMMIT_TAG, name: "Release " + CI_COMMIT_TAG, assets: { links } }),
+      }).then(async response => {
+        if (!response.ok) throw new Error(response.status + ": " + await response.text())
+      })
+      NODE
