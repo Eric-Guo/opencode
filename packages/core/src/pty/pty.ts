@@ -13,13 +13,14 @@ export type Opts = {
   rows?: number
   cwd?: string
   env?: Record<string, string>
+  onBytes?: (data: Uint8Array) => void
 }
 
 export type Proc = {
   pid: number
   onData(listener: (data: string) => void): Disp
   onExit(listener: (event: Exit) => void): Disp
-  write(data: string): void
+  write(data: string | Uint8Array): void
   resize(cols: number, rows: number): void
   kill(signal?: string): void
 }

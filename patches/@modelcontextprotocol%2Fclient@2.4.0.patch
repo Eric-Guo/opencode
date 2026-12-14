@@ -11,10 +11,12 @@ index 9dd0f80cfae3db66f0ad7762858d5e1fb217259f..23e39ec6294f70c86ba32a23657fa10b
    /** Failed to send message */
    SendFailed = "SEND_FAILED",
    /** Response result failed local schema validation */
-@@ -1861,6 +1863,11 @@ type RequestOptions = {
+@@ -1861,6 +1863,13 @@ type RequestOptions = {
     * Default: `false`.
     */
    allowInputRequired?: boolean;
++  /** Validate a complete result with the explicitly supplied schema after decoding its protocol envelope. */
++  explicitResultSchema?: boolean;
 +  /**
 +   * Called with the request's JSON-RPC id right before it is sent.
 +   * A `timeout` of `Infinity` disables the request timeout.
@@ -36,10 +38,12 @@ index 2050a30454739e753f91f627e23f52bb0dd7aaa8..54adc794beac07f65d817dd185b47ec2
    /** Failed to send message */
    SendFailed = "SEND_FAILED",
    /** Response result failed local schema validation */
-@@ -1864,6 +1866,11 @@ type RequestOptions = {
+@@ -1864,6 +1866,13 @@ type RequestOptions = {
     * Default: `false`.
     */
    allowInputRequired?: boolean;
++  /** Validate a complete result with the explicitly supplied schema after decoding its protocol envelope. */
++  explicitResultSchema?: boolean;
 +  /**
 +   * Called with the request's JSON-RPC id right before it is sent.
 +   * A `timeout` of `Infinity` disables the request timeout.
@@ -195,6 +199,12 @@ index 4d390185ad2167d0e256fbf3aba1367a7e343bc0..d59b2870c8a8002246d8583e223c57a5
  			nextCursor: CursorSchema$1.optional()
  		}),
  		"prompts/get": liftedResult({
+@@ -3951 +3949 @@
+-	decodeResult(method, raw) {
++	decodeResult(method, raw, validateWire = true) {
+@@ -4000 +3998 @@
+-		if (wireSchema !== void 0) {
++		if (validateWire && wireSchema !== void 0) {
 @@ -4713,7 +4711,11 @@ const MCP_NAME_HEADER_SOURCE = {
  	"resources/read": "uri",
  	"tasks/get": "taskId",
@@ -224,6 +234,9 @@ index 4d390185ad2167d0e256fbf3aba1367a7e343bc0..d59b2870c8a8002246d8583e223c57a5
  			cleanupMessageId = messageId;
  			const jsonrpcRequest = {
  				...request,
+@@ -6225 +6229 @@
+-					decoded = codec.decodeResult(request.method, response.result);
++					decoded = codec.decodeResult(request.method, response.result, options?.explicitResultSchema !== true);
 @@ -6258,7 +6262,10 @@ var Protocol = class {
  				resumptionToken,
  				onresumptiontoken,
@@ -289,6 +302,12 @@ index 7d9314447f98b6aea72649b4fed009fd306b8919..cea87dfea8f2a2fce1684c7bfe93115e
  			nextCursor: CursorSchema$1.optional()
  		}),
  		"prompts/get": liftedResult({
+@@ -3952 +3950 @@
+-	decodeResult(method, raw) {
++	decodeResult(method, raw, validateWire = true) {
+@@ -4001 +3999 @@
+-		if (wireSchema !== void 0) {
++		if (validateWire && wireSchema !== void 0) {
 @@ -4714,7 +4712,11 @@ const MCP_NAME_HEADER_SOURCE = {
  	"resources/read": "uri",
  	"tasks/get": "taskId",
@@ -318,6 +337,9 @@ index 7d9314447f98b6aea72649b4fed009fd306b8919..cea87dfea8f2a2fce1684c7bfe93115e
  			cleanupMessageId = messageId;
  			const jsonrpcRequest = {
  				...request,
+@@ -6226 +6230 @@
+-					decoded = codec.decodeResult(request.method, response.result);
++					decoded = codec.decodeResult(request.method, response.result, options?.explicitResultSchema !== true);
 @@ -6259,7 +6263,10 @@ var Protocol = class {
  				resumptionToken,
  				onresumptiontoken,

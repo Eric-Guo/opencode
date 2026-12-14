@@ -122,6 +122,8 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           },
           config: {
             directory: process.env.OPENCODE_CONFIG_DIR,
+            user: Global.Path.config,
+            defaults: process.env.OPENCODE_CONFIG_DEFAULTS_DIR,
             project: !truthy(
               process.env.OPENCODE_CONFIG_PROJECT_DISABLE ?? process.env.OPENCODE_DISABLE_PROJECT_CONFIG,
             ),

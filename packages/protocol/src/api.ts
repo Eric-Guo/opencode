@@ -34,10 +34,13 @@ import { CredentialGroup } from "./groups/credential.js"
 import { ProjectGroup } from "./groups/project.js"
 import { WorktreeGroup } from "./groups/worktree.js"
 import { VcsGroup } from "./groups/vcs.js"
+import { NexusGroup } from "./groups/nexus.js"
 import { MigrationGroup } from "./groups/migration.js"
 import { ConfigGroup } from "./groups/config.js"
+import { AudioGroup } from "./groups/audio.js"
 
 type LocationGroups<LocationId extends HttpApiMiddleware.AnyId> =
+  | HttpApiGroup.AddMiddleware<typeof ConfigGroup, LocationId>
   | HttpApiGroup.AddMiddleware<typeof AgentGroup, LocationId>
   | HttpApiGroup.AddMiddleware<typeof PluginGroup, LocationId>
   | HttpApiGroup.AddMiddleware<typeof ModelGroup, LocationId>
@@ -53,7 +56,6 @@ type LocationGroups<LocationId extends HttpApiMiddleware.AnyId> =
   | HttpApiGroup.AddMiddleware<typeof ShellGroup, LocationId>
   | HttpApiGroup.AddMiddleware<typeof ReferenceGroup, LocationId>
   | HttpApiGroup.AddMiddleware<typeof VcsGroup, LocationId>
-  | HttpApiGroup.AddMiddleware<typeof ConfigGroup, LocationId>
 
 type PtyGroups<LocationId extends HttpApiMiddleware.AnyId, LocationService> = ReturnType<
   typeof makePtyGroup<LocationId, LocationService>
@@ -98,6 +100,7 @@ type ApiGroups<
 > =
   | typeof ServerGroup
   | typeof DebugGroup
+  | typeof NexusGroup
   | typeof MigrationGroup
   | typeof WorktreeGroup
   | typeof GenerateGroup
@@ -127,18 +130,19 @@ export type Api<
 > = HttpApi.HttpApi<
   "server",
   HttpApiGroup.AddMiddleware<
-    HttpApiGroup.AddMiddleware<
-      ApiGroups<
-        LocationId,
-        LocationService,
-        FormLocationId,
-        FormLocationService,
-        SessionLocationId,
-        SessionLocationService,
-        Event
-      >,
-      Authorization
-    >,
+    | HttpApiGroup.AddMiddleware<
+        ApiGroups<
+          LocationId,
+          LocationService,
+          FormLocationId,
+          FormLocationService,
+          SessionLocationId,
+          SessionLocationService,
+          Event
+        >,
+        Authorization
+      >
+    | typeof AudioGroup,
     SchemaErrorMiddleware
   >
 >
@@ -195,6 +199,7 @@ const makeApiFromGroup = <
     .add(WorktreeGroup)
     .add(VcsGroup.middleware(locationMiddleware))
     .add(DebugGroup)
+    .add(NexusGroup)
     .add(MigrationGroup)
     .add(WebSearchGroup.middleware(locationMiddleware))
     .add(UsageGroup.middleware(locationMiddleware))
@@ -208,6 +213,7 @@ const makeApiFromGroup = <
       }),
     )
     .middleware(Authorization)
+    .add(AudioGroup)
     .middleware(SchemaErrorMiddleware)
 
 export const makeApi = <

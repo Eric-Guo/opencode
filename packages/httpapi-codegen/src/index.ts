@@ -162,7 +162,6 @@ export function compile<Id extends string, Groups extends HttpApiGroup.Constrain
 
       const successSchemas = Array.from(endpoint.success)
       if (successSchemas.length === 0) successSchemas.push(HttpApiSchema.NoContent)
-      if (successSchemas.length > 1) throw new GenerationError({ reason: `Multiple success schemas: ${name}` })
 
       const params = normalizeTransport(endpoint.params, "params", endpoint, name)
       const query = normalizeTransport(endpoint.query, "query", endpoint, name)
@@ -172,7 +171,11 @@ export function compile<Id extends string, Groups extends HttpApiGroup.Constrain
         throw new GenerationError({ reason: `Multiple payload schemas: ${name}` })
       }
       const payloads = sourcePayloads.map((schema) => normalizeTransport(schema, "payload", endpoint, name)!)
-      const success = normalizeTransport(successSchemas[0], "success", endpoint, name)!
+      const successes = successSchemas.map((schema) => normalizeTransport(schema, "success", endpoint, name)!)
+      const success = successes[0]
+      if (successes.slice(1).some((item) => !sameSuccessEncoding(success.schema, item.schema))) {
+        throw new GenerationError({ reason: `Multiple success schemas: ${name}` })
+      }
       // Sort by status so output does not churn when middleware changes the declaration order.
       const errorSchemas = Array.from(errors)
         .toSorted(([a], [b]) => a - b)
@@ -204,13 +207,15 @@ export function compile<Id extends string, Groups extends HttpApiGroup.Constrain
         ...(query === undefined ? [] : [[`${name}.query`, query.schema] as const]),
         ...(headers === undefined ? [] : [[`${name}.headers`, headers.schema] as const]),
         ...payloads.map((item) => [`${name}.payload`, item.schema] as const),
-        ...responseSchemas(success.schema, `${name}.success`),
+        ...successes.flatMap((item, index) =>
+          responseSchemas(item.schema, `${name}.success${successes.length === 1 ? "" : `.${index}`}`),
+        ),
         ...errorSchemas.map((item) => [`${name}.error.${item.status}`, item.schema] as const),
       ]
       const effectPortable =
-        [params, query, headers, ...payloads, success, ...errorSchemas].every(
+        [params, query, headers, ...payloads, ...successes, ...errorSchemas].every(
           (item) => item?.effectPortable !== false,
-        ) && streamEffectPortable(success.schema)
+        ) && successes.every((item) => streamEffectPortable(item.schema))
       if (effectPortable) {
         for (const [path, schema] of schemaPaths) assertPortable(schema, path, portable)
       }
@@ -234,7 +239,7 @@ export function compile<Id extends string, Groups extends HttpApiGroup.Constrain
         input: inputs,
         clientPath,
         unwrapData: isDataEnvelope(success.schema),
-        successes: [success.schema],
+        successes: successes.map((item) => item.schema),
         errors: errorSchemas.map((item) => ({ status: item.status, schema: item.schema })),
         effectPortable,
         operation: {
@@ -859,7 +864,7 @@ function renderImportedEffectFiles(
           : `${item.operation.success === "stream" ? "preserveStream" : "preserveEffect"}<${prefix}Output>()(${result})`
       const declarations =
         options.shapeModule === undefined && item.operation.inputMode !== "none"
-          ? `type ${prefix}Request = Parameters<${rawGroup}[${JSON.stringify(item.endpoint.identifier)}]>[0]\ntype ${prefix}Input = { ${input} }\n`
+          ? `type ${prefix}Request = Parameters<${rawGroup}[${JSON.stringify(item.endpoint.identifier)}]>[0] & { readonly responseMode?: "decoded-only" }\ntype ${prefix}Input = { ${input} }\n`
           : isOpaquePayload(item)
             ? `type ${prefix}Request = Parameters<${rawGroup}[${JSON.stringify(item.endpoint.identifier)}]>[0] & { readonly responseMode?: "decoded-only" }\n`
             : ""
@@ -1032,7 +1037,7 @@ function renderPromiseTypes(
             if (schema === undefined)
               throw new GenerationError({ reason: `Missing input schema: ${prefix}.${field.name}` })
             // A binary body goes to fetch as-is, so a Blob or File streams without being read into memory first.
-            if (field.source === "payload" && isBinaryPayload(endpoint))
+            if (field.source === "payload" && isBinarySchema(schema))
               return `readonly ${JSON.stringify(field.name)}${field.optional ? "?" : ""}: globalThis.Uint8Array | globalThis.Blob`
             return `readonly ${JSON.stringify(field.name)}${field.optional ? "?" : ""}: ${isOpaquePayload(endpoint) && field.source === "payload" ? typeOf(schema) : fieldTypeOf(schema, field.name, field.source === "query")}`
           })
@@ -1134,7 +1139,14 @@ function renderPromiseClient(groups: ReadonlyArray<Group>, aliases: ReadonlyArra
         endpoint.payloads.length === 0 ? undefined : `body: ${part("payload")}`,
       ].filter((value): value is string => value !== undefined)
       const declaredStatuses = [...new Set(endpoint.errors.map((error) => error.status))]
-      const descriptor = `{ method: ${JSON.stringify(endpoint.endpoint.method)}, path: ${path}${parts.length === 0 ? "" : `, ${parts.join(", ")}`}, successStatus: ${resolveHttpApiStatus(endpoint.successes[0].ast) ?? 200}, declaredStatuses: [${declaredStatuses.join(", ")}], empty: ${endpoint.operation.success === "void"}${isBinarySchema(endpoint.successes[0]) ? ", binary: true" : ""}${isBinaryPayload(endpoint) ? ", binaryBody: true" : ""} }`
+      const successStatuses = [...new Set(endpoint.successes.map((schema) => resolveHttpApiStatus(schema.ast) ?? 200))]
+      const successStatus =
+        successStatuses.length === 1
+          ? `successStatus: ${successStatuses[0]}`
+          : `successStatuses: [${successStatuses.join(", ")}]`
+      const payloadEncoding = endpoint.payloads[0] && resolveHttpApiEncoding(endpoint.payloads[0].ast)
+      const binaryBody = payloadEncoding?._tag === "Uint8Array"
+      const descriptor = `{ method: ${JSON.stringify(endpoint.endpoint.method)}, path: ${path}${parts.length === 0 ? "" : `, ${parts.join(", ")}`}, ${successStatus}, declaredStatuses: [${declaredStatuses.join(", ")}], empty: ${endpoint.operation.success === "void"}${isBinarySchema(endpoint.successes[0]) ? ", binary: true" : ""}${binaryBody ? `, binaryBody: true, contentType: ${JSON.stringify(payloadEncoding.contentType)}` : ""} }`
       if (endpoint.operation.success === "stream") {
         const success = endpoint.successes[0]
         if (!isStreamSchema(success) || success._tag !== "StreamSse" || success.sseMode !== "data") {
@@ -1168,7 +1180,7 @@ function renderPromiseClient(groups: ReadonlyArray<Group>, aliases: ReadonlyArra
     aliases.length === 0
       ? `return { ${fields} }`
       : `const client = { ${fields} }\n  return ${renderAliasedClient(groups, aliases, "client")}`
-  return `import type { ${imports.join(", ")} } from "./types.js"\nimport { ClientError } from "./client-error.js"\n\nexport interface ClientOptions {\n  readonly baseUrl: string\n  readonly fetch?: typeof globalThis.fetch\n  readonly headers?: RequestInit["headers"]\n}\n\nexport interface RequestOptions {\n  readonly signal?: AbortSignal\n  readonly headers?: RequestInit["headers"]\n  /** Reports every chunk a streaming response receives, including keepalive comments that yield no event. */\n  readonly onActivity?: () => void\n}\n\ninterface RequestDescriptor {\n  readonly method: string\n  readonly path: string\n  readonly query?: Record<string, unknown>\n  readonly headers?: Record<string, unknown>\n  readonly body?: unknown\n  readonly successStatus: number\n  readonly declaredStatuses: ReadonlyArray<number>\n  readonly empty: boolean\n}\n\nconst maxSseEventBytes = 16 * 1024 * 1024\n\nexport function make(options: ClientOptions) {\n  const fetch = options.fetch ?? globalThis.fetch\n\n  const prepare = (descriptor: RequestDescriptor, requestOptions?: RequestOptions) => {\n    // A leading slash would replace any path prefix on baseUrl, so join relative to it.\n    const baseUrl = new URL(options.baseUrl)\n    if (!baseUrl.pathname.endsWith("/")) baseUrl.pathname += "/"\n    const url = new URL(descriptor.path.slice(1), baseUrl)\n    for (const [key, value] of Object.entries(descriptor.query ?? {})) appendQuery(url.searchParams, key, value)\n    const headers = new Headers(options.headers)\n    for (const [key, value] of Object.entries(descriptor.headers ?? {})) {\n      if (value !== undefined && value !== null) headers.set(key, String(value))\n    }\n    for (const [key, value] of new Headers(requestOptions?.headers)) headers.set(key, value)\n    if (descriptor.body !== undefined && !headers.has("content-type")) headers.set("content-type", "application/json")\n    return {\n      url,\n      init: {\n        method: descriptor.method,\n        signal: requestOptions?.signal,\n        headers,\n        body: descriptor.body === undefined ? undefined : JSON.stringify(descriptor.body),\n      } satisfies RequestInit,\n    }\n  }\n\n  const execute = async (descriptor: RequestDescriptor, requestOptions?: RequestOptions) => {\n    try {\n      const prepared = prepare(descriptor, requestOptions)\n      return await fetch(prepared.url, prepared.init)\n    } catch (cause) {\n      throw new ClientError("Transport", { cause })\n    }\n  }\n\n  const responseError = async (response: Response, descriptor: RequestDescriptor): Promise<never> => {\n    if (descriptor.declaredStatuses.includes(response.status)) throw declared(await json(response) as DeclaredErrorBody)\n    try {\n      await response.body?.cancel()\n    } catch {}\n    throw new ClientError("UnexpectedStatus", { cause: { status: response.status }, detail: String(response.status) })\n  }\n\n  const request = async <A>(descriptor: RequestDescriptor, requestOptions?: RequestOptions): Promise<A> => {\n    const response = await execute(descriptor, requestOptions)\n    if (response.status !== descriptor.successStatus) return responseError(response, descriptor)\n    if (descriptor.empty) {\n      try {\n        await response.body?.cancel()\n      } catch {}\n      return undefined as A\n    }\n    return await json(response) as A\n  }\n\n  const sse = <A>(descriptor: RequestDescriptor, requestOptions?: RequestOptions): AsyncIterable<A> => ({\n    async *[Symbol.asyncIterator]() {\n      const response = await execute(descriptor, requestOptions)\n      if (response.status !== descriptor.successStatus) await responseError(response, descriptor)\n      if (!isContentType(response, "text/event-stream")) {\n        try {\n          await response.body?.cancel()\n        } catch {}\n        throw new ClientError("UnsupportedContentType", { detail: response.headers.get("content-type") })\n      }\n      if (response.body === null) throw new ClientError("MalformedResponse")\n      const reader = response.body.getReader()\n      const decoder = new TextDecoder()\n      let buffer = ""\n      try {\n        while (true) {\n          let next: ReadableStreamReadResult<Uint8Array>\n          try {\n            next = await reader.read()\n          } catch (cause) {\n            throw new ClientError("Transport", { cause })\n          }\n          if (!next.done) requestOptions?.onActivity?.()\n          buffer += decoder.decode(next.value, { stream: !next.done })\n          if (buffer.length > maxSseEventBytes) throw new ClientError("SseEventTooLarge")\n          const trailingCarriageReturn = !next.done && buffer.endsWith("\\r")\n          if (trailingCarriageReturn) buffer = buffer.slice(0, -1)\n          buffer = buffer.replaceAll("\\r\\n", "\\n").replaceAll("\\r", "\\n")\n          if (trailingCarriageReturn) buffer += "\\r"\n          if (next.done && buffer !== "") buffer += "\\n\\n"\n          let boundary = buffer.indexOf("\\n\\n")\n          while (boundary >= 0) {\n            const block = buffer.slice(0, boundary)\n            buffer = buffer.slice(boundary + 2)\n            const data = block.split("\\n").flatMap((line) => line.startsWith("data:") ? [line.slice(5).trimStart()] : []).join("\\n")\n            if (data !== "") {\n              try {\n                yield JSON.parse(data) as A\n              } catch (cause) {\n                throw new ClientError("MalformedResponse", { cause })\n              }\n            }\n            boundary = buffer.indexOf("\\n\\n")\n          }\n          if (next.done) return\n        }\n      } finally {\n        try {\n          await reader.cancel()\n        } catch {}\n        reader.releaseLock()\n      }\n    },\n  })\n\n  ${returned}\n}\n\nfunction appendQuery(params: URLSearchParams, key: string, value: unknown): void {\n  if (value === undefined) return\n  if (value === null) {\n    params.append(key, "null")\n    return\n  }\n  if (Array.isArray(value)) {\n    for (const item of value) appendQuery(params, key, item)\n    return\n  }\n  if (typeof value === "object") {\n    for (const [child, item] of Object.entries(value)) appendQuery(params, \`\${key}[\${child}]\`, item)\n    return\n  }\n  params.append(key, String(value))\n}\n\nasync function json(response: Response): Promise<unknown> {\n  if (!isContentType(response, "application/json") && !response.headers.get("content-type")?.includes("+json")) {\n    try {\n      await response.body?.cancel()\n    } catch {}\n    throw new ClientError("UnsupportedContentType", { detail: response.headers.get("content-type") })\n  }\n  let text: string\n  try {\n    text = await response.text()\n  } catch (cause) {\n    throw new ClientError("Transport", { cause })\n  }\n  if (text === "") throw new ClientError("MalformedResponse")\n  try {\n    return JSON.parse(text)\n  } catch (cause) {\n    throw new ClientError("MalformedResponse", { cause })\n  }\n}\n\ntype DeclaredErrorBody = { readonly _tag?: string; readonly message?: string; readonly data?: { readonly message?: string } }\n\n/** Throw declared error bodies as Errors. The body's fields stay on the error, so narrowing on \`_tag\` or \`name\` still works. */\nfunction declared(body: DeclaredErrorBody) {\n  const error = Object.assign(new Error(body.message ?? body.data?.message), body)\n  if (body._tag) error.name = body._tag\n  return error\n}\n\nfunction isContentType(response: Response, expected: string) {\n  return response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() === expected\n}\n`
+  return `import type { ${imports.join(", ")} } from "./types.js"\nimport { ClientError } from "./client-error.js"\n\nexport interface ClientOptions {\n  readonly baseUrl: string\n  readonly fetch?: typeof globalThis.fetch\n  readonly headers?: RequestInit["headers"]\n}\n\nexport interface RequestOptions {\n  readonly signal?: AbortSignal\n  readonly headers?: RequestInit["headers"]\n  /** Reports every chunk a streaming response receives, including keepalive comments that yield no event. */\n  readonly onActivity?: () => void\n}\n\ntype RequestDescriptor = {\n  readonly method: string\n  readonly path: string\n  readonly query?: Record<string, unknown>\n  readonly headers?: Record<string, unknown>\n  readonly body?: unknown\n  readonly declaredStatuses: ReadonlyArray<number>\n  readonly empty: boolean\n} & ({ readonly successStatus: number } | { readonly successStatuses: ReadonlyArray<number> })\n\nconst maxSseEventBytes = 16 * 1024 * 1024\n\nexport function make(options: ClientOptions) {\n  const fetch = options.fetch ?? globalThis.fetch\n\n  const prepare = (descriptor: RequestDescriptor, requestOptions?: RequestOptions) => {\n    // A leading slash would replace any path prefix on baseUrl, so join relative to it.\n    const baseUrl = new URL(options.baseUrl)\n    if (!baseUrl.pathname.endsWith("/")) baseUrl.pathname += "/"\n    const url = new URL(descriptor.path.slice(1), baseUrl)\n    for (const [key, value] of Object.entries(descriptor.query ?? {})) appendQuery(url.searchParams, key, value)\n    const headers = new Headers(options.headers)\n    for (const [key, value] of Object.entries(descriptor.headers ?? {})) {\n      if (value !== undefined && value !== null) headers.set(key, String(value))\n    }\n    for (const [key, value] of new Headers(requestOptions?.headers)) headers.set(key, value)\n    if (descriptor.body !== undefined && !headers.has("content-type")) headers.set("content-type", "application/json")\n    return {\n      url,\n      init: {\n        method: descriptor.method,\n        signal: requestOptions?.signal,\n        headers,\n        body: descriptor.body === undefined ? undefined : JSON.stringify(descriptor.body),\n      } satisfies RequestInit,\n    }\n  }\n\n  const execute = async (descriptor: RequestDescriptor, requestOptions?: RequestOptions) => {\n    try {\n      const prepared = prepare(descriptor, requestOptions)\n      return await fetch(prepared.url, prepared.init)\n    } catch (cause) {\n      throw new ClientError("Transport", { cause })\n    }\n  }\n\n  const responseError = async (response: Response, descriptor: RequestDescriptor): Promise<never> => {\n    if (descriptor.declaredStatuses.includes(response.status)) throw declared(await json(response) as DeclaredErrorBody)\n    try {\n      await response.body?.cancel()\n    } catch {}\n    throw new ClientError("UnexpectedStatus", { cause: { status: response.status }, detail: String(response.status) })\n  }\n\n  const success = (response: Response, descriptor: RequestDescriptor) =>\n    "successStatus" in descriptor\n      ? response.status === descriptor.successStatus\n      : descriptor.successStatuses.includes(response.status)\n\n  const request = async <A>(descriptor: RequestDescriptor, requestOptions?: RequestOptions): Promise<A> => {\n    const response = await execute(descriptor, requestOptions)\n    if (!success(response, descriptor)) return responseError(response, descriptor)\n    if (descriptor.empty) {\n      try {\n        await response.body?.cancel()\n      } catch {}\n      return undefined as A\n    }\n    return await json(response) as A\n  }\n\n  const sse = <A>(descriptor: RequestDescriptor, requestOptions?: RequestOptions): AsyncIterable<A> => ({\n    async *[Symbol.asyncIterator]() {\n      const response = await execute(descriptor, requestOptions)\n      if (!success(response, descriptor)) await responseError(response, descriptor)\n      if (!isContentType(response, "text/event-stream")) {\n        try {\n          await response.body?.cancel()\n        } catch {}\n        throw new ClientError("UnsupportedContentType", { detail: response.headers.get("content-type") })\n      }\n      if (response.body === null) throw new ClientError("MalformedResponse")\n      const reader = response.body.getReader()\n      const decoder = new TextDecoder()\n      let buffer = ""\n      try {\n        while (true) {\n          let next: ReadableStreamReadResult<Uint8Array>\n          try {\n            next = await reader.read()\n          } catch (cause) {\n            throw new ClientError("Transport", { cause })\n          }\n          if (!next.done) requestOptions?.onActivity?.()\n          buffer += decoder.decode(next.value, { stream: !next.done })\n          if (buffer.length > maxSseEventBytes) throw new ClientError("SseEventTooLarge")\n          const trailingCarriageReturn = !next.done && buffer.endsWith("\\r")\n          if (trailingCarriageReturn) buffer = buffer.slice(0, -1)\n          buffer = buffer.replaceAll("\\r\\n", "\\n").replaceAll("\\r", "\\n")\n          if (trailingCarriageReturn) buffer += "\\r"\n          if (next.done && buffer !== "") buffer += "\\n\\n"\n          let boundary = buffer.indexOf("\\n\\n")\n          while (boundary >= 0) {\n            const block = buffer.slice(0, boundary)\n            buffer = buffer.slice(boundary + 2)\n            const data = block.split("\\n").flatMap((line) => line.startsWith("data:") ? [line.slice(5).trimStart()] : []).join("\\n")\n            if (data !== "") {\n              try {\n                yield JSON.parse(data) as A\n              } catch (cause) {\n                throw new ClientError("MalformedResponse", { cause })\n              }\n            }\n            boundary = buffer.indexOf("\\n\\n")\n          }\n          if (next.done) return\n        }\n      } finally {\n        try {\n          await reader.cancel()\n        } catch {}\n        reader.releaseLock()\n      }\n    },\n  })\n\n  ${returned}\n}\n\nfunction appendQuery(params: URLSearchParams, key: string, value: unknown): void {\n  if (value === undefined) return\n  if (value === null) {\n    params.append(key, "null")\n    return\n  }\n  if (Array.isArray(value)) {\n    for (const item of value) appendQuery(params, key, item)\n    return\n  }\n  if (typeof value === "object") {\n    for (const [child, item] of Object.entries(value)) appendQuery(params, \`\${key}[\${child}]\`, item)\n    return\n  }\n  params.append(key, String(value))\n}\n\nasync function json(response: Response): Promise<unknown> {\n  if (!isContentType(response, "application/json") && !response.headers.get("content-type")?.includes("+json")) {\n    try {\n      await response.body?.cancel()\n    } catch {}\n    throw new ClientError("UnsupportedContentType", { detail: response.headers.get("content-type") })\n  }\n  let text: string\n  try {\n    text = await response.text()\n  } catch (cause) {\n    throw new ClientError("Transport", { cause })\n  }\n  if (text === "") throw new ClientError("MalformedResponse")\n  try {\n    return JSON.parse(text)\n  } catch (cause) {\n    throw new ClientError("MalformedResponse", { cause })\n  }\n}\n\ntype DeclaredErrorBody = { readonly _tag?: string; readonly message?: string; readonly data?: { readonly message?: string } }\n\n/** Throw declared error bodies as Errors. The body's fields stay on the error, so narrowing on \`_tag\` or \`name\` still works. */\nfunction declared(body: DeclaredErrorBody) {\n  const error = Object.assign(new Error(body.message ?? body.data?.message), body)\n  if (body._tag) error.name = body._tag\n  return error\n}\n\nfunction isContentType(response: Response, expected: string) {\n  return response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() === expected\n}\n`
 }
 
 function promiseTypePrefix(group: string, path: ReadonlyArray<string>) {
@@ -1426,7 +1438,7 @@ function structuralTypes(schemas: ReadonlyArray<Schema.Top>, mutable: boolean, r
   const render = (type: string) => {
     const output = type
       .replace(namePattern, (reference) => names.get(reference) ?? reference)
-      .replaceAll("Schema.Json", "JsonValue")
+      .replace(/Schema\.(?:Mutable)?Json\b/g, "JsonValue")
       .replaceAll(/(?<!["'])\bunknown\b(?!["'])/g, "any")
     return mutable ? mutableType(preserveStringSuggestions(output)) : preserveStringSuggestions(output)
   }
@@ -1494,7 +1506,7 @@ function structuralType(schema: Schema.Top) {
   const expand = expandReferences(
     new Map(document.references.nonRecursives.map((reference) => [reference.$ref, reference.code.Type])),
   )
-  return preserveStringSuggestions(expand(document.codes[0].Type).replaceAll("Schema.Json", "JsonValue"))
+  return preserveStringSuggestions(expand(document.codes[0].Type).replace(/Schema\.(?:Mutable)?Json\b/g, "JsonValue"))
 }
 
 function includesUndefined(ast: SchemaAST.AST): boolean {
@@ -1503,18 +1515,21 @@ function includesUndefined(ast: SchemaAST.AST): boolean {
 }
 
 function promiseTypeAst(schema: Schema.Top) {
-  return codegenAst(schema.ast)
+  return promiseTypeAsts([schema])[0]
 }
 
 function promiseTypeAsts(schemas: ReadonlyArray<Schema.Top>) {
-  return codegenAsts(schemas.map((schema) => schema.ast))
+  return codegenAsts(
+    schemas.map((schema) => schema.ast),
+    true,
+  )
 }
 
 function codegenAst(root: SchemaAST.AST) {
   return codegenAsts([root])[0]
 }
 
-function codegenAsts(roots: ReadonlyArray<SchemaAST.AST>) {
+function codegenAsts(roots: ReadonlyArray<SchemaAST.AST>, promiseTypes = false) {
   const cache = new WeakMap<SchemaAST.AST, SchemaAST.AST>()
   const references = new Map<string, SchemaAST.AST>()
   const recur = (ast: SchemaAST.AST): SchemaAST.AST => {
@@ -1553,10 +1568,39 @@ function codegenAsts(roots: ReadonlyArray<SchemaAST.AST>) {
         return Schema.make<Schema.Top>(fields).annotate({ identifier }).ast
       }
     }
+    if (promiseTypes && SchemaAST.isObjects(ast) && ast.indexSignatures.length > 0 && requiredKeysExhaustObject(ast)) {
+      // The index preserves excess keys for validation. None can occur in a valid wire value.
+      return new SchemaAST.Objects(
+        ast.propertySignatures.map((field) => new SchemaAST.PropertySignature(field.name, recur(field.type))),
+        [],
+        ast.annotations,
+        ast.checks,
+        undefined,
+        ast.context,
+      )
+    }
     if (!("recur" in ast) || typeof ast.recur !== "function") return ast
     return ast.recur(recur)
   }
   return roots.map(recur)
+}
+
+function requiredKeysExhaustObject(ast: SchemaAST.Objects) {
+  if (ast.propertySignatures.some((field) => SchemaAST.isOptional(field.type))) return false
+
+  return ast.checks?.some((check) => {
+    if (check._tag !== "Filter") return false
+    const representation = check.annotations?.representation
+    const payload = representation?.payload
+
+    return (
+      representation?.id === "effect/schema/isMaxProperties" &&
+      typeof payload === "object" &&
+      payload !== null &&
+      "maxProperties" in payload &&
+      payload.maxProperties === ast.propertySignatures.length
+    )
+  })
 }
 
 function preserveStringSuggestions(type: string) {
@@ -1566,43 +1610,43 @@ function preserveStringSuggestions(type: string) {
 function normalizePromiseClientContent(content: string, groups: ReadonlyArray<Group>) {
   const endpoints = groups.flatMap((group) => group.endpoints)
   const usesBinary = endpoints.some((endpoint) => isBinarySchema(endpoint.successes[0]))
+  const usesBinaryBody = endpoints.some((endpoint) => endpoint.payloads.some(isBinarySchema))
   const usesWildcard = endpoints.some((endpoint) => promiseWildcardInput(endpoint) !== undefined)
 
   const sseReady = replaceOne(content, "let next: ReadableStreamReadResult<Uint8Array>", "let next")
+  const descriptorFields = [
+    ...(usesBinary ? ["  readonly binary?: true"] : []),
+    ...(usesBinaryBody ? ["  readonly binaryBody?: true", "  readonly contentType?: string"] : []),
+  ]
+  const descriptorReady =
+    descriptorFields.length === 0
+      ? sseReady
+      : replaceOne(sseReady, "readonly empty: boolean\n}", `readonly empty: boolean\n${descriptorFields.join("\n")}\n}`)
+  const requestReady = usesBinaryBody
+    ? replaceOne(
+        replaceOne(
+          descriptorReady,
+          'headers.set("content-type", "application/json")',
+          'headers.set("content-type", descriptor.binaryBody ? descriptor.contentType ?? "application/octet-stream" : "application/json")',
+        ),
+        "body: descriptor.body === undefined ? undefined : JSON.stringify(descriptor.body)",
+        'body: descriptor.body === undefined ? undefined : descriptor.binaryBody ? (descriptor.body as RequestInit["body"]) : JSON.stringify(descriptor.body)',
+      )
+    : descriptorReady
   const binaryReady = usesBinary
     ? replaceOne(
-        replaceOne(sseReady, "readonly empty: boolean\n}", "readonly empty: boolean\n  readonly binary?: true\n}"),
+        requestReady,
         "if (descriptor.empty) {",
         "if (descriptor.binary) return new Uint8Array(await response.arrayBuffer()) as A\n    if (descriptor.empty) {",
       )
-    : sseReady
-  const binaryBodyReady = endpoints.some(isBinaryPayload)
-    ? replaceOne(
-        replaceOne(
-          replaceOne(
-            binaryReady,
-            "readonly body?: unknown\n",
-            "readonly body?: unknown\n  readonly binaryBody?: true\n",
-          ),
-          'if (descriptor.body !== undefined && !headers.has("content-type")) headers.set("content-type", "application/json")',
-          'if (descriptor.body !== undefined && !headers.has("content-type"))\n      headers.set("content-type", descriptor.binaryBody ? "application/octet-stream" : "application/json")',
-        ),
-        "body: descriptor.body === undefined ? undefined : JSON.stringify(descriptor.body),",
-        'body:\n          descriptor.body === undefined\n            ? undefined\n            : descriptor.binaryBody\n              ? (descriptor.body as RequestInit["body"])\n              : JSON.stringify(descriptor.body),',
-      )
-    : binaryReady
+    : requestReady
   return usesWildcard
     ? replaceOne(
-        binaryBodyReady,
+        binaryReady,
         "function appendQuery(params: URLSearchParams, key: string, value: unknown): void {",
         'function encodePath(value: string): string {\n  return value.split("/").map(encodeURIComponent).join("/")\n}\n\nfunction appendQuery(params: URLSearchParams, key: string, value: unknown): void {',
       )
-    : binaryBodyReady
-}
-
-function isBinaryPayload(endpoint: Endpoint) {
-  const payload = endpoint.payloads[0]
-  return payload !== undefined && resolveHttpApiEncoding(payload.ast)?._tag === "Uint8Array"
+    : binaryReady
 }
 
 function replaceOne(input: string, search: string, replacement: string) {
@@ -1723,6 +1767,13 @@ const encodings = new WeakMap<SchemaAST.AST, string>()
 function sameEncoding(left: SchemaAST.AST, right: SchemaAST.AST): boolean {
   if (!sameRuntimeEncoding(left, right)) return false
   return sameRepresentation(left, right)
+}
+
+function sameSuccessEncoding(left: Schema.Top, right: Schema.Top) {
+  return sameEncoding(
+    Schema.make<Schema.Top>(left.ast).annotate({ httpApiStatus: undefined }).ast,
+    Schema.make<Schema.Top>(right.ast).annotate({ httpApiStatus: undefined }).ast,
+  )
 }
 
 function sameRepresentation(left: SchemaAST.AST, right: SchemaAST.AST): boolean {
@@ -2137,7 +2188,9 @@ function renderGroup(group: Group) {
     const query = addSlot(endpointQuery, `${prefix}Query`)
     const headers = addSlot(endpointHeaders, `${prefix}Headers`)
     const payloads = endpointPayloads.map((schema, index) => addSlot(schema, `${prefix}Payload${index}`)!)
-    const success = renderSuccess(successes[0], `${prefix}Success`)
+    const success = successes.map((schema, index) =>
+      renderSuccess(schema, `${prefix}Success${index === 0 ? "" : index}`),
+    )
     const errorSlots = errors.map((error, index) => addSlot(error.schema, `${prefix}Error${index}`)!)
     const options = [
       params === undefined ? undefined : `params: ${params.name}`,
@@ -2146,7 +2199,7 @@ function renderGroup(group: Group) {
       payloads.length === 0
         ? undefined
         : `payload: ${payloads.length === 1 ? payloads[0].name : `[${payloads.map((slot) => slot.name).join(", ")}]`}`,
-      `success: ${success.source}`,
+      `success: ${success.length === 1 ? success[0].source : `[${success.map((item) => item.source).join(", ")}]`}`,
       errorSlots.length === 0
         ? undefined
         : `error: ${errorSlots.length === 1 ? errorSlots[0].name : `[${errorSlots.map((slot) => slot.name).join(", ")}]`}`,
@@ -2177,7 +2230,10 @@ function renderGroup(group: Group) {
       )
       .filter((part): part is string => part !== undefined)
       .join(", ")
-    const declared = [...errorSlots, ...(success.streamError === undefined ? [] : [success.streamError])]
+    const declared = [
+      ...errorSlots,
+      ...success.flatMap((item) => (item.streamError === undefined ? [] : [item.streamError])),
+    ]
     const declaredSchema =
       declared.length === 0 ? "Schema.Never" : `Schema.Union([${declared.map((slot) => slot.name).join(", ")}])`
     const opaquePayload = isOpaquePayload(operation)

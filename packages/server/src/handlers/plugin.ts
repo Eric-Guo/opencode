@@ -13,6 +13,18 @@ export const PluginHandler = HttpApiBuilder.group(Api, "server.plugin", (handler
         return yield* response(Plugin.Service.use((plugin) => plugin.list()))
       }),
     )
+    .handle("experimental.plugin.electron", (ctx) =>
+      Effect.gen(function* () {
+        const plugins = yield* Plugin.Service
+        const bundle = yield* plugins.electron(ctx.query.id)
+        if (!bundle)
+          return yield* new PluginNotFoundError({
+            pluginID: ctx.query.id,
+            message: "No active Electron bundle for this plugin",
+          })
+        return yield* response(Effect.succeed(bundle))
+      }),
+    )
     .handle("plugin.gui", (ctx) =>
       Effect.gen(function* () {
         const plugins = yield* Plugin.Service

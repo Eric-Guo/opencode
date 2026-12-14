@@ -72,12 +72,14 @@ export interface ServerInstructions {
   readonly instructions: string
 }
 
+export type AdvertisedTool = McpClient.AdvertisedTool
 /** Checked MCP tool definition tagged with the server that owns it. */
 export type Tool = McpClient.Tool & { readonly server: ServerName; readonly codemode?: boolean }
 export type ToolResultContent = McpClient.CallToolContent
 export type ToolResult = McpClient.CallToolResult
 export type Prompt = McpClient.Prompt & { readonly server: ServerName }
-export type PromptResult = McpClient.GetPromptResult
+export type PromptResult = McpClient.PromptResult
+export type WireContent = McpClient.WireContent
 /** Experimental: a skill entry a server lists through MCP Skills, a beta extension. */
 export interface Skill {
   readonly server: ServerName
@@ -107,9 +109,11 @@ export class ToolCallError extends Schema.TaggedError<ToolCallError>()("MCP.Tool
   server: ServerName,
   tool: Schema.String,
   message: Schema.String,
+  code: Schema.optional(Schema.Number),
 }) {}
 
 type ServerEntry = {
+  readonly clientOptions?: McpConnection.ClientOptions
   readonly config: Mcp.ServerConfig
   readonly target: Result.Result<McpTarget.Target, McpError.InvalidConfigError>
   phase: McpLifecycle.Phase
@@ -197,12 +201,19 @@ const isEnded = (error: Error) =>
   error instanceof EventStreamTerminatedError ||
   error instanceof EventsUnavailableError
 
-type Data = Map<ServerName, Types.DeepMutable<Mcp.ServerConfig>>
+type Data = {
+  clients: Map<ServerName, { options: McpConnection.ClientOptions; startupSignal?: AbortSignal }>
+  servers: Map<ServerName, Types.DeepMutable<Mcp.ServerConfig>>
+}
 
 export type Editor = {
   list: () => readonly [ServerName, Types.DeepMutable<Mcp.ServerConfig>][]
   get: (server: ServerName | string) => Types.DeepMutable<Mcp.ServerConfig> | undefined
-  set: (server: ServerName | string, config: Mcp.ServerConfig) => void
+  set: (
+    server: ServerName | string,
+    config: Mcp.ServerConfig,
+    clientOptions?: McpConnection.ClientOptions & { readonly startupSignal?: AbortSignal },
+  ) => void
   update: (server: ServerName | string, update: (config: Types.DeepMutable<Mcp.ServerConfig>) => void) => void
   remove: (server: ServerName | string) => void
 }
@@ -221,6 +232,8 @@ export interface Interface extends State.Transformable<Editor> {
    * name until it closes, then the most recent remaining connection takes over.
    */
   readonly attach: (name: string, transport: Transport) => Effect.Effect<void, McpClient.ConnectError, Scope.Scope>
+  /** Original declarations of the peers serving this name, before native tool normalization. */
+  readonly advertisedTools: (server: string) => Effect.Effect<readonly AdvertisedTool[]>
   readonly tools: () => Effect.Effect<Tool[]>
   /**
    * Waits for servers that are still connecting, each until it settles or until its startup grace
@@ -228,21 +241,27 @@ export interface Interface extends State.Transformable<Editor> {
    */
   readonly awaitStartup: () => Effect.Effect<void>
   readonly callTool: (input: {
+    readonly onSessionRenewed?: () => void
     readonly server: ServerName | string
     readonly name: string
     readonly args?: Record<string, unknown>
     readonly sessionID?: Session.ID
+    readonly preserveContent?: boolean
   }) => Effect.Effect<ToolResult, NotFoundError | ToolCallError>
   readonly instructions: () => Effect.Effect<ServerInstructions[]>
   readonly prompts: () => Effect.Effect<Prompt[]>
+  readonly serverPrompts: (input: { readonly server: ServerName | string }) => Effect.Effect<Prompt[], Error>
   readonly prompt: (input: {
+    readonly onSessionRenewed?: () => void
     readonly server: ServerName | string
     readonly name: string
     readonly args?: Record<string, string>
+    readonly preserveContent?: boolean
   }) => Effect.Effect<PromptResult | undefined, NotFoundError | Error>
   readonly resourceCatalog: () => Effect.Effect<ResourceCatalog>
   readonly resources: (input: { readonly server: ServerName | string }) => Effect.Effect<ResourceCatalog, Error>
   readonly readResource: (input: {
+    readonly onSessionRenewed?: () => void
     readonly server: ServerName | string
     readonly uri: string
   }) => Effect.Effect<ResourceContent | undefined, Error>
@@ -605,7 +624,7 @@ export const layer = (options?: Options) =>
         const suffix =
           "mcp_" +
           createHash("sha1")
-            .update(name + "\u0000" + target.config.url)
+            .update((entry.clientOptions?.credentialKey ?? name) + "\u0000" + target.config.url)
             .digest("hex")
             .slice(0, 16)
         const integrationID = Integration.ID.make(suffix)
@@ -691,7 +710,13 @@ export const layer = (options?: Options) =>
         const { McpOAuth } = yield* Effect.promise(() => import("./oauth.js"))
         if (entry.identity)
           return yield* McpOAuth.identityProvider({ server: name, identity: entry.identity, identities })
-        return yield* McpOAuth.connectProvider({ server: name, target, credential }).pipe(
+        return yield* McpOAuth.connectProvider({
+          server: name,
+          target,
+          credential,
+          readOnly: entry.clientOptions?.readOnlyCredentials,
+          redactErrors: entry.clientOptions?.redactErrors,
+        }).pipe(
           Effect.provideService(Credential.Service, credentials),
           Effect.provideService(FetchHttpClient.Fetch, fetch),
         )
@@ -908,14 +933,17 @@ export const layer = (options?: Options) =>
 
       const makeEntry = (name: ServerName, config: Mcp.ServerConfig, started: number): ServerEntry => {
         const identity = identityOf(config)
+        const clientOptions = state.get().clients.get(name)?.options
         // Remote servers share unless they opt out. Local servers run on this Location's execution plane, so
         // only Locations on the host share them, and only when they opt in. A server that uses an identity is never
         // shared: the same identity name can stand for another account elsewhere.
         const pooled =
           identity === undefined &&
+          clientOptions === undefined &&
           config.protocol !== "legacy" &&
           (config.type === "remote" ? config.pool !== false : config.pool === true && environment.local === true)
         const base: Omit<McpConnection.Input, "endpointLoads" | "shared" | "spec"> = {
+          clientOptions,
           authProvider: Effect.suspend(() =>
             selectCredential(name, entry).pipe(
               Effect.flatMap((credential) => connectProvider(name, entry, credential)),
@@ -1042,6 +1070,7 @@ export const layer = (options?: Options) =>
         const target = McpTarget.parse(name, config)
         const entry: ServerEntry = {
           config,
+          clientOptions,
           target,
           identity,
           phase: { _tag: "Starting", started, settled: Latch.makeUnsafe() },
@@ -1121,6 +1150,16 @@ export const layer = (options?: Options) =>
         if (entry.integrationID !== previous) yield* bus.publish(McpEvent.StatusChanged, { server: name })
       })
 
+      // Reconciliation outlives the registering fiber and holds the server lock. Let a retiring
+      // owner interrupt the handshake so scope disposal can acquire that lock and remove the entry.
+      const startServer = (name: ServerName, entry: ServerEntry) => {
+        const signal = state.get().clients.get(name)?.startupSignal
+        if (!signal) return entry.connection.start
+        if (signal.aborted) return entry.startup.open
+
+        return entry.connection.start.pipe(Effect.raceFirst(waitForAbort(signal).pipe(Effect.ignore)))
+      }
+
       const replaceServer = Effect.fnUntraced(function* (name: ServerName, serverConfig: Mcp.ServerConfig) {
         const previous = entries.get(name)
         if (previous) yield* disposeServer(name, previous)
@@ -1134,7 +1173,7 @@ export const layer = (options?: Options) =>
             yield* bus.publish(McpEvent.StatusChanged, { server: name })
             return
           }
-          yield* entry.connection.start
+          yield* startServer(name, entry)
         }).pipe(
           // Settle startup even when registration fails or replacement is interrupted, so readers cannot hang.
           Effect.ensuring(
@@ -1253,7 +1292,7 @@ export const layer = (options?: Options) =>
       const overrides = new Map<ServerName, Mcp.ServerConfig | false>()
       const reconcileLock = Semaphore.makeUnsafe(1)
       const reconcile = Effect.fnUntraced(function* () {
-        const servers = state.get()
+        const servers = state.get().servers
         if (!booted) {
           booted = true
           const started = yield* Clock.currentTimeMillis
@@ -1279,7 +1318,7 @@ export const layer = (options?: Options) =>
               Effect.gen(function* () {
                 // connect() or disconnect() may have settled the server while this startup waited to run.
                 if (!McpLifecycle.starting(entry.phase)) return yield* entry.startup.open
-                yield* entry.connection.start
+                yield* startServer(name, entry)
               }).pipe(locks.withLock(name)),
             )
           }
@@ -1288,7 +1327,10 @@ export const layer = (options?: Options) =>
 
         for (const [name, entry] of entries) {
           const updated = servers.get(name)
-          if (isDeepStrictEqual(entry.config, updated)) {
+          if (
+            isDeepStrictEqual(entry.config, updated) &&
+            isDeepStrictEqual(entry.clientOptions, state.get().clients.get(name)?.options)
+          ) {
             if (entry.identity && !isDeepStrictEqual(entry.definition, yield* identities.get(entry.identity)))
               yield* reregister(name, entry).pipe(locks.withLock(name))
             continue
@@ -1327,26 +1369,39 @@ export const layer = (options?: Options) =>
       // while eliminating separate `removed` tombstones from `Data`.
       const state: State.Interface<Data, Editor> = State.create<Data, Editor>({
         name: "mcp",
-        initial: () =>
-          new Map(
+        initial: () => ({
+          clients: new Map(),
+          servers: new Map(
             Array.from(overrides).flatMap(([name, config]) =>
               config === false ? [] : [[name, cloneConfig(config)] as const],
             ),
           ),
-        editor: (servers) => ({
-          list: () => Array.from(servers),
-          get: (server) => servers.get(ServerName.make(server)),
-          set: (server, serverConfig) => {
+        }),
+        editor: (editor) => ({
+          list: () => Array.from(editor.servers),
+          get: (server) => editor.servers.get(ServerName.make(server)),
+          set: (server, serverConfig, clientOptions) => {
             const name = ServerName.make(server)
             if (overrides.get(name) === false) return
-            servers.set(name, cloneConfig(serverConfig))
+            editor.servers.set(name, cloneConfig(serverConfig))
+            if (!clientOptions) {
+              editor.clients.delete(name)
+              return
+            }
+
+            // A new owner of an otherwise identical registration reuses its live connection.
+            const { startupSignal, ...options } = clientOptions
+            editor.clients.set(name, { options, startupSignal })
           },
           update: (server, update) => {
-            const current = servers.get(ServerName.make(server))
+            const current = editor.servers.get(ServerName.make(server))
             if (!current) return
             update(current)
           },
-          remove: (server) => servers.delete(ServerName.make(server)),
+          remove: (server) => {
+            editor.clients.delete(ServerName.make(server))
+            editor.servers.delete(ServerName.make(server))
+          },
         }),
         notify: () => State.reconcile(root, fork, () => reconcileLock.withPermit(reconcile())),
       })
@@ -1402,6 +1457,20 @@ export const layer = (options?: Options) =>
           yield* attach(ServerName.make(client), transport)
         }),
         // Reads report what is connected now; servers still starting contribute once they publish a change.
+        advertisedTools: (server) =>
+          Effect.sync(() => {
+            const name = ServerName.make(server)
+            const configured = entries.get(name)?.connection.client?.advertisedTools ?? []
+            const client = attached.get(name)?.at(-1)
+            if (!client) return configured
+
+            const shadowed = new Set(client.tools.map((tool) => tool.name))
+            const names = new Set(configured.map((tool) => tool.name))
+            return [
+              ...configured.filter((tool) => !shadowed.has(tool.name)),
+              ...client.client.advertisedTools.filter((tool) => shadowed.has(tool.name) || !names.has(tool.name)),
+            ]
+          }),
         tools: Effect.fn("MCP.tools")(function* () {
           const compare = (a: Tool, b: Tool) => a.server.localeCompare(b.server) || a.name.localeCompare(b.name)
           const configured = Array.from(entries).flatMap(([name, entry]) => serverTools(name, entry))
@@ -1435,8 +1504,7 @@ export const layer = (options?: Options) =>
         }),
         callTool: Effect.fn("MCP.callTool")(function* (input) {
           const server = ServerName.make(input.server)
-          const call = (connection: McpClient.Connection) =>
-            connection.callTool({ name: input.name, args: input.args, sessionID: input.sessionID })
+          const call = (connection: McpClient.Connection) => connection.callTool(input)
           // A lost reply is final: the call had been sent and may have run, so it is not sent again.
           const failed = (owner: string) =>
             Effect.mapError((error: Error) =>
@@ -1445,6 +1513,7 @@ export const layer = (options?: Options) =>
                 : new ToolCallError({
                     server,
                     tool: input.name,
+                    code: "code" in error && typeof error.code === "number" ? error.code : undefined,
                     message:
                       error instanceof McpError.ReplyLostError
                         ? `MCP tool "${input.name}" on ${owner} "${server}" lost its reply before it finished. It may already have run, and OpenCode did not repeat it. Check before calling it again.`
@@ -1476,7 +1545,9 @@ export const layer = (options?: Options) =>
                   : error,
               ),
             )
-          return yield* target.entry.connection.recovering(target.client, once).pipe(failed("server"))
+          return yield* target.entry.connection
+            .recovering(target.client, once, input.onSessionRenewed)
+            .pipe(failed("server"))
         }),
         instructions: Effect.fn("MCP.instructions")(function* () {
           // An attached client's instructions speak for its name, as its tools do; the newest live one serves.
@@ -1502,11 +1573,21 @@ export const layer = (options?: Options) =>
             )
             .toSorted((a, b) => a.server.localeCompare(b.server) || a.name.localeCompare(b.name))
         }),
+        serverPrompts: Effect.fn("MCP.serverPrompts")(function* (input) {
+          const server = ServerName.make(input.server)
+          const target = yield* connected(server)
+          if (!target.client) return []
+
+          const prompts = yield* target.entry.connection.recovering(target.client, (client) => client.prompts())
+          return prompts.map((prompt) => ({ ...prompt, server }))
+        }),
         prompt: Effect.fn("MCP.prompt")(function* (input) {
           const target = yield* connected(ServerName.make(input.server))
           if (!target.client) return undefined
-          return yield* target.entry.connection.recovering(target.client, (connection) =>
-            connection.prompt({ name: input.name, args: input.args }),
+          return yield* target.entry.connection.recovering(
+            target.client,
+            (connection) => connection.prompt(input),
+            input.onSessionRenewed,
           )
         }),
         resourceCatalog: Effect.fn("MCP.resourceCatalog")(function* () {
@@ -1534,8 +1615,10 @@ export const layer = (options?: Options) =>
           const name = ServerName.make(input.server)
           const target = yield* connected(name)
           if (!target.client) return undefined
-          const result = yield* target.entry.connection.recovering(target.client, (connection) =>
-            connection.readResource({ uri: input.uri }),
+          const result = yield* target.entry.connection.recovering(
+            target.client,
+            (connection) => connection.readResource({ uri: input.uri }),
+            input.onSessionRenewed,
           )
           if (!result) return undefined
           return ResourceContent.make({

@@ -6,8 +6,12 @@ import { NonNegativeInt, optional } from "../schema.js"
 import { ConfigFlag } from "./flag.js"
 import { ConfigModel } from "./model.js"
 import { ConfigPolicy } from "./policy.js"
+import { ConfigWebFetch } from "./webfetch.js"
 
 export class Info extends Schema.Class<Info>("ConfigExperimental.Info")({
+  webfetch: ConfigWebFetch.Info.pipe(optional).annotate({
+    description: "Provider for Markdown web fetches. Defaults to direct. Plain text and HTML always use direct HTTP.",
+  }),
   portable_shell_scanner: Schema.Boolean.pipe(optional).annotate({
     description: "Deprecated: the built-in shell permission scanner is now always enabled.",
   }),

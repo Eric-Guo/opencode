@@ -44,7 +44,10 @@ const layer = Layer.effect(
     // A changed `./gui-experimental` bundle alone restarts nothing; its revision is part of what changes, so the event
     // tells the app to reload it.
     const publish = State.changes(
-      (items: readonly Plugin.Info[]) => [items, Array.from(active.values(), (entry) => entry.plugin.gui?.revision)],
+      (items: readonly Plugin.Info[]) => [
+        items,
+        Array.from(active.values(), (entry) => entry.plugin.gui?.revision ?? entry.plugin.electron?.revision),
+      ],
       () => bus.publish(Plugin.Event.Updated, {}).pipe(Effect.asVoid),
     )
     const list = Effect.fn("Plugin.list")(function* () {
@@ -284,6 +287,7 @@ const layer = Layer.effect(
       hold,
       list,
       gui,
+      electron: (id) => Effect.sync(() => active.get(id)?.plugin.electron),
     })
   }),
 )

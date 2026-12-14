@@ -43,6 +43,21 @@ export const PluginGroup = HttpApiGroup.make("server.plugin")
       ),
   )
   .add(
+    HttpApiEndpoint.get("experimental.plugin.electron", "/api/experimental/plugin/electron", {
+      query: Schema.Struct({ ...LocationQuery.fields, id: Plugin.ID }),
+      success: Location.response(Plugin.ElectronBundle),
+      error: PluginNotFoundError,
+    })
+      .annotateMerge(locationQueryOpenApi)
+      .annotateMerge(
+        OpenApi.annotations({
+          identifier: "experimental.plugin.electron",
+          summary: "Read an active Electron plugin bundle",
+          description: "Experimental: may change without compatibility guarantees.",
+        }),
+      ),
+  )
+  .add(
     HttpApiEndpoint.post("plugin.check", "/api/plugin/check", {
       query: LocationQuery,
       payload: Schema.Struct({ target: Schema.String.pipe(Schema.optional) }),

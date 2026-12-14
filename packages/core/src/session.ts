@@ -1,12 +1,19 @@
 export * as Session from "./session.js"
 export * from "./session/schema.js"
 
+import { Agent } from "./agent.js"
+import { PermissionPolicy } from "./permission/policy.js"
+import { SessionRunnerModel } from "./session/runner/model.js"
+import { SessionUsage } from "./session/usage.js"
+import { toSessionError } from "./session/to-session-error.js"
+import { Tool } from "./tool.js"
+import { Money } from "@opencode/schema/money"
 import { AI } from "@opencode/ai/effect"
-import { DateTime, Effect, Layer, Context, Option, Stream } from "effect"
+import { Clock, DateTime, Effect, Layer, Context, Option, Stream } from "effect"
 import { ListAnchor, ListCursor, ListFilter } from "@opencode/schema/session"
 import { and, desc, eq } from "drizzle-orm"
 import { Project } from "./project.js"
-import { Model } from "@opencode/schema/model"
+import { Model } from "./model.js"
 import { Location } from "./location.js"
 import type { FileSystem } from "./filesystem.js"
 import { SessionMessage } from "./session/message.js"
@@ -21,7 +28,6 @@ import { SessionMessageTable } from "./session/sql.js"
 import { SessionBlob } from "./session/blob.js"
 import { SessionSchema } from "./session/schema.js"
 import { RelativePath } from "./schema.js"
-import { Agent } from "@opencode/schema/agent"
 import type { Permission } from "@opencode/schema/permission"
 import { App } from "./app.js"
 import { Slug } from "./util/slug.js"
@@ -31,6 +37,7 @@ import { SessionStore } from "./session/store.js"
 import { SessionExecution } from "./session/execution.js"
 import {
   AttachmentError,
+  AgentNotFoundError,
   BusyError,
   ClosedError,
   CompactionConflictError,
@@ -115,6 +122,7 @@ type ForkInput = {
 
 export {
   AttachmentError,
+  AgentNotFoundError,
   BusyError,
   ClosedError,
   CompactionConflictError,
@@ -237,6 +245,15 @@ export interface Interface {
   readonly generate: (
     input: Omit<SessionGenerate.Input, "session"> & { sessionID: SessionSchema.ID },
   ) => Effect.Effect<SessionGenerate.Result, NotFoundError | SessionGenerate.Error>
+  readonly executeTool: (input: {
+    sessionID: SessionSchema.ID
+    name: string
+    input: Readonly<Record<string, unknown>>
+    recordedInput: Readonly<Record<string, unknown>>
+  }) => Effect.Effect<
+    SessionMessage.Assistant,
+    NotFoundError | AgentNotFoundError | SessionRunnerModel.Error | Tool.Error | FileSystem.DirectoryNotFoundError
+  >
   readonly command: (input: {
     sessionID: SessionSchema.ID
     command: string
@@ -546,6 +563,115 @@ const layer = Layer.effect(
           Effect.provideService(AI.Service, llm),
           Effect.provideService(Bus.Service, bus),
         )
+      }),
+      executeTool: Effect.fn("Session.executeTool")(function* (input) {
+        yield* result.get(input.sessionID)
+        yield* execution.awaitIdle(input.sessionID)
+        const session = yield* result.get(input.sessionID)
+        const selected = yield* Effect.gen(function* () {
+          const agents = yield* Agent.Service
+          const models = yield* SessionRunnerModel.Service
+          const modelState = yield* Model.Service
+          const registry = yield* Tool.Service
+          const agent = yield* agents.select(session.agent)
+          if (!agent.info)
+            return yield* new AgentNotFoundError({ sessionID: session.id, agent: session.agent ?? agent.id })
+          return {
+            agent,
+            model: yield* models.resolve(session, modelState.available, { kind: "primary", agent: agent.id }),
+            tools: yield* registry.snapshot(PermissionPolicy.fromRules(agent.info.permissions)),
+          }
+        }).pipe(instances.provide(session))
+        const assistantMessageID = SessionMessage.ID.create()
+        const callID = `call_${crypto.randomUUID()}`
+        const complete = () =>
+          bus.publish(SessionEvent.Step.Ended, {
+            sessionID: input.sessionID,
+            assistantMessageID,
+            finish: "stop",
+            cost: Money.USD.zero,
+            tokens: SessionUsage.tokens(undefined),
+          })
+
+        yield* bus.publish(SessionEvent.Step.Started, {
+          sessionID: input.sessionID,
+          assistantMessageID,
+          agent: selected.agent.id,
+          model: selected.model.ref,
+          started: yield* Clock.currentTimeMillis,
+        })
+        yield* bus.publish(SessionEvent.Tool.Input.Started, {
+          sessionID: input.sessionID,
+          assistantMessageID,
+          id: callID,
+          name: input.name,
+        })
+        yield* bus.publish(SessionEvent.Tool.Input.Ended, {
+          sessionID: input.sessionID,
+          assistantMessageID,
+          id: callID,
+          text: JSON.stringify(input.recordedInput),
+        })
+        yield* bus.publish(SessionEvent.Tool.Called, {
+          sessionID: input.sessionID,
+          assistantMessageID,
+          id: callID,
+          input: input.recordedInput,
+          executed: false,
+        })
+
+        yield* selected.tools
+          .execute({
+            sessionID: input.sessionID,
+            agent: selected.agent.id,
+            messageID: assistantMessageID,
+            call: { type: "tool-call", id: callID, name: input.name, input: input.input },
+            progress: (metadata) =>
+              bus.publish(SessionEvent.Tool.Progress, {
+                sessionID: input.sessionID,
+                assistantMessageID,
+                id: callID,
+                metadata,
+              }),
+            allowUnadvertised: true,
+          })
+          .pipe(
+            Effect.matchEffect({
+              onFailure: (error) =>
+                Effect.gen(function* () {
+                  yield* bus.publish(SessionEvent.Tool.Failed, {
+                    sessionID: input.sessionID,
+                    assistantMessageID,
+                    id: callID,
+                    error: toSessionError(error),
+                    executed: false,
+                  })
+                  yield* complete()
+                  return yield* error
+                }),
+              onSuccess: (toolResult) =>
+                Effect.gen(function* () {
+                  if (typeof toolResult.content === "string")
+                    return yield* Effect.die(new Error(`Tool execution returned unnormalized content: ${callID}`))
+                  const first = toolResult.content[0]
+                  if (!first) return yield* Effect.die(new Error(`Tool execution has no content: ${callID}`))
+                  yield* bus.publish(SessionEvent.Tool.Success, {
+                    sessionID: input.sessionID,
+                    assistantMessageID,
+                    id: callID,
+                    content: [first, ...toolResult.content.slice(1)],
+                    metadata: toolResult.metadata,
+                    executed: false,
+                  })
+                  yield* complete()
+                }),
+            }),
+          )
+
+        const message = yield* result.message({ sessionID: input.sessionID, messageID: assistantMessageID })
+        if (message?.type !== "assistant")
+          return yield* Effect.die(new Error(`Tool assistant message was not projected: ${assistantMessageID}`))
+        return message
       }),
       command: Effect.fn("Session.command")(function* (input) {
         const session = yield* result.get(input.sessionID)

@@ -236,7 +236,7 @@ it.live("does not advertise, watch, or serve a local contract 2.x native TUI plu
   }).pipe(Effect.provide(Watcher.testLayer), Effect.scoped),
 )
 
-it.live("warns and drops GUI on a legacy .cjs bundle without failing server plugin load", () =>
+it.live("serves a legacy .cjs bundle only through the Electron endpoint", () =>
   Effect.gen(function* () {
     const plugins = yield* Plugin.Service
     yield* plugins.awaitActivation
@@ -268,6 +268,7 @@ it.live("warns and drops GUI on a legacy .cjs bundle without failing server plug
       features: { server: true },
     })
     expect(yield* plugins.gui(id)).toBeUndefined()
+    expect(yield* plugins.electron(id)).toMatchObject({ code: "module.exports = {}", options: { token: "secret" } })
     expect(warnings.some((msg) => JSON.stringify(msg).includes("legacy Electron .cjs GUI bundle"))).toBe(true)
   }).pipe(Effect.scoped),
 )
