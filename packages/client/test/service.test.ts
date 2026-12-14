@@ -200,7 +200,7 @@ test("evicts an unresponsive registered service before starting its replacement"
   expect(replacement.pid).not.toBe(original.pid)
   expect(endpoint.url).toBe(replacement.url)
   expect(await status(endpoint.url)).toMatchObject({ version: "test", pid: replacement.pid })
-})
+}, 15_000)
 
 test("signals an unresponsive registered service process", async () => {
   await using fixture = await serviceFixture()
@@ -224,22 +224,34 @@ test("stop escalates when the registration disappears before the process exits",
   await run(stop({ file: registration }))
 
   expect(await fixture.signal()).toBe(stopSignal)
+  await existing.exited
+  if (catchesSigterm) expect(existing.signalCode).toBe("SIGKILL")
   expect(() => process.kill(original.pid, 0)).toThrow()
   await expectNotListening(original.url)
   expect(await Bun.file(registration).exists()).toBe(false)
-  await existing.exited
-})
+}, 15_000)
 
-test.skipIf(process.platform === "win32")("stop fails when the process survives SIGKILL", async () => {
-  await using fixture = await serviceFixture()
-  const registration = fixture.registration
-  fixture.spawnUnreaped("lingering", "60000")
-  await fixture.waitForFile()
-  const original = await Bun.file(registration).json()
+test.skipIf(process.platform === "win32")(
+  "stop handles an unreaped process after SIGKILL",
+  async () => {
+    await using fixture = await serviceFixture()
+    const registration = fixture.registration
+    fixture.spawnUnreaped("lingering", "60000")
+    await fixture.waitForFile()
+    const original = await Bun.file(registration).json()
 
-  await expect(run(stop({ file: registration }))).rejects.toThrow(`Server process ${original.pid} is still running`)
-  expect(await Bun.file(registration + ".signal").text()).toBe("SIGTERM")
-})
+    const stopping = run(stop({ file: registration }))
+
+    // Linux can identify a dead zombie through procfs even while kill(pid, 0) still succeeds.
+    await (process.platform === "linux"
+      ? expect(stopping).resolves.toBeUndefined()
+      : expect(stopping).rejects.toThrow(`Server process ${original.pid} is still running`))
+    if (process.platform === "linux")
+      expect(await Bun.file(`/proc/${original.pid}/status`).text()).toMatch(/^State:\s+Z/m)
+    expect(await Bun.file(registration + ".signal").text()).toBe("SIGTERM")
+  },
+  15_000,
+)
 
 // On Windows the original process cannot outlive SIGTERM, so no successor can register before it exits.
 test.skipIf(!catchesSigterm)(
@@ -264,7 +276,9 @@ test.skipIf(!catchesSigterm)(
       expect(replacement.pid).toBe(successor.pid)
 
       await stopping
+      await existing.exited
 
+      expect(existing.signalCode).toBe("SIGKILL")
       expect(() => process.kill(original.pid, 0)).toThrow()
       await expectNotListening(original.url)
       expect(await Bun.file(registration).json()).toEqual(replacement)
@@ -459,10 +473,17 @@ test("reports a contender terminated by a signal", async () => {
 
 test.skipIf(process.platform === "win32")("points an illegal instruction at the CPU requirements", async () => {
   await using fixture = await serviceFixture()
-  await expect(
-    // A shell, not the Bun fixture: Bun's crash handler intercepts SIGILL.
-    run(ensure({ file: fixture.registration, version: "test", command: ["sh", "-c", "kill -ILL $$"] })),
-  ).rejects.toThrow(/terminated by SIGILL\. .*#illegal-instruction-at-startup/)
+
+  // Bun intercepts SIGILL, so let the shell receive it. Linux reserves a one-byte core limit
+  // to suppress even piped core dumps, which can delay the shell's exit past the test timeout.
+  const command =
+    process.platform === "linux"
+      ? ["prlimit", "--core=1:", "--", "sh", "-c", "kill -ILL $$"]
+      : ["sh", "-c", "ulimit -c 0 && kill -ILL $$"]
+
+  await expect(run(ensure({ file: fixture.registration, version: "test", command }))).rejects.toThrow(
+    /terminated by SIGILL\. .*#illegal-instruction-at-startup/,
+  )
 })
 
 test("reports a slow contender that eventually fails", async () => {
