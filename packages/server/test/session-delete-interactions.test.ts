@@ -3,7 +3,7 @@ import { Effect } from "effect"
 import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { ServerFetch } from "../src/fetch"
-import { makeRequest, options, untilEmpty, waitForAskPermission } from "./fixture/interactions"
+import { createSession, makeRequest, options, untilEmpty } from "./fixture/interactions"
 
 // Forms and permission requests are in-memory per Location. Deleting a Session leaves the row
 // gone first, so the session-scoped routes can no longer settle entries still cached in the
@@ -16,10 +16,8 @@ it.live(
       const handler = yield* ServerFetch.make(options)
       const request = makeRequest(handler)
       const headers = { "x-opencode-directory": encodeURIComponent(directory.path) }
-      yield* waitForAskPermission(request, headers)
 
-      const created = yield* request("/api/session", { body: { location: { directory: directory.path } } })
-      const sessionID = (created.body as { data: { id: string } }).data.id
+      const sessionID = yield* createSession(request, directory.path)
       const form = yield* request(`/api/session/${sessionID}/form`, {
         body: { title: "Pick one", fields: [{ key: "answer", type: "string" }] },
       })

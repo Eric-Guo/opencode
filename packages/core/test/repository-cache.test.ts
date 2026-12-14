@@ -18,8 +18,9 @@ const it = testEffect(Layer.empty)
 // Cold Git setup and cloning can exceed Bun's five-second default on Windows.
 setDefaultTimeout(30_000)
 
-describe.concurrent("RepositoryCache", () => {
-  it.live("persists the daily throttle across cache recreation and serializes competing refreshes", () =>
+// Each case spawns many Git processes. Keep concurrency inside the cases that exercise locking.
+describe("RepositoryCache", () => {
+  it.live("persists the daily throttle across cache recreation and reclones a missing checkout", () =>
     withRemote((fixture) =>
       Effect.gen(function* () {
         const initial = yield* Effect.gen(function* () {
@@ -31,12 +32,33 @@ describe.concurrent("RepositoryCache", () => {
 
         yield* Effect.gen(function* () {
           const cache = yield* RepositoryCache.Service
-          const kv = yield* KV.Service
           expect((yield* cache.ensure({ reference: fixture.reference, refresh: "daily" })).status).toBe("cached")
           expect(yield* read(path.join(initial.localPath, "README.md"))).toBe("one\n")
-          const yesterday = (yield* Clock.currentTimeMillis) - Duration.toMillis(Duration.days(1))
-          yield* kv.set(`repository-cache:${initial.localPath}`, { attemptedAt: yesterday })
         }).pipe(Effect.provide(cacheLayer(fixture.root)))
+
+        // A missing checkout must be recreated even when the persisted timestamp is recent.
+        yield* Effect.promise(() => fs.rm(initial.localPath, { recursive: true }))
+        yield* Effect.gen(function* () {
+          const cache = yield* RepositoryCache.Service
+          expect((yield* cache.ensure({ reference: fixture.reference, refresh: "daily" })).status).toBe("cloned")
+        }).pipe(Effect.provide(cacheLayer(fixture.root)))
+        expect(yield* read(path.join(initial.localPath, "README.md"))).toBe("two\n")
+      }),
+    ),
+  )
+
+  it.live("serializes competing daily refreshes across cache instances", () =>
+    withRemote((fixture) =>
+      Effect.gen(function* () {
+        const initial = yield* Effect.gen(function* () {
+          const cache = yield* RepositoryCache.Service
+          const kv = yield* KV.Service
+          const result = yield* cache.ensure({ reference: fixture.reference, refresh: "daily" })
+          const yesterday = (yield* Clock.currentTimeMillis) - Duration.toMillis(Duration.days(1))
+          yield* kv.set(`repository-cache:${result.localPath}`, { attemptedAt: yesterday })
+          return result
+        }).pipe(Effect.provide(cacheLayer(fixture.root)))
+        yield* Effect.promise(() => commit(fixture.source, "two\n", "advance main"))
 
         const results = yield* Effect.all(
           [0, 1].map(() =>
@@ -48,14 +70,6 @@ describe.concurrent("RepositoryCache", () => {
           { concurrency: "unbounded" },
         )
         expect(results.map((result) => result.status).toSorted()).toEqual(["cached", "refreshed"])
-        expect(yield* read(path.join(initial.localPath, "README.md"))).toBe("two\n")
-
-        // A missing checkout must be recreated even when the persisted timestamp is recent.
-        yield* Effect.promise(() => fs.rm(initial.localPath, { recursive: true }))
-        yield* Effect.gen(function* () {
-          const cache = yield* RepositoryCache.Service
-          expect((yield* cache.ensure({ reference: fixture.reference, refresh: "daily" })).status).toBe("cloned")
-        }).pipe(Effect.provide(cacheLayer(fixture.root)))
         expect(yield* read(path.join(initial.localPath, "README.md"))).toBe("two\n")
       }),
     ),
