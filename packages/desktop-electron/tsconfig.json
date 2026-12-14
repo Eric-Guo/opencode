@@ -1,0 +1,34 @@
+{
+  "compilerOptions": {
+    "noUnusedLocals": true,
+    "target": "ESNext",
+    "module": "ESNext",
+    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "allowSyntheticDefaultImports": true,
+    "esModuleInterop": true,
+    "jsx": "preserve",
+    "jsxImportSource": "solid-js",
+    "allowJs": true,
+    "resolveJsonModule": true,
+    "strict": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "emitDeclarationOnly": false,
+    "rootDir": "..",
+    "outDir": "node_modules/.ts-dist",
+    "types": ["vite/client", "node", "electron"],
+    "paths": {
+      "#desktop-main-extension": ["./src/main/extension.ts"],
+      "#desktop-renderer-extension": ["./src/renderer/extension.ts"],
+      "#desktop-preload-extension": ["./src/preload/extension.ts"]
+    }
+  },
+  "references": [
+    {
+      "path": "../thape-web/app"
+    }
+  ],
+  "include": ["src", "perf", "package.json"],
+  "exclude": ["src/**/*.test.ts"]
+}

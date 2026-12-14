@@ -2,6 +2,16 @@
 
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities) source(none);
+@source "../../../../thape-web/app/src";
+@source "../../../../thape-web/app/index.html";
+@source not "../../../../thape-web/app/src/i18n";
+@source not "../../../../thape-web/app/src/**/*.test.{ts,tsx}";
+@source "../../../../desktop-electron/src/renderer";
+@source not "../../../../desktop-electron/src/renderer/**/*.test.{ts,tsx}";
+@source "../../../../thape-web/session-ui/src";
+@source "../../../../thape-web/gui-plugins/src";
+@source not "../../../../thape-web/session-ui/src/**/*.test.{ts,tsx}";
+@source "../../../../thape-web/lab";
 @source "../../../src";
 @source not "../../../src/assets";
 @source not "../../../src/i18n";

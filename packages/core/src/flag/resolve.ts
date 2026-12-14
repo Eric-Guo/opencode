@@ -19,7 +19,7 @@ export const Overrides = Context.Reference<string | undefined>("@opencode/Flag/O
 })
 
 // Any other channel, such as a release or a branch preview build, keeps flags off so none turns on by accident.
-const onByDefault = (channel: string) => channel === "local" || channel === "dev"
+const onByDefault = (channel: string) => channel === "local" || channel === "dev" || channel === "eric_dev"
 
 /**
  * Resolves every flag: `OPENCODE_FLAGS` (`key` or `-key`, then `all`), then `experimental.<key>` from the highest-priority

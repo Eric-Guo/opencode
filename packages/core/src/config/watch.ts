@@ -24,6 +24,8 @@ export const targets = Effect.fnUntraced(function* (references: Set<string>) {
 /** Paths whose content or presence feeds the loaded config; other writes under watched roots do not. */
 export function inputs(sources: ConfigDiscovery.Sources, references: Set<string>, real: readonly string[]) {
   const roots = [
+    ...(sources.defaults ? [sources.defaults] : []),
+    ...(sources.user ? [sources.user] : []),
     ...(sources.system ? [sources.system.path] : []),
     ...(sources.global ? [sources.global] : []),
     ...sources.project.map((root) => root.path),
@@ -40,17 +42,35 @@ export function inputs(sources: ConfigDiscovery.Sources, references: Set<string>
       ...real,
     ].map(key),
   )
-  return (file: string) => paths.has(key(file))
+  const user = sources.user && key(sources.user)
+  return (file: string) => paths.has(key(file)) || (user !== undefined && FSUtil.contains(key(file), user))
 }
 
-export function plan(sources: ConfigDiscovery.Sources, targets: readonly string[] = []) {
+export const plan = Effect.fn("ConfigWatch.plan")(function* (
+  sources: ConfigDiscovery.Sources,
+  targets: readonly string[] = [],
+) {
+  const fs = yield* FSUtil.Service
+  const userPresent = sources.user ? yield* fs.isDir(sources.user) : false
+  // A recursive watch cannot attach to a missing root. Follow its nearest
+  // existing ancestor until creation lets reconciliation watch the root itself.
+  let userEntry: string | undefined = sources.user
+  while (userEntry && !(yield* fs.isDir(path.dirname(userEntry)))) {
+    const parent = path.dirname(userEntry)
+    if (parent === userEntry) break
+    userEntry = parent
+  }
   const directories = [
+    ...(sources.defaults ? [sources.defaults] : []),
     ...(sources.system?.present ? [sources.system.path] : []),
+    ...(sources.user && userPresent ? [sources.user] : []),
     ...(sources.global ? [sources.global] : []),
     ...sources.project.filter((root) => root.present).map((root) => root.path),
   ]
   const files = [
+    ...(sources.defaults ? [sources.defaults] : []),
     ...(sources.system ? [sources.system.path] : []),
+    ...(userEntry ? [userEntry] : []),
     ...sources.direct,
     ...sources.project.map((root) => root.path),
     ...sources.claude,
@@ -77,4 +97,4 @@ export function plan(sources: ConfigDiscovery.Sources, targets: readonly string[
       })),
     ].map((target) => [JSON.stringify(target), target satisfies Watcher.WatchInput]),
   )
-}
+})

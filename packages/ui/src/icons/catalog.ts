@@ -588,6 +588,18 @@ const icons = {
     viewBox: "0 0 16 16",
     body: `<path d="M8 9.5V11.5M13 7.70453C12.3728 8.24287 11.6002 8.73156 10.6609 9.06269C9.8902 9.33437 9.00721 9.5 8 9.5M8 9.5C6.99279 9.5 6.1098 9.33437 5.33912 9.06269M10.6609 9.06269L11.5 11M5.33912 9.06269L4.5 11M1.5 6C1.86147 6.5422 2.3536 7.14974 3 7.70453C3.62725 8.24287 4.39976 8.73156 5.33912 9.06269M14.5 6C14.1385 6.5422 13.6464 7.14974 13 7.70453M13 7.70453L14.5 9.06269M3 7.70453L1.5 9.06269" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/>`,
   },
+  "record-start": {
+    viewBox: "0 0 16 16",
+    body: `<circle cx="8" cy="8" r="6.444" stroke="currentColor"/><circle cx="8" cy="8" r="3" fill="currentColor"/>`,
+  },
+  "record-stop": {
+    viewBox: "0 0 16 16",
+    body: `<circle cx="8" cy="8" r="6.444" stroke="currentColor"/><rect x="5.5" y="5.5" width="5" height="5" fill="currentColor"/>`,
+  },
+  "record-status": {
+    viewBox: "0 0 16 16",
+    body: `<path d="M2.5 6.5V9.5M5.75 4.5V11.5M8 3V13M10.25 4.5V11.5M13.5 6.5V9.5" stroke="currentColor" stroke-linecap="square"/>`,
+  },
   "fill-triangle-down": {
     viewBox: "0 0 16 16",
     body: `<path d="M5.37624 6.75194C5.18184 6.41861 5.42224 6 5.80814 6H10.1921C10.578 6 10.8184 6.41861 10.624 6.75194L8.43203 10.5096C8.23909 10.8404 7.76119 10.8404 7.56825 10.5096L5.37624 6.75194Z" fill="currentColor"/>`,

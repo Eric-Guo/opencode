@@ -34,6 +34,7 @@ impl State {
             canonical: data.canonical.clone(),
             vcs: data.vcs.clone(),
             name: data.name.clone(),
+            my_todo: data.my_todo.clone(),
             icon: data.icon.clone(),
             commands: data.commands.clone(),
             time: data.time.clone(),
