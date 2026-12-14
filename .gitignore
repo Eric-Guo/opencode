@@ -38,3 +38,10 @@ tsconfig.tsbuildinfo
 
 # Legal drafts pending review are kept outside the repository; never copy them in.
 legal-drafts-private/
+
+# Independently managed desktop workspaces
+packages/7777/
+packages/plm-meeting/
+packages/nexus-ui/
+packages/desktop-tab/
+packages/nexus-runtime/

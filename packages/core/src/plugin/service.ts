@@ -10,6 +10,7 @@ export interface Interface {
   readonly activate: (plugins: readonly Generation[], failures?: readonly Failure[]) => Effect.Effect<void>
   readonly list: () => Effect.Effect<Plugin.Info[]>
   /** An active plugin's `./gui-experimental` descriptor, or undefined when it exports none. */
+  readonly electron: (id: Plugin.ID) => Effect.Effect<Plugin.ElectronBundle | undefined>
   readonly gui: (id: Plugin.ID) => Effect.Effect<Plugin.GuiBundle | undefined>
   readonly close: (exit: Exit.Exit<unknown, unknown>) => Effect.Effect<void>
   /** Wait for announced updates and activation to settle; failures remain in the inventory. */
@@ -30,6 +31,7 @@ export type Generation = PluginDefinition & {
    * reloads the GUI in the app without restarting the server entry.
    */
   readonly gui?: Plugin.GuiBundle
+  readonly electron?: Plugin.ElectronBundle
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Plugin") {}
