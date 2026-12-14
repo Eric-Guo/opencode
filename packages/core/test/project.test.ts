@@ -857,6 +857,7 @@ describe("Project.resolve", () => {
         const sub = yield* real(nested)
         const legacyID = remoteID("github.com/Acme/App")
         const normalizedID = remoteID("github.com/acme/app")
+        const myTodo = { project_id: 42, project_name: "Acme", work_package_id: 123 }
 
         const layer = AppNodeBuilder.build(
           LayerNode.group([Project.node, Session.node, SessionProjector.node, Database.node, Bus.node, Global.node]),
@@ -881,6 +882,7 @@ describe("Project.resolve", () => {
               worktree: root,
               vcs: "git",
               name: "Acme App",
+              ...myTodo,
               icon_color: "#123456",
               commands: { start: "bun dev" },
               sandboxes: [],
@@ -921,6 +923,7 @@ describe("Project.resolve", () => {
           expect(active[0]).toMatchObject({
             id: normalizedID,
             name: "Acme App",
+            myTodo,
             icon: { color: "#123456" },
             commands: { start: "bun dev" },
           })
