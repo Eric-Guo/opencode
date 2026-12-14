@@ -1,10 +1,6 @@
 import { expect, test } from "bun:test"
 import { Service, type EnsureReason } from "../src/promise/service"
-import {
-  expectNotListening,
-  serviceFixture,
-  stopSignal,
-} from "./fixture/service-fixture"
+import { catchesSigterm, expectNotListening, serviceFixture, stopSignal } from "./fixture/service-fixture"
 import { accelerate } from "./fixture/service-timing"
 
 const ensure = accelerate(Service.ensure)
@@ -182,9 +178,9 @@ test("stop escalates when the registration disappears before the process exits",
   await stop({ file: registration })
 
   expect(await fixture.signal()).toBe(stopSignal)
+  await existing.exited
+  if (catchesSigterm) expect(existing.signalCode).toBe("SIGKILL")
   expect(() => process.kill(original.pid, 0)).toThrow()
   await expectNotListening(original.url)
   expect(await Bun.file(registration).exists()).toBe(false)
-  await existing.exited
-})
-
+}, 15_000)
