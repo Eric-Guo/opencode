@@ -1667,6 +1667,9 @@ impl From<MiniMaxChatOptions> for ProviderOptions {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum ImageProviderOptions {
+    /// Options for VIPAI generation and edits.
+    #[cfg(feature = "vipai")]
+    Vipai(Box<crate::protocols::vipai_images::VipaiImageOptions>),
     /// Typed options for `OpenAi`.
     OpenAi(Box<crate::protocols::openai_images::OpenAiImageOptions>),
     /// Typed options for `Google`.
@@ -1695,6 +1698,8 @@ pub enum ImageProviderOptions {
 impl ImageProviderOptions {
     pub(crate) fn validate_for(&self, protocol_id: &str) -> Result<()> {
         let valid = match self {
+            #[cfg(feature = "vipai")]
+            Self::Vipai(_) => protocol_id == "vipai-images",
             Self::OpenAi(_) => protocol_id == "openai-images",
             Self::Google(_) => protocol_id == "google-images",
             Self::GoogleInteractions(_) => protocol_id == "google-interactions-images",
@@ -1713,6 +1718,8 @@ impl ImageProviderOptions {
 
     pub(crate) fn to_wire_map(&self) -> Map<String, Value> {
         match self {
+            #[cfg(feature = "vipai")]
+            Self::Vipai(o) => serialize_options(o.as_ref()),
             Self::OpenAi(o) => serialize_options(o.as_ref()),
             Self::Google(o) => serialize_options(o.as_ref()),
             Self::GoogleInteractions(o) => serialize_options(o.as_ref()),
@@ -2180,6 +2187,13 @@ impl From<crate::protocols::google_decisions::GoogleDecisionOptions> for Decisio
 impl From<crate::providers::baseten::BasetenDecisionOptions> for DecisionProviderOptions {
     fn from(o: crate::providers::baseten::BasetenDecisionOptions) -> Self {
         Self::Baseten(o)
+    }
+}
+
+#[cfg(feature = "vipai")]
+impl From<crate::protocols::vipai_images::VipaiImageOptions> for ImageProviderOptions {
+    fn from(options: crate::protocols::vipai_images::VipaiImageOptions) -> Self {
+        Self::Vipai(Box::new(options))
     }
 }
 

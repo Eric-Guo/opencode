@@ -231,6 +231,8 @@ pub(crate) mod speech_common;
 pub mod system_one;
 #[cfg(feature = "venice")]
 pub mod venice_chat;
+#[cfg(feature = "vipai")]
+pub mod vipai_images;
 #[cfg(feature = "image")]
 pub mod xai_images;
 #[cfg(feature = "xai")]

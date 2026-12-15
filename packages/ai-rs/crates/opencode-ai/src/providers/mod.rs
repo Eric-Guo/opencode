@@ -438,6 +438,8 @@ pub mod typesafe_ai;
 pub mod venice;
 #[cfg(feature = "vercel-ai-gateway")]
 pub mod vercel_ai_gateway;
+#[cfg(feature = "vipai")]
+pub mod vipai;
 #[cfg(feature = "volcengine")]
 pub mod volcengine;
 #[cfg(feature = "xai")]
@@ -515,6 +517,8 @@ pub use typesafe_ai::TypeSafeAi;
 pub use venice::Venice;
 #[cfg(feature = "vercel-ai-gateway")]
 pub use vercel_ai_gateway::VercelAiGateway;
+#[cfg(feature = "vipai")]
+pub use vipai::Vipai;
 #[cfg(feature = "volcengine")]
 pub use volcengine::Volcengine;
 #[cfg(feature = "xai")]
