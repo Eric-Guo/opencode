@@ -122,13 +122,9 @@ export type ToolTextContent = { type: "text"; text: string }
 
 export type ToolFileContent = { type: "file"; uri: string; mime: string; name?: string | null }
 
-export type SessionStructuredError = {
-  type: string
-  message: string
-  status?: number
-  response?: { body: string }
-  retryAfterMs?: number
-}
+export type IntegrationID = string
+
+export type ConnectionStatus = { status: "needs_auth"; message: string; url?: string }
 
 export type SessionInterruptResponse = { interrupted: boolean }
 
@@ -300,13 +296,9 @@ export type VoiceWebRTCTransport = { type: "webrtc"; sdp: string }
 
 export type VoiceWebSocketTransport = { type: "websocket"; url: string; token: string; expiresAt: number }
 
-export type IntegrationID = string
-
 export type IntegrationMethodID = string
 
 export type IntegrationEnvMethod = { type: "env"; names: Array<string> }
-
-export type ConnectionStatus = { status: "needs_auth"; message: string; url?: string }
 
 export type IntegrationAttemptID = string
 
@@ -817,28 +809,16 @@ export type SessionMessageAssistantFile = {
 
 export type ToolContent = ToolTextContent | ToolFileContent
 
-export type SessionMessageAssistantRetry = { attempt: number; at: number; error: SessionStructuredError }
-
-export type SessionMessageCompactionFailed = {
-  type: "compaction"
-  id: SessionMessageID
-  metadata?: { [x: string]: JsonValue }
-  time: { created: number }
-  status: "failed"
-  reason: "auto" | "manual"
-  error: SessionStructuredError
-  cost?: MoneyUSD
-  tokens?: TokenUsageInfo
+export type ConnectionCredentialInfo = {
+  type: "credential"
+  id: CredentialID
+  label: string
+  method: "key" | "oauth" | "external"
+  status?: ConnectionStatus
+  experimental?: { identity?: string }
 }
 
-export type SessionMessageIdle = {
-  id: SessionMessageID
-  metadata?: { [x: string]: JsonValue }
-  time: { created: number }
-  type: "idle"
-  outcome: "succeeded" | "failed" | "interrupted"
-  error?: SessionStructuredError
-}
+export type ConnectionEnvInfo = { type: "env"; name: string; status?: ConnectionStatus }
 
 export type FormNumberField = {
   key: string
@@ -1157,17 +1137,6 @@ export type CredentialExternal = {
   methodID: IntegrationMethodID
   metadata?: { [x: string]: JsonValue }
 }
-
-export type ConnectionCredentialInfo = {
-  type: "credential"
-  id: CredentialID
-  label: string
-  method: "key" | "oauth" | "external"
-  status?: ConnectionStatus
-  experimental?: { identity?: string }
-}
-
-export type ConnectionEnvInfo = { type: "env"; name: string; status?: ConnectionStatus }
 
 export type IntegrationAttempt = {
   attemptID: IntegrationAttemptID
@@ -1636,13 +1605,7 @@ export type SessionMessageToolStateCompleted = {
   metadata?: { [x: string]: JsonValue }
 }
 
-export type SessionMessageToolStateError = {
-  status: "error"
-  input: { [x: string]: JsonValue }
-  error: SessionStructuredError
-  content?: [ToolContent, ...Array<ToolContent>]
-  metadata?: { [x: string]: JsonValue }
-}
+export type ConnectionInfo = ConnectionCredentialInfo | ConnectionEnvInfo
 
 export type FormField =
   | FormStringField
@@ -1846,16 +1809,6 @@ export type SessionExecutionSucceeded = {
   data: { sessionID: SessionID }
 }
 
-export type SessionExecutionFailed = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.execution.failed"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: { sessionID: SessionID; error: SessionStructuredError }
-}
-
 export type SessionExecutionInterrupted = {
   id: EventID
   created: number
@@ -1978,27 +1931,6 @@ export type SessionStepEnded = {
   }
 }
 
-export type SessionStepFailed = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.step.failed"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: {
-    sessionID: SessionID
-    assistantMessageID: SessionMessageID
-    error: SessionStructuredError
-    finish?: "content-filter"
-    rawFinish?: string
-    native?: SessionMessageNative1
-    cost?: MoneyUSD
-    tokens?: TokenUsageInfo
-    snapshot?: SnapshotID
-    files?: Array<RelativePath>
-  }
-}
-
 export type SessionTextStarted = {
   id: EventID
   created: number
@@ -2098,22 +2030,6 @@ export type SessionToolDurable = {
   data: { sessionID: SessionID; assistantMessageID: SessionMessageID; id: string; data: JsonValue }
 }
 
-export type SessionRetryScheduled = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.retry.scheduled"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: {
-    sessionID: SessionID
-    assistantMessageID: SessionMessageID
-    attempt: number
-    at: number
-    error: SessionStructuredError
-  }
-}
-
 export type SessionCompactionStarted = {
   id: EventID
   created: number
@@ -2138,23 +2054,6 @@ export type SessionCompactionEnded = {
     credentialID?: CredentialID
     native?: SessionMessageNative1
     text: string
-    cost?: MoneyUSD
-    tokens?: TokenUsageInfo
-  }
-}
-
-export type SessionCompactionFailed = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.compaction.failed"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: {
-    sessionID: SessionID
-    reason: "auto" | "manual"
-    error: SessionStructuredError
-    inputID?: SessionMessageID
     cost?: MoneyUSD
     tokens?: TokenUsageInfo
   }
@@ -2767,25 +2666,6 @@ export type SessionToolSuccess = {
   }
 }
 
-export type SessionToolFailed = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.tool.failed"
-  durable: { aggregateID: string; seq: EventSeq; version: 2 }
-  location?: LocationRef
-  data: {
-    sessionID: SessionID
-    assistantMessageID: SessionMessageID
-    id: string
-    error: SessionStructuredError
-    content?: [ToolContent1, ...Array<ToolContent1>]
-    metadata?: { [x: string]: JsonValue }
-    executed: boolean
-    native?: SessionMessageNative1
-  }
-}
-
 export type SessionMessageToolStateCompleted1 = {
   status: "completed"
   input: { [x: string]: any }
@@ -2793,12 +2673,10 @@ export type SessionMessageToolStateCompleted1 = {
   metadata?: { [x: string]: JsonValue }
 }
 
-export type SessionMessageToolStateError1 = {
-  status: "error"
-  input: { [x: string]: any }
-  error: SessionStructuredError
-  content?: [ToolContent1, ...Array<ToolContent1>]
-  metadata?: { [x: string]: JsonValue }
+export type AgentToolResult = {
+  output?: JsonValue | undefined
+  content: Array<ToolContent1>
+  metadata?: { [x: string]: any } | undefined
 }
 
 export type GenerateTranscriptionResponse = { data: GenerateTranscriptionResult }
@@ -2818,8 +2696,6 @@ export type VoiceModelsResponse = { data: { models: Array<VoiceModel>; default?:
 export type VoiceSessionResponse = { data: { transport: VoiceTransport } }
 
 export type CredentialValue = CredentialOAuth | CredentialKey | CredentialExternal
-
-export type ConnectionInfo = ConnectionCredentialInfo | ConnectionEnvInfo
 
 export type PtyCreated = {
   id: EventID
@@ -2946,11 +2822,6 @@ export type ReferenceInfo = {
   hidden?: boolean
   source: ReferenceSource
 }
-
-export type SessionMessageCompaction =
-  | SessionMessageCompactionRunning
-  | SessionMessageCompactionCompleted
-  | SessionMessageCompactionFailed
 
 export type SessionStatsInfo = {
   range: { from: number; to: number }
@@ -3098,6 +2969,7 @@ export type ConfigEntry =
         }>
         agents?: {
           [x: string]: {
+            name?: string
             model?: ConfigModelShort | { providerID: string; model: string; variant?: string }
             request?: { headers?: { [x: string]: string }; body?: { [x: string]: JsonValue } }
             system?: string
@@ -3281,6 +3153,7 @@ export type ConfigEntry =
           nexus_runtime?: boolean
           media_blob?: boolean
           session_asset?: boolean
+          kimi_weekly_quota_retry?: boolean
           artifacts?: boolean
           console_watches?: boolean
           model_promotions?: boolean
@@ -3356,18 +3229,21 @@ export type SessionInboxUser = {
   delivery: SessionInboxDelivery
 }
 
-export type SessionMessageAssistantTool = {
-  type: "tool"
-  id: string
-  name: string
-  executed?: boolean
-  native?: SessionMessageNative
-  state:
-    | SessionMessageToolStateStreaming
-    | SessionMessageToolStateRunning
-    | SessionMessageToolStateCompleted
-    | SessionMessageToolStateError
-  time: { created: number; ran?: number; completed?: number }
+export type SessionErrorConnectionFallbackRecovery = {
+  type: "connection-fallback"
+  integrationID: IntegrationID
+  previous: ConnectionInfo
+  promoted: ConnectionInfo
+  unavailableUntil: number
+}
+
+export type IntegrationConnectionSwitched = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "integration.connection.switched"
+  location?: LocationRef
+  data: { integrationID: IntegrationID; previous: ConnectionInfo; promoted: ConnectionInfo }
 }
 
 export type FormFields = [FormField, ...Array<FormField>]
@@ -3396,20 +3272,6 @@ export type SessionInboxItem =
   | { type: "compaction"; payload: SessionInboxCompactionPayload; delivery: SessionInboxDelivery }
   | { type: "move"; payload: SessionInboxMovePayload1; delivery: SessionInboxDelivery }
 
-export type SessionMessageAssistantTool1 = {
-  type: "tool"
-  id: string
-  name: string
-  executed?: boolean
-  native?: SessionMessageNative1
-  state:
-    | SessionMessageToolStateStreaming
-    | SessionMessageToolStateRunning1
-    | SessionMessageToolStateCompleted1
-    | SessionMessageToolStateError1
-  time: { created: number; ran?: number; completed?: number }
-}
-
 export type GenerateVideoCompleted = { id: GenerateVideoID; status: "completed"; blobs: Array<BlobInfo> }
 
 export type BlobListResponse = {
@@ -3430,15 +3292,6 @@ export type CredentialEntry = {
   label: string
   active: boolean
   value: CredentialValue
-}
-
-export type IntegrationConnectionSwitched = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "integration.connection.switched"
-  location?: LocationRef
-  data: { integrationID: IntegrationID; previous: ConnectionInfo; promoted: ConnectionInfo }
 }
 
 export type ExperimentalJobUpdated = {
@@ -3500,29 +3353,7 @@ export type AutomationInfo = {
 
 export type SessionInboxInfo = SessionInboxUser | SessionInboxSynthetic | SessionInboxCompaction | SessionInboxMove
 
-export type SessionMessageAssistant = {
-  id: SessionMessageID
-  metadata?: { [x: string]: JsonValue }
-  time: { created: number; firstToken?: number; streamed?: number; completed?: number }
-  type: "assistant"
-  agent: AgentID
-  model: ModelRef
-  credentialID?: CredentialID
-  content: Array<
-    | SessionMessageAssistantText
-    | SessionMessageAssistantReasoning
-    | SessionMessageAssistantFile
-    | SessionMessageAssistantTool
-  >
-  snapshot?: { start?: SnapshotID; end?: SnapshotID; files?: Array<RelativePath> }
-  finish?: "stop" | "length" | "tool-calls" | "content-filter" | "error" | "unknown"
-  rawFinish?: string
-  native?: SessionMessageNative
-  cost?: MoneyUSD
-  tokens?: TokenUsageInfo
-  error?: SessionStructuredError
-  retry?: SessionMessageAssistantRetry
-}
+export type SessionErrorRecovery = SessionErrorConnectionFallbackRecovery
 
 export type FormInfo = { id: FormID; sessionID: string; title: string; metadata?: FormMetadata; fields: FormFields }
 
@@ -3565,30 +3396,20 @@ export type SessionInboxEnqueued = {
   data: { sessionID: SessionID; inboxID: SessionMessageID; item: SessionInboxItem }
 }
 
-export type SessionMessageAssistantContentEncoded =
-  | SessionMessageAssistantText1
-  | SessionMessageAssistantReasoning1
-  | SessionMessageAssistantFile1
-  | SessionMessageAssistantTool1
-
 export type GenerateVideoJob = GenerateVideoRunning | GenerateVideoCompleted | GenerateVideoError
 
 export type GenerateDecisionsResponse = { data: GenerateDecisionResult }
 
 export type FormInfo1 = { id: FormID; sessionID: string; title: string; metadata?: FormMetadata1; fields: FormFields1 }
 
-export type SessionMessageInfo =
-  | SessionMessageAgentSelected
-  | SessionMessageModelSelected
-  | SessionMessageLocationSwitched
-  | SessionMessageUser
-  | SessionMessageSynthetic
-  | SessionMessageSystem
-  | SessionMessageSkill
-  | SessionMessageShell
-  | SessionMessageAssistant
-  | SessionMessageCompaction
-  | SessionMessageIdle
+export type SessionStructuredError = {
+  type: string
+  message: string
+  status?: number
+  response?: { body: string }
+  retryAfterMs?: number
+  recovery?: SessionErrorRecovery
+}
 
 export type IntegrationMethod =
   | IntegrationOAuthMethod
@@ -3596,16 +3417,6 @@ export type IntegrationMethod =
   | IntegrationKeyMethod
   | IntegrationExternalMethod
   | IntegrationEnvMethod
-
-export type SessionMessageContentUpdated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.message.content.updated"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: { sessionID: SessionID; messageID: SessionMessageID; content: Array<SessionMessageAssistantContentEncoded> }
-}
 
 export type GenerateVideoGetResponse = { data: GenerateVideoJob }
 
@@ -3618,11 +3429,126 @@ export type FormCreated = {
   data: { form: FormInfo1 }
 }
 
-export type SessionTransferData = { info: SessionInfo; messages: Array<SessionMessageInfo> }
+export type SessionMessageToolStateError = {
+  status: "error"
+  input: { [x: string]: JsonValue }
+  error: SessionStructuredError
+  content?: [ToolContent, ...Array<ToolContent>]
+  metadata?: { [x: string]: JsonValue }
+}
 
-export type SessionMessagesResponse = {
-  data: Array<SessionMessageInfo>
-  cursor: { previous?: string | null; next?: string | null }
+export type SessionMessageAssistantRetry = { attempt: number; at: number; error: SessionStructuredError }
+
+export type SessionMessageCompactionFailed = {
+  type: "compaction"
+  id: SessionMessageID
+  metadata?: { [x: string]: JsonValue }
+  time: { created: number }
+  status: "failed"
+  reason: "auto" | "manual"
+  error: SessionStructuredError
+  cost?: MoneyUSD
+  tokens?: TokenUsageInfo
+}
+
+export type SessionExecutionFailed = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.execution.failed"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: { sessionID: SessionID; error: SessionStructuredError }
+}
+
+export type SessionStepFailed = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.step.failed"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: {
+    sessionID: SessionID
+    assistantMessageID: SessionMessageID
+    error: SessionStructuredError
+    finish?: "content-filter"
+    rawFinish?: string
+    native?: SessionMessageNative1
+    cost?: MoneyUSD
+    tokens?: TokenUsageInfo
+    snapshot?: SnapshotID
+    files?: Array<RelativePath>
+  }
+}
+
+export type SessionToolFailed = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.tool.failed"
+  durable: { aggregateID: string; seq: EventSeq; version: 2 }
+  location?: LocationRef
+  data: {
+    sessionID: SessionID
+    assistantMessageID: SessionMessageID
+    id: string
+    error: SessionStructuredError
+    content?: [ToolContent1, ...Array<ToolContent1>]
+    metadata?: { [x: string]: JsonValue }
+    executed: boolean
+    native?: SessionMessageNative1
+  }
+}
+
+export type SessionRetryScheduled = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.retry.scheduled"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: {
+    sessionID: SessionID
+    assistantMessageID: SessionMessageID
+    attempt: number
+    at: number
+    error: SessionStructuredError
+  }
+}
+
+export type SessionCompactionFailed = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.compaction.failed"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: {
+    sessionID: SessionID
+    reason: "auto" | "manual"
+    error: SessionStructuredError
+    inputID?: SessionMessageID
+    cost?: MoneyUSD
+    tokens?: TokenUsageInfo
+  }
+}
+
+export type SessionMessageToolStateError1 = {
+  status: "error"
+  input: { [x: string]: any }
+  error: SessionStructuredError
+  content?: [ToolContent1, ...Array<ToolContent1>]
+  metadata?: { [x: string]: JsonValue }
+}
+
+export type SessionMessageIdle = {
+  id: SessionMessageID
+  metadata?: { [x: string]: JsonValue }
+  time: { created: number }
+  type: "idle"
+  outcome: "succeeded" | "failed" | "interrupted"
+  error?: SessionStructuredError
 }
 
 export type IntegrationInfo = {
@@ -3634,57 +3560,24 @@ export type IntegrationInfo = {
   experimental?: { status?: ConnectionStatus }
 }
 
-export type SessionEventDurable =
-  | SessionCreated
-  | SessionAgentSelected
-  | SessionModelSelected
-  | SessionMoved
-  | SessionRenamed
-  | SessionMetadataUpdated
-  | SessionPermissions
-  | SessionViewed
-  | SessionArchived
-  | SessionUnarchived
-  | SessionDeleted
-  | SessionForked
-  | SessionInboxDelivered
-  | SessionInboxEnqueued
-  | SessionInboxCancelled
-  | SessionInboxDeliveryChanged
-  | SessionExecutionStarted
-  | SessionExecutionSucceeded
-  | SessionExecutionFailed
-  | SessionExecutionInterrupted
-  | SessionInstructionsUpdated
-  | SessionSynthetic
-  | SessionSkillActivated
-  | SessionShellStarted
-  | SessionShellEnded
-  | SessionStepStarted
-  | SessionStepFirstToken
-  | SessionStepStreamed
-  | SessionStepEnded
-  | SessionStepFailed
-  | SessionTextStarted
-  | SessionTextEnded
-  | SessionReasoningStarted
-  | SessionReasoningEnded
-  | SessionFileGenerated
-  | SessionToolInputStarted
-  | SessionToolInputEnded
-  | SessionToolCalled
-  | SessionToolDurable
-  | SessionToolSuccess
-  | SessionToolFailed
-  | SessionRetryScheduled
-  | SessionCompactionStarted
-  | SessionCompactionEnded
-  | SessionCompactionFailed
-  | SessionRevertStaged
-  | SessionRevertCleared
-  | SessionRevertCommitted
-  | SessionUsageRecorded
-  | SessionMessageContentUpdated
+export type SessionMessageAssistantTool = {
+  type: "tool"
+  id: string
+  name: string
+  executed?: boolean
+  native?: SessionMessageNative
+  state:
+    | SessionMessageToolStateStreaming
+    | SessionMessageToolStateRunning
+    | SessionMessageToolStateCompleted
+    | SessionMessageToolStateError
+  time: { created: number; ran?: number; completed?: number }
+}
+
+export type SessionMessageCompaction =
+  | SessionMessageCompactionRunning
+  | SessionMessageCompactionCompleted
+  | SessionMessageCompactionFailed
 
 export type V2Event =
   | LocationShutdown
@@ -3799,6 +3692,132 @@ export type V2Event =
   | ExperimentalSpaceDeleted
   | V2EventRpc
   | V2EventServerConnected
+
+export type SessionMessageAssistantTool1 = {
+  type: "tool"
+  id: string
+  name: string
+  executed?: boolean
+  native?: SessionMessageNative1
+  state:
+    | SessionMessageToolStateStreaming
+    | SessionMessageToolStateRunning1
+    | SessionMessageToolStateCompleted1
+    | SessionMessageToolStateError1
+  time: { created: number; ran?: number; completed?: number }
+}
+
+export type SessionMessageAssistant = {
+  id: SessionMessageID
+  metadata?: { [x: string]: JsonValue }
+  time: { created: number; firstToken?: number; streamed?: number; completed?: number }
+  type: "assistant"
+  agent: AgentID
+  model: ModelRef
+  credentialID?: CredentialID
+  content: Array<
+    | SessionMessageAssistantText
+    | SessionMessageAssistantReasoning
+    | SessionMessageAssistantFile
+    | SessionMessageAssistantTool
+  >
+  snapshot?: { start?: SnapshotID; end?: SnapshotID; files?: Array<RelativePath> }
+  finish?: "stop" | "length" | "tool-calls" | "content-filter" | "error" | "unknown"
+  rawFinish?: string
+  native?: SessionMessageNative
+  cost?: MoneyUSD
+  tokens?: TokenUsageInfo
+  error?: SessionStructuredError
+  retry?: SessionMessageAssistantRetry
+}
+
+export type SessionMessageAssistantContentEncoded =
+  | SessionMessageAssistantText1
+  | SessionMessageAssistantReasoning1
+  | SessionMessageAssistantFile1
+  | SessionMessageAssistantTool1
+
+export type SessionMessageInfo =
+  | SessionMessageAgentSelected
+  | SessionMessageModelSelected
+  | SessionMessageLocationSwitched
+  | SessionMessageUser
+  | SessionMessageSynthetic
+  | SessionMessageSystem
+  | SessionMessageSkill
+  | SessionMessageShell
+  | SessionMessageAssistant
+  | SessionMessageCompaction
+  | SessionMessageIdle
+
+export type SessionMessageContentUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.message.content.updated"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: { sessionID: SessionID; messageID: SessionMessageID; content: Array<SessionMessageAssistantContentEncoded> }
+}
+
+export type SessionTransferData = { info: SessionInfo; messages: Array<SessionMessageInfo> }
+
+export type SessionMessagesResponse = {
+  data: Array<SessionMessageInfo>
+  cursor: { previous?: string | null; next?: string | null }
+}
+
+export type SessionEventDurable =
+  | SessionCreated
+  | SessionAgentSelected
+  | SessionModelSelected
+  | SessionMoved
+  | SessionRenamed
+  | SessionMetadataUpdated
+  | SessionPermissions
+  | SessionViewed
+  | SessionArchived
+  | SessionUnarchived
+  | SessionDeleted
+  | SessionForked
+  | SessionInboxDelivered
+  | SessionInboxEnqueued
+  | SessionInboxCancelled
+  | SessionInboxDeliveryChanged
+  | SessionExecutionStarted
+  | SessionExecutionSucceeded
+  | SessionExecutionFailed
+  | SessionExecutionInterrupted
+  | SessionInstructionsUpdated
+  | SessionSynthetic
+  | SessionSkillActivated
+  | SessionShellStarted
+  | SessionShellEnded
+  | SessionStepStarted
+  | SessionStepFirstToken
+  | SessionStepStreamed
+  | SessionStepEnded
+  | SessionStepFailed
+  | SessionTextStarted
+  | SessionTextEnded
+  | SessionReasoningStarted
+  | SessionReasoningEnded
+  | SessionFileGenerated
+  | SessionToolInputStarted
+  | SessionToolInputEnded
+  | SessionToolCalled
+  | SessionToolDurable
+  | SessionToolSuccess
+  | SessionToolFailed
+  | SessionRetryScheduled
+  | SessionCompactionStarted
+  | SessionCompactionEnded
+  | SessionCompactionFailed
+  | SessionRevertStaged
+  | SessionRevertCleared
+  | SessionRevertCommitted
+  | SessionUsageRecorded
+  | SessionMessageContentUpdated
 
 export type SessionLogItem = SessionEventDurable | EventLogSynced
 
@@ -4897,6 +4916,8 @@ export type ExperimentalGenerateImageInput = {
   readonly n?: number | undefined
   readonly aspect?: `${number}${":"}${number}` | undefined
   readonly resolution?: ("1K" | "2K" | "4K" | (string & {})) | undefined
+  readonly providerOptions?: { readonly [x: string]: JsonValue } | undefined
+  readonly mask?: { readonly data: string; readonly mime: string; readonly name?: string } | undefined
 }
 
 export type ExperimentalGenerateImageOutput = GenerateImageResponse["data"]
@@ -6056,6 +6077,22 @@ export type DebugLocationListOutput = Array<LocationPublicRef>
 export type DebugLocationEvictInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
 
 export type DebugLocationEvictOutput = void
+
+export type ExperimentalDebugAgentToolsInput = {
+  readonly agentID: string
+  readonly location?: { readonly directory?: string | undefined } | undefined
+}
+
+export type ExperimentalDebugAgentToolsOutput = { location: LocationPublicRef; data: { [x: string]: boolean } }
+
+export type ExperimentalDebugAgentExecuteToolInput = {
+  readonly agentID: string
+  readonly toolID: string
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly payload: { readonly [x: string]: JsonValue }
+}
+
+export type ExperimentalDebugAgentExecuteToolOutput = { location: LocationPublicRef; data: AgentToolResult }
 
 export type ExperimentalNexusRunInput = {
   readonly key: string

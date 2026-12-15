@@ -1053,6 +1053,14 @@ declare module "opencode:plugin" {
     permissions: PermissionRuleset
   }
 
+  export type AgentToolParams = Record<string, unknown>
+
+  export type AgentToolResult = {
+    output?: unknown
+    content: ToolContent[]
+    metadata?: Record<string, unknown> | null
+  }
+
   export type AgentUpdated = _Event1<"agent.updated", unknown>
 
   export type ApiLocationRef = {
@@ -1346,6 +1354,7 @@ declare module "opencode:plugin" {
   export type CommandUpdated = _Event1<"command.updated", unknown>
 
   export type ConfigAgentEncoded = {
+    name?: string
     model?: ConfigModelShort | {
       providerID: string
       model: string
@@ -1519,6 +1528,7 @@ declare module "opencode:plugin" {
       nexus_runtime?: boolean
       media_blob?: boolean
       session_asset?: boolean
+      kimi_weekly_quota_retry?: boolean
       artifacts?: boolean
       console_watches?: boolean
       model_promotions?: boolean
@@ -3643,6 +3653,16 @@ declare module "opencode:plugin" {
     sessionID: SessionID
   }>
 
+  export type SessionErrorConnectionFallbackRecovery = {
+    type: "connection-fallback"
+    integrationID: IntegrationID
+    previous: ConnectionInfo
+    promoted: ConnectionInfo
+    unavailableUntil: number
+  }
+
+  export type SessionErrorRecovery = SessionErrorConnectionFallbackRecovery
+
   export type SessionExecutionFailed = _Event2<"session.execution.failed", {
     sessionID: SessionID
     error: SessionStructuredError
@@ -4340,6 +4360,7 @@ declare module "opencode:plugin" {
       body: string
     }
     retryAfterMs?: number
+    recovery?: SessionErrorRecovery
   }
 
   export type SessionSynthetic = _Event2<"session.synthetic", {
@@ -5274,6 +5295,26 @@ declare module "opencode:plugin" {
           websearch?: false | ConfigWebSearchInfoEncoded | null
         }) => Promise<void>
       }
+      debug: {
+        agent: {
+          executeTool: (input: {
+            agentID: string
+            toolID: string
+            location?: { directory?: string }
+            payload: AgentToolParams
+          }) => Promise<{
+            location: LocationPublicRef
+            data: AgentToolResult
+          }>
+          tools: (input: {
+            agentID: string
+            location?: { directory?: string }
+          }) => Promise<{
+            location: LocationPublicRef
+            data: Record<string, boolean>
+          }>
+        }
+      }
       file: {
         unwatch: (input: {
           location?: { directory?: string }
@@ -5313,6 +5354,8 @@ declare module "opencode:plugin" {
           n?: number
           aspect?: GenerateImageAspect
           resolution?: GenerateImageResolution
+          providerOptions?: Record<string, unknown>
+          mask?: GenerateFile
         }) => Promise<GenerateImageResult>
         speech: (input: {
           model: ModelRef
