@@ -521,7 +521,7 @@ export const makeFactory = Effect.fn("PluginHost.makeFactory")(function* (plugin
         }),
     },
     permission: {
-      hook: (name, callback) => hooks.register("permission", name, callback),
+      hook: (name, callback, options) => hooks.register("permission", name, callback, options),
       // Pending permissions live in memory, so a Location that isn't loaded has none.
       list: (input) =>
         sessionPermissions(
