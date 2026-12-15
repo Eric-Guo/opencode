@@ -50,7 +50,8 @@ export default Runtime.handler(
   }),
 )
 
-const ToolParams = Schema.Record(Schema.String, Schema.declare<JsonValue>(Schema.is(Schema.Json)))
+const isJson = Schema.is(Schema.Json)
+const ToolParams = Schema.Record(Schema.String, Schema.declare((value): value is JsonValue => isJson(value)))
 const decodeParams = Schema.decodeUnknownOption(Schema.fromJsonString(ToolParams))
 
 function parseToolParams(input?: string) {
