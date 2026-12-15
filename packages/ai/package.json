@@ -150,6 +150,7 @@
     "./providers/vercel-ai-gateway/images": "./src/providers/vercel-ai-gateway/images.ts",
     "./providers/vercel-ai-gateway/messages": "./src/providers/vercel-ai-gateway/messages.ts",
     "./providers/vercel-ai-gateway/responses": "./src/providers/vercel-ai-gateway/responses.ts",
+    "./providers/vipai/images": "./src/providers/vipai/images.ts",
     "./providers/volcengine": "./src/providers/volcengine.ts",
     "./providers/volcengine/videos": "./src/providers/volcengine/videos.ts",
     "./providers/xai": "./src/providers/xai.ts",
