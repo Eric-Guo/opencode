@@ -820,6 +820,7 @@ async fn google_images_inputs_options_candidates_thoughts_safety_and_declines() 
                     seed: Some(42),
                     thinking_level: Some("HIGH".into()),
                     include_thoughts: Some(true),
+                    ..Default::default()
                 })
                 .http(
                     HttpOptions::default()
