@@ -157,7 +157,7 @@ export function serverOptions(options: Options): ServerOptions {
     app: options.app,
     password: options.password,
     cors: options.cors,
-    fs: { filewatcher: false },
+    fs: { filewatcher: false, createDirectories: false },
     // Durable event history is how a turn orphaned by eviction is recovered:
     // the boot-time resume replays it. A runtime that dies without teardown
     // cannot opt out of it, so this is not exposed as an option.
