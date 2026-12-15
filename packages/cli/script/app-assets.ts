@@ -8,11 +8,17 @@ import { collectFiles } from "./files"
 const DEFAULT_WEB_DIR = path.resolve(import.meta.dirname, "../../desktop/target/web")
 const REQUIRED_WEB_ASSETS = ["index.html", "boot.js", "app.js", "app_bg.wasm"] as const
 
-export async function buildAppArchive(channel: string, _version: string, options?: { skipBuild?: boolean }) {
+export async function buildAppArchive(channel: string, version: string, options?: { skipBuild?: boolean }) {
   if (options?.skipBuild) return AppArchive.encode([])
   const explicit = process.env.OPENCODE_WEB_DIR?.trim()
   const root = explicit ? path.resolve(explicit) : DEFAULT_WEB_DIR
+  // A TypeScript-only checkout can build the same web archive as Electron.
+  // Explicit Rune paths and incomplete bundles must still report errors.
   if (!existsSync(root)) {
+    if (!explicit) {
+      const { buildTypeScriptAppArchive } = await import("./typescript-app")
+      return buildTypeScriptAppArchive(channel, version)
+    }
     throw new Error(
       `Rune Web bundle not found at ${root}. Build packages/desktop/apps/web (cd packages/desktop && pwsh scripts/web.ps1 -NoServe), set OPENCODE_WEB_DIR, or pass --skip-web-ui for a headless build.`,
     )

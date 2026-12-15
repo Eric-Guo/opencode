@@ -4,10 +4,10 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { promisify } from "node:util"
 import { brotliCompress, constants } from "node:zlib"
-import { AppArchive } from "../../cli/src/app-archive"
-import { collectFiles } from "../../cli/script/files"
+import { AppArchive } from "../src/app-archive"
+import { collectFiles } from "./files"
 
-export async function buildAppArchive(channel: string, version: string) {
+export async function buildTypeScriptAppArchive(channel: string, version: string) {
   // Turbo can build the web app while the desktop or CLI builds its embedded copy.
   const directory = await mkdtemp(path.join(tmpdir(), "opencode-app-"))
 
