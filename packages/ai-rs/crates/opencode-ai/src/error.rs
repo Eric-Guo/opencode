@@ -449,6 +449,12 @@ impl AiError {
         matches!(self.0.reason, AiErrorReason::ContextOverflow)
     }
 
+    /// Kimi quota window (`weekly` or `5-hour`) or `concurrency` for a temporary throttle.
+    pub fn kimi_limit(&self) -> Option<&'static str> {
+        crate::classify::kimi_limit(self.message())
+            .or_else(|| self.body().and_then(crate::classify::kimi_limit))
+    }
+
     /// Whether the failure is a rate-limit throttle.
     pub fn is_rate_limit(&self) -> bool {
         matches!(self.0.reason, AiErrorReason::RateLimit { .. })
