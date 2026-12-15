@@ -86,7 +86,9 @@ fn role(spec: &Spec, index: Messages<'_>, blocked: &HashSet<&str>, reveal: bool)
                     let asks = ToolKind::of_ignore_ascii_case(&tool.name) == ToolKind::Question;
                     if asks || blocked.contains(tool.id.as_str()) { Role::Shown } else { Role::Hidden }
                 }
-                SessionMessageAssistantContentItem::Text(_) => Role::Shown,
+                SessionMessageAssistantContentItem::Text(_) | SessionMessageAssistantContentItem::File(_) => {
+                    Role::Shown
+                }
                 SessionMessageAssistantContentItem::Reasoning(part) if !thinks(part) => Role::Skip,
                 _ => Role::Hidden,
             }

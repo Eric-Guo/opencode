@@ -2923,7 +2923,7 @@ fn shape(message: &SessionMessageInfo) -> u64 {
     match message {
         SessionMessageInfo::Assistant(assistant) => {
             let (mut texts, mut reasonings) = (0usize, 0usize);
-            for item in &assistant.content {
+            for (index, item) in assistant.content.iter().enumerate() {
                 match item {
                     SessionMessageAssistantContentItem::Text(text) => {
                         texts += 1;
@@ -2942,7 +2942,8 @@ fn shape(message: &SessionMessageInfo) -> u64 {
                     SessionMessageAssistantContentItem::Tool(tool) => {
                         (2u8, &tool.id, &tool.name, grouping::delegation(tool)).hash(&mut hasher)
                     }
-                    SessionMessageAssistantContentItem::File(_) | SessionMessageAssistantContentItem::Unknown(_) => {}
+                    SessionMessageAssistantContentItem::File(file) => (3u8, index, &file.id).hash(&mut hasher),
+                    SessionMessageAssistantContentItem::Unknown(_) => {}
                 }
             }
             (terminal(assistant), assistant.retry.is_some(), assistant.error.as_ref().map(error)).hash(&mut hasher);
@@ -3056,13 +3057,13 @@ impl Context<'_> {
     }
 }
 
-/// A part of an assistant message: a text or a reasoning by its ordinal among its kind, a tool by its place in the
-/// content.
+/// Text and reasoning use their ordinal among their kind. Tools and files use their position in the content.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Part {
     Text(usize),
     Reasoning(usize),
     Tool(usize),
+    File(usize),
 }
 
 impl Part {
@@ -3073,6 +3074,12 @@ impl Part {
                     .content
                     .get(*index)
                     .filter(|item| matches!(item, SessionMessageAssistantContentItem::Tool(_)));
+            }
+            Self::File(index) => {
+                return message
+                    .content
+                    .get(*index)
+                    .filter(|item| matches!(item, SessionMessageAssistantContentItem::File(_)));
             }
             Self::Text(ordinal) => (true, *ordinal),
             Self::Reasoning(ordinal) => (false, *ordinal),
@@ -3269,9 +3276,8 @@ pub fn reduce(messages: Messages<'_>, turn_tokens: bool) -> Vec<Spec> {
                     Part::Reasoning(reasonings - 1)
                 }
                 SessionMessageAssistantContentItem::Tool(_) => Part::Tool(index),
-                SessionMessageAssistantContentItem::File(_) | SessionMessageAssistantContentItem::Unknown(_) => {
-                    continue;
-                }
+                SessionMessageAssistantContentItem::File(_) => Part::File(index),
+                SessionMessageAssistantContentItem::Unknown(_) => continue,
             };
             rows.push(Spec::Part { message: key, part });
         }
@@ -3316,6 +3322,7 @@ enum Body {
     Group(grouping::GroupView),
     User(user::User),
     Text(assistant::TextPart),
+    File(assistant::FilePart),
     Reasoning(reasoning::Reasoning),
     Tool(tools::dispatch::Tool),
     Footer(footer::Footer),
@@ -3356,6 +3363,7 @@ impl Row {
             Body::Group(view) => view.restyle(cx),
             Body::User(view) => view.restyle(cx),
             Body::Text(view) => view.restyle(cx),
+            Body::File(view) => view.restyle(cx),
             Body::Reasoning(view) => view.restyle(cx),
             Body::Tool(view) => view.restyle(cx),
             Body::Footer(view) => view.restyle(cx),
@@ -3404,6 +3412,13 @@ impl Row {
                     && let Some(SessionMessageAssistantContentItem::Text(text)) = part.resolve(assistant)
                 {
                     view.update(cx, assistant, ordinal, text);
+                }
+            }
+            (Body::File(view), Spec::Part { message, part }) => {
+                if let Some(assistant) = cx.assistant(*message)
+                    && let Some(SessionMessageAssistantContentItem::File(file)) = part.resolve(assistant)
+                {
+                    view.update(cx, file);
                 }
             }
             (Body::Reasoning(view), Spec::Part { message, part }) => {
@@ -3469,6 +3484,7 @@ impl Body {
             Spec::CompactionQueued(_) => Body::Queued(compaction::Queued::new(cx)),
             Spec::Part { part, .. } => match part {
                 Part::Text(_) => Body::Text(assistant::TextPart::new(cx)),
+                Part::File(_) => Body::File(assistant::FilePart::new(cx)),
                 Part::Reasoning(_) => Body::Reasoning(reasoning::Reasoning::new(cx)),
                 Part::Tool(_) => Body::Tool(tools::dispatch::Tool::new(cx)),
             },
@@ -3484,6 +3500,7 @@ impl Body {
             Body::Group(view) => view.root(),
             Body::User(view) => view.root(),
             Body::Text(view) => view.root(),
+            Body::File(view) => view.root(),
             Body::Reasoning(view) => view.root(),
             Body::Tool(view) => view.root(),
             Body::Footer(view) => view.root(),

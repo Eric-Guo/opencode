@@ -15,8 +15,8 @@ graduated (X02-new-designs-graduated). A `cli.json` that still names `experiment
 written unchanged, and either value has no effect. Each verbosity level moves one step
 (`crates/tui/src/routes/session/grouping.rs`):
 
-- **Low is Quiet** (`crates/tui/src/routes/session/quiet.rs`). The transcript shows the prose: prompts, the user's own
-  commands and skills, the replies' text, questions, calls that wait on a permission request, errors, retries,
+- **Low is Quiet** (`crates/tui/src/routes/session/quiet.rs`). The transcript shows prompts, the user's own
+  commands and skills, reply text and generated files, questions, calls awaiting permission, errors, retries,
   interruptions, compactions and model switches. The thoughts, calls, agent reports and instructions between them are
   hidden, and so are the footers, except that an error or a retry keeps its notice and an interruption keeps an
   `Interrupted` row. While the session or its background work runs, the newest reply ends in a live line driven by the
