@@ -133,6 +133,7 @@ type StreamEventFactoryKey =
   | "toolCall"
   | "toolCallText"
   | "toolResult"
+  | "file"
   | "media"
   | "stepFinish"
   | "finish"
