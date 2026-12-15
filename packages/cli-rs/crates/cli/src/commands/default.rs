@@ -182,9 +182,11 @@ mod tests {
     fn storage_key_separates_explicit_servers_but_not_the_service() {
         let state = opencode_util::temp::tempdir().unwrap();
         let local = "http://127.0.0.1:49374";
-        std::fs::write(state.path().join("service.json"), json!({ "url": local, "pid": 1 }).to_string()).unwrap();
+        std::fs::write(state.path().join("service-eric_dev.json"), json!({ "url": local, "pid": 1 }).to_string())
+            .unwrap();
         let key = |server: &str| super::storage_key(state.path(), "dev", server);
         assert_eq!(key(&format!("{local}/")), None);
+        assert!(super::storage_key(state.path(), "latest", local).is_some());
         let first = key("https://EXAMPLE.com:443/first/");
         // `Hash.sha256(url.origin + pathname)` as TypeScript names the file.
         assert_eq!(first, Some(opencode_util::hash::sha256_hex(b"https://example.com/first")));
