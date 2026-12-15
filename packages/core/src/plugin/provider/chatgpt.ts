@@ -333,7 +333,7 @@ export const ChatGPTPlugin = define({
       })
     })
     yield* ctx.model.transform((models) => {
-      for (const model of models.list(providerID)) {
+      for (const model of models.read.list(providerID)) {
         models.update(model.providerID, model.id, (draft) => {
           if (!chatgpt) return
           // The account can offer speeds absent from the plan list. They share the base model's modalities.

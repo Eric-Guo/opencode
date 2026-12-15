@@ -43,7 +43,7 @@ export const PersistentPlugin = define({
   effect: Effect.fn(function* (ctx) {
     // Older catalogs predate API-specific effort support. Keep the original OpenAI picker until they refresh.
     yield* ctx.model.transform((models) => {
-      for (const model of models.list(Provider.ID.openai)) {
+      for (const model of models.read.list(Provider.ID.openai)) {
         if ((model.modelID ?? model.id) !== "gpt-6.3-astra" || model.variants.some((v) => v.id === "persistent"))
           continue
         const specifier = model.package ?? models.provider.get(model.providerID)?.provider.package
