@@ -26,6 +26,13 @@ export type Inventory = {
   readonly tools: ReadonlyArray<Tool | Namespace>
 }
 
+export function paths(items: Inventory["tools"], prefix = ""): ReadonlyArray<string> {
+  return items.flatMap((item) => {
+    const path = prefix ? `${prefix}.${item.name}` : item.name
+    return item.type === "tool" ? [path] : paths(item.tools, path)
+  })
+}
+
 const Path = Schema.Array(Schema.String)
 const Block = Schema.Union([
   Schema.TaggedStruct("tool", { path: Path, text: Schema.String }),
