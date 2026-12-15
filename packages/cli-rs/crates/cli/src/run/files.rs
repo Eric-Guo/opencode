@@ -1,10 +1,11 @@
-//! `run -f` inlines text in the prompt and attaches other files as data URLs.
+//! `run -f` prepares prompt attachments. Generated files go under the client's data directory.
 
-use std::io::Read;
+use std::fs;
+use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
 use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
+use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
 use opencode_util::path::Flavor;
 
 const ATTACH_FILE_MAX_BYTES: u64 = 10 * 1024 * 1024;
@@ -16,6 +17,32 @@ pub enum Prepared {
     Text(String),
     /// A `files` attachment: the data URL and the file name.
     Attachment { uri: String, name: String },
+}
+
+/// Save a model's inline file locally, even when the session belongs to a remote server.
+pub fn save_generated(data: &Path, session: &str, filename: &str, url: &str) -> io::Result<PathBuf> {
+    let name = Flavor::NATIVE.basename(filename);
+    for segment in [session, name] {
+        if Path::new(segment).file_name() != Some(segment.as_ref()) || segment.contains(char::is_control) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid generated file path"));
+        }
+    }
+    let (_, payload) =
+        url.split_once(',').ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid data URL"))?;
+    let bytes = STANDARD_NO_PAD
+        .decode(payload.trim().trim_end_matches('='))
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    let directory = data.join("generated").join(session);
+    fs::create_dir_all(&directory)?;
+    let file = directory.join(name);
+    // Replace a prior result without following an existing symlink or exposing a partial file.
+    let temp = directory.join(format!(".{}.tmp", opencode_local::id::v4()));
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    opencode_util::busy::replace(&file, &temp, &options, &bytes)?;
+    Ok(file)
 }
 
 /// Reads `input`, relative to `root`. The errors are the TS messages.
@@ -94,6 +121,41 @@ fn is_binary(bytes: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generated_files_use_the_basename_and_preserve_binary_content() {
+        let data = opencode_util::temp::tempdir().unwrap();
+        let save = |name, url| save_generated(data.path(), "ses_a", name, url);
+        let file = save("../images/test.png", "data:image/png;base64,AP8=").unwrap();
+        assert_eq!(file, data.path().join("generated/ses_a/test.png"));
+        assert_eq!(fs::read(&file).unwrap(), [0, 255]);
+        save("test.png", "data:image/png;base64,QQ").unwrap();
+        assert!(save("test.png", "data:image/png;base64,%%").is_err());
+        assert_eq!(fs::read(&file).unwrap(), b"A");
+    }
+
+    #[test]
+    fn generated_files_stay_in_the_session_directory() {
+        let data = opencode_util::temp::tempdir().unwrap();
+        for (session, name) in [("ses_a/../b", "pic"), ("..", "pic"), ("ses_a", ".."), ("ses_a", "a\nb")] {
+            assert!(save_generated(data.path(), session, name, "data:image/png;base64,QQ==").is_err());
+        }
+        assert!(!data.path().join("generated").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn generated_files_replace_symlinks_without_writing_to_their_targets() {
+        let data = opencode_util::temp::tempdir().unwrap();
+        let directory = data.path().join("generated/ses_a");
+        fs::create_dir_all(&directory).unwrap();
+        let other = data.path().join("other");
+        fs::write(&other, "untouched").unwrap();
+        std::os::unix::fs::symlink(&other, directory.join("pic")).unwrap();
+        let file = save_generated(data.path(), "ses_a", "pic", "data:image/png;base64,QQ==").unwrap();
+        assert_eq!(fs::read(file).unwrap(), b"A");
+        assert_eq!(fs::read(other).unwrap(), b"untouched");
+    }
 
     #[test]
     fn types_follow_mime_types() {

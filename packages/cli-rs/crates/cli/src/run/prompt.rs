@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
 
-use super::files::Prepared;
+use super::files::{self, Prepared};
 use super::ui;
 
 const QUESTION_CANCELLED_FEEDBACK: &str = "This non-interactive run cannot ask the user questions, so the question was cancelled. Continue without an answer; make reasonable assumptions and state them.";
@@ -197,7 +197,7 @@ impl Run {
             return Ok(());
         };
         self.phase.set(Phase::Settled);
-        self.render.reconcile(&settled.messages);
+        self.render.reconcile(&settled.messages)?;
         if let Some(error) = final_error(&settled, self.failure.borrow().clone(), &self.outcomes.borrow()) {
             self.input.exit.set(1);
             self.render.error(&error);
@@ -446,8 +446,13 @@ impl Run {
                     self.outcomes.borrow_mut().push(terminal);
                 }
             }
-            if self.promoted.get() && self.phase.get() == Phase::Running {
-                self.render.event(&event);
+            if self.promoted.get()
+                && self.phase.get() == Phase::Running
+                && let Err(message) = self.render.event(&event)
+            {
+                // A local write error must not strand the session's permission or form requests.
+                self.input.exit.set(1);
+                ui::error(&message);
             }
         }
     }
@@ -983,6 +988,28 @@ impl Renderer {
         self.write_line(is_text, &line);
     }
 
+    fn generated_file(&self, file: &Value, message: &str, timestamp: &Value) -> Result<(), String> {
+        let id = text(&file["id"]);
+        if self.printed.borrow_mut().insert(key(&["file", message, id]), String::new()).is_some() {
+            return Ok(());
+        }
+        if self.json {
+            let part = json_object! { ..file.clone(), "sessionID": self.session_id, "messageID": message };
+            self.emit("file", timestamp, json_object! { "part": move part });
+            return Ok(());
+        }
+        let url = text(&file["url"]);
+        if !url.starts_with("data:") {
+            return crate::output::print(&format!("{}\n", terminal_text(url))).map_err(|error| error.to_string());
+        }
+        let name = file["filename"].as_str().unwrap_or(id);
+        let path = opencode_local::paths::Paths::from_env()
+            .and_then(|paths| files::save_generated(&paths.data, &self.session_id, name, url))
+            .map_err(|error| format!("Cannot save generated file {name}: {error}"))?;
+        crate::output::print(&format!("{}\n", terminal_text(&path.to_string_lossy())))
+            .map_err(|error| error.to_string())
+    }
+
     /// `item` is a `SessionMessageAssistantTool` whose state is completed or error.
     fn tool(
         &self,
@@ -1059,7 +1086,7 @@ impl Renderer {
         )]);
     }
 
-    fn event(&self, event: &Value) {
+    fn event(&self, event: &Value) -> Result<(), String> {
         let kind = text(&event["type"]);
         let data = &event["data"];
         let time = event_time(event);
@@ -1076,7 +1103,7 @@ impl Renderer {
                 self.drop_held(message);
                 let retry = json_object! { "messageID"?: data.get("assistantMessageID"), "attempt"?: data.get("attempt"), "nextRetryAt"?: data.get("at"), "error"?: data.get("error") };
                 if self.emit("retry", &time, retry) {
-                    return;
+                    return Ok(());
                 }
                 ui::println(&[
                     &format!("{}!", ui::TEXT_WARNING_BOLD),
@@ -1105,6 +1132,7 @@ impl Renderer {
                 self.step("step-finish", &time, part_id(text(&event["id"])), message, rest);
                 self.flush(message);
             }
+            "session.file.generated" => self.generated_file(&data["file"], message, &time)?,
             "session.text.started" | "session.reasoning.started" => {
                 let kind = if kind == "session.text.started" { "text" } else { "reasoning" };
                 self.starts
@@ -1149,7 +1177,7 @@ impl Renderer {
             }
             "session.tool.input.delta" | "session.tool.input.ended" | "session.tool.progress" => {
                 let mut tools = self.tools.borrow_mut();
-                let Some(current) = tools.get_mut(&key(&[message, text(&data["id"])])) else { return };
+                let Some(current) = tools.get_mut(&key(&[message, text(&data["id"])])) else { return Ok(()) };
                 match kind {
                     "session.tool.input.delta" => {
                         current.raw = Some(current.raw.take().unwrap_or_default() + text(&data["delta"]));
@@ -1161,6 +1189,7 @@ impl Renderer {
             "session.tool.success" | "session.tool.failed" => self.tool_ended(event, message, time),
             _ => {}
         }
+        Ok(())
     }
 
     fn tool_ended(&self, event: &Value, message: &str, time: Value) {
@@ -1204,7 +1233,7 @@ impl Renderer {
         self.tool(current.id, message, &item, metadata, &time, mode);
     }
 
-    fn reconcile(&self, messages: &[Value]) {
+    fn reconcile(&self, messages: &[Value]) -> Result<(), String> {
         let ran_local = |item: &Value| {
             item["type"] == "tool"
                 && item["executed"] != true
@@ -1234,6 +1263,10 @@ impl Renderer {
             let (mut texts, mut reasonings) = (0u64, 0u64);
             for item in &content[..kept_count] {
                 let kind = text(&item["type"]);
+                if kind == "file" {
+                    self.generated_file(item, message_id, &timestamp)?;
+                    continue;
+                }
                 if kind == "tool" {
                     let status = text(&item["state"]["status"]);
                     if status == "streaming" || status == "running" {
@@ -1270,6 +1303,7 @@ impl Renderer {
             self.flush(message_id);
         }
         self.flush_all();
+        Ok(())
     }
 
     fn render_tool(&self, part: &Value) {
