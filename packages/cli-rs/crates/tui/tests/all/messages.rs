@@ -820,6 +820,65 @@ fn a_click_on_the_background_hint_needs_the_release_on_the_hint() {
 }
 
 #[test]
+fn generated_files_in_history_and_live_updates_keep_their_order_and_show_once() {
+    let file = json!({ "type": "file", "id": "report", "filename": "report.pdf", "mime": "application/pdf", "url": "https://example.com/report" });
+    let messages = vec![
+        assistant("msg_1", 1000, json!([file])),
+        assistant("msg_2", 2000, json!([{ "type": "text", "text": "Here you go" }])),
+    ];
+    let h = open(30, session(json!({})), messages, vec![], folding("low"));
+    let screen = h.wait_for("Here you go");
+    in_order(&screen, &["Generated file: report.pdf", "Here you go"]);
+
+    let send = |seq, message, file| {
+        h.apply("session.file.generated", seq, json!({ "sessionID": ID, "assistantMessageID": message, "file": file }));
+    };
+    send(1, "msg_1", file.clone());
+    send(2, "msg_2", file.clone());
+    send(3, "msg_2", file);
+    send(
+        4,
+        "msg_2",
+        json!({ "type": "file", "id": "audio", "mime": "audio/wav", "url": "data:audio/wav;base64,AAAA" }),
+    );
+    let screen = h.wait_for("Generated file: audio/wav");
+    assert_eq!(screen.matches("Generated file: report.pdf").count(), 2, "{screen}");
+    let reply = screen.split_once("Here you go").unwrap().1;
+    in_order(reply, &["Generated file: report.pdf", "Generated file: audio/wav"]);
+    assert!(!screen.contains("example.com") && !screen.contains("base64"), "{screen}");
+}
+
+#[test]
+fn generated_images_preview_inline_and_keep_the_label_on_decode_failure() {
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
+    let image = |id: &str, data: &str| {
+        json!({
+            "type": "file", "id": id, "mime": "image/png", "filename": id,
+            "url": format!("data:image/png;base64,{data}"),
+        })
+    };
+    let parts = json!([
+        { "type": "text", "text": "First picture" },
+        image("ready.png", png),
+        image("broken.png", "bm90IGFuIGltYWdl"),
+        { "type": "file", "id": "remote", "mime": "image/png", "filename": "remote.png", "url": "https://example.com/a.png" },
+    ]);
+    let h = open(42, session(json!({})), vec![assistant("msg_1", 1000, parts)], vec![], Info::default());
+    let screen = h.wait_for_all(&[
+        "First picture",
+        "Generated file: ready.png",
+        "Generated file: broken.png",
+        "Generated file: remote.png",
+    ]);
+    // The PNG is one opaque red pixel, rendered through OpenTUI's text fallback.
+    let red = opentui::prelude::Color::rgb(255, 0, 0);
+    assert!(h.app.render().cells.iter().any(|cell| cell.fg == red || cell.bg == red), "{screen}");
+    assert!(h.row("ready.png") >= h.row("First picture") + 6, "{screen}");
+    assert_eq!(h.row("broken.png") - h.row("ready.png"), 2, "{screen}");
+    assert_eq!(h.row("remote.png") - h.row("broken.png"), 2, "{screen}");
+}
+
+#[test]
 fn image_previews_show_three_and_count_the_rest() {
     let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
     let image = |name: &str, data: &str| json!({ "data": data, "mime": "image/png", "name": name, "source": { "type": "inline" } });

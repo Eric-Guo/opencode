@@ -665,6 +665,58 @@ async fn a_transcript_refresh_keeps_the_reply_that_streamed_meanwhile() {
     }
 }
 
+#[tokio::test(flavor = "local")]
+async fn a_refresh_merges_a_live_generated_file_by_id() {
+    let file = json!({ "type": "file", "id": "portrait", "mime": "image/png", "url": "data:image/png;base64,AAAA" });
+    for content in [json!([]), json!([file])] {
+        let (data, release) = held("/api/session/ses_m/message");
+        let read = tokio::spawn(data.message_sync(&id("ses_m")));
+        settle().await;
+        emit(
+            &data,
+            streamed(
+                "session.step.started",
+                "evt_step",
+                json!({ "agent": "build", "model": { "providerID": "p", "id": "m" }, "started": 2 }),
+            ),
+        );
+        emit(&data, streamed("session.file.generated", "evt_file", json!({ "file": file })));
+        release.resolve(json!([{
+            "id": "msg_a", "type": "assistant", "agent": "build", "model": { "providerID": "p", "id": "m" },
+            "content": content, "time": { "created": 2 },
+        }]));
+        read.await.unwrap().unwrap();
+        data.read(|state| {
+            let message = serde_json::to_value(state.message(&id("ses_m"), "msg_a")).unwrap();
+            assert_eq!(message["content"], json!([file]));
+        });
+    }
+}
+
+#[tokio::test(flavor = "local")]
+async fn generated_files_survive_a_reconnect_and_replay_once() {
+    let file = json!({ "type": "file", "id": "portrait", "mime": "image/png", "url": "data:image/png;base64,AAAA" });
+    for content in [json!([]), json!([file])] {
+        let (data, release) = held("/api/session/ses_m/message");
+        data.apply(vec![connected()]);
+        let generated = streamed("session.file.generated", "evt_file", json!({ "file": file }));
+        emit(&data, generated.clone());
+        // Refresh after reconnect. A repeat on the new stream may race a stale or current page.
+        data.apply(vec![connected()]);
+        let read = data.message_sync(&id("ses_m"));
+        emit(&data, generated);
+        release.resolve(json!([{
+            "id": "msg_a", "type": "assistant", "agent": "build", "model": { "providerID": "p", "id": "m" },
+            "content": content, "time": { "created": 2 },
+        }]));
+        read.await.unwrap();
+        data.read(|state| {
+            let message = serde_json::to_value(state.message(&id("ses_m"), "msg_a")).unwrap();
+            assert_eq!(message["content"], json!([file]));
+        });
+    }
+}
+
 /// An older page read from a cursor that a latest-page refresh replaced is not stitched onto the
 /// new list: the load starts again from the new cursor, so no message goes missing.
 #[tokio::test(flavor = "local")]
