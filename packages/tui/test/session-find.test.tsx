@@ -333,7 +333,7 @@ test("Find highlights prompts and markdown, moves between matches, and clears on
     id: "evt_find_stream",
     created: 100,
     type: "session.text.delta",
-    data: { sessionID, assistantMessageID: "message-01a", ordinal: 0, delta: "\n\n```sh\necho typescript\n```" },
+    data: { sessionID, assistantMessageID: "message-01a", ordinal: 0, delta: "\n\n```js\nconst typescript = 1\n```" },
   })
   await waitForHighlightedFrame(
     app,
