@@ -1220,6 +1220,19 @@ impl State {
         self.edit_fragment(&data.session_id, &data.assistant_message_id, part, 0.0, FragmentUpdate::Ended(&data.text));
     }
 
+    pub(crate) fn on_file_generated(&mut self, data: &SessionFileGeneratedData) {
+        self.edit_assistant(&data.session_id, &data.assistant_message_id, |assistant| {
+            if assistant
+                .content
+                .iter()
+                .any(|part| matches!(part, SessionMessageAssistantContentItem::File(file) if file.id == data.file.id))
+            {
+                return;
+            }
+            assistant.content.push(SessionMessageAssistantContentItem::File(data.file.clone()));
+        });
+    }
+
     pub(crate) fn on_reasoning_started(&mut self, event: &SessionReasoningStarted) {
         let data = &event.data;
         let part = StreamPart::Reasoning(data.ordinal);
