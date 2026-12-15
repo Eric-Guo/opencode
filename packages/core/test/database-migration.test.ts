@@ -4,7 +4,7 @@ import { fileURLToPath } from "url"
 import path from "path"
 import { SqliteClient } from "@effect/sql-sqlite-bun"
 import { EffectDrizzleSqlite } from "@opencode/core/database/drizzle"
-import { Deferred, Effect, Fiber, Layer } from "effect"
+import { Cause, Deferred, Effect, Fiber, Layer, Schema } from "effect"
 import { Reactivity } from "effect/reactivity"
 import { SqlClient, Statement } from "effect/sql"
 import { sql } from "drizzle-orm"
@@ -35,6 +35,9 @@ import automationTimeout from "@opencode/core/database/migration/20261210063519_
 import sessionAssetMigration from "@opencode/core/database/migration/20261211112203_session_asset"
 import clearEnvSecretMigration from "@opencode/core/database/migration/20261220221803_clear_env_secret"
 import { Global } from "@opencode/util/global"
+import loosePsylocke from "@opencode/core/database/migration/20260804233008_loose_psylocke"
+import repairV2ForeignKeys from "@opencode/core/database/migration/20260808090000_repair_v2_foreign_keys"
+import { SessionMessage } from "@opencode/core/session/message"
 
 const run = <A, E>(
   effect: Effect.Effect<A, E, SqlClient.SqlClient | Global.Service>,
@@ -161,6 +164,15 @@ describe("DatabaseMigration", () => {
         { concurrency: "unbounded" },
       ).pipe(Effect.provideService(Global.Service, Global.make({ data: tmp.path }))),
     )
+    expect(
+      await Effect.runPromise(
+        Database.Service.use((service) => service.db.get<{ foreign_keys: number }>(sql`PRAGMA foreign_keys`)).pipe(
+          Effect.provide(Database.layer({ path: filename })),
+          Effect.scoped,
+          Effect.provideService(Global.Service, Global.make({ data: tmp.path })),
+        ),
+      ),
+    ).toEqual({ foreign_keys: 1 })
   })
 
   test("bootstraps distinct databases without waiting on each other's lock", async () => {
@@ -462,25 +474,91 @@ describe("DatabaseMigration", () => {
     )
   })
 
-  test("rejects previous V2 databases with V1-only session history", async () => {
+  test.each([false, true])("converts mixed previous V2 history with foreign keys %s", async (foreignKeys) => {
     await run(
       Effect.gen(function* () {
         const db = yield* makeDb
-        yield* db.run(sql`CREATE TABLE migration (id text PRIMARY KEY, time_completed integer NOT NULL)`)
-        yield* db.run(sql`
-          INSERT INTO migration (id, time_completed)
-          VALUES ('20260730195856_optional_session_title', 1)
-        `)
-        yield* db.run(sql`CREATE TABLE session (id text PRIMARY KEY)`)
-        yield* db.run(sql`CREATE TABLE session_message (id text PRIMARY KEY, session_id text NOT NULL)`)
-        yield* db.run(sql`CREATE TABLE message (id text PRIMARY KEY, session_id text NOT NULL)`)
-        yield* db.run(sql`INSERT INTO session VALUES ('session')`)
-        yield* db.run(sql`INSERT INTO message VALUES ('message', 'session')`)
+        yield* previousV2Database(db)
+        yield* db.run(`PRAGMA foreign_keys = ${foreignKeys ? "ON" : "OFF"}`)
+        const legacy = yield* db.get(sql`PRAGMA legacy_alter_table`)
+        const messages = yield* db.all(sql`SELECT * FROM message ORDER BY id`)
+        const parts = yield* db.all(sql`SELECT * FROM part ORDER BY id`)
+        const canonical = yield* db.all(sql`SELECT * FROM session_message`)
+        const events = yield* db.all(sql`SELECT * FROM event`)
+        const instructions = yield* db.all(sql`SELECT * FROM instruction_state`)
 
-        expect((yield* Effect.exit(DatabaseMigration.applyOnly(db, [previousV2Migration])))._tag).toBe("Failure")
+        yield* DatabaseMigration.apply(db)
+        yield* DatabaseMigration.apply(db)
+
+        expect(yield* db.get(sql`PRAGMA legacy_alter_table`)).toEqual(legacy)
+        expect(yield* db.all(sql`PRAGMA foreign_key_check`)).toEqual([])
+        expect(yield* db.all(sql`SELECT * FROM message ORDER BY id`)).toEqual(messages)
+        expect(yield* db.all(sql`SELECT * FROM part ORDER BY id`)).toEqual(parts)
+        expect(yield* db.all(sql`SELECT * FROM session_message WHERE session_id = 'ses_v2'`)).toEqual(canonical)
+        expect(yield* db.all(sql`SELECT * FROM event`)).toEqual(events)
+        expect(yield* db.all(sql`SELECT * FROM instruction_state`)).toEqual(instructions)
+        expect(
+          yield* db.get(sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'session_pending'`),
+        ).toBeUndefined()
+        expect(yield* db.all(sql`SELECT aggregate_id, seq FROM event_sequence ORDER BY aggregate_id`)).toEqual([
+          { aggregate_id: "ses_legacy", seq: 20 },
+          { aggregate_id: "ses_v2", seq: 41 },
+        ])
+        expect(yield* db.all(sql`SELECT id, time_updated, resume_attempts FROM session_v2 ORDER BY id`)).toEqual([
+          { id: "ses_empty", time_updated: 2, resume_attempts: 0 },
+          { id: "ses_legacy", time_updated: 2, resume_attempts: 0 },
+          { id: "ses_v2", time_updated: 2, resume_attempts: 0 },
+        ])
+        const converted = yield* db.all<{ id: string; type: string; seq: number; data: string }>(sql`
+          SELECT id, type, seq, data FROM session_message WHERE session_id = 'ses_legacy' ORDER BY seq
+        `)
+        expect(converted.map((row) => ({ type: row.type, seq: row.seq }))).toEqual([
+          { type: "user", seq: 0 },
+          { type: "synthetic", seq: 1 },
+          { type: "assistant", seq: 2 },
+        ])
+        converted.forEach((row) =>
+          Schema.decodeUnknownSync(SessionMessage.Info)({ id: row.id, type: row.type, ...JSON.parse(row.data) }),
+        )
+        expect(JSON.parse(converted[0].data).text).toBe("User's retained text")
+        expect(JSON.parse(converted[1].data).text).toBe("Synthetic context")
+        expect(JSON.parse(converted[2].data).content[0].text).toBe("Retained answer")
+        expect(
+          yield* db.get(sql`SELECT cost, tokens_input, tokens_output, model FROM session_v2 WHERE id = 'ses_legacy'`),
+        ).toEqual({
+          cost: 0.5,
+          tokens_input: 3,
+          tokens_output: 4,
+          model: JSON.stringify({ id: "model", providerID: "provider", variant: "default" }),
+        })
+        expect(yield* db.get(sql`SELECT cost FROM session_v2 WHERE id = 'ses_v2'`)).toEqual({ cost: 99 })
+      }),
+    )
+  })
+
+  test("rolls back mixed history migration when legacy rows cannot be converted", async () => {
+    await run(
+      Effect.gen(function* () {
+        const db = yield* makeDb
+        yield* previousV2Database(db)
+        yield* db.run(sql`PRAGMA foreign_keys = OFF`)
+        const legacy = yield* db.get(sql`PRAGMA legacy_alter_table`)
+        yield* db.run(sql`UPDATE message SET data = '{}' WHERE id = 'msg_legacy_assistant'`)
+        const messages = yield* db.all(sql`SELECT * FROM session_message`)
+        const result = yield* Effect.exit(DatabaseMigration.apply(db))
+        expect(result._tag).toBe("Failure")
+        if (result._tag === "Failure")
+          expect(Cause.pretty(result.cause)).toContain("Cannot migrate V1 history for ses_legacy: invalid-message")
+        expect(yield* db.get(sql`PRAGMA legacy_alter_table`)).toEqual(legacy)
         expect(yield* db.get(sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'session'`)).toEqual({
           name: "session",
         })
+        expect(
+          yield* db.get(sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'session_v2'`),
+        ).toBeUndefined()
+        expect(yield* db.all(sql`SELECT * FROM session_message`)).toEqual(messages)
+        expect(yield* db.get(sql`SELECT count(*) AS count FROM message`)).toEqual({ count: 3 })
+        expect(yield* db.all(sql`PRAGMA foreign_key_check`)).toEqual([])
         expect(yield* db.get(sql`SELECT id FROM migration WHERE id = ${previousV2Migration.id}`)).toBeUndefined()
       }),
     )
@@ -663,6 +741,193 @@ describe("DatabaseMigration", () => {
             receipt: null,
           })),
         )
+      }),
+    )
+  })
+
+  test("consolidates a prelaunch database that already added event timestamps", async () => {
+    await run(
+      Effect.gen(function* () {
+        const db = yield* makeDb
+        yield* db.run(sql`CREATE TABLE session (id text PRIMARY KEY)`)
+        yield* db.run(sql`INSERT INTO session (id) VALUES ('ses_retained')`)
+        yield* db.run(sql`CREATE TABLE event (id text PRIMARY KEY, created integer DEFAULT 0 NOT NULL)`)
+        yield* db.run(sql`
+          CREATE TABLE session_message (
+            id text PRIMARY KEY,
+            session_id text NOT NULL,
+            type text NOT NULL,
+            time_created integer NOT NULL,
+            time_updated integer NOT NULL,
+            data text NOT NULL,
+            seq integer NOT NULL
+          )
+        `)
+        yield* db.run(sql`
+          INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data)
+          VALUES ('msg_retained', 'ses_retained', 'user', 4, 1, 2, '{"text":"retained","time":{"created":1}}')
+        `)
+        yield* db.run(sql`
+          CREATE TABLE session_pending (
+            id text PRIMARY KEY,
+            session_id text NOT NULL,
+            type text NOT NULL,
+            data text NOT NULL,
+            delivery text,
+            admitted_seq integer NOT NULL,
+            time_created integer NOT NULL,
+            FOREIGN KEY (session_id) REFERENCES session(id) ON DELETE CASCADE
+          )
+        `)
+        yield* db.run(sql`
+          INSERT INTO session_pending (id, session_id, type, data, delivery, admitted_seq, time_created)
+          VALUES ('msg_pending', 'ses_retained', 'user', '{}', 'steer', 5, 3)
+        `)
+        yield* db.run(sql`
+          CREATE INDEX session_pending_session_delivery_seq_idx
+          ON session_pending (session_id, delivery, admitted_seq)
+        `)
+        yield* db.run(sql`
+          CREATE TABLE instruction_entry (
+            session_id text NOT NULL,
+            key text NOT NULL,
+            value text,
+            removed integer DEFAULT false NOT NULL,
+            time_created integer NOT NULL,
+            time_updated integer NOT NULL,
+            PRIMARY KEY (session_id, key),
+            FOREIGN KEY (session_id) REFERENCES session(id) ON DELETE CASCADE
+          )
+        `)
+        yield* db.run(sql`
+          INSERT INTO instruction_entry (session_id, key, value, removed, time_created, time_updated)
+          VALUES ('ses_retained', 'AGENTS.md', '{}', false, 1, 2)
+        `)
+        yield* db.run(sql`
+          CREATE TABLE instruction_state (
+            session_id text PRIMARY KEY,
+            epoch_start integer NOT NULL,
+            through_seq integer NOT NULL,
+            initial_values text NOT NULL,
+            current_values text NOT NULL,
+            FOREIGN KEY (session_id) REFERENCES session(id) ON DELETE CASCADE
+          )
+        `)
+        yield* db.run(sql`
+          INSERT INTO instruction_state (session_id, epoch_start, through_seq, initial_values, current_values)
+          VALUES ('ses_retained', 0, 4, '{}', '{}')
+        `)
+        yield* db.run(sql`CREATE TABLE data_migration (id text PRIMARY KEY)`)
+
+        yield* DatabaseMigration.applyOnly(db, [loosePsylocke])
+
+        expect(
+          (yield* db.all<{ name: string }>(sql`PRAGMA table_info(event)`)).filter(
+            (column) => column.name === "created",
+          ),
+        ).toHaveLength(1)
+        expect(yield* db.get(sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'session_v2'`)).toEqual(
+          { name: "session_v2" },
+        )
+        expect(
+          yield* db.get(sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'data_migration'`),
+        ).toBeUndefined()
+        expect(yield* db.get(sql`SELECT id, seq, data FROM session_message_retained`)).toEqual({
+          id: "msg_retained",
+          seq: 4,
+          data: '{"text":"retained","time":{"created":1}}',
+        })
+        expect(yield* db.get(sql`SELECT id FROM session_message`)).toBeUndefined()
+        expect(yield* db.get(sql`SELECT id FROM session_pending`)).toEqual({ id: "msg_pending" })
+        expect(yield* db.get(sql`SELECT key FROM instruction_entry`)).toEqual({ key: "AGENTS.md" })
+        expect(yield* db.get(sql`SELECT session_id FROM instruction_state`)).toEqual({
+          session_id: "ses_retained",
+        })
+        expect(
+          yield* Effect.forEach(["session_pending", "instruction_entry", "instruction_state"], (table) =>
+            db
+              .get<{ table: string }>(sql`PRAGMA foreign_key_list(${sql.identifier(table)})`)
+              .pipe(Effect.map((row) => row?.table)),
+          ),
+        ).toEqual(["session_v2", "session_v2", "session_v2"])
+        expect(yield* db.get(sql`SELECT id FROM migration WHERE id = ${loosePsylocke.id}`)).toEqual({
+          id: loosePsylocke.id,
+        })
+      }),
+    )
+  })
+
+  test("repairs V2 tables that retained legacy session foreign keys", async () => {
+    await run(
+      Effect.gen(function* () {
+        const db = yield* makeDb
+        yield* db.run(sql`CREATE TABLE session (id text PRIMARY KEY)`)
+        yield* db.run(sql`CREATE TABLE session_v2 (id text PRIMARY KEY)`)
+        yield* db.run(sql`INSERT INTO session (id) VALUES ('ses_legacy')`)
+        yield* db.run(sql`INSERT INTO session_v2 (id) VALUES ('ses_v2')`)
+        yield* db.run(sql`
+          CREATE TABLE session_pending (
+            id text PRIMARY KEY,
+            session_id text NOT NULL REFERENCES session(id) ON DELETE CASCADE,
+            type text NOT NULL,
+            data text NOT NULL,
+            delivery text,
+            admitted_seq integer NOT NULL,
+            time_created integer NOT NULL
+          )
+        `)
+        yield* db.run(sql`
+          INSERT INTO session_pending (id, session_id, type, data, delivery, admitted_seq, time_created)
+          VALUES ('msg_pending', 'ses_v2', 'user', '{}', 'steer', 1, 1)
+        `)
+        yield* db.run(sql`
+          CREATE TABLE instruction_entry (
+            session_id text NOT NULL REFERENCES session(id) ON DELETE CASCADE,
+            key text NOT NULL,
+            value text,
+            removed integer DEFAULT false NOT NULL,
+            time_created integer NOT NULL,
+            time_updated integer NOT NULL,
+            PRIMARY KEY (session_id, key)
+          )
+        `)
+        yield* db.run(sql`
+          INSERT INTO instruction_entry (session_id, key, value, removed, time_created, time_updated)
+          VALUES ('ses_v2', 'AGENTS.md', '{}', false, 1, 2)
+        `)
+        yield* db.run(sql`
+          CREATE TABLE instruction_state (
+            session_id text PRIMARY KEY REFERENCES session(id) ON DELETE CASCADE,
+            epoch_start integer NOT NULL,
+            through_seq integer NOT NULL,
+            initial_values text NOT NULL,
+            current_values text NOT NULL
+          )
+        `)
+        yield* db.run(sql`
+          INSERT INTO instruction_state (session_id, epoch_start, through_seq, initial_values, current_values)
+          VALUES ('ses_v2', 0, 1, '{}', '{}')
+        `)
+
+        yield* DatabaseMigration.applyOnly(db, [repairV2ForeignKeys])
+
+        expect(
+          yield* Effect.forEach(["session_pending", "instruction_entry", "instruction_state"], (table) =>
+            db
+              .get<{ table: string }>(sql`PRAGMA foreign_key_list(${sql.identifier(table)})`)
+              .pipe(Effect.map((row) => row?.table)),
+          ),
+        ).toEqual(["session_v2", "session_v2", "session_v2"])
+        yield* db.run(sql`
+          INSERT INTO session_pending (id, session_id, type, data, delivery, admitted_seq, time_created)
+          VALUES ('msg_new', 'ses_v2', 'user', '{}', 'steer', 2, 2)
+        `)
+        expect(yield* db.all(sql`SELECT id FROM session_pending ORDER BY admitted_seq`)).toEqual([
+          { id: "msg_pending" },
+          { id: "msg_new" },
+        ])
+        expect(yield* db.get(sql`SELECT key FROM instruction_entry`)).toEqual({ key: "AGENTS.md" })
+        expect(yield* db.get(sql`SELECT session_id FROM instruction_state`)).toEqual({ session_id: "ses_v2" })
       }),
     )
   })
@@ -989,3 +1254,57 @@ describe("DatabaseMigration", () => {
     )
   })
 })
+
+function previousV2Database(db: EffectDrizzleSqlite.EffectSQLiteDatabase) {
+  return Effect.gen(function* () {
+    const schema = yield* Effect.promise(() =>
+      Bun.file(new URL("./fixture/previous-v2-schema.sql", import.meta.url)).text(),
+    )
+    yield* db.run(sql`PRAGMA foreign_keys = ON`)
+    for (const statement of schema
+      .split(";")
+      .map((statement) => statement.trim())
+      .filter(Boolean)) {
+      yield* db.run(statement)
+    }
+    yield* db.run(
+      sql`INSERT INTO project (id, worktree, time_created, time_updated, sandboxes) VALUES ('project', '/repo', 1, 2, '[]')`,
+    )
+    yield* db.run(sql`
+      INSERT INTO session (id, project_id, slug, directory, version, cost, time_created, time_updated)
+      VALUES ('ses_legacy', 'project', 'legacy', '/repo', 'old', 99, 1, 2),
+             ('ses_v2', 'project', 'v2', '/repo', 'old', 99, 1, 2),
+             ('ses_empty', 'project', 'empty', '/repo', 'old', 99, 1, 2)
+    `)
+    yield* db.run(sql`
+      INSERT INTO message VALUES
+        ('msg_legacy_user', 'ses_legacy', 1, 1, ${JSON.stringify({ role: "user", time: { created: 1 } })}),
+        ('msg_legacy_assistant', 'ses_legacy', 2, 2, ${JSON.stringify({
+          role: "assistant",
+          parentID: "msg_legacy_user",
+          modelID: "model",
+          providerID: "provider",
+          mode: "build",
+          path: { cwd: "/repo", root: "/repo" },
+          cost: 0.5,
+          tokens: { input: 3, output: 4, reasoning: 0, cache: { read: 0, write: 0 } },
+          time: { created: 2, completed: 2 },
+        })}),
+        ('msg_v2', 'ses_v2', 1, 2, '{}')
+    `)
+    yield* db.run(sql`
+      INSERT INTO part VALUES
+        ('prt_user', 'msg_legacy_user', 'ses_legacy', 1, 1, ${JSON.stringify({ type: "text", text: "User's retained text" })}),
+        ('prt_synthetic', 'msg_legacy_user', 'ses_legacy', 1, 1, ${JSON.stringify({ type: "text", text: "Synthetic context", synthetic: true })}),
+        ('prt_assistant', 'msg_legacy_assistant', 'ses_legacy', 2, 2, ${JSON.stringify({ type: "text", text: "Retained answer" })})
+    `)
+    yield* db.run(sql`
+      INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data)
+      VALUES ('msg_v2', 'ses_v2', 'user', 41, 1, 2, '{"text":"canonical","time":{"created":1}}')
+    `)
+    yield* db.run(sql`INSERT INTO event_sequence VALUES ('ses_v2', 41, 'owner'), ('ses_legacy', 20, NULL)`)
+    yield* db.run(sql`INSERT INTO event VALUES ('evt_v2', 'ses_v2', 41, 1, 'session.text.ended.1', '{}')`)
+    yield* db.run(sql`INSERT INTO instruction_state VALUES ('ses_v2', 0, 41, '{}', '{}')`)
+    yield* db.run(sql`INSERT INTO session_pending VALUES ('pending', 'ses_v2', 'user', '{}', 'steer', 42, 2)`)
+  })
+}
