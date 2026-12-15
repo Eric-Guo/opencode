@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 
+import http from "node:http"
 import { ensurePluginRuntime } from "@opencode/plugin/runtime"
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
 import { Cause, Effect } from "effect"
@@ -26,7 +27,7 @@ import { isWorkspaceClient } from "./services/workspace-sharing/selection"
 // spellings get the same merged list.
 const noProxy = [
   ...new Set(
-    [process.env.NO_PROXY, process.env.no_proxy, "127.0.0.1,localhost,::1"].flatMap((value) =>
+    [process.env.NO_PROXY, process.env.no_proxy, "127.0.0.1,localhost,::1,[::1]"].flatMap((value) =>
       (value ?? "").split(",").flatMap((entry) => entry.trim() || []),
     ),
   ),
@@ -34,6 +35,15 @@ const noProxy = [
 
 process.env.NO_PROXY = noProxy
 process.env.no_proxy = noProxy
+
+// Configure Node only after adding the managed service to both bypass lists.
+if (!process.versions.bun && "setGlobalProxyFromEnv" in http && typeof http.setGlobalProxyFromEnv === "function") {
+  try {
+    http.setGlobalProxyFromEnv(process.env)
+  } catch {
+    console.warn("Failed to load proxy environment")
+  }
+}
 
 // The pane's OSC 7577 program resume token must not reach any child: the service, shells or session environments.
 delete process.env.OSC7577_TOKEN
