@@ -1,10 +1,10 @@
 // P-WIRE: runs each ACP subprocess suite of `packages/cli/test/acp` against the TS agent and
 // against `opencode-native acp`, records every agent's JSON-RPC traffic, and compares the transcripts.
 //
-//   bun run parity/acp/run.ts [suite ...]
+//   bun run parity/acp/run.ts [--sides ts,rs] [suite ...]
 //
 // A suite is a `*.subprocess.test.ts` file name, with or without the suffix; without names it runs them
-// all. Both sides run through `record.sh` (OPENCODE_ACP_TEST_BIN), which records `in.ndjson` (client to
+// all. The subprocess fixture records the original pipes in `in.ndjson` (client to
 // agent) and `out.ndjson` (agent to client) per agent process under
 // `$TMPDIR/opencode-parity/acp/<suite>-<side>/`. The n-th process of one side is compared with the n-th
 // of the other, each direction on its own, so the interleaving of the two directions does not matter.
@@ -15,47 +15,52 @@ import { Glob } from "bun"
 import { mkdir, readdir, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { buildRust, normalize } from "../cli/client"
+import { parseArgs } from "node:util"
+import { buildRust, normalize, parseSides, type Side } from "../cli/client"
 
-type Side = "ts" | "rs"
 type Process = { in: string[]; out: string[] }
 
 const rs = path.resolve(import.meta.dir, "../..")
 const cli = path.resolve(rs, "../cli")
-const sides: Side[] = ["ts", "rs"]
+const parsed = parseArgs({ args: Bun.argv.slice(2), options: { sides: { type: "string" } }, allowPositionals: true })
+const sides = parseSides(parsed.values.sides)
+const labels = sides.map((side, index) => (sides[0] === sides[1] ? `${side}-${index}` : side))
 
-const filter = Bun.argv.slice(2).map((name) => path.basename(name).replace(/(\.subprocess\.test\.ts)?$/, ""))
+const filter = parsed.positionals.map((name) => path.basename(name).replace(/(\.subprocess\.test\.ts)?$/, ""))
 const suites = [...new Glob("test/acp/*.subprocess.test.ts").scanSync({ cwd: cli })]
   .map((file) => path.basename(file, ".subprocess.test.ts"))
   .filter((suite) => filter.length === 0 || filter.includes(suite))
   .toSorted()
 const unknown = filter.filter((name) => !suites.includes(name))
 if (unknown.length) throw new Error(`no ACP subprocess suite named ${unknown.join(", ")}`)
+if (!suites.length) throw new Error("No ACP subprocess suites found")
 
-await buildRust(["rs"])
+await buildRust(sides)
 
 const failed = await suites.reduce(async (previous, suite) => {
   const failures = await previous
-  const runs = await Promise.all(sides.map((side) => runSuite(suite, side)))
+  const runs = await Promise.all(sides.map((side, index) => runSuite(suite, side, labels[index])))
   const differences = compare(runs[0].processes, runs[1].processes)
+  const ok = differences.length === 0 && runs.every((run) => run.ok)
   console.log(
     [
-      `${differences.length || runs.some((run) => !run.ok) ? "FAIL" : "ok  "} ${suite}`,
-      ...runs.map((run, index) => `  ${sides[index]}: ${run.summary}, ${run.processes.length} processes`),
-      ...runs.flatMap((run, index) => (run.ok ? [] : [`  ${sides[index]} output:`, indent(run.output)])),
-      ...(differences.length
-        ? differences
-        : [
+      `${ok ? "ok  " : "FAIL"} ${suite}`,
+      ...runs.map((run, index) => `  ${labels[index]}: ${run.summary}, ${run.processes.length} processes`),
+      ...runs.flatMap((run, index) => (run.ok ? [] : [`  ${labels[index]} output:`, indent(run.output)])),
+      ...(ok
+        ? [
             `  transcripts identical after normalization (${runs[0].processes.reduce((sum, agent) => sum + agent.in.length + agent.out.length, 0)} messages)`,
-          ]),
+          ]
+        : differences),
     ].join("\n"),
   )
-  return failures + (differences.length || runs.some((run) => !run.ok) ? 1 : 0)
+  return failures + (ok ? 0 : 1)
 }, Promise.resolve(0))
 process.exit(failed ? 1 : 0)
 
-async function runSuite(suite: string, side: Side) {
-  const dir = path.join(tmpdir(), "opencode-parity/acp", `${suite}-${side}`)
+async function runSuite(suite: string, side: Side, label: string) {
+  const root = process.env.PARITY_REPORT_DIR ?? path.join(tmpdir(), "opencode-parity")
+  const dir = path.resolve(root, "acp", `${suite}-${label}`)
   await rm(dir, { recursive: true, force: true })
   await mkdir(dir, { recursive: true })
   // A suite whose server can take either of two correct paths gets a preload that fixes the fixture's timing.
@@ -65,12 +70,9 @@ async function runSuite(suite: string, side: Side) {
     cwd: cli,
     env: {
       ...process.env,
-      OPENCODE_ACP_TEST_BIN: path.join(import.meta.dir, "record.sh"),
-      ACP_RECORD_DIR: dir,
-      ACP_RECORD_TARGET:
-        side === "ts"
-          ? `${process.execPath} run src/index.ts`
-          : (process.env.OPENCODE_RS_BIN ?? path.join(rs, "target/debug/opencode-native")),
+      OPENCODE_ACP_RECORD_DIR: dir,
+      OPENCODE_ACP_TEST_BIN:
+        side === "ts" ? undefined : (process.env.OPENCODE_RS_BIN ?? path.join(rs, "target/debug/opencode-native")),
       ...(side === "rs" ? { OPENCODE_TS_BIN: path.join(import.meta.dir, "opencode-ts") } : {}),
     },
     stdout: "pipe",
@@ -85,31 +87,26 @@ async function runSuite(suite: string, side: Side) {
   ])
   const output = `${stdout}${stderr}`
   const count = (word: string) => Number(output.match(new RegExp(`^\\s*(\\d+) ${word}$`, "m"))?.[1] ?? 0)
+  const processes = await transcripts(dir)
+  const complete = processes.length > 0 && processes.every((agent) => agent.in.length && agent.out.length)
   return {
-    ok: exit === 0,
+    ok: exit === 0 && complete,
     summary: `${count("pass")} pass, ${count("fail")} fail${exit === 0 ? "" : ` (exit ${exit})`}`,
-    output,
-    processes: await transcripts(dir),
+    output: complete ? output : `Incomplete ACP recording under ${dir}\n${output}`,
+    processes,
   }
 }
 
-// Each copy in `record.sh` writes its `.done` marker once it has exited, which is after the agent and
-// everything holding its stdout have closed it, and after the suite closed the agent's stdin.
 async function transcripts(dir: string) {
-  const names = (await readdir(dir)).toSorted((a, b) => Number(a.split(".")[0]) - Number(b.split(".")[0]))
-  const deadline = Date.now() + 30_000
-  const done = (name: string) =>
-    Promise.all(["in.done", "out.done"].map((file) => Bun.file(path.join(dir, name, file)).exists())).then((found) =>
-      found.every(Boolean),
-    )
-  while (!(await Promise.all(names.map(done))).every(Boolean)) {
-    if (Date.now() > deadline) throw new Error(`the recorders under ${dir} did not finish`)
-    await Bun.sleep(20)
+  const names = (await readdir(dir)).toSorted((a, b) => Number(a) - Number(b))
+  const read = async (name: string, file: string) => {
+    const handle = Bun.file(path.join(dir, name, file))
+    return (await handle.exists()) ? messages(await handle.text()) : []
   }
   return Promise.all(
     names.map(async (name) => ({
-      in: messages(await Bun.file(path.join(dir, name, "in.ndjson")).text()),
-      out: messages(await Bun.file(path.join(dir, name, "out.ndjson")).text()),
+      in: await read(name, "in.ndjson"),
+      out: await read(name, "out.ndjson"),
     })),
   )
 }
@@ -147,23 +144,29 @@ function modelOrder(line: string) {
   )
 }
 
-function compare(ts: Process[], rs: Process[]) {
-  const count = ts.length === rs.length ? [] : [`  process count differs: ts ${ts.length}, rs ${rs.length}`]
+function compare(left: Process[], right: Process[]) {
+  const count =
+    left.length === right.length
+      ? []
+      : [`  process count differs: ${labels[0]} ${left.length}, ${labels[1]} ${right.length}`]
   return [
     ...count,
-    ...ts.slice(0, rs.length).flatMap((agent, index) =>
+    ...left.slice(0, right.length).flatMap((agent, index) =>
       (["in", "out"] as const).flatMap((direction) => {
         const a = agent[direction]
-        const b = rs[index][direction]
+        const b = right[index][direction]
         const lines = Array.from({ length: Math.max(a.length, b.length) }, (_, line) => line).filter(
           (line) => a[line] !== b[line],
         )
         if (lines.length === 0) return []
         return [
-          `  process ${index} ${direction}: ${lines.length} of ${Math.max(a.length, b.length)} messages differ (ts ${a.length}, rs ${b.length})`,
+          `  process ${index} ${direction}: ${lines.length} of ${Math.max(a.length, b.length)} messages differ (${labels[0]} ${a.length}, ${labels[1]} ${b.length})`,
           ...lines
             .slice(0, 5)
-            .flatMap((line) => [`    #${line} ts ${a[line] ?? "(none)"}`, `    #${line} rs ${b[line] ?? "(none)"}`]),
+            .flatMap((line) => [
+              `    #${line} ${labels[0]} ${a[line] ?? "(none)"}`,
+              `    #${line} ${labels[1]} ${b[line] ?? "(none)"}`,
+            ]),
         ]
       }),
     ),

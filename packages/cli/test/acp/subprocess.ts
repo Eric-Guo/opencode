@@ -1,4 +1,5 @@
 import type { InitializeResponse, NewSessionResponse } from "@agentclientprotocol/sdk"
+import { appendFileSync, mkdirSync } from "node:fs"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
@@ -201,7 +202,14 @@ function verifierConfig(llmUrl: string) {
   }
 }
 
+let recording = 0
+
 function spawnAcp(input: { readonly env: Record<string, string | undefined> }): AcpProcess {
+  // P-WIRE captures bytes on the actual subprocess pipes. A tee around the agent changes
+  // stdin EOF behavior on macOS and leaves extra processes for the lifecycle tests.
+  const root = process.env.OPENCODE_ACP_RECORD_DIR
+  const record = root && path.join(root, String(++recording))
+  if (record) mkdirSync(record)
   // OPENCODE_ACP_TEST_BIN runs the suites against another ACP binary, such as the Rust client.
   const override = process.env.OPENCODE_ACP_TEST_BIN
   const child = Bun.spawn(override ? [override, "acp"] : [process.execPath, "run", "src/index.ts", "acp"], {
@@ -257,6 +265,7 @@ function spawnAcp(input: { readonly env: Record<string, string | undefined> }): 
     while (true) {
       const chunk = await reader.read()
       if (chunk.done) break
+      if (record) appendFileSync(path.join(record, "out.ndjson"), chunk.value)
       buffered += decoder.decode(chunk.value, { stream: true })
       while (true) {
         const newline = buffered.indexOf("\n")
@@ -285,7 +294,9 @@ function spawnAcp(input: { readonly env: Record<string, string | undefined> }): 
 
   const write = async (message: JsonRpcRequest) => {
     if (inputClosed) throw new Error("ACP stdin is closed")
-    await child.stdin.write(encoder.encode(`${JSON.stringify(message)}\n`))
+    const bytes = encoder.encode(`${JSON.stringify(message)}\n`)
+    if (record) appendFileSync(path.join(record, "in.ndjson"), bytes)
+    await child.stdin.write(bytes)
     await child.stdin.flush()
   }
 
