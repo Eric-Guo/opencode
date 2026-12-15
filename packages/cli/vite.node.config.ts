@@ -2,11 +2,33 @@ import path from "node:path"
 import { readFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { defineConfig, type Plugin, type UserConfig } from "vite"
+import { discoverPluginRuntimeSpecifiers } from "@opencode/plugin/runtime-modules"
 import solid from "vite-plugin-solid"
 import { nodeExecArgv, nodeTarget, type NodeTarget, photonWasmAsset } from "./src/node/target"
 import { verifySimulationGraph } from "./script/verify-artifact"
 
 const dir = import.meta.dirname
+
+const runtimeModules = discoverPluginRuntimeSpecifiers(dir, ["effect", "zod"])
+
+export function pluginRuntimePlugin(): Plugin {
+  return {
+    name: "opencode:plugin-runtime",
+    buildStart() {
+      // Plugin imports must reach the same chunks as the server, preserving
+      // module identities without evaluating every public entry at startup.
+      Array.from(runtimeModules.values()).forEach((id, index) => {
+        this.emitFile({
+          type: "chunk",
+          id,
+          // effect/Schema and effect/schema collide on case-insensitive filesystems.
+          fileName: `runtime/${index}.mjs`,
+          preserveSignature: "strict",
+        })
+      })
+    },
+  }
+}
 
 function rawTextPlugin(modelsSnapshot?: string): Plugin {
   return {
@@ -68,6 +90,42 @@ function simulationGraphPlugin(): Plugin {
   }
 }
 
+function serverGraphPlugin(): Plugin {
+  return {
+    name: "opencode:server-graph",
+    generateBundle(_, bundle) {
+      const visited = new Set<string>()
+      const visit = (file: string): string[] => {
+        const chunk = bundle[file]
+        if (!chunk || chunk.type !== "chunk" || visited.has(file)) return []
+        visited.add(file)
+        return [...Object.keys(chunk.modules), ...chunk.imports.flatMap(visit)]
+      }
+      const roots = Object.values(bundle).filter(
+        (chunk) =>
+          chunk.type === "chunk" &&
+          Object.keys(chunk.modules).some((id) =>
+            [
+              "/cli/src/node/index.ts",
+              "/cli/src/index.ts",
+              "/cli/src/commands/handlers/serve.ts",
+              "/server/src/process.ts",
+            ].some((entry) => id.replaceAll("\\", "/").endsWith(entry)),
+          ),
+      )
+      const eager = roots.flatMap((chunk) => visit(chunk.fileName)).map((id) => id.replaceAll("\\", "/"))
+      const forbidden = [
+        "/node_modules/@opentui/core/",
+        "/node_modules/typescript/",
+        "/models-dev/snapshot.txt",
+        "/models-dev/bundled.ts",
+      ]
+      const leaked = eager.filter((id) => forbidden.some((marker) => id.includes(marker)))
+      if (leaked.length > 0) this.error(`Server startup eagerly loads optional code or payloads: ${leaked.join(", ")}`)
+    },
+  }
+}
+
 function fffNodePlugin(): Plugin {
   return {
     name: "opencode:fff-node",
@@ -118,14 +176,7 @@ const resolve = {
   conditions: ["node"],
 }
 
-const output = (entryFileNames: string, banner?: string) => ({
-  format: "esm" as const,
-  entryFileNames,
-  inlineDynamicImports: true,
-  banner,
-})
-
-function nodePrelude(input: NodeBuildInput) {
+export function nodePrelude(input: NodeBuildInput & { assetHash: string }) {
   const nodePtySpawnHelper =
     input.target.platform === "darwin"
       ? `${input.target.nodePtyPackage}/prebuilds/darwin-${input.target.arch}/spawn-helper`
@@ -163,7 +214,7 @@ import { chmodSync as __ocChmod, existsSync as __ocExists, lstatSync as __ocLsta
 import { tmpdir as __ocTmpdir } from "node:os"
 import __ocPath from "node:path"
 import { getAssetKeys as __ocAssetKeys, getRawAsset as __ocRawAsset, isSea as __ocIsSea } from "node:sea"
-import { fileURLToPath as __ocFileURLToPath } from "node:url"
+import __ocUrlModule, { fileURLToPath as __ocFileURLToPath } from "node:url"
 const __filename = import.meta.filename
 const __dirname = import.meta.dirname
 const require = __cjs_mod__.createRequire(import.meta.url)
@@ -183,10 +234,17 @@ const __ocPluginSources = ${JSON.stringify({
     "opencode:plugin-v2-effect-plugin": effectPluginModule,
     "opencode:plugin-v2-effect-tool": effectToolModule,
   })}
+const __ocRuntimeModules = ${JSON.stringify(
+    Object.fromEntries([...runtimeModules.keys()].map((specifier, index) => [specifier, `runtime/${index}.mjs`])),
+  )}
 __cjs_mod__.registerHooks({
   resolve(__ocSpecifier, __ocContext, __ocNextResolve) {
     const __ocUrl = __ocPluginModules[__ocSpecifier]
-    return __ocUrl ? { url: __ocUrl, shortCircuit: true } : __ocNextResolve(__ocSpecifier, __ocContext)
+    if (__ocUrl) return { url: __ocUrl, shortCircuit: true }
+    const __ocRuntime = __ocRuntimeModules[__ocSpecifier]
+    return __ocRuntime
+      ? { url: __ocUrlModule.pathToFileURL(__ocPath.join(__ocAssetRoot, "cli", __ocRuntime)).href, shortCircuit: true }
+      : __ocNextResolve(__ocSpecifier, __ocContext)
   },
   load(__ocUrl, __ocContext, __ocNextLoad) {
     const __ocSource = __ocPluginSources[__ocUrl]
@@ -258,7 +316,6 @@ export type NodeBuildInput = {
   readonly channel: string
   readonly highlights?: string
   readonly modelsSnapshot?: string
-  readonly assetHash: string
   readonly target: NodeTarget
 }
 
@@ -266,11 +323,13 @@ export function mainConfig(input: NodeBuildInput): UserConfig {
   return defineConfig({
     root: dir,
     plugins: [
+      pluginRuntimePlugin(),
       appAssetsPlugin(),
       rawTextPlugin(input.modelsSnapshot),
       runtimeRequirePlugin(),
       fffNodePlugin(),
       simulationGraphPlugin(),
+      serverGraphPlugin(),
       solid({
         solid: {
           generate: "universal",
@@ -296,11 +355,20 @@ export function mainConfig(input: NodeBuildInput): UserConfig {
     build: {
       ssr: "src/node/index.ts",
       target: "node26",
-      outDir: "dist-node",
+      outDir: "dist-node/assets/cli",
       emptyOutDir: false,
       minify: true,
       rollupOptions: {
-        output: output("opencode.mjs", nodePrelude(input)),
+        output: {
+          format: "esm",
+          entryFileNames: "index.mjs",
+          chunkFileNames: "[name]-[hash].mjs",
+          // CommonJS dependencies still need these bindings in each lazy chunk.
+          banner: `import __cjs_mod__ from "node:module"
+const require = __cjs_mod__.createRequire(import.meta.url)
+const __filename = import.meta.filename
+const __dirname = import.meta.dirname`,
+        },
       },
     },
   })
@@ -310,6 +378,5 @@ export default mainConfig({
   sigmaKey: process.env.SIGMA_AES_128_ECB_KEY,
   version: process.env.OPENCODE_VERSION ?? "local",
   channel: process.env.OPENCODE_CHANNEL ?? "local",
-  assetHash: "local",
   target: nodeTarget(process.platform, process.arch),
 })
