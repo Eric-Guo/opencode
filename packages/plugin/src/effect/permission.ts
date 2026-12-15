@@ -3,9 +3,9 @@ import type { Agent } from "@opencode/schema/agent"
 import type { Permission } from "@opencode/schema/permission"
 import type { Session } from "@opencode/schema/session"
 import type { Tool } from "@opencode/schema/tool"
-import type { Effect } from "effect"
+import type { Effect, Scope } from "effect"
 import type { AssertInput } from "../permission.js"
-import type { Hooks } from "./registration.js"
+import type { Registration } from "./registration.js"
 
 export interface PermissionEvaluation {
   readonly sessionID: Session.ID
@@ -23,7 +23,12 @@ export interface PermissionHooks {
 }
 
 export type PermissionDomain = Pick<PermissionApi<unknown>, "list" | "get" | "reply"> & {
-  readonly hook: Hooks<PermissionHooks>
+  /** An action-scoped hook only evaluates requests for that tool permission. */
+  readonly hook: (
+    name: "evaluate",
+    callback: (event: PermissionEvaluation) => Effect.Effect<void>,
+    options?: { readonly action: string },
+  ) => Effect.Effect<Registration, never, Scope.Scope>
   /**
    * Evaluates the session's permission rules and, when approval is required, prompts the user and
    * waits for the reply. Succeeds when allowed. A deny rule or a rejection with feedback fails with a
