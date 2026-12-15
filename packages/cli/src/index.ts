@@ -85,6 +85,7 @@ const Handlers = Runtime.handlers(Commands, {
   },
   login: () => import("./commands/handlers/auth/login"),
   debug: {
+    agent: () => import("./commands/handlers/debug/agent"),
     agents: () => import("./commands/handlers/debug/agents"),
     config: () => import("./commands/handlers/debug/config"),
     "heap-dump": () => import("./commands/handlers/debug/heap-dump"),
@@ -112,6 +113,7 @@ const Handlers = Runtime.handlers(Commands, {
     list: () => import("./commands/handlers/device/list"),
     remove: () => import("./commands/handlers/device/remove"),
   },
+  nexus: () => import("./commands/handlers/nexus"),
   pair: () => import("./commands/handlers/pair"),
   reload: () => import("./commands/handlers/reload"),
   session: {
