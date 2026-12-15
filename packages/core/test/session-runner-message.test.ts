@@ -1907,15 +1907,15 @@ Earlier work
     ])
   })
 
-  test("maps OpenAI persistent variant switches to disabled effort updates", () => {
+  test.each(["openai", "vipai"])("maps %s persistent variant switches to disabled effort updates", (provider) => {
     const highRef = Model.Ref.make({
       id: Model.ID.make("gpt-6.3-astra"),
-      providerID: Provider.ID.make("openai"),
+      providerID: Provider.ID.make(provider),
       variant: Model.VariantID.make("high"),
     })
     const persistentRef = Model.Ref.make({
       id: Model.ID.make("gpt-6.3-astra"),
-      providerID: Provider.ID.make("openai"),
+      providerID: Provider.ID.make(provider),
       variant: Model.VariantID.make("persistent"),
     })
     const switched = SessionMessage.ModelSelected.make({
