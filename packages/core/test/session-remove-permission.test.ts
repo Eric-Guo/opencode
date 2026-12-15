@@ -10,22 +10,15 @@ import { Permission } from "@opencode/core/permission"
 import { PermissionSaved } from "@opencode/core/permission/saved"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { Project } from "@opencode/core/project"
-import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { SessionStore } from "@opencode/core/session/store"
 import { LayerNode } from "@opencode/util/effect/layer-node"
-import { location } from "./fixture/location"
+import { tempLocationLayer } from "./fixture/location"
 import { offlineModels } from "./fixture/models"
 import { testEffect } from "./lib/effect"
 import { globalProjectNode } from "./lib/project"
 
-// Permission is a location service, so this harness pins the whole graph to one Location,
-// the way permission.test.ts does.
-const current = Layer.succeed(
-  Location.Service,
-  Location.Service.of(location({ directory: AbsolutePath.make("/project") })),
-)
 const configTest = Config.testLayer()
 const it = testEffect(
   Layer.merge(
@@ -34,6 +27,7 @@ const it = testEffect(
         Database.node,
         Bus.node,
         SessionStore.node,
+        Location.node,
         PermissionSaved.node,
         Agent.node,
         PluginHooks.node,
@@ -41,7 +35,7 @@ const it = testEffect(
         Session.node,
       ]),
       [
-        Location.node.replace(current),
+        Location.node.replace(tempLocationLayer),
         Config.node.replace(configTest),
         Project.node.replace(globalProjectNode),
         SessionExecution.node.replace(SessionExecution.noopLayer),
@@ -52,20 +46,23 @@ const it = testEffect(
   ),
 )
 
-const sessionLocation = Location.Ref.make({ directory: AbsolutePath.make("/project") })
-
 describe("Session.remove", () => {
-  it.effect("clears the session's pending permission requests", () =>
+  it.live("clears the session's pending permission requests", () =>
     Effect.gen(function* () {
       const sessions = yield* Session.Service
       const permission = yield* Permission.Service
       const agents = yield* Agent.Service
+      const location = yield* Location.Service
+
       yield* agents.transform((editor) =>
         editor.update(Agent.ID.make("test"), (agent) => {
           agent.permissions = []
         }),
       )
-      const session = yield* sessions.create({ location: sessionLocation, agent: Agent.ID.make("test") })
+      const session = yield* sessions.create({
+        location: Location.Ref.make({ directory: location.directory }),
+        agent: Agent.ID.make("test"),
+      })
 
       // A standalone request, as POST /api/session/:id/permission creates: nothing awaits it.
       const asked = yield* permission.ask({
