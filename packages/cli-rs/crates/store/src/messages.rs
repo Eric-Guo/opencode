@@ -974,6 +974,19 @@ impl State {
         });
     }
 
+    pub(crate) fn on_file_generated(&mut self, data: &SessionFileGeneratedData) {
+        self.edit_assistant(&data.session_id, &data.assistant_message_id, |assistant| {
+            if assistant
+                .content
+                .iter()
+                .any(|part| matches!(part, SessionMessageAssistantContentItem::File(file) if file.id == data.file.id))
+            {
+                return;
+            }
+            assistant.content.push(SessionMessageAssistantContentItem::File(data.file.clone()));
+        });
+    }
+
     pub(crate) fn on_reasoning_started(&mut self, event: &SessionReasoningStarted) {
         let data = &event.data;
         self.edit_parts(&data.session_id, &data.assistant_message_id, |assistant, key, streaming| {
