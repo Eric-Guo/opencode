@@ -442,6 +442,37 @@ describe("Shell on the process daemon", () => {
   )
 
   // A reload or an eviction closes a Location while the server keeps running.
+  it.live("releases an empty daemon place after its last Location scope closes", () =>
+    Effect.gen(function* () {
+      const env = yield* daemonShells()
+      const descriptor = location({ directory: AbsolutePath.make(env.directory) })
+      const previous = yield* Effect.gen(function* () {
+        const runs = yield* env.server.at(descriptor)
+        expect(yield* Effect.scoped(env.server.at(descriptor))).toBe(runs)
+        expect(yield* env.server.at(descriptor)).toBe(runs)
+        return runs
+      }).pipe(Effect.scoped)
+
+      expect(yield* Effect.scoped(env.server.at(descriptor))).not.toBe(previous)
+    }),
+  )
+
+  it.live("releases an evicted place when its last daemon command is removed", () =>
+    Effect.gen(function* () {
+      const env = yield* daemonShells()
+      const closing = yield* env.openLocation(env.directory)
+      const info = yield* closing.shell.create({ shell: "/bin/sh", command: "running" })
+      const descriptor = location({ directory: AbsolutePath.make(env.directory) })
+      const runs = yield* Effect.scoped(env.server.at(descriptor))
+      yield* closing.close
+
+      expect(yield* Effect.scoped(env.server.at(descriptor))).toBe(runs)
+      expect(runs.get(info.id)?.info.status).toBe("running")
+      yield* closing.shell.remove(info.id)
+      expect(yield* Effect.scoped(env.server.at(descriptor))).not.toBe(runs)
+    }),
+  )
+
   it.effect("a Location closed while the server runs keeps enforcing its commands' timeouts", () =>
     Effect.gen(function* () {
       const env = yield* daemonShells()
