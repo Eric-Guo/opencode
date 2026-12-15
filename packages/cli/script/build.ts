@@ -10,6 +10,7 @@ import { createSolidTransformPlugin } from "@opentui/solid/bun-plugin"
 import type { BunPlugin } from "bun"
 import pkg from "../package.json"
 import { discoverPluginRuntimeSpecifiers, pluginRuntimeLoaderCode } from "@opencode/plugin/runtime-modules"
+import { ssoKey } from "./sso-key"
 import { buildAppArchive } from "./app-assets"
 import { verifyArtifact, verifySimulationGraph } from "./verify-artifact"
 import { resolveOpencodePty } from "./opencode-pty"
@@ -31,6 +32,7 @@ await rm(outdir, { recursive: true, force: true })
 const singleFlag = process.argv.includes("--single")
 const baselineFlag = process.argv.includes("--baseline")
 const requestedTarget = process.env.OPENCODE_TARGET
+const sigmaKey = ssoKey()
 const skipInstall = process.argv.includes("--skip-install")
 const skipWebUi = process.argv.includes("--skip-web-ui")
 // For builds without network access that put their own rg on PATH, such as Nix.
@@ -240,6 +242,8 @@ export default { path: file, sha256: ${JSON.stringify(ripgrep.sha256)} }`
       windows: {},
     },
     define: {
+      SIGMA_AES_128_ECB_KEY: JSON.stringify(sigmaKey),
+      OPENCODE_BUILD_BRANCH: JSON.stringify(Script.branch),
       OPENCODE_VERSION: `'${Script.version}'`,
       OPENCODE_CLI_NAME: "'opencode'",
       OPENCODE_CHANNEL: `'${Script.channel}'`,

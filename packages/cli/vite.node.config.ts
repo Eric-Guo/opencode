@@ -253,6 +253,8 @@ if (process.platform === "linux") process.env.OPENTUI_LIBC = "glibc"`
 
 export type NodeBuildInput = {
   readonly version: string
+  readonly sigmaKey?: string
+  readonly branch?: string
   readonly channel: string
   readonly highlights?: string
   readonly modelsSnapshot?: string
@@ -279,6 +281,8 @@ export function mainConfig(input: NodeBuildInput): UserConfig {
     resolve,
     esbuild: { jsx: "automatic" },
     define: {
+      SIGMA_AES_128_ECB_KEY: JSON.stringify(input.sigmaKey) ?? "undefined",
+      OPENCODE_BUILD_BRANCH: JSON.stringify(input.branch ?? ""),
       OPENCODE_VERSION: JSON.stringify(input.version),
       OPENCODE_CLI_NAME: JSON.stringify("opencode2-node"),
       OPENCODE_CHANNEL: JSON.stringify(input.channel),
@@ -303,6 +307,7 @@ export function mainConfig(input: NodeBuildInput): UserConfig {
 }
 
 export default mainConfig({
+  sigmaKey: process.env.SIGMA_AES_128_ECB_KEY,
   version: process.env.OPENCODE_VERSION ?? "local",
   channel: process.env.OPENCODE_CHANNEL ?? "local",
   assetHash: "local",
