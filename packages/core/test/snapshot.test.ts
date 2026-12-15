@@ -14,7 +14,8 @@ import { Hash } from "@opencode/util/hash"
 import { withTempDir } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
 
-describe.concurrent("Snapshot", () => {
+// Snapshot fixtures start multiple Git subprocesses and compete for CPU when run together.
+describe.serial("Snapshot", () => {
   testEffect(Layer.empty).live("keeps lazy repository discovery after the first caller is interrupted", () =>
     withTempDir((tmp) =>
       Effect.gen(function* () {
