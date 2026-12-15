@@ -12,16 +12,19 @@ for sides in ts,ts rs,rs ts,rs; do
   export PARITY_REPORT_DIR="$reports/$sides"
   echo "Comparing $sides in $PARITY_REPORT_DIR"
   bun run parity:cli --sides "$sides" \
+    parity/scenarios/C.1/debug-paths*.cli.ts parity/scenarios/C.1/debug-config.cli.ts \
+    parity/scenarios/C.8/service-sso.cli.ts \
+    parity/scenarios/D.1/serve-*.cli.ts \
     parity/scenarios/C.9/pair.cli.ts parity/scenarios/C.9/pair-loopback.cli.ts \
     parity/scenarios/C.13/service-*.cli.ts parity/scenarios/C.10/generated-*.cli.ts || result=1
   bun run parity:acp --sides "$sides" || result=1
 done
 
-# Steps 3 and 5 still differ. Gate their repeatability and keep the cross-client diff
+# Step 5 still differs. Gate repeatability and keep the cross-client diff
 # for each named case. The full parity:cli run continues to fail on every difference.
 set -- parity/scenarios/C.0/completions-bash.cli.ts parity/scenarios/C.0/completions-fish.cli.ts \
   parity/scenarios/C.0/completions-powershell.cli.ts parity/scenarios/C.0/completions-zsh.cli.ts \
-  parity/scenarios/C.1/debug-paths.cli.ts parity/scenarios/C.15/piped-empty.cli.ts
+  parity/scenarios/C.15/piped-empty.cli.ts
 for sides in ts,ts rs,rs; do
   export PARITY_REPORT_DIR="$reports/$sides"
   echo "Checking open scenarios on $sides"
