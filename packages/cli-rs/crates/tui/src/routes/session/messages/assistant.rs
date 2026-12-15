@@ -1,7 +1,10 @@
-//! Assistant text and streaming Markdown.
+//! Assistant text, streaming Markdown and generated files.
 
-use opencode_api::generated::{AbsolutePath, LocationRef, SessionMessageAssistant, SessionMessageAssistantText};
-use opentui::widget::Markdown;
+use opencode_api::generated::{
+    AbsolutePath, LocationRef, SessionMessageAssistant, SessionMessageAssistantFile, SessionMessageAssistantText,
+};
+use opencode_tui_ui::prompt_input::attach::data_uri;
+use opentui::widget::{ImageView, Markdown};
 
 use super::super::find::FindPartId;
 use super::super::find_view::FindMarkdown;
@@ -9,6 +12,52 @@ use super::images::Images;
 use super::list::{Context, RowEvent};
 use crate::features::session_links::{self, Links};
 use crate::prelude::*;
+
+/// A generated file is an answer in its own right. Keep its label visible when a preview cannot load.
+pub struct FilePart {
+    root: View,
+    label: Text,
+    image: ImageView,
+    loaded: RefCell<Option<String>>,
+}
+
+impl FilePart {
+    pub fn new(cx: &Context<'_>) -> Self {
+        let label = Text::new(cx.app, "").fg(cx.theme.text.muted);
+        let image = ImageView::new(cx.app).width(Length::percent(100.0)).max_width(70).visible(false);
+        let root = View::new(cx.app)
+            .column()
+            .shrink(0.0)
+            .padding_edge(Edge::Left, 3)
+            .padding_edge(Edge::Right, 2)
+            .gap(1)
+            .child(&image)
+            .child(&label);
+        Self { root, label, image, loaded: RefCell::default() }
+    }
+
+    pub fn root(&self) -> &View {
+        &self.root
+    }
+
+    pub fn restyle(&self, cx: &Context<'_>) {
+        self.label.fg(cx.theme.text.muted);
+    }
+
+    pub fn update(&self, cx: &Context<'_>, file: &SessionMessageAssistantFile) {
+        self.label.set_text(format!("Generated file: {}", file.filename.as_deref().unwrap_or(&file.mime)));
+        self.image.height((cx.content.saturating_sub(6) / 4).clamp(6, 18));
+        let source =
+            (file.mime.starts_with("image/") && file.url.starts_with("data:image/")).then_some(file.id.as_str());
+        if self.loaded.borrow().as_deref() == source {
+            return;
+        }
+        *self.loaded.borrow_mut() = source.map(str::to_owned);
+        self.image.image(None);
+        self.image
+            .visible(source.is_some() && data_uri(&file.url).is_some_and(|bytes| self.image.load(&bytes).is_ok()));
+    }
+}
 
 /// Assistant text: Markdown in a box padded 3 from the left, streaming until the message
 /// completes.
