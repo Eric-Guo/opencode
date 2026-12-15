@@ -163,16 +163,23 @@ mod tests {
         let slave = open(name.as_c_str(), OFlags::RDWR | OFlags::NOCTTY, Mode::empty()).unwrap();
         let slave: &'static std::os::fd::OwnedFd = Box::leak(Box::new(slave));
         let fd = slave.as_fd();
-        let cooked = tcgetattr(fd).unwrap().local_modes;
+        let modes = || {
+            let flags = tcgetattr(fd).unwrap().local_modes;
+            // macOS sets PENDIN when switching back to canonical input, until the next read.
+            #[cfg(target_os = "macos")]
+            let flags = flags - LocalModes::PENDIN;
+            flags
+        };
+        let cooked = modes();
         assert!(cooked.contains(LocalModes::ICANON));
         let raw = Raw::enable_on(fd, Output::Stdout);
-        assert!(!tcgetattr(fd).unwrap().local_modes.contains(LocalModes::ICANON));
+        assert!(!modes().contains(LocalModes::ICANON));
         // A shutdown step runs on the signal thread while the prompt still holds raw mode.
         std::thread::spawn(restore).join().unwrap();
-        assert_eq!(tcgetattr(fd).unwrap().local_modes, cooked);
+        assert_eq!(modes(), cooked);
         drop(raw);
         assert!(active().is_empty());
         restore();
-        assert_eq!(tcgetattr(fd).unwrap().local_modes, cooked);
+        assert_eq!(modes(), cooked);
     }
 }
