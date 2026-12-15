@@ -19,14 +19,17 @@ import { ServiceRegistration } from "./services/service-registration"
 import { RemoteTunnel } from "./services/remote-tunnel"
 import { WebUi } from "./services/web-ui"
 import { databasePath } from "./database-path"
+import { configDirectory } from "./config-directory"
 
 export type Mode = "default" | "service" | "stdio"
 
 export type Options = {
   readonly mode: Mode
+  readonly workspaceSharing?: string
   readonly hostname?: string
   readonly port?: number
   readonly cors?: readonly string[]
+  readonly allowRemoteAudio?: boolean
 }
 
 // The process effect lives until server shutdown; tracing it would parent every request to one process-lifetime trace.
@@ -34,11 +37,7 @@ export const run = Effect.fnUntraced(function* (options: Options) {
   return yield* processEffect(options).pipe(
     Effect.provide(
       LayerNode.compile(LayerNode.group([Global.node, AppProcess.node]), {
-        replacements: [
-          Global.node.replace(
-            Global.layerWith(process.env.OPENCODE_CONFIG_DIR ? { config: process.env.OPENCODE_CONFIG_DIR } : {}),
-          ),
-        ],
+        replacements: [Global.node.replace(Global.layerWith({ config: configDirectory() }))],
       }),
     ),
     Effect.provide(NodeServices.layer),
@@ -121,7 +120,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
             fetch: !truthy(process.env.OPENCODE_DISABLE_MODELS_FETCH),
           },
           config: {
-            directory: process.env.OPENCODE_CONFIG_DIR,
+            directory: configDirectory(),
             user: Global.Path.config,
             defaults: process.env.OPENCODE_CONFIG_DEFAULTS_DIR,
             project: !truthy(
