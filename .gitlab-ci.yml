@@ -197,6 +197,12 @@ unit-cli-rs:
     - export PATH="$CI_PROJECT_DIR/packages/cli/dist/cli-linux-$(node -p process.arch)/bin:$PATH"
     - cd packages/cli-rs
     - bun run cargo test --locked --workspace --no-fail-fast
+    - PARITY_REPORT_DIR="$CI_PROJECT_DIR/reports/cli-rs" bun run parity:phase1
+  artifacts:
+    when: always
+    expire_in: 7 days
+    paths:
+      - reports/cli-rs/
 
 packages:
   extends: .test
