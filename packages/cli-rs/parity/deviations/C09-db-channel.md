@@ -1,13 +1,15 @@
 # C09: the database name in `debug paths`
 
-TypeScript: `databasePath` names the file after the channel embedded at build time (`version.ts`):
-`opencode.db` for `latest`, `dev`, `beta`, `next`, and `prod`, else `opencode-<channel>.db`. A build run from
-source has channel `local`, so it prints `opencode-local.db`.
+[TypeScript](../../../cli/src/database-path.ts) embeds the channel at build time. Rust uses
+`OPENCODE_CHANNEL` at runtime and defaults to `latest`. Set it to the backend's channel when comparing
+a source build (`local`) or a preview. Neither diagnostic opens or migrates a database.
 
-Rust: the same rule, `OPENCODE_DB` and `OPENCODE_DISABLE_CHANNEL_DB` included, but the channel is read at run
-time: `OPENCODE_CHANNEL`, else `latest`. Without the variable it prints `opencode.db`, the
-database of a released client.
+- An explicit `OPENCODE_DB` takes precedence. Both clients preserve `:memory:` and resolve other values
+  against the data directory, including an empty string.
+- `latest`, `dev`, `beta`, `next` and `prod` use `opencode-eric_dev.db`. Setting
+  `OPENCODE_DISABLE_CHANNEL_DB` to `1` or `true` selects that same file on any channel.
+- Other channels use `opencode-<channel>.db`, replacing each UTF-16 unit outside `[a-zA-Z0-9._-]`
+  with `-`. A source build prints `opencode-local.db`.
 
-Reason: the Rust client has no build channel, and `latest` is the channel whose service and
-database it uses by default. The P-CLI scenario `C.1/debug-paths` sets `OPENCODE_DISABLE_CHANNEL_DB=1` so both
-sides print `opencode.db`.
+The P-CLI cases in `C.1/debug-paths*` check the shared and local defaults, a relative override and
+in-memory storage. The desktop launch test compares the reported path with the selected TS executable.
