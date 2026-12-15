@@ -19,15 +19,9 @@ export function parseSides(value: string | undefined): [Side, Side] {
 // `bun run src/index.ts` as `packages/cli`'s `dev` script runs it, from the scenario's working
 // directory. The bunfig preload (`packages/cli/bunfig.toml`) would resolve from that directory, so it
 // is passed resolved; `--no-install` keeps Bun from auto-installing anything it cannot resolve.
-export function command(side: Side, args: string[]) {
+export function command(side: Side, args: string[], entry = path.join(cli, "src/index.ts")) {
   if (side === "ts")
-    return [
-      "bun",
-      "--no-install",
-      `--preload=${Bun.resolveSync("@opentui/solid/preload", cli)}`,
-      path.join(cli, "src/index.ts"),
-      ...args,
-    ]
+    return ["bun", "--no-install", `--preload=${Bun.resolveSync("@opentui/solid/preload", cli)}`, entry, ...args]
   return [process.env.OPENCODE_RS_BIN ?? path.join(rs, "target/debug/opencode-native"), ...args]
 }
 
@@ -97,11 +91,12 @@ export async function sandbox(env: Record<string, string> = {}): Promise<Sandbox
   }
 }
 
-// `$SERVER` in the arguments becomes the fake server's URL; without it, `--server <url>` goes last.
+// Keep the fixture URL before the option terminator so it never becomes prompt text.
 export function withServer(args: string[], url: string | undefined) {
   if (url === undefined) return args
   if (args.includes("$SERVER")) return args.map((arg) => (arg === "$SERVER" ? url : arg))
-  return [...args, "--server", url]
+  const end = args.indexOf("--")
+  return args.toSpliced(end === -1 ? args.length : end, 0, "--server", url)
 }
 
 export type Context = { server?: string; root: string }

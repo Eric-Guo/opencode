@@ -9,8 +9,7 @@ const FALLBACK: &str = "latest";
 
 /// The default channel when `OPENCODE_CHANNEL` is unset or empty at run time: the non-empty
 /// `OPENCODE_CHANNEL` baked in at compile time, else `latest`. `latest` shares `service.json` and
-/// port `0xC0DE` with `dev`, `beta`, and `next`, so an unconfigured build finds a released client's
-/// service.
+/// port `0xC0DE` with `beta` and `next`, so an unconfigured build finds a released client's service.
 pub const DEFAULT: &str = resolve_default(option_env!("OPENCODE_CHANNEL"));
 
 const fn resolve_default(built: Option<&str>) -> &str {
@@ -47,8 +46,16 @@ impl Channels {
     }
 }
 
+// Match the TypeScript CLI's service identity without changing TUI storage or version checks.
+fn service_channel(channel: &str) -> &str {
+    match channel {
+        "dev" => "eric_dev",
+        _ => channel,
+    }
+}
+
 fn shared(channel: &str) -> bool {
-    matches!(channel, "latest" | "dev" | "beta" | "next")
+    matches!(channel, "latest" | "beta" | "next")
 }
 
 /// The registration and service config file name: `service.json` for the shared channels, else
@@ -57,7 +64,20 @@ pub fn filename(channel: &str) -> String {
     if shared(channel) {
         return "service.json".to_string();
     }
-    let safe: String = channel
+    format!("service-{}.json", safe(service_channel(channel)))
+}
+
+/// The TS server's databasePath uses the fork's shared database for the release channels and dev.
+/// This name is only for diagnostics. The server owns the database.
+pub fn database_filename(channel: &str, disabled: bool) -> String {
+    if disabled || shared(channel) || matches!(channel, "dev" | "prod") {
+        return "opencode-eric_dev.db".to_owned();
+    }
+    format!("opencode-{}.db", safe(channel))
+}
+
+fn safe(channel: &str) -> String {
+    channel
         .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
@@ -66,8 +86,7 @@ pub fn filename(channel: &str) -> String {
                 "-".repeat(c.len_utf16())
             }
         })
-        .collect();
-    format!("service-{safe}.json")
+        .collect()
 }
 
 /// The file name earlier builds used for the channel, `service-<sha1(channel)>.json`; none for
@@ -77,6 +96,11 @@ pub fn legacy_filename(channel: &str) -> Option<String> {
         return None;
     }
     Some(format!("service-{}.json", lock::hash(channel)))
+}
+
+pub(crate) fn legacy_filenames(channel: &str) -> impl Iterator<Item = String> {
+    // The isolated dev service used this name before it shared eric_dev's registration.
+    (channel == "dev").then(|| "service-dev.json".to_owned()).into_iter().chain(legacy_filename(channel))
 }
 
 /// The service's default port. Windows moves ports at or above `0x8000` into the `0x7000` block,
@@ -96,7 +120,7 @@ fn channel_port(channel: &str) -> u16 {
     if channel == "local" {
         return 0xc0df;
     }
-    let prefix = u32::from_str_radix(&lock::hash(channel)[..8], 16).expect("sha1 hex");
+    let prefix = u32::from_str_radix(&lock::hash(service_channel(channel))[..8], 16).expect("sha1 hex");
     (10_000 + prefix % 50_000) as u16
 }
 
@@ -142,5 +166,15 @@ mod tests {
             Channels { channel: "oc-x".into(), storage: "dev".into() }
         );
         assert_eq!(filename("a b/ü😀"), "service-a-b----.json");
+    }
+
+    #[test]
+    fn database_names_follow_the_server_channel() {
+        for channel in ["latest", "beta", "next", "prod", "dev", "eric_dev"] {
+            assert_eq!(database_filename(channel, false), "opencode-eric_dev.db");
+        }
+        assert_eq!(database_filename("local", false), "opencode-local.db");
+        assert_eq!(database_filename("local", true), "opencode-eric_dev.db");
+        assert_eq!(database_filename("preview/😀", false), "opencode-preview---.db");
     }
 }

@@ -9,5 +9,7 @@ honors `OPENCODE_CONFIG_DIR`. That is the directory of the server's `Global.Serv
 runs the removal and its remote revoke.
 
 Reason: the wait exists so the sign-in method of the removing Location is loaded; Rust waits for that Location.
-Without `OPENCODE_CONFIG_DIR` both sides read the same directory. No P-CLI case sets the variable for
-`auth logout`.
+Without `OPENCODE_CONFIG_DIR` both sides read the same directory. The [desktop service
+test](../../crates/cli/tests/desktop-service.ts) uses a custom directory and seeds an OAuth credential
+before handing off to a new server. It runs native logout while the global config Location is cold,
+requires exactly one refresh-token revocation at a loopback issuer and checks that the credential is gone.

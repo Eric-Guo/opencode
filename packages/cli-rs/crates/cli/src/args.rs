@@ -537,6 +537,10 @@ pub static ROOT: Spec = Spec::new("opencode", "OpenCode command line interface")
                     .check(Check::NonEmpty)
                     .count(Count::Repeated { min: Some(0), max: None, optional: false }),
             ),
+            Param::Flag(boolean(
+                "allow-remote-audio",
+                "Allow authenticated non-loopback clients to control server-host audio recording",
+            )),
             Param::Flag(boolean("service", "")),
             Param::Flag(boolean("stdio", "")),
         ]),
