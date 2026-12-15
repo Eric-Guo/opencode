@@ -414,6 +414,38 @@ fn is_media_limit(message: &str) -> bool {
         })
 }
 
+pub(crate) fn kimi_limit(text: &str) -> Option<&'static str> {
+    let normalized = text.trim().to_ascii_lowercase().replace('’', "'");
+    if normalized
+        == "you've reached your concurrent request limit. please wait for your ongoing requests to finish and try again."
+    {
+        return Some("concurrency");
+    }
+    if normalized
+        == "you've reached your usage limit for this period. your quota will be refreshed in the next period."
+    {
+        return Some("5-hour");
+    }
+    let (message, url) = normalized.split_once(
+        " to continue now, purchase extra usage or upgrade your plan: https://www.kimi.com/",
+    )?;
+    if !matches!(
+        url,
+        "membership/subscription?tab=quota" | "settings/subscription?tab=quota"
+    ) {
+        return None;
+    }
+    match message {
+        "you've reached your weekly (7-day) usage limit. your quota will reset when the current 7-day window ends." => {
+            Some("weekly")
+        }
+        "you've reached your 5-hour usage limit. your quota will reset when the current 5-hour window ends." => {
+            Some("5-hour")
+        }
+        _ => None,
+    }
+}
+
 fn is_quota_text(text: &str) -> bool {
     let Some(re) = QUOTA_TEXT.as_ref() else {
         return false;
@@ -667,7 +699,19 @@ pub fn classify_provider_failure(input: ProviderFailureInput) -> crate::error::A
     let retry_after = input.retry_after_ms.map(std::time::Duration::from_millis);
 
     let media_status = matches!(input.status, None | Some(400) | Some(413) | Some(422));
-    let reason = if media_status
+    let kimi = kimi_limit(&input.message).or_else(|| kimi_limit(body));
+    let normalized = text.to_ascii_lowercase().replace('’', "'");
+    let reason = if matches!(kimi, Some("weekly" | "5-hour"))
+        || normalized.contains("you've reached your usage limit for this billing cycle")
+        || normalized.contains("you've reached kimi monthly usage limit")
+    {
+        AiErrorReason::QuotaExceeded { retry_after }
+    } else if kimi == Some("concurrency") {
+        AiErrorReason::RateLimit {
+            retry_after,
+            rate_limit: input.rate_limit,
+        }
+    } else if media_status
         && !has_code("throttlingexception")
         && (any_in(MEDIA_LIMIT_CODES) || is_media_limit(&text))
     {
@@ -780,6 +824,24 @@ mod tests {
             retry_after_ms,
             rate_limit,
         })
+    }
+
+    #[test]
+    fn kimi_quota_and_concurrency_are_not_authentication_failures() {
+        let err = classify(
+            Some(403),
+            "You've reached your concurrent request limit. Please wait for your ongoing requests to finish and try again.",
+            BTreeMap::new(),
+        );
+        assert!(err.is_rate_limit());
+        assert_eq!(err.kimi_limit(), Some("concurrency"));
+        let err = classify(
+            Some(403),
+            "You've reached your weekly (7-day) usage limit. Your quota will reset when the current 7-day window ends. To continue now, purchase extra usage or upgrade your plan: https://www.kimi.com/settings/subscription?tab=quota",
+            BTreeMap::new(),
+        );
+        assert!(matches!(err.reason(), AiErrorReason::QuotaExceeded { .. }));
+        assert_eq!(err.kimi_limit(), Some("weekly"));
     }
 
     #[test]
