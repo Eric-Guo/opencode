@@ -16,8 +16,12 @@ export interface Coordinator<Key, E, Reason = never> {
   /**
    * Starts an execution while idle, or joins the active execution and returns its exit.
    * `continued` starts it inside an interrupted turn instead of at fresh work.
+   * `captureActive` captures a joinable execution when called.
    */
-  readonly run: (key: Key, options?: { readonly continued?: boolean }) => Effect.Effect<void, E>
+  readonly run: (
+    key: Key,
+    options?: { readonly continued?: boolean; readonly captureActive?: boolean },
+  ) => Effect.Effect<void, E>
   /** Rings the doorbell, then pokes the key. */
   readonly wake: (key: Key) => Effect.Effect<void>
   /**
@@ -276,8 +280,15 @@ export const make = <Key, E, Reason = never>(options: {
 
     const isActive = (key: Key) => Effect.sync(() => executions.has(key))
 
-    const run = (key: Key, runOptions?: { readonly continued?: boolean }): Effect.Effect<void, E> =>
-      Effect.suspend(() => {
+    const run: Coordinator<Key, E, Reason>["run"] = (key, runOptions) => {
+      const join = (execution: Execution<E, Reason>) =>
+        Deferred.await(execution.done).pipe(
+          Effect.flatMap(() => (execution.silenced ? run(key, runOptions) : Effect.void)),
+        )
+      const active = runOptions?.captureActive ? executions.get(key) : undefined
+      if (active?.owner && !active.stopping) return join(active)
+
+      return Effect.suspend(() => {
         const execution = executions.get(key)
         if (execution !== undefined) {
           // A stopping execution refuses joiners, and so does one whose drains already ended: its settled hook has
@@ -285,12 +296,11 @@ export const make = <Key, E, Reason = never>(options: {
           // successor a late doorbell starts.
           if (execution.stopping || execution.owner === undefined)
             return Deferred.await(execution.done).pipe(Effect.ignoreCause, Effect.andThen(run(key, runOptions)))
-          return Deferred.await(execution.done).pipe(
-            Effect.flatMap(() => (execution.silenced ? run(key, runOptions) : Effect.void)),
-          )
+          return join(execution)
         }
         return Deferred.await(start(key, true, runOptions?.continued).done)
       })
+    }
 
     const poke = (key: Key) =>
       Effect.suspend(() => {
