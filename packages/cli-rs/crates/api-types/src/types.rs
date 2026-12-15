@@ -1524,6 +1524,107 @@ pub struct SessionStructuredErrorResponse {
     pub body: String,
 }
 
+string_type!(IntegrationID, "`Integration.ID`");
+
+literal_enum! {
+ConnectionCredentialInfoMethod {
+    Key => "key",
+    Oauth => "oauth",
+    External => "external",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ConnectionStatus {
+    pub status: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ConnectionCredentialInfoExperimental {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConnectionCredentialInfo {
+    pub r#type: tag::Credential,
+    pub id: CredentialID,
+    pub label: String,
+    pub method: ConnectionCredentialInfoMethod,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<ConnectionStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub experimental: Option<ConnectionCredentialInfoExperimental>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ConnectionEnvInfo {
+    pub r#type: tag::Env,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<ConnectionStatus>,
+}
+
+/// `Connection.Info`, tagged by `type`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ConnectionInfo {
+    Credential(ConnectionCredentialInfo),
+    Env(ConnectionEnvInfo),
+    /// A member this client does not know, kept as it arrived.
+    Unknown(serde_json::Value),
+}
+
+impl<'de> Deserialize<'de> for ConnectionInfo {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        crate::de::union(deserializer, Self::from_raw)
+    }
+}
+
+impl ConnectionInfo {
+    pub fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
+        match raw.field("type").as_str() {
+            Some("credential") => raw.variant().map(Self::Credential),
+            Some("env") => raw.variant().map(Self::Env),
+            _ => raw.unknown().map(Self::Unknown),
+        }
+    }
+}
+
+impl ConnectionInfo {
+    /// The `type` tag, also of an unknown member.
+    pub fn tag(&self) -> &str {
+        match self {
+            Self::Credential(value) => value.r#type.as_str(),
+            Self::Env(value) => value.r#type.as_str(),
+            Self::Unknown(value) => value.get("type").and_then(serde_json::Value::as_str).unwrap_or_default(),
+        }
+    }
+
+    /// The `status` field, of the members that have it.
+    pub fn status(&self) -> Option<&ConnectionStatus> {
+        match self {
+            Self::Credential(value) => value.status.as_ref(),
+            Self::Env(value) => value.status.as_ref(),
+            Self::Unknown(_) => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionErrorConnectionFallbackRecovery {
+    pub r#type: String,
+    #[serde(rename = "integrationID")]
+    pub integration_id: IntegrationID,
+    pub previous: ConnectionInfo,
+    pub promoted: ConnectionInfo,
+    #[serde(rename = "unavailableUntil")]
+    pub unavailable_until: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct SessionStructuredError {
     pub r#type: String,
@@ -1534,6 +1635,8 @@ pub struct SessionStructuredError {
     pub response: Option<SessionStructuredErrorResponse>,
     #[serde(rename = "retryAfterMs", default, skip_serializing_if = "Option::is_none")]
     pub retry_after_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<SessionErrorConnectionFallbackRecovery>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -6137,6 +6240,8 @@ pub struct ExperimentalGenerateImageInput {
     pub n: Option<i64>,
     pub aspect: Option<GenerateImageAspect>,
     pub resolution: Option<String>,
+    pub provider_options: Option<IndexMap<String, serde_json::Value>>,
+    pub mask: Option<GenerateFile>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -7090,8 +7195,6 @@ pub struct ProviderListInput {
     pub location: Option<LocationQueryInput>,
 }
 
-string_type!(IntegrationID, "`Integration.ID`");
-
 literal_enum! {
 ProviderInfoActivation {
     Auto => "auto",
@@ -7124,12 +7227,6 @@ pub struct ProviderCompatibility {
     pub media_input: Option<ModelMediaInput>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-pub struct ProviderInfoExperimental {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub identity: Option<String>,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProviderInfo {
     pub id: ProviderID,
@@ -7149,7 +7246,7 @@ pub struct ProviderInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<IndexMap<String, serde_json::Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub experimental: Option<ProviderInfoExperimental>,
+    pub experimental: Option<ConnectionCredentialInfoExperimental>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -7282,88 +7379,6 @@ impl IntegrationMethod {
             Self::Key(value) => value.form.as_ref(),
             Self::External(value) => value.form.as_ref(),
             Self::Command(_) | Self::Env(_) | Self::Unknown(_) => None,
-        }
-    }
-}
-
-literal_enum! {
-ConnectionCredentialInfoMethod {
-    Key => "key",
-    Oauth => "oauth",
-    External => "external",
-}
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-pub struct ConnectionStatus {
-    pub status: String,
-    pub message: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub url: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ConnectionCredentialInfo {
-    pub r#type: tag::Credential,
-    pub id: CredentialID,
-    pub label: String,
-    pub method: ConnectionCredentialInfoMethod,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub status: Option<ConnectionStatus>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub experimental: Option<ProviderInfoExperimental>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-pub struct ConnectionEnvInfo {
-    pub r#type: tag::Env,
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub status: Option<ConnectionStatus>,
-}
-
-/// `Connection.Info`, tagged by `type`.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(untagged)]
-pub enum ConnectionInfo {
-    Credential(ConnectionCredentialInfo),
-    Env(ConnectionEnvInfo),
-    /// A member this client does not know, kept as it arrived.
-    Unknown(serde_json::Value),
-}
-
-impl<'de> Deserialize<'de> for ConnectionInfo {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        crate::de::union(deserializer, Self::from_raw)
-    }
-}
-
-impl ConnectionInfo {
-    pub fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
-        match raw.field("type").as_str() {
-            Some("credential") => raw.variant().map(Self::Credential),
-            Some("env") => raw.variant().map(Self::Env),
-            _ => raw.unknown().map(Self::Unknown),
-        }
-    }
-}
-
-impl ConnectionInfo {
-    /// The `type` tag, also of an unknown member.
-    pub fn tag(&self) -> &str {
-        match self {
-            Self::Credential(value) => value.r#type.as_str(),
-            Self::Env(value) => value.r#type.as_str(),
-            Self::Unknown(value) => value.get("type").and_then(serde_json::Value::as_str).unwrap_or_default(),
-        }
-    }
-
-    /// The `status` field, of the members that have it.
-    pub fn status(&self) -> Option<&ConnectionStatus> {
-        match self {
-            Self::Credential(value) => value.status.as_ref(),
-            Self::Env(value) => value.status.as_ref(),
-            Self::Unknown(_) => None,
         }
     }
 }
@@ -13904,6 +13919,46 @@ pub struct DebugLocationEvictInput {
     pub location: Option<LocationQueryInput>,
 }
 
+/// Input of `Client::experimental_debug_agent_tools`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalDebugAgentToolsInput {
+    pub agent_id: AgentID,
+    pub location: Option<LocationQueryInput>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalDebugAgentToolsOutput {
+    pub location: LocationPublicRef,
+    pub data: IndexMap<String, bool>,
+}
+
+/// `AgentToolParams`
+pub type AgentToolParams = IndexMap<String, serde_json::Value>;
+
+/// Input of `Client::experimental_debug_agent_execute_tool`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalDebugAgentExecuteToolInput {
+    pub agent_id: AgentID,
+    pub tool_id: String,
+    pub location: Option<LocationQueryInput>,
+    pub payload: AgentToolParams,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct AgentToolResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<serde_json::Value>,
+    pub content: Vec<ToolContent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<IndexMap<String, serde_json::Value>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalDebugAgentExecuteToolOutput {
+    pub location: LocationPublicRef,
+    pub data: AgentToolResult,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ExperimentalNexusRunInputUntil {
     pub command: String,
@@ -17481,6 +17536,8 @@ pub struct ConfigEntryDocumentInfoAgentsValueRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ConfigEntryDocumentInfoAgentsValue {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<ConfigEntryDocumentInfoModel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<ConfigEntryDocumentInfoAgentsValueRequest>,
@@ -18365,6 +18422,8 @@ pub struct ConfigEntryDocumentInfoExperimental {
     pub media_blob: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_asset: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kimi_weekly_quota_retry: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub artifacts: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
