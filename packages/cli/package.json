@@ -31,10 +31,13 @@
     "@clack/prompts": "1.0.0-alpha.1",
     "@effect/platform-node": "catalog:",
     "@opencode/client": "workspace:*",
+    "@opencode/core": "workspace:*",
+    "@opencode/nexus-runtime": "workspace:*",
     "@opencode/plugin": "workspace:*",
     "@opencode/pty": "0.6.1",
     "@opencode/schema": "workspace:*",
     "@opencode/server": "workspace:*",
+    "@opencode/thape": "workspace:*",
     "@opencode/tui": "workspace:*",
     "@opencode/util": "workspace:*",
     "@opentui/core": "catalog:",
@@ -50,9 +53,6 @@
     "solid-js": "catalog:",
     "web-tree-sitter": "0.25.10",
     "ws": "8.21.0",
-    "@opencode/core": "workspace:*",
-    "@opencode/nexus-runtime": "workspace:*",
-    "@opencode/thape": "workspace:*",
     "zod": "catalog:"
   },
   "devDependencies": {
