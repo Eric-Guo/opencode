@@ -11,7 +11,7 @@ use tokio::process::{Child, ChildStdin, Command};
 
 use crate::probe::Endpoint;
 #[cfg(unix)]
-use crate::stop::{self, Signal};
+use crate::stop;
 
 /// How long `shutdown` waits after SIGTERM before SIGKILL (`forceKillAfter`).
 const FORCE_KILL_AFTER: Duration = Duration::from_secs(3);
@@ -97,7 +97,7 @@ impl Server {
     pub async fn shutdown(mut self) {
         self.lease.take();
         #[cfg(unix)]
-        stop::signal(self.pid, Signal::Term);
+        stop::signal(self.pid);
         #[cfg(windows)]
         self.kill_tree().await;
         if tokio::time::timeout(FORCE_KILL_AFTER, self.child.wait()).await.is_err() {
@@ -122,7 +122,7 @@ impl Drop for Server {
         self.lease.take();
         if matches!(self.child.try_wait(), Ok(None)) {
             #[cfg(unix)]
-            stop::signal(self.pid, Signal::Term);
+            stop::signal(self.pid);
             // Not waited for: a drop cannot await, and the tree ends either way.
             #[cfg(windows)]
             if taskkill(self.pid).spawn().is_err() {

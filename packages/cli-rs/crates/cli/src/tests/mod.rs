@@ -8,7 +8,6 @@ fn typescript_only(path: &str) -> (&'static [&'static str], &'static [&'static s
         "opencode" => (&["nexus", "task"], &[]),
         "opencode debug" => (&["agent"], &[]),
         "opencode run" => (&[], &["workspace-sharing", "request-id", "detach", "message-id"]),
-        "opencode serve" => (&[], &["workspace-sharing", "allow-remote-audio"]),
         "opencode session list" => (&[], &["workspace-sharing"]),
         _ => (&[], &[]),
     }

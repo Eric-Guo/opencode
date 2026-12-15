@@ -36,8 +36,8 @@ use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS
 use windows_sys::Win32::System::SystemInformation::{GetSystemTimeAsFileTime, OSVERSIONINFOW};
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentThread, GetExitCodeProcess, GetProcessTimes, GetThreadTimes, INFINITE, OpenProcess,
-    PROCESS_ACCESS_RIGHTS, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
-    QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
+    PROCESS_ACCESS_RIGHTS, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+    PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
 };
 use windows_sys::core::BOOL;
 
@@ -56,10 +56,47 @@ pub fn process_alive(pid: u32) -> bool {
 
 /// Ends process `pid` with exit code 1 (`TerminateProcess`, what libuv does for every signal but 0).
 pub fn terminate(pid: u32) -> io::Result<()> {
-    let process = open(pid, PROCESS_TERMINATE)?;
+    terminate_handle(&open(pid, PROCESS_TERMINATE)?)
+}
+
+fn terminate_handle(process: &OwnedHandle) -> io::Result<()> {
     // SAFETY: `process` is an open handle with terminate access.
     if unsafe { TerminateProcess(process.as_raw_handle(), 1) } == 0 {
         return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Decimal FILETIME, matching `Process.StartTime.ToFileTimeUtc()` without rounding to milliseconds.
+pub fn process_started(pid: u32) -> io::Result<String> {
+    creation_time(&open(pid, PROCESS_QUERY_LIMITED_INFORMATION)?)
+}
+
+fn creation_time(process: &OwnedHandle) -> io::Result<String> {
+    let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
+    // SAFETY: the handle has query access and all out-parameters outlive the call.
+    if unsafe { GetProcessTimes(process.as_raw_handle(), &mut created, &mut exited, &mut kernel, &mut user) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(((u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime)).to_string())
+}
+
+/// Use the same handle to verify the owner, terminate it and wait for exit, even if its PID is recycled.
+pub fn terminate_if_started(pid: u32, started: &str) -> io::Result<()> {
+    let process = match open(pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | PROCESS_SYNCHRONIZE) {
+        Err(error) if error.kind() == io::ErrorKind::InvalidInput => return Ok(()),
+        result => result?,
+    };
+    if creation_time(&process)? != started || wait_handle(&process, Some(Duration::ZERO))? {
+        return Ok(());
+    }
+    if let Err(error) = terminate_handle(&process)
+        && !wait_handle(&process, Some(Duration::ZERO))?
+    {
+        return Err(error);
+    }
+    if !wait_handle(&process, Some(Duration::from_secs(5)))? {
+        return Err(io::Error::other("Windows background service did not stop"));
     }
     Ok(())
 }
@@ -753,6 +790,16 @@ mod tests {
         let status = child.wait().unwrap();
         assert_eq!(status.code(), Some(1));
         assert!(!process_alive(child.id()));
+    }
+
+    #[test]
+    fn only_terminates_the_matching_process_creation_time() {
+        let mut child = Command::new("ping").args(["-n", "60", "127.0.0.1"]).stdout(Stdio::null()).spawn().unwrap();
+        let started = process_started(child.id()).unwrap();
+        terminate_if_started(child.id(), "0").unwrap();
+        assert!(child.try_wait().unwrap().is_none());
+        terminate_if_started(child.id(), &started).unwrap();
+        assert_eq!(child.wait().unwrap().code(), Some(1));
     }
 
     #[test]

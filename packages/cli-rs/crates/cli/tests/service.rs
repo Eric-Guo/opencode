@@ -7,8 +7,10 @@ use std::process::{Command, Output};
 use opencode_service::ts_command::write_script;
 
 const SERVICE: &str = r#"
-import { appendFile, rename, writeFile } from "node:fs/promises"
+import { appendFile, rename, writeFile, rm } from "node:fs/promises"
+import { provenance } from "SERVICE_PROVENANCE"
 const [registration, log] = process.argv.slice(2)
+const id = crypto.randomUUID()
 const urls = (process.env.FAKE_URLS ?? "").split(",").filter(Boolean)
 const server = Bun.serve({
   hostname: "127.0.0.1",
@@ -26,9 +28,10 @@ const server = Bun.serve({
 })
 process.on("SIGTERM", async () => {
   await appendFile(log, `${process.pid} SIGTERM\n`)
+  if ((await Bun.file(registration).json().catch(() => undefined))?.id === id) await rm(registration)
   process.exit(0)
 })
-await writeFile(registration + ".tmp", JSON.stringify({ id: crypto.randomUUID(), version: "fake", url: server.url.origin, pid: process.pid, password: "private" }))
+await writeFile(registration + ".tmp", JSON.stringify({ id, version: "fake", url: server.url.origin, pid: process.pid, password: "private", provenance: await provenance() }))
 await rename(registration + ".tmp", registration)
 "#;
 
@@ -50,7 +53,8 @@ impl Sandbox {
         for dir in ["home", "state/opencode", "config/opencode", "data", "cache", "work"] {
             std::fs::create_dir_all(sandbox.path(dir)).unwrap();
         }
-        std::fs::write(sandbox.path("service.ts"), SERVICE).unwrap();
+        let provenance = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../client/src/service-provenance.ts");
+        std::fs::write(sandbox.path("service.ts"), SERVICE.replace("SERVICE_PROVENANCE", provenance)).unwrap();
         let script = format!(
             r#"#!/bin/sh
 echo "$*" >> '{log}'
@@ -220,6 +224,21 @@ fn start_status_stop_and_restart() {
     assert!(sandbox.registration().is_none());
     assert_eq!(sandbox.requests(pid(&second)), ["SIGTERM"]);
     assert_eq!(text(&sandbox.run(&["service", "status"], &[]).stdout), "stopped\n");
+}
+
+#[test]
+fn invalid_registration_blocks_service_management_without_spawning_or_unlinking() {
+    let Some(sandbox) = Sandbox::new() else { return };
+    let file = sandbox.path("state/opencode/service-local.json");
+    let content = r#"{"url":"http://localhost:1","pid":1234,"windowsStarted":"invalid"}"#;
+    std::fs::write(&file, content).unwrap();
+    for command in ["status", "start", "stop", "restart"] {
+        let result = sandbox.run(&["service", command], &[]);
+        assert!(!result.status.success(), "{command}");
+        assert!(text(&result.stderr).contains("Invalid service registration"), "{}", text(&result.stderr));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), content);
+        assert!(!sandbox.log().contains("serve --service"));
+    }
 }
 
 #[test]
