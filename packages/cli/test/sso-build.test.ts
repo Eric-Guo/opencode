@@ -46,7 +46,6 @@ test(
     const config = mainConfig({
       version: "test",
       channel: "test",
-      assetHash: "test",
       target: nodeTarget(process.platform, process.arch),
       sigmaKey: key,
     })
