@@ -8,6 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Kimi quota errors distinguish weekly and five-hour limits from concurrent request throttling.
+- Chat Completions supports image deltas and assistant image replay. Gemini image requests support style and mask guidance.
+
 - VIPAI image generation and editing support GPT Image and Gemini models.
 
 - **OpenAI Transcription:** OpenCode's `jeff-asr` accepts `TranscriptionTimestamps::Segment` or `TranscriptionTimestamps::Word`, requesting `verbose_json` and returning timed segments and words.

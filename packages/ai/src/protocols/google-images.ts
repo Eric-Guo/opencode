@@ -1,6 +1,7 @@
 import { Effect, Schema } from "effect"
 import type { HttpClientResponse } from "effect/http"
 import { Api } from "../api.js"
+import { Media } from "../media.js"
 import { type ImageModel, ImageResponse, type ImageRequest } from "../image.js"
 import { MediaProtocol } from "../route/media-protocol.js"
 import { mergeJsonRecords, Usage, type OpenString } from "../schema/index.js"
@@ -17,6 +18,11 @@ export const DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1bet
 
 /** Provider-native `generationConfig` fields. Common fields (`aspect`, `resolution`, `images`) live on the request. */
 export type GoogleImageOptions = {
+  readonly mask?: Media.Asset
+  readonly style?: string
+  readonly size?: string
+  readonly quality?: string
+  readonly defaultResolution?: string
   readonly seed?: number
   readonly thinkingLevel?: OpenString<"MINIMAL" | "LOW" | "MEDIUM" | "HIGH">
   readonly includeThoughts?: boolean
@@ -90,9 +96,21 @@ const GoogleImageResponse = Schema.Struct({
 // ---------------------------------------------------------------------------
 
 const generationConfig = (request: Request) => {
-  const { thinkingLevel, includeThoughts, ...native } = request.native ?? {}
+  const {
+    thinkingLevel,
+    includeThoughts,
+    mask: _mask,
+    style: _style,
+    size: _size,
+    quality: _quality,
+    defaultResolution,
+    ...native
+  } = request.native ?? {}
   // Google names the half tier `512` and rejects `0.5K`.
-  const imageSize = request.resolution?.toUpperCase() === "0.5K" ? "512" : request.resolution?.toUpperCase()
+  const imageSize =
+    (request.resolution ?? defaultResolution)?.toUpperCase() === "0.5K"
+      ? "512"
+      : (request.resolution ?? defaultResolution)?.toUpperCase()
   const imageConfig = { aspectRatio: request.aspect, imageSize }
   const thinkingConfig = { thinkingLevel, includeThoughts }
   return (
@@ -113,14 +131,48 @@ const fromRequest = Effect.fn("GoogleImages.fromRequest")(function* (request: Re
       "media.n",
       `${route.name} generates one image per request; call it once per image instead of n=${request.n}`,
     )
+  if (request.native?.quality !== undefined)
+    return yield* ProviderShared.invalidRequest("quality is a GPT Image option; for Gemini use resolution")
+  if (request.native?.size !== undefined && (request.aspect !== undefined || request.resolution !== undefined))
+    return yield* ProviderShared.invalidRequest("Use size or aspect/resolution, not both")
+  if (request.native?.mask !== undefined && !request.images?.length)
+    return yield* ProviderShared.invalidRequest("A mask requires an input image")
+  const mask =
+    request.native?.mask === undefined
+      ? undefined
+      : yield* Schema.decodeUnknownEffect(Media.AssetSchema)(request.native.mask).pipe(
+          Effect.mapError((cause) => ProviderShared.invalidRequest("Invalid image mask", cause)),
+        )
+  const size = request.native?.size
+  const aspect = size === "square" ? "1:1" : size === "portrait" ? "9:16" : size?.replace(/x/g, ":")
+  if (aspect !== undefined && !Schema.is(Media.AspectRatio)(aspect))
+    return yield* ProviderShared.invalidRequest("Google image size must be a ratio or pixel dimensions")
   const parts = yield* Effect.forEach(request.images ?? [], (image) =>
     GeminiGenerateContent.mediaPart(route.name, image),
   )
   return MediaProtocol.json(
     mergeJsonRecords(
       {
-        contents: [{ role: "user", parts: [{ text: request.prompt }, ...parts] }],
-        generationConfig: generationConfig(request),
+        contents: [
+          {
+            role: "user",
+            parts: [
+              {
+                text: request.native?.style
+                  ? `${request.prompt}\n\nStyle: ${request.native.style}`
+                  : request.prompt,
+              },
+              ...parts,
+              ...(mask
+                ? [{ text: "Mask (visual guidance):" }, yield* GeminiGenerateContent.mediaPart(route.name, mask)]
+                : []),
+            ],
+          },
+        ],
+        generationConfig: generationConfig({
+          ...request,
+          aspect: request.aspect ?? (Schema.is(Media.AspectRatio)(aspect) ? aspect : undefined),
+        }),
       },
       request.http?.body,
     ) ?? {},

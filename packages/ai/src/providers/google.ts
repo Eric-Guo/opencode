@@ -1,3 +1,4 @@
+import { Config, Effect } from "effect"
 import { Gemini } from "../protocols/gemini.js"
 import { GoogleDecisions } from "../protocols/google-decisions.js"
 import {
@@ -11,6 +12,7 @@ import { GoogleInteractionsVideo } from "../protocols/google-interactions-video.
 import { GoogleSpeech } from "../protocols/google-speech.js"
 import { GoogleTranscription } from "../protocols/google-transcription.js"
 import { Provider } from "../provider.js"
+import { AIError, ProviderID } from "../schema/index.js"
 
 export type { OptionsInput as GoogleEmbeddingOptions } from "../protocols/google-embed-content.js"
 export type { GoogleImageOptions } from "../protocols/google-images.js"
@@ -38,7 +40,20 @@ export const google = Provider.make({
       Gemini.api.with<Gemini.NativeOptionsInput>({}),
       GoogleInteractions.api.with<GoogleInteractions.NativeOptionsInput>({}),
     ],
-    image: [GoogleImages.api, GoogleInteractionsImages.api],
+    image: [
+      GoogleImages.api.with({
+        baseURL: Config.String("GOOGLE_IMAGE_BASE_URL").pipe(
+          Config.withDefault(Gemini.DEFAULT_BASE_URL),
+          Effect.mapError(
+            (error) =>
+              new AIError({
+                reason: new AIError.ProviderConfiguration({ provider: ProviderID.make("google"), message: error.message }),
+              }),
+          ),
+        ),
+      }),
+      GoogleInteractionsImages.api,
+    ],
     video: GoogleInteractionsVideo.api,
     speech: GoogleSpeech.api,
     transcription: GoogleTranscription.api,
