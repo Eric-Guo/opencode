@@ -102,7 +102,8 @@ const provider = (input: Partial<VcsDefinition> = {}) =>
     ...input,
   }) satisfies VcsDefinition
 
-describe.concurrent("Vcs", () => {
+// These cases launch Git subprocesses against separate fixtures. Run them serially to limit contention in CI.
+describe.serial("Vcs", () => {
   it.live("routes initialization through the requested provider before a repository exists", () =>
     withTmp((directory) =>
       Effect.gen(function* () {
