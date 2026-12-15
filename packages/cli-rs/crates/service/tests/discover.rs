@@ -52,7 +52,9 @@ async fn serve(pid: u32) -> String {
 
 fn register(state: &Path, name: &str, url: &str, pid: u32, age: u64) {
     let file = state.join(name);
-    std::fs::write(&file, format!(r#"{{"url":"{url}","pid":{pid},"password":"p"}}"#)).unwrap();
+    let provenance = opencode_local::registration::provenance(pid).unwrap();
+    let info = serde_json::json!({ "url": url, "pid": pid, "password": "p", "provenance": provenance });
+    std::fs::write(&file, info.to_string()).unwrap();
     let time = SystemTime::now() - Duration::from_secs(age);
     std::fs::File::options().write(true).open(&file).unwrap().set_modified(time).unwrap();
 }

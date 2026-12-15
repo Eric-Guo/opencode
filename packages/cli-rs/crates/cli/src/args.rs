@@ -541,6 +541,10 @@ pub static ROOT: Spec = Spec::new("opencode", "OpenCode command line interface")
             ).alias(&["y"])),
         ]),
         Spec::new("serve", "Start the v2 API and web server").params(&[
+            Param::Flag(string(
+                "workspace-sharing",
+                "Use the private shared-filesystem owner at this absolute directory",
+            )),
             Param::Flag(string("hostname", "")),
             Param::Flag(int("port", "").check(Check::Between(0, 65_535))),
             Param::Flag(
@@ -548,6 +552,10 @@ pub static ROOT: Spec = Spec::new("opencode", "OpenCode command line interface")
                     .check(Check::NonEmpty)
                     .count(Count::Repeated { min: Some(0), max: None, optional: false }),
             ),
+            Param::Flag(boolean(
+                "allow-remote-audio",
+                "Allow authenticated non-loopback clients to control server-host audio recording",
+            )),
             Param::Flag(boolean("service", "")),
             Param::Flag(boolean("stdio", "")),
         ]),

@@ -91,8 +91,11 @@ on which the client serves MCP tools to the server.
   published `opencode` under its own version, which `opencode.version` beside it names. With `--server` they only warn.
   [`parity/deviations/S03-never-replace.md`](../parity/deviations/S03-never-replace.md) has the differences from
   TypeScript.
-- **An unresponsive service is left running.** Three failed probes in a row fail the command with a message that
-  names it. A registration whose process is gone is evicted.
+- **Discovery verifies the registered process** before sending credentials. Invalid ownership in the selected
+  channel blocks automatic startup. The client ignores an exited owner and leaves registration cleanup to
+  the server holding the publication lease. See [platform checks](../parity/deviations/O89-service-stop-pid.md).
+- **An unresponsive service started by another client is left running.** Three consecutive timeouts fail the
+  command with a message that names it.
 - **A start is a detached process** (`spawn.rs`, `contender.rs`). At most two are alive, a startup failure is
   reported once none is left, and clean exits back off.
 

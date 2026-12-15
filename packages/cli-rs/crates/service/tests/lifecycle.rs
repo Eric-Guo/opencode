@@ -487,14 +487,18 @@ async fn stop_escalates_when_the_registration_disappears_before_the_process_exit
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn stop_fails_when_the_process_survives_sigkill() {
+async fn stop_recognizes_a_zombie_where_process_state_is_available() {
     needs_bun!();
     let mut fixture = Fixture::new();
     fixture.spawn_unreaped("lingering", &["60000"]);
     fixture.wait_for_file(&fixture.registration).await;
     let pid = fixture.pid();
-    let error = stop::stop(transport(), &fixture.registration, Pty::Clear, fast().stop).await.unwrap_err();
-    assert_eq!(error.to_string(), format!("Server process {pid} is still running"));
+    let result = stop::stop(transport(), &fixture.registration, Pty::Clear, fast().stop).await;
+    if cfg!(target_os = "linux") {
+        result.unwrap();
+    } else {
+        assert_eq!(result.unwrap_err().to_string(), format!("Server process {pid} is still running"));
+    }
     assert_eq!(std::fs::read_to_string(fixture.file(".signal")).unwrap(), "SIGTERM");
 }
 
@@ -515,10 +519,28 @@ async fn stop_waits_for_the_original_process_while_preserving_a_newly_registered
     assert!(fixture.running(existing));
     assert_eq!(replacement["pid"], successor);
     stopping.await.unwrap().unwrap();
+    // Linux reports a stopped zombie before the fixture's wait thread reaps it. Check the original
+    // was killed during escalation, then verify the old PID is gone and the successor still serves.
+    assert_eq!(fixture.exited(existing).await, None);
     assert!(!alive(original["pid"].as_u64().unwrap() as u32));
     assert_eq!(fixture.info(), replacement);
     assert_eq!(status(replacement["url"].as_str().unwrap()).await["pid"], successor);
     assert!(fixture.running(successor));
+}
+
+// Without a recorded start time a 404 proves only that something is listening on the port.
+#[cfg(not(target_os = "linux"))]
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_requires_owner_identity_when_the_listener_has_no_health_endpoint() {
+    needs_bun!();
+    let mut fixture = Fixture::new();
+    std::fs::write(fixture.file(".missing-health"), "").unwrap();
+    let pid = fixture.spawn("protocol", &[]);
+    fixture.wait_for_file(&fixture.registration).await;
+    let result = stop::stop(transport(), &fixture.registration, Pty::Clear, fast().stop).await;
+    assert!(matches!(result, Err(stop::Error::NotTheServer { .. })));
+    assert!(fixture.running(pid));
+    assert!(fixture.registration.exists());
 }
 
 // A stale registration can point at an unrelated process. Never signal it.
@@ -526,14 +548,24 @@ async fn stop_waits_for_the_original_process_while_preserving_a_newly_registered
 async fn stop_refuses_a_registered_pid_that_another_process_reused() {
     let fixture = Fixture::new();
     let mut other = Command::new("sleep").arg("600").spawn().unwrap();
-    std::fs::write(&fixture.registration, format!(r#"{{"url":"http://127.0.0.1:1","pid":{}}}"#, other.id())).unwrap();
-    // The server registers after it starts; this file predates the process.
-    let file = std::fs::File::options().write(true).open(&fixture.registration).unwrap();
-    file.set_modified(std::time::SystemTime::now() - Duration::from_secs(3600)).unwrap();
-    let error = stop::stop(transport(), &fixture.registration, Pty::Clear, fast().stop).await.unwrap_err();
+    let mut info = serde_json::json!({ "url": "http://127.0.0.1:1", "pid": other.id() });
+    // A fresh file with a recycled PID must not authorize shutdown, regardless of its mtime.
+    if let Some(mut owner) = opencode_local::registration::provenance(other.id()).unwrap() {
+        owner.started = "0".into();
+        info["provenance"] = serde_json::to_value(owner).unwrap();
+    }
+    std::fs::write(&fixture.registration, info.to_string()).unwrap();
+    std::fs::write(handoff::sidecar(&fixture.registration), "keep").unwrap();
+    let result = stop::stop(transport(), &fixture.registration, Pty::Clear, fast().stop).await;
     assert!(other.try_wait().unwrap().is_none(), "the other process was signalled");
-    assert!(error.to_string().contains("is not the OpenCode server"), "{error}");
+    if cfg!(target_os = "linux") {
+        result.unwrap();
+    } else {
+        let error = result.unwrap_err();
+        assert!(error.to_string().contains("is not the OpenCode server"), "{error}");
+    }
     assert!(fixture.registration.exists());
+    assert!(handoff::sidecar(&fixture.registration).exists());
     other.kill().unwrap();
     other.wait().unwrap();
 }

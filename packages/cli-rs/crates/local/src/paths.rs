@@ -42,7 +42,14 @@ impl Paths {
         let data = root("XDG_DATA_HOME", &[".local", "share"]);
         let cache = root("XDG_CACHE_HOME", &[".cache"]);
         let state = root("XDG_STATE_HOME", &[".local", "state"]);
-        let config = set("OPENCODE_CONFIG_DIR").unwrap_or_else(|| root("XDG_CONFIG_HOME", &[".config"]));
+        // Match the CLI's configDirectory(), including a whitespace-only override.
+        let config = set("OPENCODE_CONFIG_DIR")
+            .map(|path| match path.to_str() {
+                Some(value) => PathBuf::from(value.trim()),
+                None => path,
+            })
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or_else(|| root("XDG_CONFIG_HOME", &[".config"]));
         Ok(Self {
             // `OPENCODE_TEST_HOME` overrides only the home directory.
             home: var("OPENCODE_TEST_HOME").map(PathBuf::from).unwrap_or(home),
@@ -216,9 +223,12 @@ mod tests {
     }
 
     #[test]
-    fn empty_config_dir_is_unset() {
-        let p = paths(&[("HOME", "/h"), ("XDG_CONFIG_HOME", "/x"), ("OPENCODE_CONFIG_DIR", "")]);
-        assert_eq!(p.config, PathBuf::from("/x/opencode"));
+    fn config_dir_is_trimmed_before_selection() {
+        for (value, expected) in [("", "/x/opencode"), (" \t ", "/x/opencode"), (" /custom config ", "/custom config")]
+        {
+            let p = paths(&[("HOME", "/h"), ("XDG_CONFIG_HOME", "/x"), ("OPENCODE_CONFIG_DIR", value)]);
+            assert_eq!(p.config, PathBuf::from(expected));
+        }
     }
 
     #[test]
