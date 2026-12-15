@@ -85,10 +85,17 @@ default:
   # All jobs participate in the pipeline types allowed by workflow, including merge requests.
   rules:
     - when: on_success
-  # Reports from earlier stages are not inputs to later jobs.
-  dependencies: []
 
-check:
+.rust:
+  script:
+    - |
+      export RUSTUP_TOOLCHAIN="$(sed -n 's/^channel = "\(.*\)"/\1/p' packages/cli-rs/rust-toolchain.toml)"
+      curl --fail --silent --show-error --location https://sh.rustup.rs | \
+        sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
+      export PATH="$HOME/.cargo/bin:$PATH"
+      rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt
+
+check-lint:
   extends: .ci
   stage: check
   variables:
@@ -105,7 +112,7 @@ check:
           process.exit(1);
         }
       '
-    - bun run check
+    - bun run lint
     - |
       if [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then
         bun run lint:changed "$CI_MERGE_REQUEST_DIFF_BASE_SHA"
@@ -113,20 +120,42 @@ check:
     - bun run test:lint-rules
     - bun run test:effect-simplification-rules
     - bun run lint:effect-simplifications
+
+typecheck:
+  extends: .ci
+  stage: check
+  script:
+    - bun run typecheck
     - bun run --cwd packages/app typecheck:e2e
-    - |
-      export RUSTUP_TOOLCHAIN="$(sed -n 's/^channel = "\(.*\)"/\1/p' packages/cli-rs/rust-toolchain.toml)"
-      curl --fail --silent --show-error --location https://sh.rustup.rs | \
-        sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
-      export PATH="$HOME/.cargo/bin:$PATH"
-      rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt
-      bun run --cwd packages/client generate
-      git diff --exit-code -- packages/client packages/cli-rs
+
+check-generated:
+  extends: .ci
+  stage: check
+  script:
+    - !reference [.rust, script]
+    - bun run --cwd packages/client generate
+    - git diff --exit-code -- packages/client packages/cli-rs
     - bun run --cwd services/site generate
 
-unit:
+check-cli-rs:
+  extends: .ci
+  stage: check
+  script:
+    - !reference [.rust, script]
+    - rustup component add clippy
+    - cd packages/cli-rs
+    - bun run cargo fmt --check
+    - bun run cargo clippy --locked --workspace --all-targets -- -D warnings
+    - bun run check:drift
+
+.test:
   extends: .ci
   stage: test
+  # Tests can start alongside checks. The build still waits for both stages.
+  needs: []
+
+unit:
+  extends: .test
   variables:
     # Electron's binary download uses a separate mirror from the npm registry.
     ELECTRON_MIRROR: "https://npmmirror.com/mirrors/electron/"
@@ -146,9 +175,24 @@ unit:
     # Turbo invokes each package's test command; the root bun test command is deliberately disabled.
     - runuser -u pwuser -- bun turbo test --concurrency=2
 
+unit-cli-rs:
+  extends: .test
+  variables:
+    OPENCODE_RS_REQUIRE_TS: "1"
+    # Limit contention between timing-sensitive TUI and file watcher tests.
+    RUST_TEST_THREADS: "2"
+  script:
+    # Plugin approval files must not be writable by other users, even on runners with umask 0000.
+    - umask 022
+    - !reference [.rust, script]
+    # Plugin interop tests run the TypeScript CLI as its embedded Bun runtime.
+    - bun run --cwd packages/cli build --single --skip-install --skip-web-ui --skip-ripgrep
+    - export PATH="$CI_PROJECT_DIR/packages/cli/dist/cli-linux-$(node -p process.arch)/bin:$PATH"
+    - cd packages/cli-rs
+    - bun run cargo test --locked --workspace --no-fail-fast
+
 packages:
-  extends: .ci
-  stage: test
+  extends: .test
   # The package smoke tests use prebuilt dependencies. Skip the native toolchain setup.
   before_script:
     - !reference [default, before_script]
@@ -158,8 +202,7 @@ packages:
     - bun turbo verify:package --filter=@opencode/sdk
 
 .browser:
-  extends: .ci
-  stage: test
+  extends: .test
   # A cold install on the Shanghai runner can consume most of the default one-hour budget.
   timeout: 7200 seconds
   # Browser fixtures need no native toolchain. Downloading it on every shard can
@@ -213,6 +256,8 @@ components:
 build:
   extends: .ci
   stage: build
+  # The build does not consume test reports.
+  dependencies: []
   variables:
     GIT_SUBMODULE_STRATEGY: normal
     GIT_SUBMODULE_PATHS: packages/nexus-runtime
