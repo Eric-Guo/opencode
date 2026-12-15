@@ -17,6 +17,18 @@ fn messages(edited: &str) -> Vec<Value> {
                 { "type": "text", "text": "answer" },
                 { "type": "reasoning", "text": "thinking" },
                 {
+                    "type": "file", "id": "generated-report", "mime": "text/plain",
+                    "filename": "report.txt", "url": "file:///workspace/report.txt",
+                },
+                {
+                    "type": "file", "id": "generated-remote", "mime": "image/png",
+                    "url": "https://example.invalid/remote.png",
+                },
+                {
+                    "type": "file", "id": "generated-image", "mime": "image/png",
+                    "filename": "preview.png", "url": "data:image/png;base64,QUJD",
+                },
+                {
                     "type": "tool", "id": "call_done", "name": "shell", "time": { "created": 2, "completed": 3 },
                     "state": {
                         "status": "completed", "input": { "command": "printf done" }, "metadata": { "exit": 0 },
@@ -56,7 +68,7 @@ fn messages(edited: &str) -> Vec<Value> {
 }
 
 #[tokio::test]
-async fn replays_user_text_reasoning_and_tool_messages_in_order_on_session_load() {
+async fn replays_user_text_reasoning_file_and_tool_messages_in_order_on_session_load() {
     let dir = opencode_util::temp::tempdir().unwrap();
     let edited = dir.path().join("edited.ts").to_str().unwrap().to_owned();
     std::fs::write(&edited, "one\r\nthree\r\n").unwrap();
@@ -87,6 +99,8 @@ async fn replays_user_text_reasoning_and_tool_messages_in_order_on_session_load(
             "user_message_chunk",
             "agent_message_chunk",
             "agent_thought_chunk",
+            "agent_message_chunk",
+            "agent_message_chunk",
             "tool_call",
             "tool_call_update",
             "tool_call",
@@ -109,7 +123,21 @@ async fn replays_user_text_reasoning_and_tool_messages_in_order_on_session_load(
     );
     assert_matches(update(4), &json!({ "messageId": "msg_assistant:reasoning:0" }));
     assert_matches(
+        update(5),
+        &json!({
+            "messageId": "msg_assistant",
+            "content": { "type": "resource_link", "uri": "file:///workspace/report.txt", "name": "report.txt", "mimeType": "text/plain" },
+        }),
+    );
+    assert_matches(
         update(6),
+        &json!({
+            "messageId": "msg_assistant",
+            "content": { "type": "image", "mimeType": "image/png", "data": "QUJD" },
+        }),
+    );
+    assert_matches(
+        update(8),
         &json!({
             "toolCallId": "call_done", "status": "completed",
             "content": [
@@ -120,11 +148,11 @@ async fn replays_user_text_reasoning_and_tool_messages_in_order_on_session_load(
         }),
     );
     assert_matches(
-        update(8),
+        update(10),
         &json!({ "toolCallId": "call_running", "status": "in_progress", "title": "pwd", "locations": [{ "path": "/workspace" }] }),
     );
     assert_matches(
-        update(10),
+        update(12),
         &json!({
             "toolCallId": "call_failed", "status": "failed",
             "content": [
@@ -133,10 +161,10 @@ async fn replays_user_text_reasoning_and_tool_messages_in_order_on_session_load(
             ],
         }),
     );
-    assert_matches(update(5), &json!({ "name": "shell" }));
-    assert_matches(update(11), &json!({ "toolCallId": "call_streaming", "status": "pending", "rawInput": {} }));
+    assert_matches(update(7), &json!({ "name": "shell" }));
+    assert_matches(update(13), &json!({ "toolCallId": "call_streaming", "status": "pending", "rawInput": {} }));
     assert_matches(
-        update(13),
+        update(15),
         &json!({
             "toolCallId": "call_edit", "status": "completed",
             "content": [
