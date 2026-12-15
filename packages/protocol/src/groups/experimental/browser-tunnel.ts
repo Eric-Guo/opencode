@@ -12,6 +12,7 @@ export const BROWSER_TUNNEL_PATH = "/api/experimental/browser/tunnel"
 export const BROWSER_TUNNEL_TOKEN_PATH = "/api/experimental/browser/tunnel/token"
 export const BROWSER_TUNNEL_GRANT_PATH = "/api/experimental/browser/tunnel/grant"
 export const BROWSER_TUNNEL_TICKET_HEADER = "x-opencode-browser-ticket"
+export const BROWSER_TUNNEL_SESSION_HEADER = "x-opencode-browser-session"
 export const BROWSER_TUNNEL_CONNECTION_HEADER = "x-opencode-browser-connection"
 export const BROWSER_TUNNEL_PROTOCOL_HEADER = "x-opencode-browser-protocol"
 export const BROWSER_TUNNEL_PROTOCOL_VERSION = 1 as const
