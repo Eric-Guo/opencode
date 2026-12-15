@@ -649,10 +649,17 @@ function streamPartEvents(state: StreamState, event: LanguageModelV3StreamPart):
     case "stream-start":
     case "response-metadata":
     case "raw":
-    case "file":
     case "source":
     case "tool-approval-request":
       return []
+    case "file":
+      return [
+        StreamEvent.file({
+          mediaType: event.mediaType,
+          data: event.data,
+          native: nativeMetadata(event.providerMetadata),
+        }),
+      ]
     case "text-start":
       return openFragment(state, "text", event.id, nativeMetadata(event.providerMetadata))
     case "text-delta":
@@ -797,9 +804,7 @@ function jsonObject(input: Record<string, unknown>) {
 function jsonValue(input: unknown): JSONValue {
   try {
     const encoded = JSON.stringify(input)
-    return encoded === undefined
-      ? null
-      : (Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))(encoded) as JSONValue)
+    return encoded === undefined ? null : Schema.decodeUnknownSync(Schema.fromJsonString(Schema.MutableJson))(encoded)
   } catch {
     return stringify(input)
   }
