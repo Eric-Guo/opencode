@@ -393,6 +393,7 @@ function changedMessage(event: SessionEvent.DurableEvent) {
       return event.data.inboxID
     case SessionEvent.MessageContentUpdated.type:
       return event.data.messageID
+    case SessionEvent.File.Generated.type:
     case SessionEvent.Tool.Success.type:
     case SessionEvent.Tool.Failed.type:
     case SessionEvent.Step.Ended.type:
@@ -416,6 +417,7 @@ const indexSession = Effect.fnUntraced(function* (db: DatabaseService, sessionID
       and(
         eq(SessionPartTable.session_id, sessionID),
         or(
+          eq(SessionPartTable.type, "file"),
           and(
             eq(SessionPartTable.type, "tool"),
             or(
@@ -858,7 +860,33 @@ function draftsOf(message: SessionMessage.Info | SessionStored.User, directory: 
     if (EnvironmentPath.parse(name) || name.includes("://")) return undefined
     return flavor.resolve(directory, name)
   }
-  const tools = message.content.flatMap((part, at): Draft[] => {
+  const fileDraft = (uri: string, draft: Draft, target?: string): Draft[] => {
+    // What `read` shows shares the file's key while the file is still there.
+    const read = target ? { candidates: [target] } : {}
+    if (Schema.is(SessionStored.Ref)(uri)) return [{ ...draft, ...read, hash: SessionStored.refHash(uri) }]
+    const data = /^data:[^,]*;base64,(.+)$/s.exec(uri)?.[1]
+    if (data) {
+      const bytes = Buffer.from(data, "base64")
+      return [{ ...draft, ...read, hash: sha256(bytes), bytes: bytes.length }]
+    }
+    const file = localFile(uri, directory)
+    return file ? [{ ...draft, candidates: [file] }] : []
+  }
+  let generatedIndex = 0
+  const outputs = message.content.flatMap((part, at): Draft[] => {
+    if (part.type === "file") {
+      const slot = `generated:${generatedIndex++}`
+      const type = assetType(part.mime, part.filename)
+      if (!type) return []
+      return fileDraft(part.url, {
+        slot,
+        position: ordinal(at, 0),
+        source: "generated",
+        type,
+        mime: part.mime,
+        name: part.filename,
+      })
+    }
     // A failed call's output isn't something the session made.
     if (part.type !== "tool" || part.state.status !== "completed") return []
     const input = part.state.input
@@ -880,26 +908,19 @@ function draftsOf(message: SessionMessage.Info | SessionStored.User, directory: 
       const type = assetType(item.mime, item.name)
       if (!type) return []
       const target = item.name && reads.has(item.name) ? resolve(item.name) : direct
-      const common = {
-        slot: `tool:${part.id}:${index}`,
-        position: ordinal(at, index),
-        source,
-        type,
-        mime: item.mime,
-        name: item.name,
-        callID: part.id,
-      }
-      // What `read` shows is a file: its appearances share the file's key, and it stays current.
-      const read = target ? { candidates: [target] } : {}
-      // Any tool may return a URI, so a malformed `media:` one falls through to name nothing.
-      if (Schema.is(SessionStored.Ref)(item.uri)) return [{ ...common, ...read, hash: SessionStored.refHash(item.uri) }]
-      const data = /^data:[^,]*;base64,(.+)$/s.exec(item.uri)?.[1]
-      if (data) {
-        const bytes = Buffer.from(data, "base64")
-        return [{ ...common, ...read, hash: sha256(bytes), bytes: bytes.length }]
-      }
-      const file = localFile(item.uri, directory)
-      return file ? [{ ...common, candidates: [file] }] : []
+      return fileDraft(
+        item.uri,
+        {
+          slot: `tool:${part.id}:${index}`,
+          position: ordinal(at, index),
+          source,
+          type,
+          mime: item.mime,
+          name: item.name,
+          callID: part.id,
+        },
+        target,
+      )
     })
     // A document read as text has no file item; the completed call is its only record.
     const pathDraft = (tool: "read" | "write", path: string, index?: number): Draft[] => {
@@ -937,7 +958,7 @@ function draftsOf(message: SessionMessage.Info | SessionStored.User, directory: 
     return files
   })
   // A reply is read once it is finished, not while it streams.
-  if (message.time.completed === undefined) return tools
+  if (message.time.completed === undefined) return outputs
   const texts = message.content.flatMap((part, at) => (part.type === "text" ? [{ text: part.text, at }] : []))
   const replies = mentionedAssets(
     texts.map((part) => part.text),
@@ -956,7 +977,7 @@ function draftsOf(message: SessionMessage.Info | SessionStored.User, directory: 
       }),
     ),
   )
-  return [...tools, ...replies]
+  return [...outputs, ...replies]
 }
 
 // Desktop sends a file the model can't take inline, as a video or one over 20 MB, as a path on the server, listed in
