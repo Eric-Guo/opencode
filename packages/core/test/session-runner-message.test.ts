@@ -68,6 +68,9 @@ describe("toLLMMessages", () => {
       [
         assistant("empty", []),
         assistant("empty-text", [SessionMessage.AssistantText.make({ type: "text", text: "" })]),
+        assistant("empty-text-state", [
+          SessionMessage.AssistantText.make({ type: "text", text: "", native: { thoughtSignature: "sig_0" } }),
+        ]),
         assistant("empty-reasoning", [SessionMessage.AssistantReasoning.make({ type: "reasoning", text: "" })]),
         assistant("text", [SessionMessage.AssistantText.make({ type: "text", text: "Partial" })]),
         assistant("reasoning", [
@@ -81,7 +84,55 @@ describe("toLLMMessages", () => {
       model,
     )
 
-    expect(messages.map((message) => message.id)).toEqual([id("text"), id("reasoning")])
+    expect(messages.map((message) => message.id)).toEqual([id("empty-text-state"), id("text"), id("reasoning")])
+    expect(messages[0]?.content).toEqual([
+      { type: "text", text: "", native: { provider: { thoughtSignature: "sig_0" } } },
+    ])
+  })
+
+  test.each(["stop", undefined] as const)("replays generated files with finish %s", (finish) => {
+    const messages = toLLMMessages(
+      [
+        SessionMessage.Assistant.make({
+          id: id("generated-file"),
+          type: "assistant",
+          agent: build,
+          model,
+          content: [
+            SessionMessage.AssistantReasoning.make({
+              type: "reasoning",
+              text: "Generating an image",
+              native: { signature: "reasoning-signature" },
+            }),
+            SessionMessage.AssistantFile.make({
+              type: "file",
+              id: "generated-image",
+              mime: "image/png",
+              filename: "generated-image.png",
+              url: "data:image/png;base64,aGVsbG8=",
+              native: { thoughtSignature: "image-signature" },
+            }),
+          ],
+          finish,
+          time: { created, completed: created },
+        }),
+      ],
+      model,
+    )
+
+    expect(messages[0]?.content).toEqual([
+      {
+        type: "reasoning",
+        text: "Generating an image",
+        native: { provider: { signature: "reasoning-signature" } },
+      },
+      {
+        type: "media",
+        media: Media.base64("aGVsbG8=", "image/png"),
+        filename: "generated-image.png",
+        native: finish === undefined ? undefined : { provider: { thoughtSignature: "image-signature" } },
+      },
+    ])
   })
 
   test("maps every top-level Session message type", () => {
