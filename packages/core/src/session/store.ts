@@ -8,6 +8,7 @@ import { Workspace } from "@opencode/schema/workspace"
 import { AbsolutePath, PositiveInt, RelativePath } from "@opencode/schema/schema"
 import { Database } from "../database/database.js"
 import { ProjectTable } from "../project/sql.js"
+import { V1Migration } from "../database/v1-migration.js"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { SessionHistory } from "./history.js"
 import { MessageDecodeError } from "./error.js"
@@ -142,6 +143,27 @@ const layer = Layer.effect(
       const direction = input.cursor?.direction ?? "next"
       const requestedOrder = input.order ?? "desc"
       const order = direction === "previous" ? (requestedOrder === "asc" ? "desc" : "asc") : requestedOrder
+      const projected = yield* db
+        .select({ id: SessionMessageTable.id })
+        .from(SessionMessageTable)
+        .where(eq(SessionMessageTable.session_id, input.sessionID))
+        .limit(1)
+        .get()
+        .pipe(Effect.orDie)
+      if (!projected) {
+        // V1 rows are retained after migration. Older message shapes can fail the durable
+        // projection, so keep those sessions readable without admitting them to V2 context.
+        const messages = yield* V1Migration.retainedMessages(db, input.sessionID)
+        const anchor = input.cursor ? messages.find((message) => message.id === input.cursor?.id) : undefined
+        if (input.cursor && !anchor) return { retained: false as const, rows: [] }
+        const rows = (order === "asc" ? messages : messages.toReversed())
+          .filter((message) => {
+            if (!anchor) return true
+            return order === "asc" ? message.seq > anchor.seq : message.seq < anchor.seq
+          })
+          .slice(0, input.limit)
+        return { retained: true as const, rows: direction === "previous" ? rows.toReversed() : rows }
+      }
       const anchor = input.cursor
         ? yield* db
             .select({ seq: SessionMessageTable.seq })
@@ -152,7 +174,7 @@ const layer = Layer.effect(
             .get()
             .pipe(Effect.orDie)
         : undefined
-      if (input.cursor && !anchor) return []
+      if (input.cursor && !anchor) return { retained: false as const, rows: [] }
       const boundary = anchor
         ? order === "asc"
           ? gt(SessionMessageTable.seq, anchor.seq)
@@ -170,7 +192,7 @@ const layer = Layer.effect(
         )
         .orderBy(order === "asc" ? asc(SessionMessageTable.seq) : desc(SessionMessageTable.seq))
       const rows = yield* (input.limit === undefined ? query.all() : query.limit(input.limit).all()).pipe(Effect.orDie)
-      return direction === "previous" ? rows.toReversed() : rows
+      return { retained: false as const, rows: direction === "previous" ? rows.toReversed() : rows }
     })
 
     const messageRow = (messageID: SessionMessage.ID) =>
@@ -236,14 +258,22 @@ const layer = Layer.effect(
         return (direction === "previous" ? rows.toReversed() : rows).map((row) => fromRow(row))
       }),
       messages: Effect.fn("SessionStore.messages")(function* (input) {
-        return (yield* SessionHistory.decodeMessageRows(db, yield* messageRows(input))).map((message) =>
-          LiveText.overlay(LiveToolMetadata.overlay(message)),
-        )
+        const page = yield* messageRows(input)
+
+        // Retained V1 messages predate blob refs and decode directly through the legacy upgrade path.
+        const messages = page.retained
+          ? yield* Effect.forEach(page.rows, SessionHistory.decodeMessageRow)
+          : yield* SessionHistory.decodeMessageRows(db, page.rows)
+
+        return messages.map((message) => LiveText.overlay(LiveToolMetadata.overlay(message)))
       }),
       messagesWithRefs: Effect.fn("SessionStore.messagesWithRefs")(function* (input) {
-        return (yield* SessionHistory.decodeMessageRowsWithRefs(db, yield* messageRows(input))).map((message) =>
-          LiveText.overlay(LiveToolMetadata.overlay(message)),
-        )
+        const page = yield* messageRows(input)
+        const messages = page.retained
+          ? yield* Effect.forEach(page.rows, SessionHistory.decodeMessageRow)
+          : yield* SessionHistory.decodeMessageRowsWithRefs(db, page.rows)
+
+        return messages.map((message) => LiveText.overlay(LiveToolMetadata.overlay(message)))
       }),
       context: Effect.fn("SessionStore.context")((sessionID) => SessionHistory.load(db, sessionID, "latest")),
       lastModel: Effect.fn("SessionStore.lastModel")(function* (sessionID) {
