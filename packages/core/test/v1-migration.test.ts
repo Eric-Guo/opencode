@@ -36,9 +36,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, SqlClient | Scope.Scope | Global.
     ),
   )
 
-const session = (
-  overrides: Partial<V1Migration.TransformInput["session"]> = {},
-): V1Migration.TransformInput["session"] => ({
+const session = (overrides: Partial<typeof SessionTable.$inferSelect> = {}): typeof SessionTable.$inferSelect => ({
   id: SessionSchema.ID.make("ses_test"),
   project_id: Project.ID.global,
   workspace_id: null,
@@ -136,6 +134,27 @@ const transform = (messages: V1Migration.SourceMessage[], parts: V1Migration.Sou
 }
 
 describe("V1Migration.transformSession", () => {
+  test("normalizes retained pre-agent messages for display", () => {
+    const parent = user("msg_000000000000aaaaaaaaaaaaaa", { agent: undefined, model: undefined })
+    const message = assistant("msg_000000000000bbbbbbbbbbbbbb", parent.id, { agent: undefined })
+    const result = transform(
+      [parent, message],
+      [
+        part("prt_1", parent.id, { type: "text", text: "old prompt" }),
+        part("prt_2", message.id, { type: "text", text: "old response" }),
+      ],
+    )
+
+    expect(result.messages).toMatchObject([
+      { type: "user", data: { text: "old prompt" } },
+      {
+        type: "assistant",
+        data: { agent: "build", model: { id: "model", providerID: "provider" }, content: [{ text: "old response" }] },
+      },
+    ])
+    expect(result.warnings).toEqual([])
+  })
+
   test("maps ordinary user text, agents, ignored fields, order, and timestamps", () => {
     const message = user("msg_000000000001aaaaaaaaaaaaaa", {
       system: "discard",
@@ -1200,6 +1219,62 @@ describe("V1Migration database workflow", () => {
           icon_url_override: "https://example.com/icon.png",
           icon_color: null,
           commands: null,
+        })
+      }),
+    )
+  })
+
+  test("recovers retained V2 messages when no canonical V1 messages exist", async () => {
+    await database(
+      Effect.gen(function* () {
+        const { db } = yield* Database.Service
+        yield* db.run(
+          sql`INSERT INTO project (id, worktree, time_created, time_updated, sandboxes) VALUES ('global', '/tmp/test', 1, 2, '[]')`,
+        )
+        yield* db.run(sql`
+          INSERT INTO session (
+            id, project_id, slug, directory, title, version, cost, tokens_output, time_created, time_updated
+          ) VALUES ('ses_retained', 'global', 'retained', '/tmp/test', 'Retained', '2', 3, 5, 1, 2)
+        `)
+        yield* db.run(sql`
+          CREATE TABLE session_message_retained (
+            id text PRIMARY KEY,
+            session_id text NOT NULL,
+            type text NOT NULL,
+            seq integer NOT NULL,
+            time_created integer NOT NULL,
+            time_updated integer NOT NULL,
+            data text NOT NULL
+          )
+        `)
+        yield* db.run(sql`
+          INSERT INTO session_message_retained (id, session_id, type, seq, time_created, time_updated, data)
+          VALUES ('msg_retained', 'ses_retained', 'user', 4, 10, 11, '{"text":"picture","time":{"created":10}}')
+        `)
+
+        expect(yield* V1Migration.retainedMessages(db, SessionSchema.ID.make("ses_retained"))).toEqual([
+          {
+            id: "msg_retained",
+            session_id: "ses_retained",
+            type: "user",
+            seq: 4,
+            time_created: 10,
+            time_updated: 11,
+            data: { text: "picture", time: { created: 10 } },
+          },
+        ])
+        expect(yield* V1Migration.run()).toEqual({ status: "completed" })
+        expect(yield* db.get(sql`SELECT id, seq, data FROM session_message WHERE session_id = 'ses_retained'`)).toEqual({
+          id: "msg_retained",
+          seq: 4,
+          data: '{"text":"picture","time":{"created":10}}',
+        })
+        expect(yield* db.get(sql`SELECT seq FROM event_sequence WHERE aggregate_id = 'ses_retained'`)).toEqual({
+          seq: 4,
+        })
+        expect(yield* db.get(sql`SELECT cost, tokens_output FROM session_v2 WHERE id = 'ses_retained'`)).toEqual({
+          cost: 3,
+          tokens_output: 5,
         })
       }),
     )
