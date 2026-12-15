@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import path from "node:path"
+import { opencode } from "../fixture/cli"
 import { isolatedEnv } from "../fixture/environment"
 import { tmpdir } from "../fixture/tmpdir"
 
@@ -38,19 +38,7 @@ test("run --archived archives the new session before subscribing to its prompt",
     },
   })
   const child = Bun.spawn(
-    [
-      process.execPath,
-      `--config=${path.join(import.meta.dir, "../../bunfig.toml")}`,
-      "run",
-      path.join(import.meta.dir, "../../src/index.ts"),
-      "run",
-      "--server",
-      server.url.toString(),
-      "--archived",
-      "--format",
-      "json",
-      "review this diff",
-    ],
+    [...opencode, "run", "--server", server.url.toString(), "--archived", "--format", "json", "review this diff"],
     {
       cwd: directory.path,
       env: isolatedEnv(directory.path),
