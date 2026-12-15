@@ -26,6 +26,52 @@ describe("SessionRunCoordinator", () => {
     }),
   )
 
+  it.effect("retains a captured failure after the active execution settles", () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>()
+      const forces: boolean[] = []
+      const coordinator = yield* SessionRunCoordinator.make({
+        drain: (_, force) =>
+          Effect.gen(function* () {
+            forces.push(force)
+            yield* Deferred.await(release)
+            return yield* Effect.fail("failed")
+          }),
+      })
+
+      yield* coordinator.wake("session")
+      const run = coordinator.run("session", { captureActive: true })
+      yield* Deferred.succeed(release, undefined)
+      yield* coordinator.awaitIdle("session")
+
+      expect(yield* Effect.flip(run)).toBe("failed")
+      expect(forces).toEqual([false])
+    }),
+  )
+
+  it.effect("retries a captured resume when the wake was silenced before draining", () =>
+    Effect.gen(function* () {
+      const forces: boolean[] = []
+      let ringing = true
+      const coordinator = yield* SessionRunCoordinator.make<string, never>({
+        doorbell: {
+          ring: () => Effect.sync(() => void (ringing = true)),
+          peek: () => Effect.sync(() => ringing),
+          take: () => Effect.succeed(false),
+        },
+        drain: (_, force) => Effect.sync(() => void forces.push(force)),
+      })
+
+      yield* coordinator.poke("session")
+      const run = coordinator.run("session", { captureActive: true })
+      ringing = false
+      yield* coordinator.awaitIdle("session")
+      yield* run
+
+      expect(forces).toEqual([true])
+    }),
+  )
+
   it.effect("joins a wake-started execution without forcing a successor", () =>
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>()
@@ -297,6 +343,7 @@ describe("SessionRunCoordinator", () => {
 
       yield* coordinator.wake("session")
       yield* Deferred.await(settling)
+      const captured = coordinator.run("session", { captureActive: true })
       const resumed = yield* coordinator.run("session").pipe(Effect.forkChild)
       yield* Effect.yieldNow
       yield* Deferred.succeed(release, undefined)
@@ -304,6 +351,9 @@ describe("SessionRunCoordinator", () => {
 
       expect(forces).toEqual([false, true])
       expect(settled).toBe(2)
+
+      yield* captured
+      expect(forces).toEqual([false, true, true])
     }),
   )
 
