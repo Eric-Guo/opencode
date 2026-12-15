@@ -16,6 +16,7 @@ import { ID, Info, Model, Ref, VariantID } from "@opencode/core/model"
 import { Provider } from "@opencode/core/provider"
 import { Variant } from "@opencode/core/variant"
 import { Money } from "@opencode/schema/money"
+import { Hash } from "@opencode/util/hash"
 import { Npm } from "@opencode/util/npm"
 import { Deferred, Effect, Exit, Fiber, Layer, Stream } from "effect"
 import { TestClock } from "effect/testing"
@@ -27,6 +28,11 @@ import { languageModel } from "../../ai/test/lib/model"
 const selected = Info.make({
   ...Info.default(Provider.ID.make("test-provider"), ID.make("gemini")),
   package: Provider.aisdk("@ai-sdk/perplexity"),
+})
+const fallback = Info.make({
+  ...Info.default(Provider.ID.make("kimi-for-coding"), ID.make("k3")),
+  package: Provider.aisdk("@ai-sdk/mistral"),
+  variants: [{ id: VariantID.make("high") }],
 })
 const runtime = languageModel({
   id: "gemini",
@@ -40,6 +46,7 @@ const providers = Layer.mock(Provider.Service, {
 })
 const models = Layer.mock(Model.Service, {
   get: () => Effect.succeed(selected),
+  default: () => Effect.succeed(fallback),
 })
 const integrations = Layer.mock(Integration.Service, {
   revision: () => 0,
@@ -87,6 +94,33 @@ const it = testEffect(Generate.layer.pipe(Layer.provide(Layer.mergeAll(resolver,
 const resolverIt = testEffect(resolver)
 const retryIt = testEffect(
   Generate.layer.pipe(Layer.provideMerge(Layer.mergeAll(resolver, TestLLM.layer(), generateDeps))),
+)
+
+const kimiIntegrations = Layer.mock(Integration.Service, {
+  revision: () => 0,
+  connection: {
+    active: () => Effect.succeed({ type: "env", name: "KIMI_API_KEY" }),
+    resolve: () => Effect.succeed(Credential.Key.make({ type: "key", key: "account-a" })),
+    key: () => Effect.die("unused"),
+    external: () => Effect.die("unused"),
+    activate: () => Effect.die("unused"),
+    remove: () => Effect.die("unused"),
+    status: () => Effect.die("unused"),
+  },
+  oauth: {
+    connect: () => Effect.die("unused"),
+    status: () => Effect.die("unused"),
+    complete: () => Effect.die("unused"),
+    cancel: () => Effect.die("unused"),
+  },
+  command: {
+    connect: () => Effect.die("unused"),
+    status: () => Effect.die("unused"),
+    cancel: () => Effect.die("unused"),
+  },
+})
+const kimiResolverIt = testEffect(
+  ModelResolver.layer.pipe(Layer.provide(Layer.mergeAll(providers, models, kimiIntegrations, noIdentities, npm, aisdk))),
 )
 
 it.effect("loads dynamic AI SDK models", () =>
@@ -279,6 +313,8 @@ testEffect(Layer.empty).effect("attributes each stateless completion without cre
   }),
 )
 
+const decisionModels = await decisionCatalog()
+
 describe("image and decision generation", () => {
   const catalog = [
     Info.make({
@@ -329,7 +365,7 @@ describe("image and decision generation", () => {
       settings: { baseURL: "https://api.greenpt.ai" },
     }),
   ].concat(
-    decisionCatalog(),
+    decisionModels,
     (() => {
       const gemini = Info.make({
         ...Info.default(Provider.ID.make("google"), ID.make("gemini-3.1-flash-image")),
@@ -464,6 +500,13 @@ describe("image and decision generation", () => {
             request,
             Response.json({ model: "openjev", answers: { photo: { type: "noul", noul: 0.7 } } }),
           )
+        if (request.url.startsWith("https://generativelanguage.googleapis.com/") && text.includes("Style: warm"))
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json({
+              candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: "aW1hZ2U=" } }] } }],
+            }),
+          )
         if (request.url === "https://api.typesafe.ai/v1/systemone")
           return HttpClientResponse.fromWeb(
             request,
@@ -521,6 +564,51 @@ describe("image and decision generation", () => {
       expect(result).toMatchObject({
         images: [{ type: "image", data: "aW1hZ2U=", mime: "image/png" }],
         tokens: { input: 9, output: 272 },
+      })
+    }),
+  )
+
+  mediaIt.effect("forwards per-call image options to the native image adapter", () =>
+    Effect.gen(function* () {
+      requests.length = 0
+      const generate = yield* Generate.Service
+      yield* generate.image({
+        model: ref("openai", "gpt-image-1-mini"),
+        prompt: "courtyard",
+        n: 2,
+        aspect: "3:2",
+        providerOptions: { quality: "medium", style: "natural" },
+      })
+      expect(requests[0]).toMatchObject({ body: { n: 2, size: "1536x1024", quality: "medium", style: "natural" } })
+    }),
+  )
+
+  mediaIt.effect("converts a separate mask file into native image media", () =>
+    Effect.gen(function* () {
+      requests.length = 0
+      const generate = yield* Generate.Service
+      yield* generate.image({
+        model: ref("google", "gemini-3.1-flash-image"),
+        prompt: "edit",
+        images: [{ data: "aW1hZ2U=", mime: "image/png" }],
+        mask: { data: "bWFzaw==", mime: "image/png" },
+        resolution: "4K",
+        providerOptions: { style: "warm" },
+      })
+      expect(requests[0]).toMatchObject({
+        body: {
+          contents: [
+            {
+              parts: [
+                { text: "edit\n\nStyle: warm" },
+                { inlineData: { mimeType: "image/png", data: "aW1hZ2U=" } },
+                { text: "Mask (visual guidance):" },
+                { inlineData: { mimeType: "image/png", data: "bWFzaw==" } },
+              ],
+            },
+          ],
+          generationConfig: { imageConfig: { imageSize: "4K" } },
+        },
       })
     }),
   )
@@ -1119,7 +1207,7 @@ describe("queued transcription retry safety", () => {
 })
 
 // Decision models decoded from models.dev data the way the catalog is, so `media_input` flows from the source.
-function decisionCatalog() {
+async function decisionCatalog() {
   const model = (id: string, compatibility?: Record<string, string>) => ({
     id,
     type: "decision",
@@ -1137,7 +1225,7 @@ function decisionCatalog() {
       },
     },
   })
-  const snapshot = Effect.runSync(
+  const snapshot = await Effect.runPromise(
     ModelsDev.decodeSnapshot(
       JSON.stringify({
         "decide-host": {
@@ -1182,3 +1270,27 @@ const DECISION_RESPONSE =
 const WAV = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0, 0, 0, 0x57, 0x41, 0x56, 0x45])
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52])
+resolverIt.effect("uses the high variant for the fallback default model", () =>
+  Effect.gen(function* () {
+    const resolver = yield* ModelResolver.Service
+    const result = yield* resolver.resolve()
+
+    expect(result?.ref).toEqual(
+      Ref.make({ providerID: fallback.providerID, id: fallback.id, variant: VariantID.make("high") }),
+    )
+  }),
+)
+
+kimiResolverIt.effect("carries the selected Kimi environment slot without exposing its key", () =>
+  Effect.gen(function* () {
+    const resolver = yield* ModelResolver.Service
+    const result = yield* resolver.resolveModel(fallback)
+
+    expect(result.connection).toEqual({
+      integrationID: Integration.ID.make("kimi-for-coding"),
+      ref: { type: "env", name: "KIMI_API_KEY" },
+      fingerprint: Hash.sha256("account-a"),
+    })
+    expect(JSON.stringify(result.connection)).not.toContain("account-a")
+  }),
+)
