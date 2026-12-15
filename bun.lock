@@ -234,6 +234,7 @@
         "@opencode/ai": "workspace:*",
         "@opencode/codemode": "workspace:*",
         "@opencode/plugin": "workspace:*",
+        "@opencode/plugin-browser": "workspace:*",
         "@opencode/pty": "0.6.1",
         "@opencode/schema": "workspace:*",
         "@opencode/thape": "workspace:*",
@@ -688,6 +689,22 @@
         "vite",
         "vite-plugin-solid",
       ],
+    },
+    "packages/plugin-browser": {
+      "name": "@opencode/plugin-browser",
+      "version": "2.6.7",
+      "dependencies": {
+        "@opencode/plugin": "workspace:*",
+        "@opencode/schema": "workspace:*",
+        "@opencode/util": "workspace:*",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@tsconfig/bun": "catalog:",
+        "@types/bun": "catalog:",
+        "@typescript/native": "catalog:",
+        "typescript": "catalog:",
+      },
     },
     "packages/plugins/cloudflare-artifacts": {
       "name": "@opencode/plugin-cloudflare-artifacts",
@@ -2188,6 +2205,8 @@
     "@opencode/plm-meeting": ["@opencode/plm-meeting@workspace:packages/plm-meeting"],
 
     "@opencode/plugin": ["@opencode/plugin@workspace:packages/plugin"],
+
+    "@opencode/plugin-browser": ["@opencode/plugin-browser@workspace:packages/plugin-browser"],
 
     "@opencode/plugin-cloudflare-artifacts": ["@opencode/plugin-cloudflare-artifacts@workspace:packages/plugins/cloudflare-artifacts"],
 

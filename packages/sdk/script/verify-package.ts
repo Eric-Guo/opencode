@@ -16,6 +16,7 @@ const names = [
   "protocol",
   "client",
   "plugin",
+  "plugin-browser",
   "thape",
   "core",
   "nexus-runtime",

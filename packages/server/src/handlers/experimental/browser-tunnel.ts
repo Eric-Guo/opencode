@@ -5,19 +5,24 @@
 import { NodeHttpServerRequest } from "@effect/platform-node"
 import { type WebSocket, WebSocketServer } from "@effect/platform-node-shared/NodeWS"
 import { BrowserTunnelGateway } from "@opencode/core/experimental/browser-tunnel/index"
+import { LocationLifecycle } from "@opencode/core/location-lifecycle"
+import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { ForbiddenError, ServiceUnavailableError } from "@opencode/protocol/errors"
 import {
   BROWSER_TUNNEL_CONNECTION_HEADER,
   BROWSER_TUNNEL_PROTOCOL_HEADER,
   BROWSER_TUNNEL_PROTOCOL_VERSION,
+  BROWSER_TUNNEL_SESSION_HEADER,
   BROWSER_TUNNEL_TICKET_HEADER,
 } from "@opencode/protocol/groups/experimental/browser-tunnel"
 import { isWebSocketUpgrade } from "@opencode/protocol/groups/machine"
 import { PTY_CONNECT_TOKEN_HEADER, PTY_CONNECT_TOKEN_HEADER_VALUE } from "@opencode/protocol/groups/pty"
-import { Effect, Option, Scope } from "effect"
+import { Session } from "@opencode/schema/session"
+import { Effect, Option, Schema, Scope } from "effect"
 import { HttpMiddleware, type HttpServerRequest, HttpServerResponse } from "effect/http"
 import { IncomingMessage } from "node:http"
 import { CorsConfig, isAllowedRequestOrigin } from "../../cors"
+import { locationErrors, requestRef } from "../../location"
 
 const STOPPING = "1 second"
 const CLOSING = "5 seconds"
@@ -124,6 +129,7 @@ const upgradeSocket = (sockets: WebSocketServer, incoming: IncomingMessage) =>
  */
 export const makeBrowserTunnel = Effect.gen(function* () {
   const gateway = yield* BrowserTunnelGateway.Service
+  const locations = yield* LocationServiceMap.Service
   const cors = yield* CorsConfig
   const scope = yield* Effect.scope
 
@@ -222,7 +228,17 @@ export const makeBrowserTunnel = Effect.gen(function* () {
       return HttpServerResponse.empty({ status: 403 })
     }
 
+    const rawSession = request.headers[BROWSER_TUNNEL_SESSION_HEADER]
+    const sessionID =
+      rawSession === undefined
+        ? undefined
+        : Option.getOrUndefined(Schema.decodeUnknownOption(Session.ID)(rawSession.trim()))
+    if (rawSession !== undefined && !sessionID) return HttpServerResponse.empty({ status: 403 })
+    const attachment = sessionID
+      ? { sessionID, location: LocationServiceMap.canonical(requestRef(request)) }
+      : undefined
     const binding = yield* gateway.consumeTicket({
+      attachment,
       ticket,
       connectionID,
       protocol,
@@ -238,7 +254,18 @@ export const makeBrowserTunnel = Effect.gen(function* () {
       const sockets = yield* server
       const ws = yield* upgradeSocket(sockets, incoming)
       yield* HttpMiddleware.withLoggerDisabled(Effect.void)
-      yield* binding.attach(adaptWebSocket(ws))
+      const attach = binding.attach(adaptWebSocket(ws))
+      yield* attachment
+        ? Effect.gen(function* () {
+            const lifecycle = yield* LocationLifecycle.Service
+            yield* lifecycle.retain
+            yield* lifecycle.awaitShutdown.pipe(
+              Effect.andThen(Effect.sync(() => ws.close(1012, "location shut down"))),
+              Effect.forkChild,
+            )
+            yield* attach
+          }).pipe(Effect.provide(locations.get(attachment.location)), locationErrors)
+        : attach
       return HttpServerResponse.empty()
     }).pipe(
       Effect.scoped,

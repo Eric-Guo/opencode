@@ -13,10 +13,7 @@ export * as BrowserTunnelGateway from "./index.js"
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Clock, Context, Data, Duration, Effect, Layer } from "effect"
-import { EgressPolicy } from "./egress-policy.js"
-import { StreamMux } from "./stream-mux.js"
-import { StreamWire } from "./stream-wire.js"
-import { BrowserTunnelHost } from "./tunnel-host.js"
+import { BrowserTunnelHost, EgressPolicy, StreamMux, StreamWire } from "@opencode/plugin-browser/experimental/stream"
 
 export { BrowserTunnelHost, EgressPolicy, StreamMux, StreamWire }
 export type BinarySocket = BrowserTunnelHost.BinarySocket
@@ -45,6 +42,7 @@ export interface IssueInput {
 }
 
 export interface ConsumeInput {
+  readonly attachment?: Pick<BrowserTunnelHost.TicketBinding, "sessionID" | "location">
   readonly ticket: string
   readonly connectionID: string
   readonly protocol: number
@@ -66,6 +64,7 @@ export interface GrantInput {
 }
 
 type TicketEntry = {
+  readonly binding?: BrowserTunnelHost.TicketBinding
   readonly digest: Buffer
   readonly connectionID: string
   readonly protocol: 1
@@ -80,6 +79,7 @@ type ConnectionEntry = {
 }
 
 export interface Interface {
+  readonly hostForLocation: (enabled: Effect.Effect<boolean>) => BrowserTunnelHost.Interface
   readonly issueTicket: (input: IssueInput) => Effect.Effect<BrowserTunnelHost.IssuedTicket, CapacityError>
   readonly consumeTicket: (input: ConsumeInput) => Effect.Effect<ConsumedTicket | undefined>
   readonly grant: (input: GrantInput) => Effect.Effect<void, ConnectionNotFoundError | GrantDeniedError>
@@ -116,6 +116,7 @@ export const make = (ttl: Duration.Input = DEFAULT_TTL) =>
       const entry = tickets.get(key)
       if (!entry) return undefined
       tickets.delete(key)
+      if (entry.binding) return entry
       const connection = connections.get(entry.connectionID)
       if (connection) {
         connection.pendingTickets.delete(key)
@@ -130,36 +131,44 @@ export const make = (ttl: Duration.Input = DEFAULT_TTL) =>
       }
     }
 
-    const issueTicket = Effect.fn("BrowserTunnelGateway.issueTicket")(function* (input: IssueInput) {
+    const issueTicket = Effect.fn("BrowserTunnelGateway.issueTicket")(function* (
+      input: IssueInput | BrowserTunnelHost.TicketBinding,
+    ) {
       const now = yield* Clock.currentTimeMillis
       sweep(now)
       if (tickets.size >= MAX_PENDING_TICKETS) {
         return yield* new CapacityError({ message: "Too many pending browser tunnel upgrade tickets." })
       }
-      const existing = connections.get(input.connectionID)
-      if (!existing && connections.size >= MAX_CONNECTIONS) {
-        return yield* new CapacityError({ message: "Too many active browser tunnel connections." })
-      }
-      const connection: ConnectionEntry = existing ?? {
-        policy: EgressPolicy.makePolicy({
-          reservedLocalPorts: () => reservedPorts,
-          pinStore,
-        }),
-        pendingTickets: new Set(),
-        pendingUpgrades: 0,
-      }
-      if (!existing) connections.set(input.connectionID, connection)
-
       const ticket = randomBytes(32).toString("base64url")
       const digest = hashTicket(ticket)
       const key = digest.toString("hex")
+      // Electron owns its mux and grants on the session attachment. Never register it in
+      // the per-connection grant table, even if the two clients use the same connection ID.
+      const binding = "sessionID" in input ? input : undefined
+      if (!binding) {
+        const existing = connections.get(input.connectionID)
+        if (!existing && connections.size >= MAX_CONNECTIONS) {
+          return yield* new CapacityError({ message: "Too many active browser tunnel connections." })
+        }
+        const connection: ConnectionEntry = existing ?? {
+          policy: EgressPolicy.makePolicy({
+            reservedLocalPorts: () => reservedPorts,
+            pinStore,
+          }),
+          pendingTickets: new Set(),
+          pendingUpgrades: 0,
+        }
+        if (!existing) connections.set(input.connectionID, connection)
+
+        connection.pendingTickets.add(key)
+      }
       tickets.set(key, {
+        binding,
         digest,
         connectionID: input.connectionID,
         protocol: input.protocol,
         expiresAt: now + ttlMs,
       })
-      connection.pendingTickets.add(key)
       return {
         ticket,
         expiresIn,
@@ -185,6 +194,24 @@ export const make = (ttl: Duration.Input = DEFAULT_TTL) =>
       if (entry.connectionID !== input.connectionID || entry.protocol !== input.protocol) {
         return undefined
       }
+      if (entry.binding) {
+        const attachment = input.attachment
+        if (
+          !attachment ||
+          entry.binding.sessionID !== attachment.sessionID ||
+          entry.binding.location.directory !== attachment.location.directory ||
+          entry.binding.location.workspaceID !== attachment.location.workspaceID
+        )
+          return undefined
+        removeTicket(key)
+        return {
+          connectionID: entry.connectionID,
+          protocol: entry.protocol,
+          attach: entry.binding.onUpgrade,
+          release: () => {},
+        } satisfies ConsumedTicket
+      }
+      if (input.attachment) return undefined
       const connection = connections.get(entry.connectionID)
       if (!connection) {
         removeTicket(key)
@@ -265,6 +292,24 @@ export const make = (ttl: Duration.Input = DEFAULT_TTL) =>
     })
 
     return Service.of({
+      hostForLocation: (enabled) => ({
+        enabled,
+        reservedLocalPorts: () => reservedPorts,
+        pinStore,
+        issueTicket: (binding) => issueTicket(binding).pipe(Effect.orDie),
+        revokeAttachment: (sessionID, connectionID, generation) =>
+          Effect.sync(() => {
+            for (const [key, entry] of tickets) {
+              if (
+                entry.binding?.sessionID === sessionID &&
+                entry.connectionID === connectionID &&
+                entry.binding.generation === generation
+              ) {
+                tickets.delete(key)
+              }
+            }
+          }),
+      }),
       issueTicket,
       consumeTicket,
       grant,
