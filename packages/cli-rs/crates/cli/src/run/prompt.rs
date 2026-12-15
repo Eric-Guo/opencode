@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
 
-use super::files::Prepared;
+use super::files::{self, Prepared};
 use super::ui;
 
 const QUESTION_CANCELLED_FEEDBACK: &str = "This non-interactive run cannot ask the user questions, so the question was cancelled. Continue without an answer; make reasonable assumptions and state them.";
@@ -172,9 +172,9 @@ impl Run {
             consumer.abort();
         }
         // A run that fails never reconciles, so print what its open step still holds.
-        self.render.flush_all();
+        let flushed = self.render.flush_all();
         self.cancel_persistent_shells().await;
-        result
+        result.and(flushed)
     }
 
     async fn settle_run(self: Rc<Self>, stream: Events) -> Result<(), String> {
@@ -197,7 +197,7 @@ impl Run {
             return Ok(());
         };
         self.phase.set(Phase::Settled);
-        self.render.reconcile(&settled.messages);
+        self.render.reconcile(&settled.messages)?;
         if let Some(error) = final_error(&settled, self.failure.borrow().clone(), &self.outcomes.borrow()) {
             self.input.exit.set(1);
             self.render.error(&error);
@@ -331,7 +331,7 @@ impl Run {
     async fn cancel(&self) -> Result<(), String> {
         self.phase.set(Phase::Cancelling);
         // Before any request: a signal's shutdown deadline can end the process while the cancellation waits.
-        self.render.flush_all();
+        let _ = self.render.flush_all();
         let admission =
             self.admission.subscribe().wait_for(|state| *state != Admission::Pending).await.map(|state| state.clone());
         if !matches!(admission, Ok(Admission::Admitted(_))) {
@@ -446,8 +446,13 @@ impl Run {
                     self.outcomes.borrow_mut().push(terminal);
                 }
             }
-            if self.promoted.get() && self.phase.get() == Phase::Running {
-                self.render.event(&event);
+            if self.promoted.get()
+                && self.phase.get() == Phase::Running
+                && let Err(message) = self.render.event(&event)
+            {
+                // A local write error must not strand the session's permission or form requests.
+                self.input.exit.set(1);
+                ui::error(&message);
             }
         }
     }
@@ -802,6 +807,7 @@ enum ToolMode {
 enum HeldOutput {
     Line { is_text: bool, line: String },
     Tool(Value),
+    File(Value),
 }
 
 struct Held {
@@ -821,7 +827,7 @@ struct Renderer {
     retried: RefCell<HashSet<String>>,
     // The session can go idle before the last live events arrive; reconcile prints what they missed.
     printed: RefCell<HashMap<String, String>>,
-    // Uncommitted default-format output (text, reasoning, and hosted/uncalled tools) of a step that has not
+    // Uncommitted default-format output (text, reasoning, files, and hosted/uncalled tools) of a step that has not
     // ended yet, in insertion order.
     held: RefCell<Vec<(String, Vec<Held>)>>,
 }
@@ -865,11 +871,13 @@ impl Renderer {
         ui::error(text(&state["error"]["message"]));
     }
 
-    fn write_held(&self, output: HeldOutput) {
+    fn write_held(&self, output: HeldOutput) -> Result<(), String> {
         match output {
             HeldOutput::Line { is_text, line } => self.write_line(is_text, &line),
             HeldOutput::Tool(item) => self.write_tool(&item),
+            HeldOutput::File(file) => return self.write_file(&file),
         }
+        Ok(())
     }
 
     fn hold(&self, message_id: &str, id: String, previous: Option<String>, output: HeldOutput) {
@@ -902,23 +910,17 @@ impl Renderer {
         }
     }
 
-    fn flush(&self, message_id: &str) {
+    fn flush(&self, message_id: &str) -> Result<(), String> {
         let entries = {
             let mut held = self.held.borrow_mut();
             held.iter().position(|(id, _)| id == message_id).map(|index| held.remove(index).1)
         };
-        for entry in entries.into_iter().flatten() {
-            self.write_held(entry.output);
-        }
+        entries.into_iter().flatten().try_for_each(|entry| self.write_held(entry.output))
     }
 
-    fn flush_all(&self) {
+    fn flush_all(&self) -> Result<(), String> {
         let entries = std::mem::take(&mut *self.held.borrow_mut());
-        for (_, items) in entries {
-            for entry in items {
-                self.write_held(entry.output);
-            }
-        }
+        entries.into_iter().flat_map(|(_, items)| items).try_for_each(|entry| self.write_held(entry.output))
     }
 
     fn is_superseded(&self, messages: &[Value], index: usize, message: &Value) -> bool {
@@ -983,6 +985,36 @@ impl Renderer {
         self.write_line(is_text, &line);
     }
 
+    fn generated_file(&self, file: &Value, message: &str, timestamp: &Value) -> Result<(), String> {
+        let id = key(&["file", message, text(&file["id"])]);
+        if self.printed.borrow_mut().insert(id.clone(), String::new()).is_some() {
+            return Ok(());
+        }
+        if self.json {
+            let part = json_object! { ..file.clone(), "sessionID": self.session_id, "messageID": message };
+            self.emit("file", timestamp, json_object! { "part": move part });
+            return Ok(());
+        }
+        if self.steps.borrow().get(message).copied() == Some(Step::Started) {
+            self.hold(message, id, None, HeldOutput::File(file.clone()));
+            return Ok(());
+        }
+        self.write_file(file)
+    }
+
+    fn write_file(&self, file: &Value) -> Result<(), String> {
+        let url = text(&file["url"]);
+        if !url.starts_with("data:") {
+            return crate::output::print(&format!("{}\n", terminal_text(url))).map_err(|error| error.to_string());
+        }
+        let name = file["filename"].as_str().unwrap_or_else(|| text(&file["id"]));
+        let path = opencode_local::paths::Paths::from_env()
+            .and_then(|paths| files::save_generated(&paths.data, &self.session_id, name, url))
+            .map_err(|error| format!("Cannot save generated file {name}: {error}"))?;
+        crate::output::print(&format!("{}\n", terminal_text(&path.to_string_lossy())))
+            .map_err(|error| error.to_string())
+    }
+
     /// `item` is a `SessionMessageAssistantTool` whose state is completed or error.
     fn tool(
         &self,
@@ -992,10 +1024,10 @@ impl Renderer {
         metadata: Value,
         timestamp: &Value,
         mode: ToolMode,
-    ) {
+    ) -> Result<(), String> {
         let id = key(&[message_id, text(&item["id"])]);
         if self.printed.borrow().contains_key(&id) {
-            return;
+            return Ok(());
         }
         self.printed.borrow_mut().insert(id.clone(), String::new());
         let name = text(&item["name"]);
@@ -1012,15 +1044,17 @@ impl Renderer {
         };
         let part = json_object! { "partID": part_id, "sessionID": self.session_id, "messageID": message_id, "type": "tool", "id"?: item.get("id"), "tool": name, "state": move projected };
         if self.emit("tool_use", timestamp, json!({ "part": part })) {
-            return;
+            return Ok(());
         }
         if mode == ToolMode::Hold && self.steps.borrow().get(message_id).copied() == Some(Step::Started) {
-            return self.hold(message_id, id, None, HeldOutput::Tool(item.clone()));
+            self.hold(message_id, id, None, HeldOutput::Tool(item.clone()));
+            return Ok(());
         }
         if mode == ToolMode::Commit {
-            self.flush(message_id);
+            self.flush(message_id)?;
         }
         self.write_tool(item);
+        Ok(())
     }
 
     fn step(&self, kind: &str, timestamp: &Value, id: String, message_id: &str, rest: Value) -> bool {
@@ -1034,7 +1068,6 @@ impl Renderer {
     }
 
     fn error(&self, error: &Value) {
-        self.flush_all();
         if !self.emit("error", &now(), json!({ "error": error })) {
             ui::error(text(&error["message"]));
         }
@@ -1059,7 +1092,7 @@ impl Renderer {
         )]);
     }
 
-    fn event(&self, event: &Value) {
+    fn event(&self, event: &Value) -> Result<(), String> {
         let kind = text(&event["type"]);
         let data = &event["data"];
         let time = event_time(event);
@@ -1076,7 +1109,7 @@ impl Renderer {
                 self.drop_held(message);
                 let retry = json_object! { "messageID"?: data.get("assistantMessageID"), "attempt"?: data.get("attempt"), "nextRetryAt"?: data.get("at"), "error"?: data.get("error") };
                 if self.emit("retry", &time, retry) {
-                    return;
+                    return Ok(());
                 }
                 ui::println(&[
                     &format!("{}!", ui::TEXT_WARNING_BOLD),
@@ -1092,7 +1125,7 @@ impl Renderer {
             "session.step.started" => {
                 self.retried.borrow_mut().remove(message);
                 if self.steps.borrow().contains_key(message) {
-                    return;
+                    return Ok(());
                 }
                 let rest = json_object! { "snapshot"?: data.get("snapshot") };
                 if !self.step("step-start", &time, part_id(text(&event["id"])), message, rest) {
@@ -1103,8 +1136,9 @@ impl Renderer {
             "session.step.ended" => {
                 let rest = json_object! { "reason"?: data.get("finish"), "snapshot"?: data.get("snapshot"), "cost"?: data.get("cost"), "tokens"?: data.get("tokens") };
                 self.step("step-finish", &time, part_id(text(&event["id"])), message, rest);
-                self.flush(message);
+                self.flush(message)?;
             }
+            "session.file.generated" => self.generated_file(&data["file"], message, &time)?,
             "session.text.started" | "session.reasoning.started" => {
                 let kind = if kind == "session.text.started" { "text" } else { "reasoning" };
                 self.starts
@@ -1144,12 +1178,12 @@ impl Renderer {
                 drop(tools);
                 // A local tool call commits output emitted before it (not output emitted after it, nor hosted/uncalled tools).
                 if called && data["executed"] != true {
-                    self.flush(message);
+                    self.flush(message)?;
                 }
             }
             "session.tool.input.delta" | "session.tool.input.ended" | "session.tool.progress" => {
                 let mut tools = self.tools.borrow_mut();
-                let Some(current) = tools.get_mut(&key(&[message, text(&data["id"])])) else { return };
+                let Some(current) = tools.get_mut(&key(&[message, text(&data["id"])])) else { return Ok(()) };
                 match kind {
                     "session.tool.input.delta" => {
                         current.raw = Some(current.raw.take().unwrap_or_default() + text(&data["delta"]));
@@ -1158,12 +1192,13 @@ impl Renderer {
                     _ => current.metadata = data["metadata"].clone(),
                 }
             }
-            "session.tool.success" | "session.tool.failed" => self.tool_ended(event, message, time),
+            "session.tool.success" | "session.tool.failed" => self.tool_ended(event, message, time)?,
             _ => {}
         }
+        Ok(())
     }
 
-    fn tool_ended(&self, event: &Value, message: &str, time: Value) {
+    fn tool_ended(&self, event: &Value, message: &str, time: Value) -> Result<(), String> {
         let data = &event["data"];
         let current = self.tools.borrow_mut().remove(&key(&[message, text(&data["id"])])).unwrap_or(Tool {
             id: part_id(text(&event["id"])),
@@ -1201,10 +1236,10 @@ impl Renderer {
         } else {
             ToolMode::Hold
         };
-        self.tool(current.id, message, &item, metadata, &time, mode);
+        self.tool(current.id, message, &item, metadata, &time, mode)
     }
 
-    fn reconcile(&self, messages: &[Value]) {
+    fn reconcile(&self, messages: &[Value]) -> Result<(), String> {
         let ran_local = |item: &Value| {
             item["type"] == "tool"
                 && item["executed"] != true
@@ -1224,7 +1259,7 @@ impl Renderer {
             if superseded {
                 self.drop_held(message_id);
             } else if seen == Some(Step::Failed) {
-                self.flush(message_id);
+                self.flush(message_id)?;
             }
             let id = |part: &str| format!("prt_{}_{part}", message_id.strip_prefix("msg_").unwrap_or(message_id));
             if seen.is_none() {
@@ -1234,6 +1269,10 @@ impl Renderer {
             let (mut texts, mut reasonings) = (0u64, 0u64);
             for item in &content[..kept_count] {
                 let kind = text(&item["type"]);
+                if kind == "file" {
+                    self.generated_file(item, message_id, &timestamp)?;
+                    continue;
+                }
                 if kind == "tool" {
                     let status = text(&item["state"]["status"]);
                     if status == "streaming" || status == "running" {
@@ -1243,7 +1282,14 @@ impl Renderer {
                     let metadata =
                         json_object! { "metadata"?: state.get("metadata"), "content"?: state.get("content") };
                     let mode = if ran_local(item) { ToolMode::Commit } else { ToolMode::Hold };
-                    self.tool(id(&format!("tool-{}", text(&item["id"]))), message_id, item, metadata, &timestamp, mode);
+                    self.tool(
+                        id(&format!("tool-{}", text(&item["id"]))),
+                        message_id,
+                        item,
+                        metadata,
+                        &timestamp,
+                        mode,
+                    )?;
                     continue;
                 }
                 let counter = match kind {
@@ -1267,9 +1313,9 @@ impl Renderer {
                 let rest = json_object! { "reason"?: message.get("finish"), "snapshot"?: message["snapshot"].get("end"), "cost": or(&message["cost"], &Value::from(0)), "tokens"?: message.get("tokens") };
                 self.step("step-finish", &timestamp, id("step-finish"), message_id, rest);
             }
-            self.flush(message_id);
+            self.flush(message_id)?;
         }
-        self.flush_all();
+        self.flush_all()
     }
 
     fn render_tool(&self, part: &Value) {

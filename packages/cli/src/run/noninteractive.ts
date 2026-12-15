@@ -8,12 +8,16 @@ import {
   type ModelRef,
   type OpenCodeClient,
   type PermissionRequest,
+  type SessionMessageAssistantFile,
   type SessionMessageAssistantTool,
   type SessionMessageIdle,
   type SessionMessageInfo,
 } from "@opencode/client/promise"
 import { SessionMessage } from "@opencode/schema/session-message"
+import { Global } from "@opencode/util/global"
 import { EOL } from "node:os"
+import { mkdir, writeFile } from "node:fs/promises"
+import path from "node:path"
 import { toolOutputText, type MiniToolPart } from "@opencode/tui/mini/tool"
 import { UI } from "./ui"
 
@@ -289,7 +293,7 @@ export async function runNonInteractivePrompt(input: Input) {
   const cancel = async () => {
     state.phase = "cancelling"
     // Before any request: a signal's shutdown deadline can end the process while the cancellation waits.
-    await render.flush()
+    await render.flush().catch(() => {})
     if (!(await state.admission?.catch(() => undefined))) return
     if (!state.promoted)
       await input.client.session.inbox.cancel({ sessionID: input.sessionID, inboxID: messageID }).catch(() => {})
@@ -339,8 +343,7 @@ export async function runNonInteractivePrompt(input: Input) {
     controller.abort()
     void stream.return?.(undefined).catch(() => {})
     // A run that throws never reconciles, so print what its open step still holds.
-    await render.flush()
-    await stopPersistentShells()
+    await render.flush().finally(stopPersistentShells)
   }
 }
 
@@ -398,7 +401,7 @@ function renderer(input: Input) {
   const retried = new Set<string>()
   // The session can go idle before the last live events arrive; reconcile prints what they missed.
   const printed = new Map<string, string>()
-  // Uncommitted default-format output (text, reasoning, and hosted/uncalled tools) of a step that has not
+  // Uncommitted default-format output (text, reasoning, files, and hosted/uncalled tools) of a step that has not
   // ended yet. A failed step is retried as a new assistant message, so its held output is dropped once the
   // retry is scheduled (or seen superseded in reconcile) instead of reaching stdout.
   const held = new Map<string, Array<{ id: string; previous: string | undefined; write: () => void | Promise<void> }>>()
@@ -454,6 +457,28 @@ function renderer(input: Input) {
     if (input.format !== "json") return false
     process.stdout.write(JSON.stringify({ type, timestamp, sessionID: input.sessionID, ...data }) + EOL)
     return true
+  }
+
+  const writeGeneratedFile = async (file: SessionMessageAssistantFile, messageID: string, timestamp: number) => {
+    const id = key("file", messageID, file.id)
+    if (printed.has(id)) return
+
+    printed.set(id, "")
+    const part = { ...file, sessionID: input.sessionID, messageID }
+    if (emit("file", timestamp, { part })) return
+    const write = async () => {
+      if (!file.url.startsWith("data:")) {
+        process.stdout.write(file.url + EOL)
+        return
+      }
+
+      const filename = path.join(Global.Path.data, "generated", input.sessionID, path.basename(file.filename ?? file.id))
+      await mkdir(path.dirname(filename), { recursive: true })
+      await writeFile(filename, Buffer.from(file.url.slice(file.url.indexOf(",") + 1), "base64"))
+      process.stdout.write(filename + EOL)
+    }
+    if (steps.get(messageID) === "started") return hold(messageID, id, undefined, write)
+    return write()
   }
 
   const block = (line: string) => {
@@ -619,6 +644,9 @@ function renderer(input: Input) {
         await flush(data.assistantMessageID)
         return
       }
+      if (event.type === "session.file.generated")
+        return writeGeneratedFile(event.data.file, event.data.assistantMessageID, time)
+
       if (event.type === "session.text.started" || event.type === "session.reasoning.started") {
         const kind = event.type === "session.text.started" ? "text" : "reasoning"
         starts.set(key(kind, event.data.assistantMessageID, event.data.ordinal), {
@@ -735,6 +763,11 @@ function renderer(input: Input) {
           step("step-start", message.time.created, id("step-start"), message.id, { snapshot: message.snapshot?.start })
         const ordinals = { text: 0, reasoning: 0 }
         for (const item of kept) {
+          if (item.type === "file") {
+            await writeGeneratedFile(item, message.id, timestamp)
+            continue
+          }
+
           if (item.type === "tool") {
             if (item.state.status === "streaming" || item.state.status === "running") continue
             const metadata = { metadata: item.state.metadata, content: item.state.content }

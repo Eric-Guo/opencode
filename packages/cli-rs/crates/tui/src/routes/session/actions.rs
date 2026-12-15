@@ -767,6 +767,15 @@ fn message_markdown(message: &Value, thinking: bool, tools: bool) -> Option<Stri
                 .filter_map(|item| match item["type"].as_str() {
                     Some("text") => Some(text(&item["text"])),
                     Some("reasoning") => thinking.then(|| format!("_Thinking:_\n\n{}", text(&item["text"]))),
+                    Some("file") => {
+                        let name = item["filename"].as_str().or_else(|| item["mime"].as_str()).unwrap_or_default();
+                        let url = item["url"].as_str().unwrap_or_default();
+                        if url.starts_with("http://") || url.starts_with("https://") || url.starts_with("file://") {
+                            Some(format!("[{name}]({url})"))
+                        } else {
+                            Some(format!("Generated file: {name}"))
+                        }
+                    }
                     _ if !tools => None,
                     _ => Some(tool_markdown(item)),
                 })

@@ -95,6 +95,7 @@ enum PartKey {
     Text(i64),
     Reasoning(i64),
     Tool(String),
+    File(String),
     Unknown(usize),
 }
 
@@ -464,6 +465,7 @@ fn drop_unread(message: &mut SessionMessageInfo) {
                 match part {
                     SessionMessageAssistantContentItem::Text(text) => text.native = None,
                     SessionMessageAssistantContentItem::Reasoning(reasoning) => reasoning.native = None,
+                    SessionMessageAssistantContentItem::File(file) => file.native = None,
                     SessionMessageAssistantContentItem::Tool(tool) => {
                         tool.native = None;
                         if let SessionMessageAssistantToolState::Running(state) = &mut tool.state {
@@ -629,7 +631,8 @@ impl State {
 
     /// Marks the active head read for revalidation when a durable assistant event targets a row that is not loaded.
     pub(crate) fn check_missed_assistant(&mut self, event: &V2Event) {
-        if self.event_seq.is_none() {
+        // A generated file carries the whole part. Check for its row after replaying the page.
+        if self.event_seq.is_none() || matches!(event, V2Event::SessionFileGenerated(_)) {
             return;
         }
         let Some((session, message)) = assistant_target(event) else { return };
@@ -896,6 +899,11 @@ impl State {
         for event in &read.edits {
             if should_replay(self, session, event, &server_only) {
                 self.apply(event, &mut ignored);
+            }
+            if let V2Event::SessionFileGenerated(file) = event
+                && self.message(session, file.data.assistant_message_id.as_str()).is_none()
+            {
+                missed = true;
             }
         }
         // Reloaded streams wait for full values. Streams updated during the read retain their live status.
@@ -1217,6 +1225,22 @@ impl State {
     pub(crate) fn on_text_ended(&mut self, data: &SessionTextEndedData) {
         let part = StreamPart::Text(data.ordinal);
         self.edit_fragment(&data.session_id, &data.assistant_message_id, part, 0.0, FragmentUpdate::Ended(&data.text));
+    }
+
+    pub(crate) fn on_file_generated(&mut self, data: &SessionFileGeneratedData) {
+        self.edit_parts(&data.session_id, &data.assistant_message_id, |assistant, _, _, read| {
+            if let Some(read) = read {
+                read.record_part(assistant.id.as_str(), PartKey::File(data.file.id.clone()), PartChange::Ended);
+            }
+            if !assistant
+                .content
+                .iter()
+                .any(|part| matches!(part, SessionMessageAssistantContentItem::File(file) if file.id == data.file.id))
+            {
+                assistant.content.push(SessionMessageAssistantContentItem::File(data.file.clone()));
+            }
+            true
+        });
     }
 
     pub(crate) fn on_reasoning_started(&mut self, event: &SessionReasoningStarted) {
@@ -1704,12 +1728,13 @@ fn part_key(part: &SessionMessageAssistantContentItem, text: &mut i64, reasoning
             PartKey::Reasoning(ordinal)
         }
         SessionMessageAssistantContentItem::Tool(tool) => PartKey::Tool(tool.id.clone()),
+        SessionMessageAssistantContentItem::File(file) => PartKey::File(file.id.clone()),
         SessionMessageAssistantContentItem::Unknown(_) => PartKey::Unknown(index),
     }
 }
 
 /// A read can miss a live transition and still know more about a sibling part. Match the same
-/// identities as the stream: a tool call ID, or a zero-based ordinal within text or reasoning.
+/// identities as the stream: a tool call or file ID, or a zero-based ordinal within text or reasoning.
 fn merge_assistant(
     mut server: SessionMessageAssistant,
     current: &SessionMessageAssistant,
@@ -1895,6 +1920,7 @@ fn assistant_target(event: &V2Event) -> Option<(&SessionID, &SessionMessageID)> 
         V2Event::SessionStepFailed(event) => (&event.data.session_id, &event.data.assistant_message_id),
         V2Event::SessionTextStarted(event) => (&event.data.session_id, &event.data.assistant_message_id),
         V2Event::SessionTextEnded(event) => (&event.data.session_id, &event.data.assistant_message_id),
+        V2Event::SessionFileGenerated(event) => (&event.data.session_id, &event.data.assistant_message_id),
         V2Event::SessionReasoningStarted(event) => (&event.data.session_id, &event.data.assistant_message_id),
         V2Event::SessionReasoningEnded(event) => (&event.data.session_id, &event.data.assistant_message_id),
         V2Event::SessionToolInputStarted(event) => (&event.data.session_id, &event.data.assistant_message_id),
