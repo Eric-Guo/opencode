@@ -73,6 +73,7 @@ test("exposes every standard HTTP API group", () => {
     "machine",
     "push",
     "space",
+    "debug",
     "nexus",
     "migration",
     "usage",
