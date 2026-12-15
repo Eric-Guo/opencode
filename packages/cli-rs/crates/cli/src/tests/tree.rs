@@ -2,13 +2,9 @@ use serde_json::{Value, json};
 
 use crate::args::{Arg, BUILTINS, Count, Default, Flag, Kind, ROOT, Spec};
 
-fn fixture() -> Value {
-    serde_json::from_str(include_str!("../../tests/fixtures/commands.json")).unwrap()
-}
-
 #[test]
 fn table_matches_the_typescript_cli() {
-    let fixture = fixture();
+    let fixture = super::shared_commands();
     let builtins: Vec<Value> = BUILTINS.iter().chain(ROOT.globals).map(flag).collect();
     let mut diffs = Vec::new();
     compare("builtins", &fixture["builtins"], &Value::from(builtins), &mut diffs);
