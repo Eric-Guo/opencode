@@ -9,8 +9,7 @@ const FALLBACK: &str = "latest";
 
 /// The default channel when `OPENCODE_CHANNEL` is unset or empty at run time: the non-empty
 /// `OPENCODE_CHANNEL` baked in at compile time, else `latest`. `latest` shares `service.json` and
-/// port `0xC0DE` with `dev`, `beta`, and `next`, so an unconfigured build finds a released client's
-/// service.
+/// port `0xC0DE` with `beta` and `next`, so an unconfigured build finds a released client's service.
 pub const DEFAULT: &str = resolve_default(option_env!("OPENCODE_CHANNEL"));
 
 const fn resolve_default(built: Option<&str>) -> &str {
@@ -47,8 +46,16 @@ impl Channels {
     }
 }
 
+// Match the TypeScript CLI's service identity without changing TUI storage or version checks.
+fn service_channel(channel: &str) -> &str {
+    match channel {
+        "dev" => "eric_dev",
+        _ => channel,
+    }
+}
+
 fn shared(channel: &str) -> bool {
-    matches!(channel, "latest" | "dev" | "beta" | "next")
+    matches!(channel, "latest" | "beta" | "next")
 }
 
 /// The registration and service config file name: `service.json` for the shared channels, else
@@ -57,7 +64,7 @@ pub fn filename(channel: &str) -> String {
     if shared(channel) {
         return "service.json".to_string();
     }
-    let safe: String = channel
+    let safe: String = service_channel(channel)
         .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
@@ -79,6 +86,11 @@ pub fn legacy_filename(channel: &str) -> Option<String> {
     Some(format!("service-{}.json", lock::hash(channel)))
 }
 
+pub(crate) fn legacy_filenames(channel: &str) -> impl Iterator<Item = String> {
+    // The isolated dev service used this name before it shared eric_dev's registration.
+    (channel == "dev").then(|| "service-dev.json".to_owned()).into_iter().chain(legacy_filename(channel))
+}
+
 /// The service's default port. Windows moves ports at or above `0x8000` into the `0x7000` block,
 /// keeping the low 12 bits, because it reserves parts of the upper range.
 pub fn default_port(channel: &str, windows: bool) -> u16 {
@@ -96,7 +108,7 @@ fn channel_port(channel: &str) -> u16 {
     if channel == "local" {
         return 0xc0df;
     }
-    let prefix = u32::from_str_radix(&lock::hash(channel)[..8], 16).expect("sha1 hex");
+    let prefix = u32::from_str_radix(&lock::hash(service_channel(channel))[..8], 16).expect("sha1 hex");
     (10_000 + prefix % 50_000) as u16
 }
 
