@@ -27,6 +27,29 @@ describe("SessionRunCoordinator", () => {
     }),
   )
 
+  it.effect("retains a captured failure after the active execution settles", () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>()
+      const forces: boolean[] = []
+      const coordinator = yield* SessionRunCoordinator.make({
+        drain: (_, force) =>
+          Effect.gen(function* () {
+            forces.push(force)
+            yield* Deferred.await(release)
+            return yield* Effect.fail("failed")
+          }),
+      })
+
+      yield* coordinator.wake("session")
+      const run = coordinator.run("session", { captureActive: true })
+      yield* Deferred.succeed(release, undefined)
+      yield* coordinator.awaitIdle("session")
+
+      expect(yield* Effect.flip(run)).toBe("failed")
+      expect(forces).toEqual([false])
+    }),
+  )
+
   it.effect("joins a wake-started execution without forcing a successor", () =>
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>()
