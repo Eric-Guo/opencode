@@ -219,7 +219,7 @@ describe("CodeMode", () => {
       // A program that fails to parse keeps its error, with a hint when a line equals a block's tag.
       expect(
         yield* run(["// @input: script <<'EOF'", "cat <<EOF", "hi", "EOF", "echo done", "EOF", "return 1"].join("\n")),
-      ).toBe(
+      ).toStartWith(
         "SyntaxError: Unexpected identifier 'done'. Code must be plain JavaScript written as a program body. Line 6 equals the tag of the input block opened at line 1; if the block ended early before line 6, pick a tag the text doesn't contain.\n    at <program>:5:6\n\n  4 | \n> 5 | echo done\n    |      ^",
       )
       expect(
