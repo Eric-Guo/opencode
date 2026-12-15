@@ -1,6 +1,7 @@
 export * as ServiceRegistration from "./service-registration"
 
 import { Service, type Info } from "@opencode/client/effect/service"
+import { ProcessOwner } from "@opencode/util/process-owner"
 import path from "node:path"
 import { Duration, Effect, FileSystem, Schedule, Schema } from "effect"
 import { HttpServer } from "effect/http"
@@ -22,18 +23,52 @@ export const register = Effect.fnUntraced(function* (options: {
   const fs = yield* FileSystem.FileSystem
   const temp = options.file + "." + options.id + ".tmp"
   yield* fs.makeDirectory(path.dirname(options.file), { recursive: true })
+  const directory = yield* fs.realPath(path.dirname(options.file))
+  yield* ProcessOwner.lease(
+    path.join(directory, path.basename(options.file) + ".owner"),
+    "Another managed service owns this registration",
+  )
+  const windowsStarted = yield* Service.windowsStarted
+  const previous = yield* fs.readFileString(options.file).pipe(
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.succeed(undefined),
+    ),
+  )
+  if (previous !== undefined) {
+    const owner = yield* decodeInfo(previous)
+    // This Windows contender is already listening. A legacy record with our recycled PID
+    // could otherwise mistake our own health response for the previous server's.
+    const reusedOwnPid =
+      process.platform === "win32" &&
+      owner.pid === process.pid &&
+      owner.provenance === undefined &&
+      owner.windowsStarted === undefined
+
+    if (!reusedOwnPid && (yield* Service.ownerAlive(owner)) !== false)
+      return yield* Effect.fail(new Error("A live service still owns this registration"))
+  }
   const info = {
     id: options.id,
     version: OPENCODE_VERSION,
-    url: HttpServer.formatAddress(options.address),
+    url: NetAddress.isInetAddress(options.address)
+      ? localURL(NetAddress.formatIp(options.address.address), options.address.port)
+      : HttpServer.formatAddress(options.address),
     pid: process.pid,
     password: options.password,
     provenance: yield* Service.provenance,
-    windowsStarted: yield* Service.windowsStarted,
+    windowsStarted,
   }
   const encoded = yield* encodeInfo(info)
   const current = fs.readFileString(options.file).pipe(Effect.flatMap(decodeInfo))
-  const owns = (found: Info) => Service.same(found, info) && found.password === info.password
+  const owns = (found: Info) =>
+    found.id === info.id &&
+    found.version === info.version &&
+    found.url === info.url &&
+    found.pid === info.pid &&
+    found.password === info.password &&
+    found.windowsStarted === info.windowsStarted &&
+    JSON.stringify(found.provenance) === JSON.stringify(info.provenance)
   yield* fs
     .writeFileString(temp, encoded, { mode: 0o600 })
     .pipe(
@@ -75,3 +110,14 @@ export const register = Effect.fnUntraced(function* (options: {
     Effect.ignore,
   )
 })
+
+/** Local discovery must connect to loopback, not a wildcard bind address that may go through a proxy. */
+export function localURL(host: string, port: number) {
+  const hostname =
+    host === "0.0.0.0"
+      ? "127.0.0.1"
+      : host === "::" || host === "[::]"
+        ? "::1"
+        : host
+  return `http://${hostname.includes(":") && !hostname.startsWith("[") ? `[${hostname}]` : hostname}:${port}`
+}
