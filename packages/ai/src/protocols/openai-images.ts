@@ -128,8 +128,8 @@ const StreamEvent = Schema.Union([
 const decodeEvent = route.decodeFrame(StreamEvent)
 const decodeDocument = Schema.decodeUnknownEffect(Schema.fromJsonString(OpenAIImageResponse))
 
-/** `generate` reads the whole JSON response as one frame. */
-type Frame = string | { readonly document: string }
+/** `generate` keeps the requested format for URL responses whose bytes are not available to sniff. */
+type Frame = string | { readonly document: string; readonly requested: string | undefined }
 
 // ---------------------------------------------------------------------------
 // 4. Parser state
@@ -191,7 +191,7 @@ const sizes = (model: string): ImageSizing.Limits | ReadonlyArray<ImageSizing.Si
 /** The body fields `aspect` and `resolution` lower to; gateways that read other fields than `size` pass their own. */
 export type OpenAIImageSizing = (request: Request) => Record<string, unknown> | undefined
 
-const pixelSize: OpenAIImageSizing = (request) => {
+const pixelSize = (request: Request) => {
   if (!ImageSizing.isRequested(request)) return undefined
   const options = sizes(request.model.id)
   const size = "multiple" in options ? ImageSizing.fit(request, options) : ImageSizing.nearest(request, options)
@@ -320,6 +320,13 @@ const fromRequest = Effect.fn("OpenAIImages.fromRequest")(function* (
 // 6. Stream parsing
 // ---------------------------------------------------------------------------
 
+const requestedFormat = (body: MediaProtocol.Body) => {
+  if (body.type === "binary") return undefined
+  const value = body.type === "json" ? body.value.output_format : body.value.get("output_format")
+
+  return typeof value === "string" ? value : undefined
+}
+
 // A usage object without any count is no usage. `svg_usage` tracks a separate SVG-authoring model, so keep it in `native`.
 const usage = (
   value: Schema.Schema.Type<typeof NativeUsage> | undefined,
@@ -400,9 +407,13 @@ const onDocument = Effect.fnUntraced(function* (frame: Exclude<Frame, string>) {
   const format = decoded.output_format
   const mediaType = format === undefined ? undefined : formatMediaType(format)
   const images = yield* Effect.forEach(decoded.data, (item, index) =>
-    MediaInput.imageOutput(invalid, `${route.name} result ${index}`, item, mediaType, {
-      info: info(format, decoded.size),
-    }),
+    MediaInput.imageOutput(
+      invalid,
+      `${route.name} result ${index}`,
+      item,
+      item.b64_json ? mediaType : (mediaType ?? formatMediaType(frame.requested ?? "png")),
+      { info: info(format, decoded.size) },
+    ),
   )
   if (images.length === 0) return yield* invalid(`${route.name} returned no images`)
   const state: State = {
@@ -447,7 +458,9 @@ const makeProtocol = (options: Options) =>
     frames: (bytes, context) =>
       context.request.mode === "stream"
         ? Framing.sse.frame(bytes)
-        : Framing.document.frame(bytes).pipe(Stream.map((document) => ({ document }))),
+        : Framing.document
+            .frame(bytes)
+            .pipe(Stream.map((document) => ({ document, requested: requestedFormat(context.body) }))),
     initial: () => ({ completed: 0 }),
     step,
     finish,

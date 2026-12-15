@@ -62,4 +62,5 @@ export type { HttpHandler, HttpMiddleware } from "./route/executor-service.js"
 export type { StreamOptions } from "./route/client.js"
 // `DeprecatedNative` stays exported here so downstream declaration emit can name `Message` schema `Encoded` types.
 export type { DeprecatedNative, GenerationOptionsFields } from "./schema/index.js"
+export { Text as LLM } from "./text.js"
 export * from "./public.js"

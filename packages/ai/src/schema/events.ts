@@ -206,6 +206,14 @@ export const ReasoningEndEvent = Schema.Struct({
 }).annotate({ identifier: "AI.Event.ReasoningEnd" })
 export type ReasoningEndEvent = Schema.Schema.Type<typeof ReasoningEndEvent>
 
+export const FileEvent = Schema.Struct({
+  type: Schema.tag("file"),
+  mediaType: Schema.String,
+  data: Schema.Union([Schema.String, Schema.Uint8Array]),
+  native: Schema.optional(NativeMetadata),
+}).annotate({ identifier: "AI.Event.File" })
+export type FileEvent = Schema.Schema.Type<typeof FileEvent>
+
 export const ToolInputStartEvent = Schema.Struct({
   type: Schema.tag("tool-input-start"),
   id: ToolCallID,
@@ -309,6 +317,7 @@ const streamEventTagged = Schema.Union([
   ReasoningStartEvent,
   ReasoningDeltaEvent,
   ReasoningEndEvent,
+  FileEvent,
   ToolInputStartEvent,
   ToolInputDeltaEvent,
   ToolInputEndEvent,
@@ -345,6 +354,7 @@ export const StreamEvent = Object.assign(streamEventTagged, {
     ReasoningDeltaEvent.make({ ...input, id: contentBlockID(input.id) }),
   reasoningEnd: (input: WithID<ReasoningEndEvent, ContentBlockID>) =>
     ReasoningEndEvent.make({ ...input, id: contentBlockID(input.id) }),
+  file: FileEvent.make,
   toolInputStart: (input: WithID<ToolInputStartEvent, ToolCallID>) =>
     ToolInputStartEvent.make({ ...input, id: toolCallID(input.id) }),
   toolInputDelta: (input: WithID<ToolInputDeltaEvent, ToolCallID>) =>
@@ -498,6 +508,16 @@ const reduceResponseState = (state: ResponseState, event: StreamEvent): Response
   switch (event.type) {
     case "compaction":
       state.parts.push(event)
+      break
+    case "file":
+      state.parts.push({
+        type: "media",
+        media:
+          typeof event.data === "string"
+            ? (Media.parseDataUrl(event.data) ?? Media.base64(event.data, event.mediaType))
+            : Media.bytes(event.data, event.mediaType),
+        native: event.native,
+      })
       break
     case "text-start":
       ensureSlot(state, "text", event.id, event.native)

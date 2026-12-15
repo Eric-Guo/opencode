@@ -1284,6 +1284,8 @@ define_native_options! {
     #[cfg(feature = "image")]
     #[derive(Debug, Clone)]
     pub enum ImageNativeOptions {
+        #[cfg(feature = "vipai")]
+        Vipai(Box<crate::protocols::vipai_images::VipaiImageOptions>) => "vipai-images",
         OpenAi(Box<crate::protocols::openai_images::OpenAiImageOptions>) => "openai-images",
         Google(Box<crate::protocols::google_images::GoogleImageOptions>) => "google-images",
         GoogleInteractions(
