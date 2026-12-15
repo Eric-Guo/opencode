@@ -658,6 +658,7 @@ export const Plugin = {
                   callID: (yield* CodeModeTool.Parent) ?? context.id,
                   ...(background ? { background: true } : {}),
                   ...(persistent ? ShellPersistent.marked : {}),
+                  protectThapeSsoApiKeys: true,
                 },
                 waited: timeoutBackgrounds,
                 // With full_codemode the call waits for the result, possibly in a later server after a restart.
