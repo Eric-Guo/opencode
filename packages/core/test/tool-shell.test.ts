@@ -836,10 +836,10 @@ describe("ShellTool conditional process substitution", () => {
             const location = yield* Location.Service
             yield* saved.add({ projectID: location.project.id, action: "shell", resources: ["wait *"] })
             const marker = path.join(directory.active, "marker")
-            const command = '[[ -n <(printf reached > marker) ]]; wait "$!"'
+            const command = "[[ -n <(printf reached > marker) ]]; wait"
             const result = yield* runPermissionCommand(registry, command, marker, [reply])
             expect(result.requests).toMatchObject([
-              { action: "shell", resources: ["printf reached > marker", 'wait "$!"'], save: ["printf *", "wait *"] },
+              { action: "shell", resources: ["printf reached > marker", "wait"], save: ["printf *", "wait *"] },
             ])
             if (reply === "reject") {
               expect(Exit.isFailure(result.exit)).toBe(true)
@@ -1319,9 +1319,11 @@ describe("ShellTool", () => {
           const result = yield* runScript(registry, "call-durable-start-failure", {
             code: `try { return await tools.shell(${JSON.stringify({ command: helloCommand, workdir })}) } catch (error) { return error.message }`,
           })
-          // The program sees the same unwrapped failure a direct call gives the model.
+          // The program sees the same command and cause a direct call gives the model.
           expect(result.status).toBe("completed")
-          expect(result.output.output).toBe(`Working directory does not exist: ${workdir}`)
+          expect(result.output.output).toBe(
+            `Unable to execute command: ${helloCommand}: Working directory does not exist: ${workdir}`,
+          )
           // A start failure after execute.before still settles through execute.after with the tool's error.
           expect(failures).toEqual([
             {
@@ -1894,6 +1896,50 @@ describe("ShellTool", () => {
     { timeout: 15_000 },
   )
 
+  it.live("filters SSO API keys only from protected shell invocations", () =>
+    withTempDir((tmp) => {
+      reset()
+
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const sessions = yield* Session.Service
+          const shell = yield* Shell.Service
+
+          yield* sessions.environment({
+            sessionID,
+            variables: {
+              OPENCODE_API_KEY: "opencode-secret",
+              KIMI_API_KEY_12: "kimi-secret",
+              THAPE_SSO_BEARER_API_KEY: "sso-token",
+            },
+          })
+
+          // Inspect the assembled environment before spawning an ordinary shell.
+          yield* shell
+            .create({ command: "unused", metadata: { sessionID } }, (invocation) => {
+              expect(invocation.env.OPENCODE_API_KEY).toBe("opencode-secret")
+              expect(invocation.env.KIMI_API_KEY_12).toBe("kimi-secret")
+              expect(invocation.env.THAPE_SSO_BEARER_API_KEY).toBe("sso-token")
+
+              return Effect.fail("inspected" as const)
+            })
+            .pipe(
+              Effect.flip,
+              Effect.tap((result) => Effect.sync(() => expect(result).toBe("inspected"))),
+            )
+
+          const command = isWindows
+            ? '[Console]::Out.Write("$env:OPENCODE_API_KEY|$env:KIMI_API_KEY_12|$env:THAPE_SSO_BEARER_API_KEY")'
+            : 'printf %s "$OPENCODE_API_KEY|$KIMI_API_KEY_12|$THAPE_SSO_BEARER_API_KEY"'
+          const settled = yield* executeTool(registry, call({ command }))
+
+          expect(settled.status).toBe("completed")
+          expect(settled.content?.[0]).toEqual({ type: "text", text: "||sso-token" })
+        }),
+      )
+    }),
+  )
+
   productionIt.live(
     "identifies agent shell commands without inheriting a stale session ID",
     () =>
@@ -1987,8 +2033,8 @@ describe("ShellTool", () => {
             expect(settled).toEqual({
               status: "error",
               error: {
-                type: "unknown",
-                message: `Working directory does not exist: ${path.join(tmp.path, "missing")}`,
+                type: "tool.execution",
+                message: `Unable to execute command: ${cwdCommand}: Working directory does not exist: ${path.join(tmp.path, "missing")}`,
               },
             }),
           ),
@@ -2060,7 +2106,10 @@ describe("ShellTool", () => {
           Effect.sync(() => {
             expect(settled).toMatchObject({
               status: "error",
-              error: { message: `Working directory is not a directory: ${workdir}` },
+              error: {
+                type: "tool.execution",
+                message: `Unable to execute command: ${cwdCommand}: Working directory is not a directory: ${workdir}`,
+              },
             })
             expect(assertions.map((input) => input.action)).toEqual(["shell"])
           }),
@@ -3608,7 +3657,7 @@ describe("ShellTool stopped", () => {
     command: string,
     id: string,
     how: "cancel" | "interrupt",
-    waitForOutput = true,
+    minimumOutputBytes = 1,
   ) =>
     Effect.gen(function* () {
       const shell = yield* Shell.Service
@@ -3623,8 +3672,16 @@ describe("ShellTool stopped", () => {
         cancel: Deferred.await(cancel),
       }).pipe(Effect.forkChild({ startImmediately: true }))
       const shellID = ID.make(yield* Deferred.await(started))
-      while (waitForOutput && (yield* shell.output(shellID, { cursor: Number.MAX_SAFE_INTEGER })).size === 0)
-        yield* Effect.sleep(Duration.millis(10))
+
+      if (minimumOutputBytes > 0) {
+        yield* shell
+          .output(shellID, { cursor: Number.MAX_SAFE_INTEGER })
+          .pipe(
+            Effect.repeat({ until: (page) => page.size >= minimumOutputBytes, schedule: Schedule.spaced("10 millis") }),
+            Effect.timeout("10 seconds"),
+          )
+      }
+
       if (how === "cancel") yield* Deferred.succeed(cancel, undefined)
       if (how === "interrupt") yield* Fiber.interrupt(fiber)
       const exit = yield* Fiber.await(fiber)
@@ -3640,6 +3697,7 @@ describe("ShellTool stopped", () => {
           Effect.gen(function* () {
             const shell = yield* Shell.Service
             const jobs = yield* Job.Service
+            const output = "first\nsecond\n"
             const { shellID, result } = yield* stopCall(
               registry,
               isWindows
@@ -3647,15 +3705,16 @@ describe("ShellTool stopped", () => {
                 : "printf 'first\\nsecond\\n'; sleep 60",
               "call-stopped",
               "cancel",
+              Buffer.byteLength(output),
             )
             const info = yield* shell.get(shellID)
             expect(info.status).toBe("killed")
-            expect(yield* Effect.promise(() => fs.readFile(info.file, "utf8"))).toBe("first\nsecond\n")
+            expect(yield* Effect.promise(() => fs.readFile(info.file, "utf8"))).toBe(output)
             expect(result).toEqual({
               status: "error",
               error: {
                 type: "tool.execution",
-                message: `first\nsecond\n\n[full output saved to ${info.file}]\n\nCommand interrupted by the user (shell ID: ${shellID}).`,
+                message: `${output}\n[full output saved to ${info.file}]\n\nCommand interrupted by the user (shell ID: ${shellID}).`,
               },
             })
             expect((yield* jobs.get(shellID))?.status).not.toBe("running")
@@ -3725,7 +3784,7 @@ describe("ShellTool stopped", () => {
       return withSession(tmp.path, (registry) =>
         Effect.gen(function* () {
           const shell = yield* Shell.Service
-          const { shellID, result } = yield* stopCall(registry, idleCommand, "call-silent", "cancel", false)
+          const { shellID, result } = yield* stopCall(registry, idleCommand, "call-silent", "cancel", 0)
           const info = yield* shell.get(shellID)
           // The call settles after a bounded wait for the kill, which a loaded Windows runner can outlast.
           expect(result?.error?.message?.replace("; it is still being stopped", "")).toBe(
@@ -3931,7 +3990,7 @@ describe("ShellTool stopped", () => {
       reset()
       return withSession(tmp.path, (registry) =>
         Effect.gen(function* () {
-          const { shellID } = yield* stopCall(registry, idleCommand, "call-recorded", "interrupt", false)
+          const { shellID } = yield* stopCall(registry, idleCommand, "call-recorded", "interrupt", 0)
           const request = fake?.requests.find((item) => item.op === "create_pipe")
           expect(request?.metadata).toMatchObject({
             id: shellID,

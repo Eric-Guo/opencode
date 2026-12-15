@@ -45,6 +45,7 @@ import { ShellCapture } from "./shell/capture.js"
 import { ShellResult } from "./shell/result.js"
 import { ShellSelect } from "./shell/select.js"
 import { ToolOutput } from "./tool-output.js"
+import { isApiKeyEnvName } from "@opencode/thape/sso"
 
 export class NotFoundError extends Schema.TaggedError<NotFoundError>()("Shell.NotFoundError", {
   id: Shell.ID,
@@ -1003,13 +1004,17 @@ const layer = () =>
         const baseEnv = target.local
           ? ((Schema.is(SessionSchema.ID)(sessionID) ? yield* environments.get(sessionID) : undefined) ?? process.env)
           : undefined
+        const env = baseEnv ? CrossSpawnSpawner.stripOtelEnv(baseEnv) : {}
+        if (input.metadata?.protectThapeSsoApiKeys === true) {
+          for (const key of Object.keys(env)) if (isApiKeyEnvName(key)) delete env[key]
+        }
         const cwdBase = workingDirectory.environment.id === target.id ? workingDirectory.absolute : location.directory
         const invocation: ShellCreateBefore = {
           command: input.command,
           cwd: input.cwd ?? cwdBase,
           timeout: input.timeout ?? 0,
           shell: target.shell ?? input.shell ?? (yield* shell.resolve({ priority: "config" })),
-          env: { ...(baseEnv ? CrossSpawnSpawner.stripOtelEnv(baseEnv) : undefined), ...NON_INTERACTIVE_ENV },
+          env: { ...env, ...NON_INTERACTIVE_ENV },
         }
         yield* hooks.trigger("shell", "create.before", invocation)
         if (before) yield* before(invocation)

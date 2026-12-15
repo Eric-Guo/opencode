@@ -1,6 +1,6 @@
 import { describe, expect } from "bun:test"
 import path from "path"
-import { Clock, Deferred, Duration, Effect, Layer, Schema, Stream } from "effect"
+import { Clock, Deferred, Duration, Effect, Fiber, Layer, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import type { LanguageModelV3 } from "@ai-sdk/provider"
 import { define } from "@opencode/plugin/effect/plugin"
@@ -10,6 +10,7 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
 import { Npm } from "@opencode/util/npm"
 import { AISDK } from "@opencode/core/aisdk"
+import { BlobStore } from "@opencode/core/blob-store"
 import { Command } from "@opencode/core/command"
 import { Config } from "@opencode/core/config"
 import { ConfigPluginSource } from "@opencode/core/config/plugin/source"
@@ -21,6 +22,7 @@ import { Plugin } from "@opencode/core/plugin"
 import { Provider } from "@opencode/core/provider"
 import { SdkPlugins } from "@opencode/core/plugin/sdk"
 import { PluginUpdate } from "@opencode/core/plugin/update"
+import { VideoGeneration } from "@opencode/core/video-generation"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Skill } from "@opencode/core/skill"
 import { Database } from "../../src/database/database"
@@ -63,6 +65,9 @@ const packages = { available: false, delay: Duration.zero, checks: 0, stays: [] 
 
 const config: { layer: Layer.Layer<Config.Service> | undefined } = { layer: undefined }
 
+// Keep five-second maintenance loops off the clock that advances by whole days for plugin updates.
+const maintenance = Layer.provide(TestClock.layer({ warningDelay: Duration.infinity }))
+
 const instances = Layer.effect(
   LocationServiceMap.Service,
   Effect.gen(function* () {
@@ -80,6 +85,8 @@ const instances = Layer.effect(
       offlineModels,
       Watcher.node.replace(Watcher.configured({ enabled: false })),
       ConfigPluginSource.node.replace(sourceLayer),
+      BlobStore.node.replace(BlobStore.node.mapLayer(maintenance)),
+      VideoGeneration.node.replace(VideoGeneration.node.mapLayer(maintenance)),
       Npm.node.replace(
         Layer.succeed(
           Npm.Service,
@@ -274,25 +281,30 @@ describe("PluginSupervisor", () => {
       const started = yield* Clock.currentTimeMillis
       yield* Effect.gen(function* () {
         const plugins = yield* Plugin.Service
-        yield* advance(() => packages.updated.length === 1)
-        // The update reloads and checks again; the newer version is still reported but isn't installed twice.
-        yield* drain
-        yield* plugins.awaitActivation
+        // Updating clears the cache. Let the reload finish its delayed check before testing cache reuse.
+        yield* advance(() => packages.checks >= 2)
         expect(packages.updated).toEqual(["latest-plugin@latest"])
-        // Other reloads in the same interval reuse the checks.
         const checks = packages.checks
-        const activations = source.activations
-        yield* sdk.register(greeter("interval-greet", "interval"))
-        yield* advance(() => source.activations > activations)
-        yield* drain
-        yield* plugins.awaitActivation
+        const active = yield* Deferred.make<void>()
+        yield* sdk.register(
+          define({
+            id: "interval",
+            effect: () => Deferred.succeed(active, undefined).pipe(Effect.asVoid),
+          }),
+        )
+        // Keep driving the debounce until the SDK plugin and any queued reloads have settled.
+        const ready = yield* Deferred.await(active).pipe(
+          Effect.andThen(plugins.awaitActivation),
+          Effect.forkChild({ startImmediately: true }),
+        )
+        yield* advance(() => ready.pollUnsafe() !== undefined)
+        yield* Fiber.join(ready)
+        yield* TestClock.adjust(packages.delay)
         expect(packages.checks).toBe(checks)
         expect(packages.updated).toHaveLength(1)
         // The scheduled check exactly one interval after startup checks and installs again.
         yield* TestClock.adjust(started + PluginUpdate.interval - (yield* Clock.currentTimeMillis))
-        yield* advance(() => packages.updated.length === 2)
-        yield* drain
-        expect(packages.checks).toBeGreaterThan(checks)
+        yield* advance(() => packages.checks >= checks + 2)
       }).pipe(
         Effect.scoped,
         Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(directory.path) }))),
@@ -349,7 +361,16 @@ describe("PluginSupervisor", () => {
     }),
   )
 
-  for (const targets of [["opencode.config.policy", "opencode.provider.opencode", "opencode.config.agent"], ["*"]]) {
+  for (const targets of [
+    [
+      "opencode.config.policy",
+      "opencode.provider.opencode",
+      "opencode.config.agent",
+      "opencode.protection.thape-sso",
+      "opencode.cybros.trace",
+    ],
+    ["*"],
+  ]) {
     it.effect(`keeps policy enforcement and the Console connection through plugin removals: ${targets}`, () =>
       Effect.gen(function* () {
         source.operations = targets.map((target) => ({ type: "remove", target }))
@@ -366,6 +387,11 @@ describe("PluginSupervisor", () => {
         const status = (id: string) => inventory.find((plugin) => plugin.id === id)?.state.status
         expect(status("opencode.config.policy")).toBe("active")
         expect(status("opencode.provider.opencode")).toBe("active")
+        expect(status("opencode.protection.thape-sso")).toBe("active")
+        expect(status("opencode.cybros.trace")).toBeUndefined()
+        expect(inventory.find((plugin) => plugin.id === "opencode.protection.thape-sso")?.source).toEqual({
+          type: "builtin",
+        })
         // Removals still apply to everything else, including instance and builtin plugins.
         expect(status("opencode.config.agent")).toBeUndefined()
         expect(inventory.some((plugin) => plugin.id === id)).toBe(targets[0] !== "*")
@@ -428,9 +454,7 @@ describe("PluginSupervisor", () => {
 
       expect(source.activations).toBe(2)
 
-      yield* sdk
-        .register(greeter("greet-cross-location", "cross-location"))
-        .pipe(Effect.provide(locations.get(refA)))
+      yield* sdk.register(greeter("greet-cross-location", "cross-location")).pipe(Effect.provide(locations.get(refA)))
 
       yield* advance(() => source.activations === 4)
 
@@ -592,6 +616,7 @@ describe("PluginSupervisor", () => {
       expect(index(id)).toBeLessThan(index("skill-scope"))
       expect(index("skill-scope")).toBeLessThan(index("opencode.config.policy"))
       expect(index("opencode.config.agent")).toBeGreaterThanOrEqual(0)
+      expect(index("opencode.config.agent")).toBeLessThan(index("opencode.browser"))
     }),
   )
 })

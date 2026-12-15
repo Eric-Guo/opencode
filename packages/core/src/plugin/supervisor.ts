@@ -7,6 +7,7 @@ import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Bus } from "../bus.js"
 import { Npm } from "@opencode/util/npm"
 import { Plugin } from "../plugin.js"
+import { PluginDiagnostics } from "./diagnostics.js"
 import { InstancePlugins } from "./instance.js"
 import { PluginInternal } from "./internal.js"
 import { PluginModule } from "./module.js"
@@ -150,9 +151,15 @@ export const layer = Layer.effectDiscard(
       // container writes, so the instance's explicit choices win over globals.
       const pre = [...internal.pre, ...sdk.all(), ...instance.all()]
       const post = internal.post
+      const required = internal.required.map((plugin) => ({
+        ...plugin,
+        revision: "required",
+        source: { type: "builtin" as const },
+      }))
       const operations = yield* sources.operations()
       // Activate everything available locally before waiting on missing package installs.
       const immediate = yield* resolve(modules, pre, post, operations, false, running)
+      const protectedIDs = new Set(required.map((plugin) => plugin.id))
       const source = (source: Plugin.Source) =>
         source.type === "package"
           ? {
@@ -162,10 +169,14 @@ export const layer = Layer.effectDiscard(
             }
           : source
       const apply = (resolved: typeof immediate) =>
-        registry.activate(
-          resolved.plugins.map((plugin) => (plugin.source ? { ...plugin, source: source(plugin.source) } : plugin)),
-          resolved.failures.map((failure) => ({ ...failure, source: source(failure.source) })),
-        )
+        registry
+          .activate(
+            [...resolved.plugins.filter((plugin) => !protectedIDs.has(plugin.id)), ...required].map((plugin) =>
+              plugin.source ? { ...plugin, source: source(plugin.source) } : plugin,
+            ),
+            resolved.failures.map((failure) => ({ ...failure, source: source(failure.source) })),
+          )
+          .pipe(PluginDiagnostics.logSlow("activate plugin registry"))
       yield* apply(immediate)
       const resolved = immediate.pending.length
         ? yield* resolve(modules, pre, post, operations, true, running)
@@ -261,7 +272,10 @@ export const layer = Layer.effectDiscard(
     yield* Stream.concat(Stream.succeed(0), Stream.fromQueue(triggers).pipe(Stream.debounce("100 millis"))).pipe(
       Stream.runForEach((target) =>
         Effect.gen(function* () {
-          yield* activate().pipe(Effect.catchCause((cause) => Effect.logError("failed to reload plugins", { cause })))
+          yield* activate().pipe(
+            PluginDiagnostics.logSlow("reload plugins"),
+            Effect.catchCause((cause) => Effect.logError("failed to reload plugins", { cause })),
+          )
           if (observed !== target) return
           const settled = release
           release = undefined
