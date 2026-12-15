@@ -58,6 +58,8 @@ fn every_delegated_command_gets_the_arguments_as_typed() {
     let cases: &[&[&str]] = &[
         &["uninstall", "--dry-run", "-f"],
         &["serve", "--port", "4096", "--cors", "a", "--cors", "b", "--service"],
+        &["serve", "--workspace-sharing", "/shared files", "--allow-remote-audio"],
+        &["serve", "--no-allow-remote-audio", "--workspace-sharing=/shared"],
         &["--log-level", "debug", "plugin", "list", "--builtin"],
         &["plugin", "add", "@scope/pkg@1"],
         &["plugin", "check", "pkg", "--server", "http://127.0.0.1:1"],
@@ -169,6 +171,9 @@ fn usage_errors_and_bare_plugin_never_start_the_binary() {
     let fake = Fake::new();
     let (output, _) = fake.run(&["upgrade", "--method", "apt"], "", 0);
     assert_eq!(output.status.code(), Some(1));
+    let (output, _) = fake.run(&["serve", "--workspace-sharing"], "", 0);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--workspace-sharing"));
     let (output, _) = fake.run(&["plugin"], "", 0);
     assert!(output.status.success());
     assert!(String::from_utf8_lossy(&output.stdout).contains("Manage plugins"));

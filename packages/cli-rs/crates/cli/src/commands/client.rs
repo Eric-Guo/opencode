@@ -152,7 +152,9 @@ process.exit(0)
                 if !up {
                     return Err("connection refused".to_owned());
                 }
-                let body = r#"{"version":"2.0.0","pid":9,"urls":[],"paths":{"tmp":"/tmp"}}"#;
+                let body =
+                    serde_json::json!({"version":"2.0.0","pid":std::process::id(),"urls":[],"paths":{"tmp":"/tmp"}})
+                        .to_string();
                 Ok(opencode_api::transport::Response {
                     status: 200,
                     headers: vec![("content-type".to_owned(), "application/json".to_owned())],
@@ -175,8 +177,13 @@ process.exit(0)
         .unwrap();
         std::fs::create_dir_all(&paths.state).unwrap();
         let register = |port: u16| {
-            let entry = format!(r#"{{"url":"http://127.0.0.1:{port}","pid":9,"password":"pw"}}"#);
-            std::fs::write(paths.state.join("service-oc-x.json"), entry).unwrap();
+            let pid = std::process::id();
+            let mut entry =
+                serde_json::json!({ "url": format!("http://127.0.0.1:{port}"), "pid": pid, "password": "pw" });
+            if let Some(owner) = opencode_local::registration::provenance(pid).unwrap() {
+                entry["provenance"] = serde_json::to_value(owner).unwrap();
+            }
+            std::fs::write(paths.state.join("service-oc-x.json"), entry.to_string()).unwrap();
         };
         register(4096);
         let env = Env { ts_bin: Some("/nonexistent/opencode-ts".to_owned()), ..Env::default() };
