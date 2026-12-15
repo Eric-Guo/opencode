@@ -618,6 +618,7 @@ export const Plugin = {
                   callID: (yield* CodeModeTool.Parent) ?? context.id,
                   ...(background ? { background: true } : {}),
                   ...(persistent ? ShellPersistent.marked : {}),
+                  protectThapeSsoApiKeys: true,
                 },
                 waited: timeoutBackgrounds,
                 // Keep the finished shell until the call settles (across a restart or for a Code Mode re-read).
