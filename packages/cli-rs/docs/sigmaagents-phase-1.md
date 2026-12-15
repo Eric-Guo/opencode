@@ -1,0 +1,121 @@
+# SigmaAgents Phase 1 · Rust CLI functional parity
+
+**Assessment on 16 December 2026** · `eric_dev` at `61029a273a9` · [GitLab pipeline 48732](https://git.thape.com.cn/ai/opencode/-/pipelines/48732) passed all 12 jobs.
+
+**Recommendation — keep the TypeScript server and start with a failing generated-file test.** Rust currently reports success even when it silently drops the only file a model returned. Fix that before expanding the command surface. Keep Electron, its CLI selection, packaging and the Rune desktop unchanged throughout Phase 1.
+
+Use the same checkout's [TypeScript CLI](../../cli/src/index.ts) and [TUI](../../tui/src/app.tsx) as the executable reference. Compare against [opencode-native](../crates/cli/src/commands/mod.rs). Use `eric-backup` at `dd45ddf0dc9` for historical intent. I checked the command definitions against that commit. The sole change there is the wording of `debug agent --params`, but the implementation also changed. Target today's JSON-only parser and experimental endpoints. Other differences include explicit-server tab storage, logout, plugin installation and web serving. Pin both sides to the same revision in future reports.
+
+## Measured baseline
+
+Local tests used macOS arm64, Bun 1.4.5, the Rust debug binary, isolated homes and local test servers. No live enterprise account, production service or installed Electron client was exercised.
+
+| Comparison | Result | Interpretation |
+| --- | --- | --- |
+| Unfiltered `--help` for the root plus all 56 command paths in the TS fixture | 47 identical, 10 different after stripping ANSI and trimming | Root, upgrade, debug, debug agent, plugin, run, session list, nexus, task and serve differ. Rust also adds `--no-plugins`, `upgrade --check` and `plugin types`. A missing command can print parent help and exit 0. |
+| [P-CLI](../parity/cli/run.ts) | **192 of 202 passed**. All 10 mismatches repeated with two workers. | See the triage below. This suite does not exercise every fork extension. |
+| Assistant file in `run` | **8 of 8 differed**. All 16 invocations exited 0. | Each pair made matching normalized requests and had matching stderr. Only TS emitted the file. |
+| [Real service interoperability](../crates/cli/tests/service.rs) | Passed | TS start → Rust stop, Rust start/restart → TS status, Rust port change → TS read and stop. Limited to the local channel on macOS. |
+| Configuration and delegation | Passed for the shared subset | Both honored an isolated `OPENCODE_CONFIG_DIR` for config discovery and CORS set/get/unset. A stub selected by `OPENCODE_TS_BIN` received `serve --service` and `serve --stdio --port 0` verbatim and its exit 42 propagated. Neither new serve flag reached it. |
+| ACP subprocess tests | 4 of 4 passed on each side directly | The standard [P-WIRE recorder](../parity/acp/record.sh) timed out on TS. A temporary socket-based recorder with the same comparison logic matched additional directories and lifecycle. In 2 of 4 prompt-content comparisons, the title update and first text chunk arrived in reverse order. Three TS/TS controls matched. Keep this open. |
+
+The ten P-CLI failures break down as follows. These counts are independent of the ten help differences.
+
+| Cases | Finding | Next action |
+| --- | --- | --- |
+| C.0 completions for Bash, Fish, PowerShell and Zsh, C.15 piped-empty (5) | The fork commands and options are absent. The debug wizard omits `agent`. | Implement the command tree, wizard and completions together. Remove the corresponding [C00 exclusions](../crates/cli/src/tests/mod.rs) as each path lands. |
+| C.1 debug-paths (1) | With `OPENCODE_DISABLE_CHANNEL_DB=1`, TS reports `opencode-eric_dev.db`, Rust reports `opencode.db`. Explicit `OPENCODE_DB=test.db`, `:memory:` and matched local channels agree. | Correct [Rust diagnostics](../crates/cli/src/commands/debug.rs) and the stale [C09 explanation](../parity/deviations/C09-db-channel.md). [The TS server](../../cli/src/server-process.ts) selects the real database via [databasePath](../../cli/src/database-path.ts). No database move is indicated. |
+| C.13 service-start and service-restart (2) | TS entered the TUI and timed out with exit 143. Rust used the failing backend fixture and returned 1. The fixture supplies a failing executable on PATH, while TS source starts itself. | Supply equivalent failed starts to both sides. Check the restart, registration cleanup and child exit independently. The successful cross-client lifecycle test covers a different path. |
+| C.9 pair and pair-loopback (2) | Only the ephemeral local SSH port differed. Both comparisons passed after normalizing those two exact port positions. | Replace the [shell mask](../parity/scenarios/C.8/fixture.ts) with a portable, field-specific matcher. Check that the same port appears in the command and hint before normalization. |
+
+## Functional gaps and ownership
+
+### P0 · Preserve outputs and the service boundary
+
+1. **Generated files are lost at the client.** [TS run](../../cli/src/run/noninteractive.ts) reconciles `session.file.generated` with assistant history. [Rust run](../crates/cli/src/run/prompt.rs) handles neither form. The eight comparisons cover live only, history only, both together and a remote URL, each in plain text and JSON. TS prints a saved path or URL in plain mode and one file record in JSON mode. Rust produced none and wrote no bytes. The [Rust store](../crates/store/src/messages.rs) already deduplicates by file ID. The [TUI row builder](../crates/tui/src/routes/session/messages/list.rs) explicitly skips assistant files. [Rust ACP replay](../crates/acp/src/replay.rs) falls through to tool handling where [TS replay](../../cli/src/acp/replay.ts) emits an agent message chunk. TUI and ACP are source findings pending dedicated runtime cases. Test assistant files separately from user attachments, tool results and the server's asset index.
+2. **The server dependency is part of the deployment contract.** Rust owns argument parsing, service coordination, HTTP/SSE, the store, terminal rendering and ACP translation. [TsCommand](../crates/service/src/ts_command.rs) resolves `OPENCODE_TS_BIN`, a sibling `opencode`, then PATH. [Serve](../crates/cli/src/commands/serve.rs) forwards to TS. Managed and standalone starts launch TS, and ACP starts a private TS server. Uninstall, remote enablement and several plugin operations also use TS. An explicit remote client can connect to an existing server. Track client behavior and backend ownership independently. Never point the backend executable at the native client itself.
+3. **Service identity and SSO need evidence before a switch.** TS embeds its channel, while Rust defaults to `latest` and reads `OPENCODE_CHANNEL`. The fork already maps `dev` to `service-eric_dev.json` on both sides. Rust's [registration](../crates/local/src/registration.rs) drops the TS `provenance` and `windowsStarted` fields and uses [different owner checks](../crates/service/src/stop.rs). Validate stale and replaced registrations on Linux and Windows against [TS ownership](../../client/src/service-provenance.ts). TS also runs [SSO after parsing](../../cli/src/index.ts) except for [workspace clients](../../cli/src/services/workspace-sharing/selection.ts). Rust has no equivalent pre-dispatch step. A delegated TS process can still perform SSO. Test the observable identity, entitlements, plugin loading and redaction separately for fresh, reused and explicit servers before deciding whether any extra client code is needed.
+
+### P1 · Restore fork-specific workflows
+
+| Missing or partial behavior | Implementation direction and acceptance test |
+| --- | --- |
+| [Shared workspace](../../cli/src/services/workspace-sharing/client.ts) and [task](../../cli/src/commands/handlers/task.ts) | Add `--workspace-sharing` to `serve`, `run` and `session list`, `run --request-id` and `--detach`, plus `task status/result/cancel`. Keep one TS owner and database. Forward the complete workspace invocation initially so it preserves the private filesystem protocol. Reject incompatible server, session and attachment options. Retry the same request ID against a real owner and prove one execution, identical results, explicit cancellation, detached recovery, exit 130 on cancellation and no automatic resubmission on unknown outcome. |
+| [Hidden run message ID](../../cli/src/commands/handlers/run.ts) | In ordinary Rust `run`, preserve a supplied `--message-id` through admission and reconciliation. The test server accepted the TS run. Rust rejected the flag before any write. Test first admission, same-ID retry and a conflict, and reject it with workspace sharing. Keep it hidden in help. |
+| [Serve flags](../../cli/src/commands/handlers/serve.ts) | Add `--allow-remote-audio` and workspace forwarding to the existing TS delegate. Verify default denial, authenticated opt-in and unchanged bind behavior. A sharing owner must run in the foreground on loopback. Test empty/relative roots, `--service`, `--stdio` and non-loopback hosts. |
+| [Debug agent](../../cli/src/commands/handlers/debug/agent.ts) | Implement native discovery, client-side plugin readiness, ID-before-name lookup, enabled-tool checks and JSON-only params using the [generated client](../crates/api/src/generated/methods.rs). Test disabled, unknown and invalid inputs with zero tool calls. Compare exactly one call and the resulting JSON for valid input. |
+| [Nexus](../../cli/src/commands/handlers/nexus.ts) | All 19 action choices lack native dispatch. Start with a clearly identified TS delegate for the full command, including `nexus acp`. Test default/status, account, runners, schedules, memory, mcp, extensions, settings, configure, manage, pair, disconnect, login, logout, run, jobs, persona, web-fetch and acp. Cover member-denied errors, cancellation, JSON and streaming output with local fixtures. Then move simple API-backed actions to generated Rust methods. Keep runtime-specific editor, job, persona and fetch behavior delegated until independently verified. |
+
+### P2 · Terminal experience and documented choices
+
+- Compare the [connection recovery dialog](../../tui/src/routes/session/index.tsx) for a failed step with a promoted connection. Show previous and promoted identities, cooldown and the new-session action once per assistant message. The Rust schema has the recovery field. I found no matching Rust dialog.
+- Exercise [startup](../crates/tui/src/features/startup.rs) with `--continue --prompt` on empty history and list failure. TS restores a home draft. Rust leaves the target pending on an empty list. Verify an editable draft, zero unsolicited writes and the existing successful-continue behavior before changing it.
+- Compare the SigmaAgents logo and [SSO name in the footer](../../tui/src/feature-plugins/home/footer.tsx) with the version fallback. Confirm whether which-key is actually activated in the shipped TS profile. It is exported and has bindings, but the default [plugin list](../../tui/src/plugin/builtins.ts) omits it. Do not infer availability from generated key names.
+- Review existing [deviations](../parity/deviations/), particularly C41 channel matching, C42 config-aware logout, RM media behavior and X04 subagents. Retain the config override on Rust logout. Verify one revoke with cold plugins. Preserve explicit, justified Rust extensions.
+
+## Implementation sequence
+
+Each row is a reviewable change or a sequence of small changes. Keep the TS reference fixed while testing a Rust change. Use [the existing parity suites](testing.md) and record whether a result came from a native handler, a TS subprocess, or the shared server.
+
+| Order | Work | Done when |
+| --- | --- | --- |
+| 1 | Establish a repeatable comparison on macOS and Linux. Add the eight file cases first. Fix the port mask, equivalent failed-service setup and ACP recorder shutdown in separate test changes. | TS/TS and Rust/Rust controls pass. The file cases still expose the missing Rust output. CI retains raw results and identifies known differences by scenario, with no blanket output filters. |
+| 2 | Implement native file handling in `crates/cli/src/run/prompt.rs`, then ACP replay and TUI rendering in separate changes. | A live event followed by history produces one output per message/file ID. Compare bytes under the sandbox data directory, basename, URL passthrough, JSON shape, ordering, multiple files, reconnect and same-ID replay. ACP emits the file with its original message ID. The TUI shows a file row even without an image-capable terminal. |
+| 3 | Correct DB reporting, test service ownership, configuration, SSO and the existing Electron launch contract. Add the two missing serve options. | The client can start, reuse, reconnect, restart and stop a compatible server without a duplicate owner. A stale record never terminates a replacement. Config, registration, channel, DB and version agree on local, dev and packaged builds. |
+| 4 | Implement stable message IDs, workspace and task dispatch. Adapt the [real TS workspace test](../../cli/test/workspace-sharing/cli.test.ts) to run both clients against one controlled owner. | Repeated requests yield one task, one session and one model call. Status, result, cancel, session listing and stdout/stderr agree. A detached client can exit while its task continues. |
+| 5 | Add native debug-agent support and staged Nexus support. Update help, errors, wizard and shell completion fixtures through their generators. | All 19 Nexus actions have a named test and implementation owner. All three missing command paths and seven missing flag placements work. Remove the corresponding C00 filters, including wizard/output handling, and retire C00 when empty. |
+| 6 | Address verified terminal differences and run the full acceptance matrix. | Every unexplained divergence has a reproducer and is fixed before sign-off. Report intentional deviations and remaining TS dependencies separately. |
+
+### Acceptance matrix
+
+- **Frozen desktop contract.** Exercise the commands used by [DesktopCli](../../desktop-electron/src/main/service/desktop-cli.ts), [BackgroundService](../../desktop-electron/src/main/service/background-service.ts) and [ServiceOptions](../../desktop-electron/src/main/service/service-options.ts) through an external test. Cover version parsing, initial CORS set/unset, saved environment, `serve --service`, registration and password, authenticated health/API and SSE reconnect without replaying initial settings. Check graceful quit, handoff and version mismatch on macOS, Linux and Windows. Keep desktop and submodule diffs empty.
+- **Shared backend.** Compare both clients against one scripted HTTP/SSE server, then separate disposable copies of the same TS server and seeded data. Cover session create/prompt/steer/cancel, import/export, restart, replay and event resumption. Verify permission prompts, MCP cancellation, bundled agents/skills, SSO visibility, Kimi rotation, generated image/video retrieval and errors. Recheck structured plugin 404/503 handling and single subagent completion after publication failures. These are integration tests of TS behavior reached through Rust.
+- **CI.** Run Rust fmt, Clippy, locked workspace tests with `OPENCODE_RS_REQUIRE_TS=1`, drift checks, CLI and ACP comparisons, then targeted P-APP, P-PTY, P-TUI and plugin machine scenarios. Run `bun run check` at the root and require the existing GitLab pipeline to stay green. Compare exit status, stdout, stderr, ordered writes, reads, event order, saved files and process cleanup. Never normalize away missing operations or changed message identity. Use synthetic credentials and disposable data.
+- **Decision point.** Functional parity permits explicitly tested TS delegation. Report fully native coverage separately. A standalone Rust backend would require a separate migration decision covering server, database, tools, providers and plugin execution. Keep the current desktop entry point until an explicit cutover decision.
+
+## Reproduce the baseline
+
+From `packages/cli-rs`, with workspace dependencies installed, run the following commands individually. The CLI and ACP comparison suites currently have the open findings above. These commands assume a Unix shell.
+
+```sh
+bun run cargo build --locked -p opencode-cli --bins
+export OPENCODE_RS_BIN="$PWD/target/debug/opencode-native"
+bun run parity:cli
+bun run parity:acp
+OPENCODE_RS_REQUIRE_TS=1 bun run cargo test --locked -p opencode-cli --test service interop_with_a_typescript_service
+```
+
+Run the same ACP assertions without the recorder to separate subprocess behavior from transcript capture. The Rust pass still uses the TS backend. The four tests cover an additional directory, stdin EOF, server death and prompt content. They do not cover assistant-file replay.
+
+```sh
+(
+  cd ../cli || exit 1
+  bun test ./test/acp/*.subprocess.test.ts
+  OPENCODE_ACP_TEST_BIN="$PWD/../cli-rs/target/debug/opencode-native" \
+    OPENCODE_TS_BIN="$PWD/../cli-rs/parity/acp/opencode-ts" \
+    bun test ./test/acp/*.subprocess.test.ts
+)
+```
+
+For a minimal file-output comparison, run the following from the same directory. The fake server sends the same file twice, first through SSE and then in history. `QUJD` is a three-byte test payload. This tests transport and saving, independent of image decoding. Both sides should exit 0, print the path once and save `ABC`. Repeat with `--format json` to require one file event and no disk write.
+
+```sh
+bun run - <<'TS'
+import { runCli } from "./parity/cli/run.ts"
+import { assistant, event, server, textStep } from "./parity/scenarios/C.10/fixture.ts"
+
+const file = { type: "file", id: "file1", mime: "image/png", filename: "image.png", url: "data:image/png;base64,QUJD" }
+const path = "home/.local/share/opencode/generated/ses_run/image.png"
+for (const side of ["ts", "rs"]) {
+  const result = await runCli(side, {
+    args: ["run", "hi"],
+    server: server({
+      events: () => textStep("Hello", [event("session.file.generated", { assistantMessageID: "msg_a", file }, 16)]),
+      messages: [assistant([{ type: "text", text: "Hello" }, file])],
+    }),
+    collect: [path],
+  })
+  console.log(side, result.exit, result.stdout, result.files[path])
+}
+TS
+```
