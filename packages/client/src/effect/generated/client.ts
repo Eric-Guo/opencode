@@ -394,6 +394,10 @@ import type {
   DebugLocationListOutput,
   DebugLocationEvictInput,
   DebugLocationEvictOutput,
+  ExperimentalDebugAgentToolsInput,
+  ExperimentalDebugAgentToolsOutput,
+  ExperimentalDebugAgentExecuteToolInput,
+  ExperimentalDebugAgentExecuteToolOutput,
   ExperimentalNexusRunInput,
   ExperimentalNexusRunOutput,
   ExperimentalNexusExtensionsOutput,
@@ -1130,6 +1134,8 @@ const EndpointExperimentalGenerateImage =
           n: input["n"],
           aspect: input["aspect"],
           resolution: input["resolution"],
+          providerOptions: input["providerOptions"],
+          mask: input["mask"],
         },
       }).pipe(
         Effect.mapError(mapClientError),
@@ -2555,6 +2561,35 @@ const adaptGroupDebug = (raw: RawClient["server.debug"]) => ({
   location: { list: EndpointDebugLocationList(raw), evict: EndpointDebugLocationEvict(raw) },
 })
 
+const EndpointExperimentalDebugAgentTools =
+  (raw: RawClient["server.debug"]) => (input: ExperimentalDebugAgentToolsInput) =>
+    preserveEffect<ExperimentalDebugAgentToolsOutput>()(
+      raw["experimental.debug.agent.tools"]({
+        params: { agentID: input["agentID"] },
+        query: { location: input["location"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+type ExperimentalDebugAgentExecuteToolRequest = Parameters<
+  RawClient["server.debug"]["experimental.debug.agent.executeTool"]
+>[0] & { readonly responseMode?: "decoded-only" }
+const EndpointExperimentalDebugAgentExecuteTool =
+  (raw: RawClient["server.debug"]) => (input: ExperimentalDebugAgentExecuteToolInput) =>
+    preserveEffect<ExperimentalDebugAgentExecuteToolOutput>()(
+      raw["experimental.debug.agent.executeTool"]({
+        params: { agentID: input["agentID"], toolID: input["toolID"] },
+        query: { location: input["location"] },
+        payload: input["payload"],
+      } as ExperimentalDebugAgentExecuteToolRequest).pipe(Effect.mapError(mapClientError)),
+    )
+
+const adaptGroupExperimentalDebug = (raw: RawClient["server.debug"]) => ({
+  agent: {
+    tools: EndpointExperimentalDebugAgentTools(raw),
+    executeTool: EndpointExperimentalDebugAgentExecuteTool(raw),
+  },
+})
+
 const EndpointExperimentalNexusRun = (raw: RawClient["server.nexus"]) => (input: ExperimentalNexusRunInput) =>
   preserveStream<ExperimentalNexusRunOutput>()(
     Stream.unwrap(
@@ -2833,6 +2868,7 @@ const adaptClient = (raw: RawClient) => {
       integration: adaptGroupExperimentalIntegration(raw["server.integration"]),
       mcp: adaptGroupExperimentalMcp(raw["server.mcp"]),
       file: adaptGroupExperimentalFile(raw["server.fs"]),
+      debug: adaptGroupExperimentalDebug(raw["server.debug"]),
       nexus: adaptGroupExperimentalNexus(raw["server.nexus"]),
       migration: adaptGroupExperimentalMigration(raw["server.migration"]),
       usage: adaptGroupExperimentalUsage(raw["server.usage"]),

@@ -19582,6 +19582,243 @@
         "summary": "Evict a loaded location"
       }
     },
+    "/api/experimental/debug/agent/{agentID}/tool": {
+      "get": {
+        "tags": ["debug"],
+        "operationId": "experimental.debug.agent.tools",
+        "parameters": [
+          {
+            "name": "agentID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Agent.ID"
+            },
+            "required": true
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "directory": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Absolute path of the directory."
+                }
+              },
+              "additionalProperties": false
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true,
+            "description": "Location to run the request in, sent as location[directory]. Omit to use the server's default location."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "location": {
+                      "$ref": "#/components/schemas/Location.PublicRef"
+                    },
+                    "data": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "required": ["location", "data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "AgentNotFoundError | LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/AgentNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Experimental: may change without compatibility guarantees. List registered tools and whether each tool is enabled for the agent.",
+        "summary": "List agent tools"
+      }
+    },
+    "/api/experimental/debug/agent/{agentID}/tool/{toolID}": {
+      "post": {
+        "tags": ["debug"],
+        "operationId": "experimental.debug.agent.executeTool",
+        "parameters": [
+          {
+            "name": "agentID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Agent.ID"
+            },
+            "required": true
+          },
+          {
+            "name": "toolID",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "directory": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Absolute path of the directory."
+                }
+              },
+              "additionalProperties": false
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true,
+            "description": "Location to run the request in, sent as location[directory]. Omit to use the server's default location."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "location": {
+                      "$ref": "#/components/schemas/Location.PublicRef"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/AgentToolResult"
+                    }
+                  },
+                  "required": ["location", "data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "AgentNotFoundError | LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/AgentNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Experimental: may change without compatibility guarantees. Execute a registered tool in a debug session using the agent's permissions.",
+        "summary": "Execute an agent tool",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentToolParams"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/experimental/nexus/run": {
       "post": {
         "tags": ["server.nexus"],
@@ -27161,6 +27398,40 @@
         "required": ["_tag", "agentID", "message"],
         "additionalProperties": false
       },
+      "AgentToolParams": {
+        "type": "object"
+      },
+      "AgentToolResult": {
+        "type": "object",
+        "properties": {
+          "output": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "content": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Tool.Content"
+            }
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["content"],
+        "additionalProperties": false
+      },
       "Artifact.Capability": {
         "type": "string",
         "enum": ["static", "spa", "server-code", "sqlite", "kv", "blob", "cron", "durable-objects"]
@@ -28448,6 +28719,9 @@
       "Config.AgentEncoded": {
         "type": "object",
         "properties": {
+          "name": {
+            "type": "string"
+          },
           "model": {
             "anyOf": [
               {
@@ -29206,6 +29480,9 @@
                 "type": "boolean"
               },
               "session_asset": {
+                "type": "boolean"
+              },
+              "kimi_weekly_quota_retry": {
                 "type": "boolean"
               },
               "artifacts": {
@@ -31889,6 +32166,12 @@
           },
           "resolution": {
             "$ref": "#/components/schemas/Generate.ImageResolution"
+          },
+          "providerOptions": {
+            "type": "object"
+          },
+          "mask": {
+            "$ref": "#/components/schemas/Generate.File"
           }
         },
         "required": ["model", "prompt"],
@@ -36605,6 +36888,38 @@
         "required": ["_tag", "message"],
         "additionalProperties": false
       },
+      "Session.Error.ConnectionFallbackRecovery": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": ["connection-fallback"]
+          },
+          "integrationID": {
+            "$ref": "#/components/schemas/Integration.ID"
+          },
+          "previous": {
+            "$ref": "#/components/schemas/Connection.Info"
+          },
+          "promoted": {
+            "$ref": "#/components/schemas/Connection.Info"
+          },
+          "unavailableUntil": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": ["type", "integrationID", "previous", "promoted", "unavailableUntil"],
+        "additionalProperties": false
+      },
+      "Session.Error.Recovery": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/Session.Error.ConnectionFallbackRecovery"
+          }
+        ]
+      },
       "Session.Event.Durable": {
         "anyOf": [
           {
@@ -38179,6 +38494,9 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991
+          },
+          "recovery": {
+            "$ref": "#/components/schemas/Session.Error.Recovery"
           }
         },
         "required": ["type", "message"],
