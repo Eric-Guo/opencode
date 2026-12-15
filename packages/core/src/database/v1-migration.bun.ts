@@ -4,7 +4,6 @@ import { Cause, Effect, Fiber, Layer, Option, Schema, Semaphore } from "effect"
 import { Database } from "./database.js"
 import { storedAbsolutePath } from "./path.js"
 import { SessionMessageTable, SessionTable } from "../session/sql.js"
-import { SessionV1 } from "@opencode/schema/session-v1"
 import { SessionMessage } from "../session/message.js"
 import { SessionSchema } from "../session/schema.js"
 import { KVTable } from "../kv/sql.js"
@@ -15,68 +14,12 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { existsSync } from "node:fs"
 import path from "node:path"
 import type { Database as SQLiteDatabase } from "bun:sqlite"
-import { Agent } from "@opencode/schema/agent"
 import { Project } from "../project.js"
 import { AbsolutePath } from "../schema.js"
 import { ProjectTable } from "../project/sql.js"
 
-export type SourceMessage = {
-  readonly id: string
-  readonly session_id: string
-  readonly time_created: number
-  readonly time_updated: number
-  readonly data: string
-}
-
-export type SourcePart = {
-  readonly id: string
-  readonly message_id: string
-  readonly session_id: string
-  readonly time_created: number
-  readonly time_updated: number
-  readonly data: string
-}
-
-export type TransformInput = {
-  readonly session: typeof SessionTable.$inferSelect
-  readonly messages: ReadonlyArray<SourceMessage>
-  readonly parts: ReadonlyArray<SourcePart>
-}
-
-export type Warning = {
-  readonly reason: string
-  readonly sessionID: string
-  readonly messageID?: string
-  readonly partID?: string
-  readonly observedType?: string
-}
-
-export type TransformResult = {
-  readonly messages: ReadonlyArray<{
-    readonly id: string
-    readonly session_id: string
-    readonly type: SessionMessage.Type
-    readonly seq: number
-    readonly time_created: number
-    readonly time_updated: number
-    readonly data: Record<string, unknown>
-  }>
-  readonly session: Pick<
-    typeof SessionTable.$inferInsert,
-    | "agent"
-    | "model"
-    | "cost"
-    | "tokens_input"
-    | "tokens_output"
-    | "tokens_reasoning"
-    | "tokens_cache_read"
-    | "tokens_cache_write"
-    | "revert"
-    | "time_compacting"
-  >
-  readonly watermark: number
-  readonly warnings: ReadonlyArray<Warning>
-}
+export * from "./v1-transform.js"
+import { transformSession, type SourceMessage, type SourcePart } from "./v1-transform.js"
 
 type Progress = {
   readonly label: string
@@ -209,7 +152,7 @@ const NEXT_SESSION_COLUMNS = {
 type NextMessage = {
   readonly id: string
   readonly session_id: string
-  readonly type: string
+  readonly type: SessionMessage.Type
   readonly seq: number
   readonly time_created: number
   readonly time_updated: number
@@ -220,281 +163,43 @@ const lock = Semaphore.makeUnsafe(1)
 const MIGRATION_STATE_KEY = "migration.v1-v2"
 const EVENT_DELETE_BATCH_SIZE = 1_000
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
-const decodeMessage = Schema.decodeUnknownOption(SessionV1.Info)
-const decodePart = Schema.decodeUnknownOption(SessionV1.Part)
 let runtimeState: RuntimeState = { status: "idle" }
 
-export function transformSession(input: TransformInput): TransformResult {
-  const warnings: Warning[] = []
-  const messages = input.messages
-    .map((row) => {
-      const value = Option.getOrUndefined(decodeJson(row.data))
-      const decoded =
-        value && typeof value === "object"
-          ? Option.getOrUndefined(decodeMessage({ ...value, id: row.id, sessionID: row.session_id }))
-          : undefined
-      if (decoded) return { row, value: decoded }
-      warnings.push({ reason: "invalid-message", sessionID: input.session.id, messageID: row.id })
-      return undefined
-    })
-    .filter((item): item is NonNullable<typeof item> => item !== undefined)
-    .sort((a, b) => a.row.time_created - b.row.time_created || a.row.id.localeCompare(b.row.id))
-  const messageIDs = new Set(input.messages.map((row) => row.id))
-  const parts = input.parts
-    .map((row) => {
-      const value = Option.getOrUndefined(decodeJson(row.data))
-      const observedType = value && typeof value === "object" && "type" in value ? String(value.type) : undefined
-      if (!messageIDs.has(row.message_id)) {
-        warnings.push({
-          reason: "orphan-part",
-          sessionID: input.session.id,
-          messageID: row.message_id,
-          partID: row.id,
-          observedType,
+export function retainedMessages(db: Database.Interface["db"], sessionID: SessionSchema.ID) {
+  return Effect.gen(function* () {
+    const tables = new Set(
+      (yield* db.all<{ name: string }>(
+        sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('message', 'part', 'session_message_retained')`,
+      )).map((table) => table.name),
+    )
+    if (tables.has("session_message_retained")) {
+      const retained = yield* db.all<NextMessage>(sql`
+        SELECT id, session_id, type, seq, time_created, time_updated, data
+        FROM session_message_retained
+        WHERE session_id = ${sessionID}
+        ORDER BY seq
+      `)
+      if (retained.length > 0)
+        return retained.flatMap((message) => {
+          const data = Option.getOrUndefined(decodeJson(message.data))
+          return data !== null && typeof data === "object" && !Array.isArray(data) ? [{ ...message, data }] : []
         })
-        return undefined
-      }
-      const decoded =
-        value && typeof value === "object"
-          ? Option.getOrUndefined(
-              decodePart({ ...value, id: row.id, messageID: row.message_id, sessionID: row.session_id }),
-            )
-          : undefined
-      if (decoded) return { row, value: decoded }
-      warnings.push({
-        reason: "invalid-part",
-        sessionID: input.session.id,
-        messageID: row.message_id,
-        partID: row.id,
-        observedType,
-      })
-      return undefined
-    })
-    .filter((item): item is NonNullable<typeof item> => item !== undefined)
-    .sort((a, b) => a.row.id.localeCompare(b.row.id))
-  const byMessage = Map.groupBy(parts, (item) => item.row.message_id)
-  const paired = new Set<string>()
-  const used = new Set(messages.map((item) => item.row.id))
-  const projected = messages
-    .flatMap((item) => {
-      if (paired.has(item.row.id)) return []
-      const owned = byMessage.get(item.row.id)?.map((part) => part.value) ?? []
-      if (item.value.role === "user") {
-        const compaction = owned.find((part): part is SessionV1.CompactionPart => part.type === "compaction")
-        if (compaction) {
-          const pairedSummary = messages.find(
-            (candidate): candidate is (typeof messages)[number] & { value: SessionV1.Assistant } =>
-              candidate.value.role === "assistant" &&
-              candidate.value.parentID === item.row.id &&
-              candidate.value.summary === true,
-          )
-          if (!pairedSummary) return []
-          paired.add(pairedSummary.row.id)
-          if (pairedSummary.value.error || pairedSummary.value.time.completed === undefined) return []
-          const summary = pairedSummary
-          const summaryText = (byMessage.get(summary.row.id) ?? [])
-            .map((part) => part.value)
-            .filter((part): part is SessionV1.TextPart => part.type === "text" && part.text.length > 0)
-            .map((part) => part.text)
-            .join("\n\n")
-          const tailIndex = compaction.tail_start_id
-            ? messages.findIndex((candidate) => candidate.row.id === compaction.tail_start_id)
-            : -1
-          const compactionIndex = messages.findIndex((candidate) => candidate.row.id === item.row.id)
-          const tail = tailIndex < 0 ? [] : messages.slice(tailIndex, compactionIndex)
-          // V1 kept these messages beside the summary; they replay as text, like compactions before v2.1.
-          const recent = serializeRecent(tail, byMessage)
-          return [
-            row(
-              { ...item.row, time_updated: Math.max(item.row.time_updated, summary.row.time_updated) },
-              {
-                id: item.row.id,
-                type: "compaction",
-                status: "completed",
-                reason: compaction.auto ? "auto" : "manual",
-                summary: summaryText,
-                ...(recent ? { metadata: { recent } } : {}),
-                time: { created: item.row.time_created },
-              },
-            ),
-          ]
-        }
-        const subtasks = owned.filter((part) => part.type === "subtask")
-        const visible = owned.filter((part): part is SessionV1.TextPart => part.type === "text" && !part.ignored)
-        const files = owned.filter((part): part is SessionV1.FilePart => part.type === "file")
-        const agents = owned.filter((part): part is SessionV1.AgentPart => part.type === "agent")
-        if (subtasks.length > 0 && visible.length === 0 && files.length === 0 && agents.length === 0) return []
-        const ordinary = visible.filter((part) => !part.synthetic)
-        const synthetic = visible.filter((part) => part.synthetic)
-        const attachments = files.flatMap((part) => migrateFile(part))
-        const unavailable = files.flatMap((part) => (!part.url.startsWith("data:") ? [unavailableFile(part)] : []))
-        const text = owned
-          .flatMap((part) => {
-            if (part.type === "text" && !part.ignored && !part.synthetic) return [part.text]
-            if (part.type === "file" && !part.url.startsWith("data:")) return [unavailableFile(part)]
-            return []
-          })
-          .join("\n\n")
-        const agentAttachments = agents.map((part) => ({
-          name: part.name,
-          ...(part.source
-            ? { mention: { text: part.source.value, start: part.source.start, end: part.source.end } }
-            : {}),
-        }))
-        if (
-          ordinary.length === 0 &&
-          unavailable.length === 0 &&
-          synthetic.length > 0 &&
-          attachments.length === 0 &&
-          agentAttachments.length === 0
-        )
-          return [
-            row(item.row, {
-              id: item.row.id,
-              type: "synthetic",
-              text: synthetic.map((part) => part.text).join("\n\n"),
-              time: { created: item.row.time_created },
-            }),
-          ]
-        const user = row(item.row, {
-          id: item.row.id,
-          type: "user",
-          text,
-          ...(attachments.length ? { files: attachments } : {}),
-          ...(agentAttachments.length ? { agents: agentAttachments } : {}),
-          time: { created: item.row.time_created },
-        })
-        if (synthetic.length === 0) return [user]
-        return [
-          user,
-          row(item.row, {
-            id: syntheticID(item.row.id, used),
-            type: "synthetic",
-            text: synthetic.map((part) => part.text).join("\n\n"),
-            time: { created: item.row.time_created },
-          }),
-        ]
-      }
-      if (item.value.role !== "assistant") return []
-      const assistant = item.value
-      const parent = messages.find((candidate) => candidate.row.id === assistant.parentID)
-      const parentParts = parent ? (byMessage.get(parent.row.id)?.map((part) => part.value) ?? []) : []
-      if (
-        parentParts.some((part) => part.type === "subtask") &&
-        owned.some((part) => part.type === "tool" && part.tool === "task")
-      )
-        return []
-      const content = owned.flatMap((part): Array<Record<string, unknown>> => {
-        if (part.type === "text")
-          return [{ type: "text", text: part.text, ...(part.metadata ? { native: part.metadata } : {}) }]
-        if (part.type === "reasoning")
-          return [
-            {
-              type: "reasoning",
-              text: part.text,
-              ...(part.metadata ? { native: part.metadata } : {}),
-              time: { created: part.time.start, ...(part.time.end === undefined ? {} : { completed: part.time.end }) },
-            },
-          ]
-        if (part.type !== "tool") return []
-        return [migrateTool(part, item.row.time_created)]
-      })
-      const start =
-        owned.flatMap((part) => (part.type === "step-start" && part.snapshot ? [part.snapshot] : []))[0] ??
-        owned.flatMap((part) => (part.type === "snapshot" ? [part.snapshot] : []))[0] ??
-        owned.flatMap((part) => (part.type === "patch" ? [part.hash] : []))[0]
-      const end = owned.flatMap((part) => (part.type === "step-finish" && part.snapshot ? [part.snapshot] : [])).at(-1)
-      const snapshotFiles = Array.from(new Set(owned.flatMap((part) => (part.type === "patch" ? part.files : []))))
-      const finish = normalizeFinish(assistant.finish)
-      return [
-        row(item.row, {
-          id: item.row.id,
-          type: "assistant",
-          agent: assistant.agent,
-          model: {
-            providerID: assistant.providerID,
-            id: assistant.modelID,
-            variant: assistant.variant ?? "default",
-          },
-          content,
-          ...(start || end || snapshotFiles.length
-            ? {
-                snapshot: {
-                  ...(start ? { start } : {}),
-                  ...(end ? { end } : {}),
-                  ...(snapshotFiles.length ? { files: snapshotFiles } : {}),
-                },
-              }
-            : {}),
-          ...(finish ? { finish } : {}),
-          cost: assistant.cost,
-          tokens: {
-            input: assistant.tokens.input,
-            output: assistant.tokens.output,
-            reasoning: assistant.tokens.reasoning,
-            cache: assistant.tokens.cache,
-          },
-          ...(assistant.error ? { error: migrateError(assistant.error) } : {}),
-          time: {
-            created: item.row.time_created,
-            ...(assistant.time.completed === undefined ? {} : { completed: item.row.time_updated }),
-          },
-        }),
-      ]
-    })
-    .map((item, seq) => ({ ...item, seq }))
-  const last = projected.at(-1)
-  const notice = last === undefined ? undefined : legacyToolNotice(projected)
-  const migrated =
-    last === undefined || notice === undefined
-      ? projected
-      : [
-          ...projected,
-          {
-            ...last,
-            id: syntheticID(last.id, used),
-            type: "system" as const,
-            seq: projected.length,
-            data: {
-              text: notice,
-              time: { created: last.time_created },
-            },
-          },
-        ]
-  const assistants = messages
-    .map((item) => item.value)
-    .filter((item): item is SessionV1.Assistant => item.role === "assistant")
-  const latestUser = messages.findLast((item) => {
-    if (item.value.role !== "user") return false
-    const owned = byMessage.get(item.row.id) ?? []
-    if (owned.some((part) => part.value.type === "compaction")) return false
-    return !owned.some((part) => part.value.type === "subtask") || !owned.every((part) => part.value.type === "subtask")
-  })
-  return {
-    messages: migrated,
-    session: {
-      agent: input.session.agent ?? (latestUser?.value.role === "user" ? Agent.ID.make(latestUser.value.agent) : null),
-      model:
-        input.session.model ??
-        (latestUser?.value.role === "user"
-          ? {
-              id: latestUser.value.model.modelID,
-              providerID: latestUser.value.model.providerID,
-              variant: latestUser.value.model.variant ?? "default",
-            }
-          : null),
-      cost: assistants.reduce((total, item) => total + item.cost, 0),
-      tokens_input: assistants.reduce((total, item) => total + item.tokens.input, 0),
-      tokens_output: assistants.reduce((total, item) => total + item.tokens.output, 0),
-      tokens_reasoning: assistants.reduce((total, item) => total + item.tokens.reasoning, 0),
-      tokens_cache_read: assistants.reduce((total, item) => total + item.tokens.cache.read, 0),
-      tokens_cache_write: assistants.reduce((total, item) => total + item.tokens.cache.write, 0),
-      revert: null,
-      time_compacting: null,
-    },
-    watermark: migrated.length - 1,
-    warnings,
-  }
+    }
+    if (!tables.has("message") || !tables.has("part")) return []
+    const session = yield* db.select().from(SessionTable).where(eq(SessionTable.id, sessionID)).get()
+    if (!session) return []
+    const messages = yield* db.all<SourceMessage>(
+      sql`SELECT id, session_id, time_created, time_updated, data FROM message WHERE session_id = ${sessionID}`,
+    )
+    if (messages.length === 0) return []
+    return transformSession({
+      session,
+      messages,
+      parts: yield* db.all<SourcePart>(
+        sql`SELECT id, message_id, session_id, time_created, time_updated, data FROM part WHERE session_id = ${sessionID}`,
+      ),
+    }).messages
+  }).pipe(Effect.orDie)
 }
 
 export function status(): Effect.Effect<Status, never, Database.Service> {
@@ -545,9 +250,19 @@ export function run(
     Effect.gen(function* () {
       const db = (yield* Database.Service).db
       const global = yield* Global.Service
+      yield* recoverRetainedMessages(db)
       const state = yield* readState(db)
       if (state?.phase === "completed") return { status: "completed" as const }
       if (!(yield* hasLegacySessions(db))) return { status: "completed" as const }
+      const retainedTable = yield* db.get(
+        sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'session_message_retained'`,
+      )
+      const retainedSessions = new Set(
+        (retainedTable
+          ? yield* db.all<{ session_id: string }>(sql`SELECT DISTINCT session_id FROM session_message_retained`)
+          : []
+        ).map((session) => session.session_id),
+      )
       const now = Date.now()
       yield* db.run(sql`
           INSERT OR IGNORE INTO project (id, worktree, time_created, time_updated, time_active, sandboxes)
@@ -721,6 +436,7 @@ export function run(
               const sourceMessages = yield* tx.all<SourceMessage>(
                 sql`SELECT id, session_id, time_created, time_updated, data FROM message WHERE session_id = ${next.id}`,
               )
+              if (sourceMessages.length === 0 && retainedSessions.has(next.id)) return
               const sourceParts = yield* tx.all<SourcePart>(
                 sql`SELECT id, message_id, session_id, time_created, time_updated, data FROM part WHERE session_id = ${next.id}`,
               )
@@ -786,6 +502,7 @@ export function run(
           }),
         )
         .pipe(Effect.orDie)
+      yield* recoverRetainedMessages(db)
       return { status: "completed" as const }
     }).pipe(Effect.orDie),
   )
@@ -822,6 +539,66 @@ function resolveDirectory(directory: string) {
     if (Option.isNone(result)) yield* Effect.forkDetach(Fiber.interrupt(fiber))
     return result
   })
+}
+
+function recoverRetainedMessages(db: Database.Interface["db"]) {
+  return Effect.gen(function* () {
+    const tables = new Set(
+      (yield* db.all<{ name: string }>(
+        sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('message', 'session_message_retained')`,
+      )).map((table) => table.name),
+    )
+    if (!tables.has("session_message_retained")) return
+    const sessions = yield* db.all<{ session_id: string }>(
+      tables.has("message")
+        ? sql`
+            SELECT retained.session_id
+            FROM session_message_retained retained
+            INNER JOIN session_v2 ON session_v2.id = retained.session_id
+            WHERE NOT EXISTS (
+              SELECT 1 FROM session_message current WHERE current.session_id = retained.session_id
+            ) AND NOT EXISTS (
+              SELECT 1 FROM message legacy WHERE legacy.session_id = retained.session_id
+            )
+            GROUP BY retained.session_id
+          `
+        : sql`
+            SELECT retained.session_id
+            FROM session_message_retained retained
+            INNER JOIN session_v2 ON session_v2.id = retained.session_id
+            WHERE NOT EXISTS (
+              SELECT 1 FROM session_message current WHERE current.session_id = retained.session_id
+            )
+            GROUP BY retained.session_id
+          `,
+    )
+    yield* Effect.forEach(sessions, (session) =>
+      db
+        .transaction((tx) =>
+          Effect.gen(function* () {
+            yield* tx.run(sql`
+              INSERT OR IGNORE INTO session_message (id, session_id, type, seq, time_created, time_updated, data)
+              SELECT id, session_id, type, seq, time_created, time_updated, data
+              FROM session_message_retained
+              WHERE session_id = ${session.session_id}
+            `)
+            const watermark = yield* tx.get<{ value: number }>(sql`
+              SELECT MAX(seq) AS value FROM session_message WHERE session_id = ${session.session_id}
+            `)
+            if (watermark?.value === undefined) return
+            yield* tx.run(sql`
+              INSERT INTO event_sequence (aggregate_id, seq, owner_id)
+              VALUES (${session.session_id}, ${watermark.value}, NULL)
+              ON CONFLICT (aggregate_id) DO UPDATE SET seq = excluded.seq, owner_id = NULL
+            `)
+          }),
+        )
+        .pipe(
+          Effect.orDie,
+          Effect.tap(() => Effect.logInfo("Recovered retained V2 session history", session)),
+        ),
+    )
+  }).pipe(Effect.orDie)
 }
 
 function nextPath(options: Options, data: string) {
@@ -998,240 +775,6 @@ function selectNextRows<A>(source: SQLiteDatabase, table: "project" | "session",
   return source
     .query<A, []>(`SELECT ${projection.join(", ")} FROM "${table}"${table === "session" ? ' ORDER BY "id" DESC' : ""}`)
     .all()
-}
-
-function row(
-  source: SourceMessage,
-  message: {
-    readonly id: string
-    readonly type: SessionMessage.Type
-    readonly time: { readonly created: number }
-    readonly [key: string]: unknown
-  },
-): TransformResult["messages"][number] {
-  const { id, type, ...data } = message
-  return {
-    id,
-    session_id: source.session_id,
-    type,
-    seq: 0,
-    time_created: source.time_created,
-    time_updated: source.time_updated,
-    data,
-  }
-}
-
-const RENAMED_TOOLS: Readonly<Record<string, string>> = { bash: "shell", task: "subagent", apply_patch: "patch" }
-const PATH_TOOLS = ["read", "edit", "write"]
-const REMOVED_TOOLS = ["todowrite"]
-
-/**
- * Tells the model about V1 tools it called in the still-visible history whose
- * V2 names or arguments differ, so it does not repeat those calls. Only tools
- * that actually appear after the last compaction are mentioned.
- */
-function legacyToolNotice(messages: ReadonlyArray<TransformResult["messages"][number]>) {
-  const start = messages.findLastIndex((message) => message.type === "compaction")
-  const called = new Set(
-    messages.slice(start + 1).flatMap((message) => {
-      if (message.type !== "assistant" || !Array.isArray(message.data.content)) return []
-      return message.data.content.flatMap((item: Record<string, unknown>) =>
-        item.type === "tool" && typeof item.name === "string" ? [item.name] : [],
-      )
-    }),
-  )
-  const list = (names: ReadonlyArray<string>) => names.map((name) => `\`${name}\``).join(", ")
-  const renamed = Object.keys(RENAMED_TOOLS).filter((name) => called.has(name))
-  const paths = PATH_TOOLS.filter((name) => called.has(name))
-  const removed = REMOVED_TOOLS.filter((name) => called.has(name))
-  const parts = [
-    ...(renamed.length === 1
-      ? [`The \`${renamed[0]}\` tool is now \`${RENAMED_TOOLS[renamed[0]]}\` and must be called by that name.`]
-      : renamed.length > 1
-        ? [
-            `The following tools were renamed and must be called by their new names: ${renamed
-              .map((name) => `\`${name}\` is now \`${RENAMED_TOOLS[name]}\``)
-              .join("; ")}.`,
-          ]
-        : []),
-    ...(called.has("task")
-      ? ["The `subagent` tool takes `agent` instead of `subagent_type` and `sessionID` instead of `task_id`."]
-      : []),
-    ...(paths.length === 1
-      ? [`The \`${paths[0]}\` tool now takes \`path\` instead of \`filePath\`.`]
-      : paths.length > 1
-        ? [`The following tools now take \`path\` instead of \`filePath\`: ${list(paths)}.`]
-        : []),
-    ...(called.has("skill") ? ["The `skill` tool now takes `id` instead of `name`."] : []),
-    ...(removed.length === 1
-      ? [`The \`${removed[0]}\` tool is no longer available by default. Only call it if it is in your tool list.`]
-      : removed.length > 1
-        ? [
-            `The following tools are no longer available by default. Only call them if they are in your tool list: ${list(removed)}.`,
-          ]
-        : []),
-  ]
-  if (parts.length === 0) return undefined
-  return ["The available tools have changed.", ...parts].join("\n\n")
-}
-
-function migrateTool(part: typeof SessionV1.ToolPart.Type, fallback: number) {
-  const base = {
-    type: "tool" as const,
-    id: part.callID,
-    name: part.tool,
-    ...(part.metadata ? { native: part.metadata } : {}),
-  }
-  if (part.state.status === "completed")
-    return {
-      ...base,
-      state: {
-        status: "completed",
-        input: part.state.input,
-        content:
-          part.state.time.compacted === undefined
-            ? [
-                { type: "text", text: part.state.output },
-                ...(part.state.attachments ?? []).map((file) => ({
-                  type: "file" as const,
-                  uri: file.url,
-                  mime: file.mime,
-                  ...(file.filename ? { name: file.filename } : {}),
-                })),
-              ]
-            : [{ type: "text", text: "[Old tool result content cleared]" }],
-        metadata: part.state.metadata,
-      },
-      time: { created: part.state.time.start, completed: part.state.time.end },
-    }
-  if (part.state.status === "error")
-    return {
-      ...base,
-      state: {
-        status: "error",
-        input: part.state.input,
-        error: { type: "tool.execution", message: part.state.error },
-        ...(typeof part.state.metadata?.output === "string"
-          ? { content: [{ type: "text", text: part.state.metadata.output }] }
-          : {}),
-        ...(part.state.metadata ? { metadata: part.state.metadata } : {}),
-      },
-      time: { created: part.state.time.start, completed: part.state.time.end },
-    }
-  return {
-    ...base,
-    state: {
-      status: "error",
-      input: part.state.input,
-      error: { type: "tool.interrupted", message: "Tool execution was interrupted before V2 migration" },
-      ...(part.state.status === "running" && part.state.metadata ? { metadata: part.state.metadata } : {}),
-    },
-    time: { created: part.state.status === "running" ? part.state.time.start : fallback },
-  }
-}
-
-function migrateError(error: NonNullable<(typeof SessionV1.Assistant.Type)["error"]>) {
-  const message =
-    "message" in error.data
-      ? error.data.message
-      : error.name === "MessageOutputLengthError"
-        ? "The model exceeded its output limit"
-        : error.name
-  const type =
-    error.name === "ProviderAuthError"
-      ? "provider.auth"
-      : error.name === "ContentFilterError"
-        ? "provider.content-filter"
-        : error.name === "ContextOverflowError"
-          ? "provider.invalid-request"
-          : error.name === "StructuredOutputError" || error.name === "MessageOutputLengthError"
-            ? "provider.invalid-output"
-            : error.name === "MessageAbortedError"
-              ? "aborted"
-              : error.name === "APIError"
-                ? "provider.error"
-                : "unknown"
-  return { type, message }
-}
-
-function normalizeFinish(finish: string | undefined) {
-  if (!finish) return undefined
-  return (
-    (["stop", "length", "tool-calls", "content-filter", "error", "unknown"] as const).find(
-      (value) => value === finish,
-    ) ?? "unknown"
-  )
-}
-
-function migrateFile(part: SessionV1.FilePart) {
-  if (!part.url.startsWith("data:")) return []
-  const comma = part.url.indexOf(",")
-  if (comma < 0) return []
-  const header = part.url.slice(0, comma)
-  const payload = part.url.slice(comma + 1)
-  const data = header.endsWith(";base64")
-    ? Buffer.from(payload, "base64").toString("base64")
-    : Buffer.from(decodeURIComponent(payload)).toString("base64")
-  return [
-    {
-      data,
-      mime: part.mime,
-      source:
-        part.source?.type === "resource" ? { type: "uri" as const, uri: part.source.uri } : { type: "inline" as const },
-      ...(part.filename ? { name: part.filename } : {}),
-      ...(part.source
-        ? { mention: { text: part.source.text.value, start: part.source.text.start, end: part.source.text.end } }
-        : {}),
-    },
-  ]
-}
-
-function unavailableFile(part: SessionV1.FilePart) {
-  const label = part.filename ?? (part.source?.type === "resource" ? part.source.uri : part.url)
-  return `[Attachment unavailable after migration: ${label} (${part.mime})]`
-}
-
-function syntheticID(source: string, used: Set<string>) {
-  const prefix = source.slice(0, 16)
-  const alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-  for (let salt = 0; ; salt++) {
-    const hex = new Bun.CryptoHasher("sha256").update(`v1-synthetic:${source}${salt ? `:${salt}` : ""}`).digest("hex")
-    let value = BigInt(`0x${hex}`)
-    let suffix = ""
-    while (suffix.length < 14) {
-      suffix = alphabet[Number(value % 62n)] + suffix
-      value /= 62n
-    }
-    const id = prefix + suffix
-    if (used.has(id)) continue
-    used.add(id)
-    return id
-  }
-}
-
-function serializeRecent(
-  messages: ReadonlyArray<{ row: SourceMessage; value: typeof SessionV1.Info.Type }>,
-  parts: Map<string, Array<{ row: SourcePart; value: typeof SessionV1.Part.Type }>>,
-) {
-  return messages
-    .flatMap((message) => {
-      const owned = parts.get(message.row.id)?.map((part) => part.value) ?? []
-      if (message.value.role === "user")
-        return [
-          `[User]: ${owned
-            .filter((part) => part.type === "text" && !part.ignored)
-            .map((part) => (part.type === "text" ? part.text : ""))
-            .join("\n\n")}`,
-        ]
-      return owned.flatMap((part) =>
-        part.type === "text"
-          ? [`[Assistant]: ${part.text}`]
-          : part.type === "reasoning" && part.text
-            ? [`[Assistant reasoning]: ${part.text}`]
-            : [],
-      )
-    })
-    .join("\n\n")
 }
 
 function readState(db: Database.Interface["db"]): Effect.Effect<MigrationState | undefined> {
