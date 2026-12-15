@@ -10,6 +10,7 @@ import { Credential } from "@opencode/core/credential"
 import { Integration } from "@opencode/core/integration"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHost } from "@opencode/core/plugin/host"
+import { Location } from "@opencode/core/location"
 import { Rpc } from "@opencode/core/rpc"
 import { Event } from "@opencode/schema/config"
 import { PluginModule } from "@opencode/core/plugin/module"
@@ -91,6 +92,53 @@ it.effect("updates inventory metadata without restarting an unchanged generation
     expect((yield* plugins.list())[0]?.source).toEqual({ type: "package", target: "fixture", outdated: true })
   }),
 )
+
+it.effect("logs pending plugin setup and its eventual outcome", () => {
+  const output: unknown[] = []
+  const logger = Logger.map(Logger.formatStructured, (entry) => {
+    if (
+      Array.isArray(entry.message) &&
+      ["plugin operation still pending", "slow plugin operation settled"].includes(entry.message[0])
+    ) {
+      output.push(entry.message)
+    }
+  })
+
+  return Effect.gen(function* () {
+    const plugins = yield* Plugin.Service
+    const location = yield* Location.Service
+    const entered = yield* Deferred.make<void>()
+    const release = yield* Deferred.make<void>()
+    const activation = yield* plugins
+      .activate([
+        { id: "fast", revision: "1", effect: () => Effect.void },
+        {
+          id: "slow",
+          revision: "1",
+          effect: () => Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release))),
+        },
+      ])
+      .pipe(Effect.forkChild({ startImmediately: true }))
+
+    yield* Deferred.await(entered)
+    yield* TestClock.adjust("10 seconds")
+
+    const fields = { operation: "set up plugin", directory: location.directory, pluginID: "slow" }
+    expect(output).toEqual([
+      ["plugin operation still pending", expect.objectContaining({ ...fields, elapsedMs: 10_000 })],
+    ])
+
+    yield* TestClock.adjust("10 seconds")
+    expect(output).toHaveLength(1)
+
+    yield* Deferred.succeed(release, undefined)
+    yield* Fiber.join(activation)
+    expect(output[1]).toEqual([
+      "slow plugin operation settled",
+      expect.objectContaining({ ...fields, elapsedMs: 20_000, outcome: "succeeded" }),
+    ])
+  }).pipe(Effect.provide(Logger.layer([logger])))
+})
 
 it.live("loads a local plugin with its configured options", () =>
   Effect.gen(function* () {
