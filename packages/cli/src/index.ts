@@ -18,7 +18,9 @@ import { EffectFlock } from "@opencode/util/effect-flock"
 import { Heap } from "./heap"
 import { CpuProfile } from "./cpu-profile"
 import { ShutdownDeadline } from "./shutdown-deadline"
+import { ensureSsoUsername } from "@opencode/thape/sso"
 import { configDirectory } from "./config-directory"
+import { isWorkspaceClient } from "./services/workspace-sharing/selection"
 
 // Keep requests to the local service off any proxy. Bun reads lowercase `no_proxy` alone whenever it is set, so both
 // spellings get the same merged list.
@@ -147,7 +149,13 @@ Effect.gen(function* () {
     local: OPENCODE_LOCAL,
     args: loggedArgs,
   })
-  return yield* Runtime.run(Commands, Handlers, { version: OPENCODE_VERSION })
+  return yield* Runtime.run(Commands, Handlers, {
+    version: OPENCODE_VERSION,
+    before: (node, input) => {
+      // The CLI has parsed command and flags here; prompt text cannot opt out of SSO.
+      return isWorkspaceClient(node, input) ? Effect.void : Effect.promise(() => ensureSsoUsername())
+    },
+  })
 }).pipe(
   Effect.catchCause((cause) =>
     Effect.logError("cli process failed", {
