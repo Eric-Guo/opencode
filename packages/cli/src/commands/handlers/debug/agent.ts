@@ -1,5 +1,6 @@
 import { EOL } from "node:os"
 import { Effect, Option, Schema } from "effect"
+import type { JsonValue } from "@opencode/client/promise"
 import { OpenCode } from "@opencode/client"
 import { Commands } from "../../commands"
 import { Runtime } from "../../../framework/runtime"
@@ -49,7 +50,7 @@ export default Runtime.handler(
   }),
 )
 
-const ToolParams = Schema.Record(Schema.String, Schema.Json)
+const ToolParams = Schema.Record(Schema.String, Schema.declare<JsonValue>(Schema.is(Schema.Json)))
 const decodeParams = Schema.decodeUnknownOption(Schema.fromJsonString(ToolParams))
 
 function parseToolParams(input?: string) {
