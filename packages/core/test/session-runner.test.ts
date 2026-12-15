@@ -1,4 +1,6 @@
-import { describe, expect, test } from "bun:test"
+import { afterAll, describe, expect, test } from "bun:test"
+import fs from "fs/promises"
+import path from "path"
 import {
   AIError,
   CompactionPart,
@@ -30,6 +32,7 @@ import { Permission } from "@opencode/core/permission"
 import { EventTable } from "@opencode/core/event/sql"
 import { Project } from "@opencode/core/project"
 import { ProjectTable } from "@opencode/core/project/sql"
+import { Flag } from "@opencode/core/flag"
 import { Form } from "@opencode/core/form"
 import { Job } from "@opencode/core/job"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -58,6 +61,7 @@ import { IdentityPlugin } from "@opencode/core/plugin/identity"
 import { QuestionTool } from "@opencode/core/tool/plugin/question"
 import { Agent } from "@opencode/core/agent"
 import { Config } from "@opencode/core/config"
+import { ConfigMarkdown } from "@opencode/core/config/markdown"
 import { Document, Info } from "@opencode/schema/config"
 import { ConfigCompaction } from "@opencode/schema/config/compaction"
 import { ConfigExperimental } from "@opencode/schema/config/experimental"
@@ -112,7 +116,18 @@ import { CodeModeAgents } from "@opencode/core/codemode/agents"
 import { CodeModeCatalog } from "@opencode/core/codemode/catalog"
 import { CodeModeInstructions } from "@opencode/core/codemode/instructions"
 import { languageModel } from "../../ai/test/lib/model"
+import { Integration } from "@opencode/core/integration"
+import { KimiEnvironment } from "@opencode/util/kimi-environment"
+import { KimiKeyRotation } from "@opencode/core/integration/kimi-key-rotation"
+import { Hash } from "@opencode/util/hash"
+import { withEnv } from "./fixture/env"
+import { tmpdir } from "./fixture/tmpdir"
 
+const directory = await tmpdir("opencode-session-runner-")
+afterAll(() => directory[Symbol.asyncDispose]())
+const projectDirectory = AbsolutePath.make(path.join(directory.path, "project"))
+const movedDirectory = AbsolutePath.make(path.join(directory.path, "moved"))
+await Promise.all([projectDirectory, movedDirectory].map((directory) => fs.mkdir(directory)))
 const emptyCodeMode = `${CodeModeInstructions.render(CodeModeCatalog.build({ tools: [] }))}\n\n`
 type ToolBarrier = {
   readonly count: number
@@ -252,6 +267,7 @@ const makeRunnerState = (compaction?: SessionRunnerModel.Resolved["compaction"])
     credentialID: undefined as Credential.ID | undefined,
     compaction,
     experimental: undefined as ConfigExperimental.Info | undefined,
+    currentConnection: undefined as SessionRunnerModel.Resolved["connection"],
     modelResolveHook: resolvesModel,
     systemBaseline: "Initial context",
     systemRemoved: false,
@@ -381,7 +397,7 @@ const layer = Layer.unwrap(
         state.modelResolveHook.pipe(
           Effect.map(() => {
             const selected = session.model?.id === "replacement" ? replacementModel : state.currentModel
-            return SessionRunnerModel.resolved(selected, {
+            const resolved = SessionRunnerModel.resolved(selected, {
               capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
               cost: [],
               limit: modelLimits.get(String(selected.id)) ?? defaultModelLimit,
@@ -389,6 +405,7 @@ const layer = Layer.unwrap(
               credentialID: state.credentialID,
               compaction: state.compaction,
             })
+            return state.currentConnection ? { ...resolved, connection: state.currentConnection } : resolved
           }),
         ),
     })
@@ -480,7 +497,7 @@ const layer = Layer.unwrap(
       SessionRunnerModel.node.replace(models),
       InstructionBuiltIns.node.replace(systemContext),
       InstructionDiscovery.node.replace(instructionContext),
-      Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") })),
+      Location.node.replace(Location.boundNode({ directory: projectDirectory })),
       SkillInstructions.node.replace(skillInstructions),
       ReferenceInstructions.node.replace(referenceInstructions),
       Permission.node.replace(permission),
@@ -550,11 +567,13 @@ const layer = Layer.unwrap(
       LayerNode.group([
         Database.node,
         Bus.node,
+        KimiKeyRotation.node,
         Form.node,
         SessionProjector.node,
         SessionStore.node,
         SessionInbox.node,
         Agent.node,
+        Location.node,
         Model.node,
         Tool.node,
         PluginHooks.node,
@@ -599,7 +618,7 @@ const insertSession = (id: Session.ID, parentID?: Session.ID) =>
         parent_id: parentID,
         project_id: Project.ID.global,
         slug: id,
-        directory: "/project",
+        directory: projectDirectory,
         title: "test",
         version: "test",
       })
@@ -638,7 +657,7 @@ const setup = Effect.gen(function* () {
   })
   yield* db
     .insert(ProjectTable)
-    .values({ id: Project.ID.global, worktree: AbsolutePath.make("/project"), sandboxes: [] })
+    .values({ id: Project.ID.global, worktree: projectDirectory, sandboxes: [] })
     .onConflictDoNothing()
     .run()
     .pipe(Effect.orDie)
@@ -776,6 +795,42 @@ const rateLimited = (retryAfterMs?: number) =>
   new AIError({
     reason: new AIError.RateLimit({ message: "Rate limited", retryAfterMs }),
   })
+
+const kimiRollingQuota = () => {
+  const message =
+    "You've reached your weekly (7-day) usage limit. Your quota will reset when the current 7-day window ends. To continue now, purchase extra usage or upgrade your plan: https://www.kimi.com/settings/subscription?tab=quota"
+
+  return httpFailure({
+    baseURL: "https://api.kimi.com/coding/v1",
+    status: 429,
+    body: JSON.stringify({ error: { message, type: "exceeded_current_quota_error" } }),
+  })
+}
+
+function trackKimiConnections(s: Scenario, rotation: KimiKeyRotation.Interface, integrationID: string) {
+  const selected: string[] = []
+  s.modelResolveHook = Effect.gen(function* () {
+    const connection = (yield* rotation.connections(KimiEnvironment.names()))[0]!
+    selected.push(connection.name)
+    s.currentConnection = {
+      integrationID: Integration.ID.make(integrationID),
+      ref: connection,
+      fingerprint: Hash.sha256(process.env[connection.name]!),
+    }
+  })
+  return selected
+}
+
+const kimiConcurrentLimit = httpFailure({
+  baseURL: "https://api.kimi.com/coding/v1",
+  status: 403,
+  body: JSON.stringify({
+    error: {
+      message:
+        "You've reached your concurrent request limit. Please wait for your ongoing requests to finish and try again.",
+    },
+  }),
+})
 
 const setupOverflowRecovery = Effect.fnUntraced(function* (s: Scenario) {
   yield* s.llm.push(TestLLM.text("Earlier answer", "text-earlier"))
@@ -1674,7 +1729,7 @@ describe("SessionRunnerLLM", () => {
 
       yield* s.bus.publish(SessionEvent.Moved, {
         sessionID,
-        location: Location.Ref.make({ directory: AbsolutePath.make("/moved") }),
+        location: Location.Ref.make({ directory: movedDirectory }),
         projectID: Project.ID.global,
       })
       expect(
@@ -1708,7 +1763,7 @@ describe("SessionRunnerLLM", () => {
       item: {
         type: "move",
         payload: {
-          location: Location.Ref.make({ directory: AbsolutePath.make("/moved") }),
+          location: Location.Ref.make({ directory: movedDirectory }),
           projectID: Project.ID.global,
         },
         delivery: "queue",
@@ -1723,7 +1778,7 @@ describe("SessionRunnerLLM", () => {
     expect(reads).toBe(1)
     expect(s.requests).toHaveLength(0)
     expect(yield* s.inbox).toEqual([])
-    expect((yield* s.session.get(sessionID)).location.directory).toBe(AbsolutePath.make("/moved"))
+    expect((yield* s.session.get(sessionID)).location.directory).toBe(movedDirectory)
     expect((yield* s.messages).find((message) => message.id === compaction.id)).toMatchObject({
       type: "compaction",
       status: "failed",
@@ -1739,7 +1794,7 @@ describe("SessionRunnerLLM", () => {
       item: {
         type: "move",
         payload: {
-          location: Location.Ref.make({ directory: AbsolutePath.make("/moved") }),
+          location: Location.Ref.make({ directory: movedDirectory }),
           projectID: Project.ID.global,
         },
         delivery: "queue",
@@ -1748,7 +1803,7 @@ describe("SessionRunnerLLM", () => {
 
     yield* s.resume
 
-    expect((yield* s.session.get(sessionID)).location.directory).toBe(AbsolutePath.make("/moved"))
+    expect((yield* s.session.get(sessionID)).location.directory).toBe(movedDirectory)
     expect(yield* s.inbox).toEqual([])
     expect(s.requests).toEqual([])
     expect(s.closedTransports).toEqual([sessionID])
@@ -1786,7 +1841,7 @@ describe("SessionRunnerLLM", () => {
           item: {
             type: "move",
             payload: {
-              location: Location.Ref.make({ directory: AbsolutePath.make("/project") }),
+              location: Location.Ref.make({ directory: projectDirectory }),
               projectID: Project.ID.global,
             },
             delivery,
@@ -1831,7 +1886,7 @@ describe("SessionRunnerLLM", () => {
       item: {
         type: "move",
         payload: {
-          location: Location.Ref.make({ directory: AbsolutePath.make("/project") }),
+          location: Location.Ref.make({ directory: projectDirectory }),
           projectID: Project.ID.global,
         },
         delivery: "steer",
@@ -1869,7 +1924,7 @@ describe("SessionRunnerLLM", () => {
       item: {
         type: "move",
         payload: {
-          location: Location.Ref.make({ directory: AbsolutePath.make("/project") }),
+          location: Location.Ref.make({ directory: projectDirectory }),
           projectID: Project.ID.global,
         },
         delivery: "steer",
@@ -2538,6 +2593,67 @@ describe("SessionRunnerLLM", () => {
     ])
   })
 
+  scenario("resolves agent Markdown project variables for each request without changing the template", function* (s) {
+    const agents = yield* Agent.Service
+    const location = yield* Location.Service
+    const template = ConfigMarkdown.parse(
+      "---\nmode: primary\n---\nUser current project ID is {project:project_id} and project name: {project:project_name}; work package: {project:work_package_id}; unknown: {project:name}.",
+    ).content.trim()
+    yield* agents.transform((editor) => {
+      editor.update(Agent.ID.make("build"), (agent) => {
+        agent.system = template
+      })
+    })
+    yield* s.db
+      .insert(ProjectTable)
+      .values({
+        id: Project.ID.make("other"),
+        worktree: AbsolutePath.make("/other"),
+        sandboxes: [],
+        project_id: 999,
+        project_name: "Other project",
+        work_package_id: 888,
+      })
+      .run()
+      .pipe(Effect.orDie)
+    yield* s.admit("Tell me the current project")
+    yield* s.llm.push(TestLLM.text("Done", "text-project-missing"))
+    yield* s.resume
+
+    expect(s.requests.at(-1)?.system[0]?.text).toBe(
+      "User current project ID is  and project name: ; work package: ; unknown: {project:name}.",
+    )
+
+    yield* s.db
+      .update(ProjectTable)
+      .set({ project_id: 42, project_name: "设计 $&", work_package_id: 123 })
+      .where(eq(ProjectTable.id, location.project.id))
+      .run()
+      .pipe(Effect.orDie)
+    yield* s.admit("Tell me the selected project")
+    yield* s.llm.push(TestLLM.text("Done", "text-project-selected"))
+    yield* s.resume
+
+    expect(s.requests.at(-1)?.system[0]?.text).toBe(
+      "User current project ID is 42 and project name: 设计 $&; work package: 123; unknown: {project:name}.",
+    )
+
+    yield* s.db
+      .update(ProjectTable)
+      .set({ project_id: 43, project_name: "Next project", work_package_id: null })
+      .where(eq(ProjectTable.id, location.project.id))
+      .run()
+      .pipe(Effect.orDie)
+    yield* s.admit("Tell me the new project")
+    yield* s.llm.push(TestLLM.text("Done", "text-project-changed"))
+    yield* s.resume
+
+    expect(s.requests.at(-1)?.system[0]?.text).toBe(
+      "User current project ID is 43 and project name: Next project; work package: ; unknown: {project:name}.",
+    )
+    expect((yield* agents.get(Agent.ID.make("build")))?.system).toBe(template)
+  })
+
   scenario("uses the configured default agent system for omitted-agent sessions", function* (s) {
     const agent = yield* Agent.Service
     yield* agent.transform((editor) => {
@@ -3136,7 +3252,7 @@ describe("SessionRunnerLLM", () => {
       item: {
         type: "move",
         payload: {
-          location: Location.Ref.make({ directory: AbsolutePath.make("/project") }),
+          location: Location.Ref.make({ directory: projectDirectory }),
           projectID: Project.ID.global,
         },
         delivery: "steer",
@@ -5365,7 +5481,7 @@ describe("SessionRunnerLLM", () => {
   scenario("dispatches a queued move when a steer is cancelled during preparation", function* (s) {
     const runner = yield* SessionRunner.Service
 
-    const location = Location.Ref.make({ directory: AbsolutePath.make("/moved") })
+    const location = Location.Ref.make({ directory: movedDirectory })
     yield* s.admit("A")
     yield* s.llm.push(TestLLM.text("Done", "done"), TestLLM.text("Done", "done"))
     const stream = yield* s.llm.gate()
@@ -8109,6 +8225,319 @@ describe("SessionRunnerLLM", () => {
         },
       },
     ])
+  })
+
+  const quotaTests = (overrides: string) =>
+    testEffect(layer.pipe(Layer.provide(Layer.succeed(Flag.Overrides, overrides))))
+  const weeklyQuotaRetry = quotaTests("kimi_weekly_quota_retry")
+  const manualQuotaRetry = quotaTests("-kimi_weekly_quota_retry")
+
+  weeklyQuotaRetry.effect("retries a weekly Kimi quota rejection in the same session until a key succeeds", () =>
+    withEnv(
+      {
+        ...Object.fromEntries(KimiEnvironment.names().map((name) => [name, undefined])),
+        KIMI_API_KEY: "weekly-a",
+        KIMI_API_KEY_2: "weekly-b",
+        KIMI_API_KEY_3: "weekly-c",
+      },
+      () =>
+        Effect.gen(function* () {
+          const s = yield* setup
+          yield* s.llm.push(TestLLM.text("Earlier answer", "earlier"))
+          yield* s.runPrompt("Earlier question")
+
+          const rotation = yield* KimiKeyRotation.Service
+          const selected = trackKimiConnections(s, rotation, "kimi-code-plan-cn")
+          const failure = yield* kimiRollingQuota()
+          yield* s.admit("Follow up")
+          yield* s.llm.push(Stream.fail(failure), Stream.fail(failure), TestLLM.text("Recovered", "recovered"))
+          const scheduled = yield* subscribeRetries(s)
+          const run = yield* s.resume.pipe(Effect.forkChild)
+          const assistant = yield* Queue.take(scheduled)
+          yield* TestClock.adjust(RETRY_GAPS_MAX[0])
+          expect(yield* Queue.take(scheduled)).toBe(assistant)
+          yield* TestClock.adjust(RETRY_GAPS_MAX[1])
+          yield* Fiber.join(run)
+
+          expect(selected).toEqual(["KIMI_API_KEY", "KIMI_API_KEY_2", "KIMI_API_KEY_3"])
+          expect(s.requests[2].messages).toEqual(s.requests[1].messages)
+          expect(s.requests[3].messages).toEqual(s.requests[1].messages)
+          expect(yield* s.context).toMatchObject([
+            Expected.user("Earlier question"),
+            Expected.assistant({ finish: "stop" }, [Expected.text("Earlier answer")]),
+            Expected.user("Follow up"),
+            Expected.assistant({ id: assistant, finish: "stop" }, [Expected.text("Recovered")]),
+          ])
+          expect(yield* recordedEventTypes(sessionID)).not.toContain("session.step.failed.1")
+
+          yield* s.llm.push(Stream.fail(failure))
+          expect(yield* s.runPrompt("Use the last account again").pipe(Effect.flip)).toBe(failure)
+          expect(selected).toEqual(["KIMI_API_KEY", "KIMI_API_KEY_2", "KIMI_API_KEY_3", "KIMI_API_KEY_3"])
+          expect((yield* s.context).at(-1)).toMatchObject({
+            error: {
+              type: "provider.quota",
+              message: expect.stringContaining("All configured Kimi accounts are cooling down"),
+            },
+          })
+        }),
+    ),
+  )
+
+  weeklyQuotaRetry.effect("keeps a weekly Kimi quota failure terminal after a tool call", () =>
+    withEnv(
+      {
+        ...Object.fromEntries(KimiEnvironment.names().map((name) => [name, undefined])),
+        KIMI_API_KEY: "weekly-a",
+        KIMI_API_KEY_2: "weekly-b",
+      },
+      () =>
+        Effect.gen(function* () {
+          const s = yield* setup
+          const rotation = yield* KimiKeyRotation.Service
+          const selected = trackKimiConnections(s, rotation, "kimi-code-plan-cn")
+          const failure = yield* kimiRollingQuota()
+          yield* s.llm.push(
+            Stream.concat(
+              Stream.make(StreamEvent.toolCall({ id: "call-before-quota", name: "echo", input: { text: "once" } })),
+              Stream.fail(failure),
+            ),
+          )
+          expect(yield* s.runPrompt("Run a tool").pipe(Effect.flip)).toBe(failure)
+          expect(selected).toEqual(["KIMI_API_KEY"])
+          expect(s.executions).toHaveLength(1)
+          expect(requireAssistant(yield* s.context).error?.recovery?.promoted).toEqual({
+            type: "env",
+            name: "KIMI_API_KEY_2",
+          })
+          expect(yield* recordedEventTypes(sessionID)).not.toContain("session.retry.scheduled.1")
+        }),
+    ),
+  )
+
+  for (const count of [1, 2]) {
+    it.effect(`bounds Kimi concurrency retries with ${count} busy keys and resets counts for the next step`, () =>
+      withEnv(
+        {
+          ...Object.fromEntries(KimiEnvironment.names().map((name) => [name, undefined])),
+          ...Object.fromEntries(
+            Array.from({ length: count }, (_, index) => [KimiEnvironment.name(index), `busy-account-${index}`]),
+          ),
+        },
+        () =>
+          Effect.gen(function* () {
+            const s = yield* setup
+            const rotation = yield* KimiKeyRotation.Service
+            const selected = trackKimiConnections(s, rotation, KimiKeyRotation.integrationID)
+            const failure = yield* kimiConcurrentLimit
+            yield* s.admit("All Kimi accounts are busy")
+            yield* s.llm.always(Stream.fail(failure))
+            const scheduled = yield* subscribeRetries(s)
+            const run = yield* s.resume.pipe(Effect.forkChild)
+            for (const delay of RETRY_GAPS_MAX) {
+              yield* Queue.take(scheduled)
+              yield* TestClock.adjust(delay)
+            }
+            expect(yield* Fiber.join(run).pipe(Effect.flip)).toBe(failure)
+            expect(selected).toEqual([
+              "KIMI_API_KEY",
+              "KIMI_API_KEY",
+              ...Array<string>(RETRY_GAPS.length - 1).fill(KimiEnvironment.name(count - 1)),
+            ])
+            expect(requireAssistant(yield* s.context).error).toMatchObject({ type: "provider.rate-limit" })
+            expect(requireAssistant(yield* s.context).error?.recovery).toBeUndefined()
+
+            yield* s.admit("Try again after the busy request")
+            yield* s.llm.push(Stream.fail(failure), TestLLM.text("Recovered", "kimi-busy-recovered"))
+            const next = yield* s.resume.pipe(Effect.forkChild)
+            yield* Queue.take(scheduled)
+            yield* TestClock.adjust(RETRY_GAPS_MAX[0])
+            yield* Fiber.join(next)
+            expect(selected.slice(-2)).toEqual(Array<string>(2).fill(KimiEnvironment.name(count - 1)))
+            expect((yield* rotation.connections(KimiEnvironment.names()))[0]?.name).toBe(
+              KimiEnvironment.name(count - 1),
+            )
+          }),
+      ),
+    )
+  }
+
+  it.effect("does not rotate Kimi for ordinary rate limits or separated concurrency failures", () =>
+    withEnv(
+      {
+        ...Object.fromEntries(KimiEnvironment.names().map((name) => [name, undefined])),
+        KIMI_API_KEY: "runner-account-a",
+        KIMI_API_KEY_2: "runner-account-b",
+      },
+      () =>
+        Effect.gen(function* () {
+          const s = yield* setup
+          const rotation = yield* KimiKeyRotation.Service
+          s.currentConnection = {
+            integrationID: KimiKeyRotation.integrationID,
+            ref: { type: "env", name: "KIMI_API_KEY" },
+            fingerprint: Hash.sha256("runner-account-a"),
+          }
+          const failure = yield* kimiConcurrentLimit
+          yield* s.admit("Retry different rate limits")
+          yield* s.llm.push(
+            ...[failure, rateLimited(), rateLimited(), failure].map(Stream.fail),
+            TestLLM.text("Recovered", "kimi-mixed-recovered"),
+          )
+          const scheduled = yield* subscribeRetries(s)
+          const run = yield* s.resume.pipe(Effect.forkChild)
+          for (const delay of RETRY_GAPS_MAX.slice(0, 4)) {
+            yield* Queue.take(scheduled)
+            yield* TestClock.adjust(delay)
+            expect((yield* rotation.connections(KimiEnvironment.names()))[0]?.name).toBe("KIMI_API_KEY")
+          }
+          yield* Fiber.join(run)
+          expect(s.requests).toHaveLength(5)
+        }),
+    ),
+  )
+  ;["kimi-for-coding", "kimi-code-plan-cn", "kimi-code-plan-global"].forEach((integrationID) => {
+    it.effect(`rotates ${integrationID} on each key's second concurrency limit within the same step`, () => {
+      const keys = ["runner-account-a", "runner-account-b", "runner-account-c"]
+      return withEnv(
+        {
+          ...Object.fromEntries(KimiEnvironment.names().map((name) => [name, undefined])),
+          ...Object.fromEntries(keys.map((key, index) => [KimiEnvironment.name(index), key])),
+        },
+        () =>
+          Effect.gen(function* () {
+            const s = yield* setup
+            const rotation = yield* KimiKeyRotation.Service
+            const selected = trackKimiConnections(s, rotation, integrationID)
+            const failure = yield* kimiConcurrentLimit
+            yield* s.admit("Rotate busy Kimi keys")
+            yield* s.llm.push(
+              ...Array.from({ length: 4 }, () => Stream.fail(failure)),
+              TestLLM.text("Recovered", "kimi-rotation-recovered"),
+            )
+
+            const scheduled = yield* subscribeRetries(s)
+            const run = yield* s.resume.pipe(Effect.forkChild)
+            for (const delay of RETRY_GAPS_MAX.slice(0, 4)) {
+              yield* Queue.take(scheduled)
+              yield* TestClock.adjust(delay)
+            }
+            yield* Fiber.join(run)
+
+            expect(selected).toEqual([
+              "KIMI_API_KEY",
+              "KIMI_API_KEY",
+              "KIMI_API_KEY_2",
+              "KIMI_API_KEY_2",
+              "KIMI_API_KEY_3",
+            ])
+            expect(s.requests).toHaveLength(5)
+            expect(yield* s.context).toMatchObject([
+              { type: "user" },
+              Expected.assistant({ finish: "stop" }, [Expected.text("Recovered")]),
+            ])
+            expect(
+              yield* rotation.rotate({
+                connection: { type: "env", name: "KIMI_API_KEY_3" },
+                fingerprint: Hash.sha256(keys[2]!),
+                excluded: new Set(),
+              }),
+            ).toEqual({ type: "env", name: "KIMI_API_KEY" })
+          }),
+      )
+    })
+
+    it.effect(`retries ${integrationID} concurrency limits without cooling down or switching accounts`, () =>
+      withEnv(
+        {
+          ...Object.fromEntries(KimiEnvironment.names().map((name) => [name, undefined])),
+          KIMI_API_KEY: "runner-account-a",
+          KIMI_API_KEY_2: "runner-account-b",
+        },
+        () =>
+          Effect.gen(function* () {
+            const s = yield* setup
+            const rotation = yield* KimiKeyRotation.Service
+            const connections = yield* rotation.connections(KimiEnvironment.names())
+            s.currentConnection = {
+              integrationID: Integration.ID.make(integrationID),
+              ref: { type: "env", name: "KIMI_API_KEY" },
+              fingerprint: Hash.sha256("runner-account-a"),
+            }
+            const failure = yield* kimiConcurrentLimit
+            expect(failure.reason._tag).toBe("RateLimit")
+            yield* s.admit("Retry Kimi when the account is free")
+            yield* s.llm.push(Stream.fail(failure), TestLLM.text("Recovered", "kimi-concurrency-recovered"))
+
+            const scheduled = yield* subscribeRetries(s)
+            const run = yield* s.resume.pipe(Effect.forkChild)
+            yield* Queue.take(scheduled)
+            yield* TestClock.adjust("2400 millis")
+            yield* Fiber.join(run)
+
+            expect(s.requests).toHaveLength(2)
+            expect(yield* s.context).toMatchObject([
+              { type: "user" },
+              Expected.assistant({ finish: "stop" }, [Expected.text("Recovered")]),
+            ])
+            expect(yield* rotation.connections(KimiEnvironment.names())).toEqual(connections)
+            expect(
+              yield* rotation.fail({
+                connection: { type: "env", name: "KIMI_API_KEY_2" },
+                fingerprint: Hash.sha256("runner-account-b"),
+              }),
+            ).toMatchObject({ promoted: { type: "env", name: "KIMI_API_KEY" } })
+          }),
+      ),
+    )
+
+    manualQuotaRetry.effect(`promotes a ${integrationID} key without retrying when the flag is off`, () => {
+      const keys = ["runner-account-a", "runner-account-b", "runner-account-c", "runner-account-d"]
+      return withEnv(
+        {
+          ...Object.fromEntries(KimiEnvironment.names().map((name) => [name, undefined])),
+          ...Object.fromEntries(keys.map((key, index) => [KimiEnvironment.name(index), key])),
+        },
+        () =>
+          Effect.gen(function* () {
+            const s = yield* setup
+            yield* Effect.forEach(keys, (key, index) =>
+              Effect.gen(function* () {
+                const failure = yield* kimiRollingQuota()
+                s.currentConnection = {
+                  integrationID: Integration.ID.make(integrationID),
+                  ref: { type: "env", name: KimiEnvironment.name(index) },
+                  fingerprint: Hash.sha256(key),
+                }
+                yield* s.llm.push(Stream.fail(failure))
+
+                expect(yield* s.runPrompt("Rotate Kimi account").pipe(Effect.flip)).toBe(failure)
+                expect(s.requests).toHaveLength(index + 1)
+                expect(yield* recordedEventTypes(sessionID)).not.toContain("session.retry.scheduled.1")
+                const assistant = (yield* s.context).filter((message) => message.type === "assistant").at(-1)
+                if (index === keys.length - 1) {
+                  expect(assistant?.error).toMatchObject({
+                    type: "provider.quota",
+                    message: expect.stringContaining("All configured Kimi accounts are cooling down"),
+                  })
+                  expect(assistant?.error?.recovery).toBeUndefined()
+                  return
+                }
+                expect(assistant?.error).toMatchObject({
+                  type: "provider.quota",
+                  message: expect.stringContaining(`${KimiEnvironment.name(index + 1)} is now selected`),
+                  recovery: {
+                    type: "connection-fallback",
+                    integrationID,
+                    previous: { type: "env", name: KimiEnvironment.name(index) },
+                    promoted: { type: "env", name: KimiEnvironment.name(index + 1) },
+                    unavailableUntil: KimiKeyRotation.cooldown,
+                  },
+                })
+              }),
+            )
+          }),
+      )
+    })
   })
 
   scenario("settles malformed streamed tool input before the provider failure", function* (s) {

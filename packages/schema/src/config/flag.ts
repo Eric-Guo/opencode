@@ -6,6 +6,7 @@ export const wildcard = "all"
 /**
  * Flags default to on in local and dev builds and off in releases, except for `optInOnly` flags, which must be
  * named explicitly in `experimental.<key>` or `OPENCODE_FLAGS`. Read a flag with Core's `Flag.enabled("<key>")`.
+ * eric_dev builds also enable the flags in ericDevDefaults on release channels.
  */
 export const registry = {
   todo: "Enable the experimental todowrite tool. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=todo or experimental.todo: true.",
@@ -13,6 +14,8 @@ export const registry = {
   media_blob: "Store new session media once in a deduplicated blob table instead of inline in every message row.",
   session_asset:
     "List the images, videos, audio and documents a session shows at GET /api/experimental/session/:sessionID/asset, from a server-side index that session.asset.* events keep current.",
+  kimi_weekly_quota_retry:
+    "Retry in the same session with the next available Kimi key when the weekly quota is reached before output starts.",
   artifacts: "Enable experimental artifacts backed by pluggable providers.",
   console_watches:
     "Watch Slack threads, GitHub pull requests, issues, commits and Actions runs, and the workspace's MCP servers' events through OpenCode Console, and wake sessions when they change.",
@@ -64,3 +67,5 @@ export const optInOnly: ReadonlySet<Key> = new Set(["todo", "model_speeds"])
 
 /** Flags that stay off outside local and dev builds, whatever `OPENCODE_FLAGS` or config say. */
 export const localOnly: ReadonlySet<Key> = new Set(["opencode_api"])
+
+export const ericDevDefaults: ReadonlySet<Key> = new Set<Key>(["nexus_runtime", "kimi_weekly_quota_retry"])
