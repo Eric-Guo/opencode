@@ -17,8 +17,7 @@ import {
   SynchronizedRef,
 } from "effect"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
-import { Event } from "@opencode/schema/job"
-import type { Info as JobInfo, Progress as JobProgress } from "@opencode/schema/job"
+import { Job } from "@opencode/schema/job"
 import { Bus } from "./bus.js"
 import { Database } from "./database/database.js"
 import { JobList } from "./job/list.js"
@@ -77,7 +76,7 @@ export type Info = {
   completed_at?: number
   output?: string
   error?: string
-  progress?: JobProgress
+  progress?: Job.Progress
   metadata?: Record<string, unknown>
   notificationID?: SessionMessage.ID
   /** Cancelled with `quiet`: the caller reported the cancel itself, so no completion notice follows. */
@@ -117,7 +116,7 @@ type FinishResult = {
   cancel?: Effect.Effect<void>
   scope?: Scope.Closeable
   generation?: Scope.Closeable
-  listed?: JobInfo
+  listed?: Job.Info
 }
 
 type BackgroundResult = {
@@ -183,7 +182,7 @@ export type BackgroundAllInput = {
 export interface Interface {
   readonly get: (id: string) => Effect.Effect<Info | undefined>
   /** Record generic live progress for a running job and publish its updated listing when changed. */
-  readonly progress: (id: string, progress: JobProgress) => Effect.Effect<Info | undefined>
+  readonly progress: (id: string, progress: Job.Progress) => Effect.Effect<Info | undefined>
   readonly start: (input: StartInput) => Effect.Effect<Info>
   readonly wait: (input: WaitInput) => Effect.Effect<WaitResult>
   readonly block: (input: BlockInput) => Effect.Effect<BlockResult | undefined>
@@ -219,14 +218,14 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Job") {}
 
-function cloneProgress(progress: JobProgress): JobProgress {
+function cloneProgress(progress: Job.Progress): Job.Progress {
   return {
     ...progress,
     ...(progress.previews ? { previews: [...progress.previews] } : {}),
   }
 }
 
-function progressEqual(a: JobProgress | undefined, b: JobProgress | undefined): boolean {
+function progressEqual(a: Job.Progress | undefined, b: Job.Progress | undefined): boolean {
   if (a === b) return true
   if (!a || !b) return false
   if (
@@ -308,8 +307,8 @@ export const make = Effect.gen(function* () {
   const bus = Option.getOrUndefined(yield* Effect.serviceOption(Bus.Service))
 
   // Clients follow listed jobs through this instead of polling the list.
-  const updated = (listed: JobInfo | undefined) =>
-    bus && listed ? bus.publish(Event.Updated, { info: listed }).pipe(Effect.asVoid) : Effect.void
+  const updated = (listed: Job.Info | undefined) =>
+    bus && listed ? bus.publish(Job.Event.Updated, { info: listed }).pipe(Effect.asVoid) : Effect.void
   const listed = (info: Info, recovery: Recovery | undefined) => (recovery ? JobList.item(info, recovery) : undefined)
 
   const consume = (id: string, generation: Scope.Closeable) =>
@@ -584,7 +583,7 @@ export const make = Effect.gen(function* () {
   })
 
   const background: Interface["background"] = Effect.fn("Job.background")(function* (id) {
-    let moved: JobInfo | undefined
+    let moved: Job.Info | undefined
     const result = yield* SynchronizedRef.modifyEffect(
       state.jobs,
       Effect.fnUntraced(function* (jobs): Effect.fn.Return<readonly [BackgroundResult, Map<string, Active>]> {
@@ -603,7 +602,7 @@ export const make = Effect.gen(function* () {
   })
 
   const backgroundAll: Interface["backgroundAll"] = Effect.fn("Job.backgroundAll")(function* (input) {
-    const moved: (JobInfo | undefined)[] = []
+    const moved: (Job.Info | undefined)[] = []
     const result = yield* SynchronizedRef.modifyEffect(
       state.jobs,
       Effect.fnUntraced(function* (jobs): Effect.fn.Return<
