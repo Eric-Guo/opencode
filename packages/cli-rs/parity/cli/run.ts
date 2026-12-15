@@ -5,7 +5,8 @@
 //
 // Without files it runs every `parity/scenarios/**/*.cli.ts`. `--sides ts,ts` checks that a case is
 // deterministic. Each side's record goes to `$TMPDIR/opencode-parity/cli/<name>.<n>-<side>.json`. Cases run
-// one per core at a time; PARITY_CLI_JOBS changes that number.
+// one per core at a time; PARITY_CLI_JOBS changes that number. PARITY_REPORT_DIR overrides
+// the report root and keeps each scenario's original output alongside its comparison record.
 
 import { parseArgs } from "node:util"
 import { Glob } from "bun"
@@ -53,7 +54,10 @@ export type CliCase = {
   late?: { after: string; events: unknown[] }
   // P-FILE: files read back after the run into the record (`null` when missing), by path under the sandbox
   // root (`work/...` is the working directory, `home/.config/...` the XDG config).
-  collect?: string[]
+  // Base64 preserves binary file contents, including invalid UTF-8, in the JSON record.
+  collect?: (string | { base64: string })[]
+  // Check each side independently so two identical failures cannot pass a control run.
+  validate?: (record: CliRecord) => string | undefined
   // Writes files into the sandbox before the command runs, such as a service registration that names the
   // fake server (`root` is the sandbox root, `server` the fake server's URL, `password` its per-run credential).
   setup?: (root: string, server: string | undefined, password: string | undefined) => Promise<void>
@@ -65,7 +69,7 @@ export function defineCli(value: CliCase) {
 
 export type CliRecord = Awaited<ReturnType<typeof runCli>>
 
-export async function runCli(side: Side, value: CliCase) {
+export async function runCli(side: Side, value: CliCase, raw?: string) {
   const box = await sandbox(value.env)
   await Promise.all(
     Object.entries(value.files ?? {}).map(([file, content]) => Bun.write(path.join(box.cwd, file), content)),
@@ -110,14 +114,23 @@ export async function runCli(side: Side, value: CliCase) {
   const files = value.collect
     ? Object.fromEntries(
         await Promise.all(
-          value.collect.map(async (file) => {
+          value.collect.map(async (entry) => {
+            const file = typeof entry === "string" ? entry : entry.base64
             const handle = Bun.file(path.join(box.root, file))
-            return [file, (await handle.exists()) ? await handle.text() : null] as const
+            if (!(await handle.exists())) return [file, null] as const
+            return [file, typeof entry === "string" ? await handle.text() : (await handle.bytes()).toBase64()] as const
           }),
         ),
       )
     : undefined
   await rm(box.root, { recursive: true, force: true })
+  if (raw) {
+    const requests = server?.requests.map((entry) => ({ ...entry, authorization: undefined }))
+    await Bun.write(
+      raw,
+      JSON.stringify({ exit, signal: proc.signalCode, stdout, stderr, requests, files }, null, 2) + "\n",
+    )
+  }
   const context = { server: server?.url, root: box.root }
   const mask = (text: string) =>
     (value.masks ?? []).reduce((current, item) => current.replace(item.pattern, item.replacement), text)
@@ -164,19 +177,24 @@ if (import.meta.main) {
     ? parsed.positionals.map((file) => path.resolve(file))
     : [...new Glob("scenarios/**/*.cli.ts").scanSync({ cwd: parityRoot, absolute: true })].toSorted()
   await buildRust(sides)
+  const report = process.env.PARITY_REPORT_DIR
+  const directory = path.join(report ?? path.join(tmpdir(), "opencode-parity"), "cli")
   const run = async (file: string) => {
     const value: CliCase = (await import(file)).default
     const name = nameOf(file)
-    const records = await Promise.all(sides.map((side) => runCli(side, value)))
-    await Promise.all(
-      records.map((record, index) =>
-        Bun.write(
-          path.join(tmpdir(), "opencode-parity/cli", `${name}.${index}-${sides[index]}.json`),
-          JSON.stringify(record, null, 2) + "\n",
-        ),
-      ),
+    const records = await Promise.all(
+      sides.map(async (side, index) => {
+        const prefix = path.join(directory, `${name}.${index}-${side}`)
+        const record = await runCli(side, value, report ? prefix + ".raw.json" : undefined)
+        await Bun.write(prefix + ".json", JSON.stringify(record, null, 2) + "\n")
+        return record
+      }),
     )
-    return { name, report: diffRecords(records[0], records[1], sides) }
+    const checks = records.map((record, index) => {
+      const error = value.validate?.(record)
+      return error && `  ${sides[index]} | ${error}`
+    })
+    return { name, report: [...checks, diffRecords(records[0], records[1], sides)].filter(Boolean).join("\n") }
   }
   // A case's timeout bounds that case only if the cases do not all share the CPU: started at once, every case
   // took as long as the whole run, and a TS client compiling the CLI from source under load passed its budget.
