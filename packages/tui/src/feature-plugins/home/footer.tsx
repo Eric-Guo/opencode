@@ -96,7 +96,7 @@ function View(props: { context: Plugin.Context }) {
         <box flexGrow={1} />
         <Show when={visibility().version}>
           <box flexShrink={0}>
-            <text fg={props.context.theme.text.muted}>{props.context.app.version}</text>
+            <text fg={props.context.theme.text.muted}>{process.env.THAPE_SSO_USER_NAME || props.context.app.version}</text>
           </box>
         </Show>
       </box>
