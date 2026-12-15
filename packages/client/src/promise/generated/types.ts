@@ -24,6 +24,8 @@ export type PairingCode = {
 
 export type PairingSession = { token: string }
 
+export type MyTodoProject = { project_id: number; project_name: string; work_package_id: number }
+
 export type AbsolutePath = string
 
 export type ProjectID = string
@@ -134,13 +136,9 @@ export type ToolTextContent = { type: "text"; text: string }
 
 export type ToolFileContent = { type: "file"; uri: string; mime: string; name?: string | null }
 
-export type SessionStructuredError = {
-  type: string
-  message: string
-  status?: number
-  response?: { body: string }
-  retryAfterMs?: number
-}
+export type IntegrationID = string
+
+export type ConnectionStatus = { status: "needs_auth"; message: string; url?: string }
 
 export type SessionInterruptResponse = { interrupted: boolean }
 
@@ -314,13 +312,9 @@ export type VoiceWebRTCTransport = { type: "webrtc"; sdp: string }
 
 export type VoiceWebSocketTransport = { type: "websocket"; url: string; token: string; expiresAt: number }
 
-export type IntegrationID = string
-
 export type IntegrationMethodID = string
 
 export type IntegrationEnvMethod = { type: "env"; names: Array<string> }
-
-export type ConnectionStatus = { status: "needs_auth"; message: string; url?: string }
 
 export type IntegrationAttemptID = string
 
@@ -398,6 +392,17 @@ export type PermissionID = string
 export type PermissionSource = { type: "tool"; messageID: string; id: string }
 
 export type PermissionSavedID = string
+
+export type FileSystemArchiveEntry = {
+  id: number
+  name: string
+  directory: boolean
+  size: number
+  compressedSize: number
+  encrypted: boolean
+  symlink: boolean
+  compressionMethod: number
+}
 
 export type CommandInfo = { name: string; description?: string }
 
@@ -543,6 +548,18 @@ export type VcsFileStatus = {
 
 export type VcsBranchList = Array<string>
 
+export type NexusExecutorStatus = {
+  running: boolean
+  in_flight: number
+  starting: number
+  startup_limit: number
+  claimed: number
+  swept: number
+  nudged: number
+  canceled: number
+  issue: { type: string; code: string | null } | null
+}
+
 export type WebSearchID = string
 
 export type WebSearchResult = { url: string; title?: string; content?: string; time: { published?: number } }
@@ -566,6 +583,46 @@ export type ConfigModelReasoning =
 export type ConfigIdentityToken = "access" | "id"
 
 export type ConfigShellOption = { path: string; name: string; acceptable: boolean }
+
+export type GlobalConfig = { [x: string]: JsonValue }
+
+export type AudioStatus = {
+  state: "idle" | "starting" | "recording" | "stopping" | "completed" | "failed"
+  recordingID: string | null
+  active: boolean
+  backend: "native" | "arecord" | null
+  startedAt: number | null
+  endedAt: number | null
+  endReason: "manual" | "unexpected-backend-end" | "max-duration" | null
+  pcmBytes: number
+  mp3Bytes: number
+  durationMs: number
+  progress: string
+  availability: boolean
+  permission: "not-determined" | "restricted" | "denied" | "authorized" | "unknown"
+  environment: "local" | "remote" | "wsl" | "headless"
+  errorCode:
+    | "RECORDER_BUSY"
+    | "RECORDER_DISPOSED"
+    | "RECORDING_ID_MISMATCH"
+    | "RECORDING_NOT_ACTIVE"
+    | "REMOTE_ENVIRONMENT"
+    | "UNSUPPORTED_PLATFORM"
+    | "UNSUPPORTED_ARCHITECTURE"
+    | "NATIVE_ADDON_MISSING"
+    | "MICROPHONE_PERMISSION_RESTRICTED"
+    | "MICROPHONE_PERMISSION_DENIED"
+    | "AUDIO_BACKEND_UNAVAILABLE"
+    | "STALE_NATIVE_RECORDING"
+    | "CAPTURE_START_FAILED"
+    | "BACKEND_ENDED_UNEXPECTEDLY"
+    | "PCM_ENCODING_FAILED"
+    | "MP3_FINALIZATION_FAILED"
+    | "INVALID_MP3_ARTIFACT"
+    | null
+  errorMessage: string | null
+  guidance: string | null
+}
 
 export type LocationPublicRef = { directory: AbsolutePath }
 
@@ -757,30 +814,27 @@ export type SessionMessageAssistantReasoning = {
   time?: { created: number; completed?: number }
 }
 
+export type SessionMessageAssistantFile = {
+  type: "file"
+  id: string
+  mime: string
+  filename?: string
+  url: string
+  native?: SessionMessageNative
+}
+
 export type ToolContent = ToolTextContent | ToolFileContent
 
-export type SessionMessageAssistantRetry = { attempt: number; at: number; error: SessionStructuredError }
-
-export type SessionMessageCompactionFailed = {
-  type: "compaction"
-  id: SessionMessageID
-  metadata?: { [x: string]: JsonValue }
-  time: { created: number }
-  status: "failed"
-  reason: "auto" | "manual"
-  error: SessionStructuredError
-  cost?: MoneyUSD
-  tokens?: TokenUsageInfo
+export type ConnectionCredentialInfo = {
+  type: "credential"
+  id: CredentialID
+  label: string
+  method: "key" | "oauth" | "external"
+  status?: ConnectionStatus
+  experimental?: { identity?: string }
 }
 
-export type SessionMessageIdle = {
-  id: SessionMessageID
-  metadata?: { [x: string]: JsonValue }
-  time: { created: number }
-  type: "idle"
-  outcome: "succeeded" | "failed" | "interrupted"
-  error?: SessionStructuredError
-}
+export type ConnectionEnvInfo = { type: "env"; name: string; status?: ConnectionStatus }
 
 export type FormNumberField = {
   key: string
@@ -924,6 +978,15 @@ export type InstructionEntrySnapshot = Array<{ key: InstructionEntryKey; value: 
 export type EventLogSynced = { type: "log.synced"; aggregateID: string; seq?: EventSeq }
 
 export type LocationRef = { directory: AbsolutePath; workspaceID?: WorkspaceID }
+
+export type SessionMessageAssistantFile1 = {
+  type: "file"
+  id: string
+  mime: string
+  filename?: string
+  url: string
+  native?: SessionMessageNative1
+}
 
 export type SessionMessageAssistantText1 = { type: "text"; text: string; native?: SessionMessageNative1 }
 
@@ -1092,17 +1155,6 @@ export type CredentialExternal = {
   metadata?: { [x: string]: JsonValue }
 }
 
-export type ConnectionCredentialInfo = {
-  type: "credential"
-  id: CredentialID
-  label: string
-  method: "key" | "oauth" | "external"
-  status?: ConnectionStatus
-  experimental?: { identity?: string }
-}
-
-export type ConnectionEnvInfo = { type: "env"; name: string; status?: ConnectionStatus }
-
 export type IntegrationAttempt = {
   attemptID: IntegrationAttemptID
   url: string
@@ -1131,6 +1183,7 @@ export type Project = {
   canonical: AbsolutePath
   vcs?: ProjectVcs
   name?: string
+  myTodo?: MyTodoProject
   icon?: ProjectIcon
   commands?: ProjectCommands
   time: ProjectTime
@@ -1155,6 +1208,10 @@ export type PermissionSavedInfo = {
   resource: string
   time: { created: number; updated: number }
 }
+
+export type FileSystemArchive =
+  | { status: "ready"; size: number; entries: Array<FileSystemArchiveEntry> }
+  | { status: "invalid" | "unsupported" | "limit" | "timeout"; size: number }
 
 export type Pty = {
   id: PtyID
@@ -1547,13 +1604,7 @@ export type SessionMessageToolStateCompleted = {
   metadata?: { [x: string]: JsonValue }
 }
 
-export type SessionMessageToolStateError = {
-  status: "error"
-  input: { [x: string]: JsonValue }
-  error: SessionStructuredError
-  content?: [ToolContent, ...Array<ToolContent>]
-  metadata?: { [x: string]: JsonValue }
-}
+export type ConnectionInfo = ConnectionCredentialInfo | ConnectionEnvInfo
 
 export type FormField =
   | FormStringField
@@ -1757,16 +1808,6 @@ export type SessionExecutionSucceeded = {
   data: { sessionID: SessionID }
 }
 
-export type SessionExecutionFailed = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.execution.failed"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: { sessionID: SessionID; error: SessionStructuredError }
-}
-
 export type SessionExecutionInterrupted = {
   id: EventID
   created: number
@@ -1889,27 +1930,6 @@ export type SessionStepEnded = {
   }
 }
 
-export type SessionStepFailed = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.step.failed"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: {
-    sessionID: SessionID
-    assistantMessageID: SessionMessageID
-    error: SessionStructuredError
-    finish?: "content-filter"
-    rawFinish?: string
-    native?: SessionMessageNative1
-    cost?: MoneyUSD
-    tokens?: TokenUsageInfo
-    snapshot?: SnapshotID
-    files?: Array<RelativePath>
-  }
-}
-
 export type SessionTextStarted = {
   id: EventID
   created: number
@@ -2009,22 +2029,6 @@ export type SessionToolDurable = {
   data: { sessionID: SessionID; assistantMessageID: SessionMessageID; id: string; data: JsonValue }
 }
 
-export type SessionRetryScheduled = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.retry.scheduled"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: {
-    sessionID: SessionID
-    assistantMessageID: SessionMessageID
-    attempt: number
-    at: number
-    error: SessionStructuredError
-  }
-}
-
 export type SessionCompactionStarted = {
   id: EventID
   created: number
@@ -2049,23 +2053,6 @@ export type SessionCompactionEnded = {
     credentialID?: CredentialID
     native?: SessionMessageNative1
     text: string
-    cost?: MoneyUSD
-    tokens?: TokenUsageInfo
-  }
-}
-
-export type SessionCompactionFailed = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.compaction.failed"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: {
-    sessionID: SessionID
-    reason: "auto" | "manual"
-    error: SessionStructuredError
-    inputID?: SessionMessageID
     cost?: MoneyUSD
     tokens?: TokenUsageInfo
   }
@@ -2302,6 +2289,7 @@ export type ProjectUpdated = {
     canonical: AbsolutePath
     vcs?: ProjectVcs
     name?: string
+    myTodo?: MyTodoProject
     icon?: ProjectIcon
     commands?: ProjectCommands
     time: ProjectTime
@@ -2640,6 +2628,16 @@ export type ExperimentalSpaceDeleted = {
   data: { space: SpaceName; key: SpaceKey; revision: SpaceRevision }
 }
 
+export type SessionFileGenerated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.file.generated"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: { sessionID: SessionID; assistantMessageID: SessionMessageID; file: SessionMessageAssistantFile1 }
+}
+
 export type SessionToolSuccess = {
   id: EventID
   created: number
@@ -2658,25 +2656,6 @@ export type SessionToolSuccess = {
   }
 }
 
-export type SessionToolFailed = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.tool.failed"
-  durable: { aggregateID: string; seq: EventSeq; version: 2 }
-  location?: LocationRef
-  data: {
-    sessionID: SessionID
-    assistantMessageID: SessionMessageID
-    id: string
-    error: SessionStructuredError
-    content?: [ToolContent1, ...Array<ToolContent1>]
-    metadata?: { [x: string]: JsonValue }
-    executed: boolean
-    native?: SessionMessageNative1
-  }
-}
-
 export type SessionMessageToolStateCompleted1 = {
   status: "completed"
   input: { [x: string]: any }
@@ -2684,12 +2663,10 @@ export type SessionMessageToolStateCompleted1 = {
   metadata?: { [x: string]: JsonValue }
 }
 
-export type SessionMessageToolStateError1 = {
-  status: "error"
-  input: { [x: string]: any }
-  error: SessionStructuredError
-  content?: [ToolContent1, ...Array<ToolContent1>]
-  metadata?: { [x: string]: JsonValue }
+export type AgentToolResult = {
+  output?: JsonValue | undefined
+  content: Array<ToolContent1>
+  metadata?: { [x: string]: any } | undefined
 }
 
 export type GenerateTranscriptionResponse = { data: GenerateTranscriptionResult }
@@ -2709,8 +2686,6 @@ export type VoiceModelsResponse = { data: { models: Array<VoiceModel>; default?:
 export type VoiceSessionResponse = { data: { transport: VoiceTransport } }
 
 export type CredentialValue = CredentialOAuth | CredentialKey | CredentialExternal
-
-export type ConnectionInfo = ConnectionCredentialInfo | ConnectionEnvInfo
 
 export type PtyCreated = {
   id: EventID
@@ -2852,11 +2827,6 @@ export type ReferenceInfo = {
   source: ReferenceSource
 }
 
-export type SessionMessageCompaction =
-  | SessionMessageCompactionRunning
-  | SessionMessageCompactionCompleted
-  | SessionMessageCompactionFailed
-
 export type SessionStatsInfo = {
   range: { from: number; to: number }
   sessions: number
@@ -2983,6 +2953,7 @@ export type ConfigEntry =
         username?: string
         timezone?: string
         automations?: boolean
+        clerk_code?: string
         permissions?: PermissionRuleset
         policies?: Array<{
           action:
@@ -3002,6 +2973,7 @@ export type ConfigEntry =
         }>
         agents?: {
           [x: string]: {
+            name?: string
             model?: ConfigModelShort | { providerID: string; model: string; variant?: string }
             request?: { headers?: { [x: string]: string }; body?: { [x: string]: JsonValue } }
             system?: string
@@ -3177,13 +3149,16 @@ export type ConfigEntry =
             | { type: "command"; name: string; command: Array<string> }
         }
         experimental?: {
+          webfetch?: { provider: "direct" | "kimi" | "exa" }
           portable_shell_scanner?: boolean
           codemode_vm?: boolean
           session_tools?: boolean
           all_flags?: boolean
           todo?: boolean
+          nexus_runtime?: boolean
           media_blob?: boolean
           session_asset?: boolean
+          kimi_weekly_quota_retry?: boolean
           artifacts?: boolean
           console_watches?: boolean
           model_promotions?: boolean
@@ -3196,6 +3171,7 @@ export type ConfigEntry =
           sqlite_fts?: boolean
           portkey?: boolean
           bifrost?: boolean
+          browser_stream_tunnel?: boolean
           rich_media?: boolean
           mcp_apps?: boolean
           sidebar_multi_select?: boolean
@@ -3252,18 +3228,21 @@ export type SessionInboxUser = {
   delivery: SessionInboxDelivery
 }
 
-export type SessionMessageAssistantTool = {
-  type: "tool"
-  id: string
-  name: string
-  executed?: boolean
-  native?: SessionMessageNative
-  state:
-    | SessionMessageToolStateStreaming
-    | SessionMessageToolStateRunning
-    | SessionMessageToolStateCompleted
-    | SessionMessageToolStateError
-  time: { created: number; ran?: number; completed?: number }
+export type SessionErrorConnectionFallbackRecovery = {
+  type: "connection-fallback"
+  integrationID: IntegrationID
+  previous: ConnectionInfo
+  promoted: ConnectionInfo
+  unavailableUntil: number
+}
+
+export type IntegrationConnectionSwitched = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "integration.connection.switched"
+  location?: LocationRef
+  data: { integrationID: IntegrationID; previous: ConnectionInfo; promoted: ConnectionInfo }
 }
 
 export type FormFields = [FormField, ...Array<FormField>]
@@ -3291,20 +3270,6 @@ export type SessionInboxItem =
   | { type: "synthetic"; payload: SessionInboxSyntheticPayload1; delivery: SessionInboxDelivery }
   | { type: "compaction"; payload: SessionInboxCompactionPayload; delivery: SessionInboxDelivery }
   | { type: "move"; payload: SessionInboxMovePayload1; delivery: SessionInboxDelivery }
-
-export type SessionMessageAssistantTool1 = {
-  type: "tool"
-  id: string
-  name: string
-  executed?: boolean
-  native?: SessionMessageNative1
-  state:
-    | SessionMessageToolStateStreaming
-    | SessionMessageToolStateRunning1
-    | SessionMessageToolStateCompleted1
-    | SessionMessageToolStateError1
-  time: { created: number; ran?: number; completed?: number }
-}
 
 export type GenerateVideoCompleted = { id: GenerateVideoID; status: "completed"; blobs: Array<BlobInfo> }
 
@@ -3387,24 +3352,7 @@ export type AutomationInfo = {
 
 export type SessionInboxInfo = SessionInboxUser | SessionInboxSynthetic | SessionInboxCompaction | SessionInboxMove
 
-export type SessionMessageAssistant = {
-  id: SessionMessageID
-  metadata?: { [x: string]: JsonValue }
-  time: { created: number; firstToken?: number; streamed?: number; completed?: number }
-  type: "assistant"
-  agent: AgentID
-  model: ModelRef
-  credentialID?: CredentialID
-  content: Array<SessionMessageAssistantText | SessionMessageAssistantReasoning | SessionMessageAssistantTool>
-  snapshot?: { start?: SnapshotID; end?: SnapshotID; files?: Array<RelativePath> }
-  finish?: "stop" | "length" | "tool-calls" | "content-filter" | "error" | "unknown"
-  rawFinish?: string
-  native?: SessionMessageNative
-  cost?: MoneyUSD
-  tokens?: TokenUsageInfo
-  error?: SessionStructuredError
-  retry?: SessionMessageAssistantRetry
-}
+export type SessionErrorRecovery = SessionErrorConnectionFallbackRecovery
 
 export type FormInfo = { id: FormID; sessionID: string; title: string; metadata?: FormMetadata; fields: FormFields }
 
@@ -3447,29 +3395,20 @@ export type SessionInboxEnqueued = {
   data: { sessionID: SessionID; inboxID: SessionMessageID; item: SessionInboxItem }
 }
 
-export type SessionMessageAssistantContentEncoded =
-  | SessionMessageAssistantText1
-  | SessionMessageAssistantReasoning1
-  | SessionMessageAssistantTool1
-
 export type GenerateVideoJob = GenerateVideoRunning | GenerateVideoCompleted | GenerateVideoError
 
 export type GenerateDecisionsResponse = { data: GenerateDecisionResult }
 
 export type FormInfo1 = { id: FormID; sessionID: string; title: string; metadata?: FormMetadata1; fields: FormFields1 }
 
-export type SessionMessageInfo =
-  | SessionMessageAgentSelected
-  | SessionMessageModelSelected
-  | SessionMessageLocationSwitched
-  | SessionMessageUser
-  | SessionMessageSynthetic
-  | SessionMessageSystem
-  | SessionMessageSkill
-  | SessionMessageShell
-  | SessionMessageAssistant
-  | SessionMessageCompaction
-  | SessionMessageIdle
+export type SessionStructuredError = {
+  type: string
+  message: string
+  status?: number
+  response?: { body: string }
+  retryAfterMs?: number
+  recovery?: SessionErrorRecovery
+}
 
 export type IntegrationMethod =
   | IntegrationOAuthMethod
@@ -3477,16 +3416,6 @@ export type IntegrationMethod =
   | IntegrationKeyMethod
   | IntegrationExternalMethod
   | IntegrationEnvMethod
-
-export type SessionMessageContentUpdated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.message.content.updated"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: { sessionID: SessionID; messageID: SessionMessageID; content: Array<SessionMessageAssistantContentEncoded> }
-}
 
 export type GenerateVideoGetResponse = { data: GenerateVideoJob }
 
@@ -3499,11 +3428,126 @@ export type FormCreated = {
   data: { form: FormInfo1 }
 }
 
-export type SessionTransferData = { info: SessionInfo; messages: Array<SessionMessageInfo> }
+export type SessionMessageToolStateError = {
+  status: "error"
+  input: { [x: string]: JsonValue }
+  error: SessionStructuredError
+  content?: [ToolContent, ...Array<ToolContent>]
+  metadata?: { [x: string]: JsonValue }
+}
 
-export type SessionMessagesResponse = {
-  data: Array<SessionMessageInfo>
-  cursor: { previous?: string | null; next?: string | null }
+export type SessionMessageAssistantRetry = { attempt: number; at: number; error: SessionStructuredError }
+
+export type SessionMessageCompactionFailed = {
+  type: "compaction"
+  id: SessionMessageID
+  metadata?: { [x: string]: JsonValue }
+  time: { created: number }
+  status: "failed"
+  reason: "auto" | "manual"
+  error: SessionStructuredError
+  cost?: MoneyUSD
+  tokens?: TokenUsageInfo
+}
+
+export type SessionExecutionFailed = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.execution.failed"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: { sessionID: SessionID; error: SessionStructuredError }
+}
+
+export type SessionStepFailed = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.step.failed"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: {
+    sessionID: SessionID
+    assistantMessageID: SessionMessageID
+    error: SessionStructuredError
+    finish?: "content-filter"
+    rawFinish?: string
+    native?: SessionMessageNative1
+    cost?: MoneyUSD
+    tokens?: TokenUsageInfo
+    snapshot?: SnapshotID
+    files?: Array<RelativePath>
+  }
+}
+
+export type SessionToolFailed = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.tool.failed"
+  durable: { aggregateID: string; seq: EventSeq; version: 2 }
+  location?: LocationRef
+  data: {
+    sessionID: SessionID
+    assistantMessageID: SessionMessageID
+    id: string
+    error: SessionStructuredError
+    content?: [ToolContent1, ...Array<ToolContent1>]
+    metadata?: { [x: string]: JsonValue }
+    executed: boolean
+    native?: SessionMessageNative1
+  }
+}
+
+export type SessionRetryScheduled = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.retry.scheduled"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: {
+    sessionID: SessionID
+    assistantMessageID: SessionMessageID
+    attempt: number
+    at: number
+    error: SessionStructuredError
+  }
+}
+
+export type SessionCompactionFailed = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.compaction.failed"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: {
+    sessionID: SessionID
+    reason: "auto" | "manual"
+    error: SessionStructuredError
+    inputID?: SessionMessageID
+    cost?: MoneyUSD
+    tokens?: TokenUsageInfo
+  }
+}
+
+export type SessionMessageToolStateError1 = {
+  status: "error"
+  input: { [x: string]: any }
+  error: SessionStructuredError
+  content?: [ToolContent1, ...Array<ToolContent1>]
+  metadata?: { [x: string]: JsonValue }
+}
+
+export type SessionMessageIdle = {
+  id: SessionMessageID
+  metadata?: { [x: string]: JsonValue }
+  time: { created: number }
+  type: "idle"
+  outcome: "succeeded" | "failed" | "interrupted"
+  error?: SessionStructuredError
 }
 
 export type IntegrationInfo = {
@@ -3515,56 +3559,24 @@ export type IntegrationInfo = {
   experimental?: { status?: ConnectionStatus }
 }
 
-export type SessionEventDurable =
-  | SessionCreated
-  | SessionAgentSelected
-  | SessionModelSelected
-  | SessionMoved
-  | SessionRenamed
-  | SessionMetadataUpdated
-  | SessionPermissions
-  | SessionViewed
-  | SessionArchived
-  | SessionUnarchived
-  | SessionDeleted
-  | SessionForked
-  | SessionInboxDelivered
-  | SessionInboxEnqueued
-  | SessionInboxCancelled
-  | SessionInboxDeliveryChanged
-  | SessionExecutionStarted
-  | SessionExecutionSucceeded
-  | SessionExecutionFailed
-  | SessionExecutionInterrupted
-  | SessionInstructionsUpdated
-  | SessionSynthetic
-  | SessionSkillActivated
-  | SessionShellStarted
-  | SessionShellEnded
-  | SessionStepStarted
-  | SessionStepFirstToken
-  | SessionStepStreamed
-  | SessionStepEnded
-  | SessionStepFailed
-  | SessionTextStarted
-  | SessionTextEnded
-  | SessionReasoningStarted
-  | SessionReasoningEnded
-  | SessionToolInputStarted
-  | SessionToolInputEnded
-  | SessionToolCalled
-  | SessionToolDurable
-  | SessionToolSuccess
-  | SessionToolFailed
-  | SessionRetryScheduled
-  | SessionCompactionStarted
-  | SessionCompactionEnded
-  | SessionCompactionFailed
-  | SessionRevertStaged
-  | SessionRevertCleared
-  | SessionRevertCommitted
-  | SessionUsageRecorded
-  | SessionMessageContentUpdated
+export type SessionMessageAssistantTool = {
+  type: "tool"
+  id: string
+  name: string
+  executed?: boolean
+  native?: SessionMessageNative
+  state:
+    | SessionMessageToolStateStreaming
+    | SessionMessageToolStateRunning
+    | SessionMessageToolStateCompleted
+    | SessionMessageToolStateError
+  time: { created: number; ran?: number; completed?: number }
+}
+
+export type SessionMessageCompaction =
+  | SessionMessageCompactionRunning
+  | SessionMessageCompactionCompleted
+  | SessionMessageCompactionFailed
 
 export type V2Event =
   | LocationShutdown
@@ -3572,6 +3584,7 @@ export type V2Event =
   | CredentialUpdated
   | CredentialSwitched
   | IntegrationUpdated
+  | IntegrationConnectionSwitched
   | ProviderUpdated
   | ModelUpdated
   | AgentUpdated
@@ -3612,6 +3625,7 @@ export type V2Event =
   | SessionReasoningStarted
   | SessionReasoningDelta
   | SessionReasoningEnded
+  | SessionFileGenerated
   | SessionToolInputStarted
   | SessionToolInputDelta
   | SessionToolInputEnded
@@ -3677,6 +3691,132 @@ export type V2Event =
   | V2EventRpc
   | V2EventServerConnected
 
+export type SessionMessageAssistantTool1 = {
+  type: "tool"
+  id: string
+  name: string
+  executed?: boolean
+  native?: SessionMessageNative1
+  state:
+    | SessionMessageToolStateStreaming
+    | SessionMessageToolStateRunning1
+    | SessionMessageToolStateCompleted1
+    | SessionMessageToolStateError1
+  time: { created: number; ran?: number; completed?: number }
+}
+
+export type SessionMessageAssistant = {
+  id: SessionMessageID
+  metadata?: { [x: string]: JsonValue }
+  time: { created: number; firstToken?: number; streamed?: number; completed?: number }
+  type: "assistant"
+  agent: AgentID
+  model: ModelRef
+  credentialID?: CredentialID
+  content: Array<
+    | SessionMessageAssistantText
+    | SessionMessageAssistantReasoning
+    | SessionMessageAssistantFile
+    | SessionMessageAssistantTool
+  >
+  snapshot?: { start?: SnapshotID; end?: SnapshotID; files?: Array<RelativePath> }
+  finish?: "stop" | "length" | "tool-calls" | "content-filter" | "error" | "unknown"
+  rawFinish?: string
+  native?: SessionMessageNative
+  cost?: MoneyUSD
+  tokens?: TokenUsageInfo
+  error?: SessionStructuredError
+  retry?: SessionMessageAssistantRetry
+}
+
+export type SessionMessageAssistantContentEncoded =
+  | SessionMessageAssistantText1
+  | SessionMessageAssistantReasoning1
+  | SessionMessageAssistantFile1
+  | SessionMessageAssistantTool1
+
+export type SessionMessageInfo =
+  | SessionMessageAgentSelected
+  | SessionMessageModelSelected
+  | SessionMessageLocationSwitched
+  | SessionMessageUser
+  | SessionMessageSynthetic
+  | SessionMessageSystem
+  | SessionMessageSkill
+  | SessionMessageShell
+  | SessionMessageAssistant
+  | SessionMessageCompaction
+  | SessionMessageIdle
+
+export type SessionMessageContentUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.message.content.updated"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: { sessionID: SessionID; messageID: SessionMessageID; content: Array<SessionMessageAssistantContentEncoded> }
+}
+
+export type SessionTransferData = { info: SessionInfo; messages: Array<SessionMessageInfo> }
+
+export type SessionMessagesResponse = {
+  data: Array<SessionMessageInfo>
+  cursor: { previous?: string | null; next?: string | null }
+}
+
+export type SessionEventDurable =
+  | SessionCreated
+  | SessionAgentSelected
+  | SessionModelSelected
+  | SessionMoved
+  | SessionRenamed
+  | SessionMetadataUpdated
+  | SessionPermissions
+  | SessionViewed
+  | SessionArchived
+  | SessionUnarchived
+  | SessionDeleted
+  | SessionForked
+  | SessionInboxDelivered
+  | SessionInboxEnqueued
+  | SessionInboxCancelled
+  | SessionInboxDeliveryChanged
+  | SessionExecutionStarted
+  | SessionExecutionSucceeded
+  | SessionExecutionFailed
+  | SessionExecutionInterrupted
+  | SessionInstructionsUpdated
+  | SessionSynthetic
+  | SessionSkillActivated
+  | SessionShellStarted
+  | SessionShellEnded
+  | SessionStepStarted
+  | SessionStepFirstToken
+  | SessionStepStreamed
+  | SessionStepEnded
+  | SessionStepFailed
+  | SessionTextStarted
+  | SessionTextEnded
+  | SessionReasoningStarted
+  | SessionReasoningEnded
+  | SessionFileGenerated
+  | SessionToolInputStarted
+  | SessionToolInputEnded
+  | SessionToolCalled
+  | SessionToolDurable
+  | SessionToolSuccess
+  | SessionToolFailed
+  | SessionRetryScheduled
+  | SessionCompactionStarted
+  | SessionCompactionEnded
+  | SessionCompactionFailed
+  | SessionRevertStaged
+  | SessionRevertCleared
+  | SessionRevertCommitted
+  | SessionUsageRecorded
+  | SessionMessageContentUpdated
+
 export type SessionLogItem = SessionEventDurable | EventLogSynced
 
 export type InvalidRequestError = {
@@ -3696,14 +3836,6 @@ export type ForbiddenError = { readonly _tag: "ForbiddenError"; readonly message
 export const isForbiddenError = (value: unknown): value is ForbiddenError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "ForbiddenError"
 
-export type LocationNotFoundError = {
-  readonly _tag: "LocationNotFoundError"
-  readonly location: { readonly directory: string }
-  readonly message: string
-}
-export const isLocationNotFoundError = (value: unknown): value is LocationNotFoundError =>
-  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "LocationNotFoundError"
-
 export type ServiceUnavailableError = {
   readonly _tag: "ServiceUnavailableError"
   readonly message: string
@@ -3711,6 +3843,14 @@ export type ServiceUnavailableError = {
 }
 export const isServiceUnavailableError = (value: unknown): value is ServiceUnavailableError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "ServiceUnavailableError"
+
+export type LocationNotFoundError = {
+  readonly _tag: "LocationNotFoundError"
+  readonly location: { readonly directory: string }
+  readonly message: string
+}
+export const isLocationNotFoundError = (value: unknown): value is LocationNotFoundError =>
+  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "LocationNotFoundError"
 
 export type AgentNotFoundError = {
   readonly _tag: "AgentNotFoundError"
@@ -4046,6 +4186,8 @@ export type ServerPairOutput = PairingCode
 export type ServerConnectInput = { readonly code: string; readonly name?: string | undefined }
 
 export type ServerConnectOutput = PairingSession
+
+export type ServerMyTodoProjectsOutput = Array<MyTodoProject>
 
 export type LocationGetInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
 
@@ -4717,6 +4859,12 @@ export type ExperimentalSessionAssetInput = {
 
 export type ExperimentalSessionAssetOutput = SessionAssetListResponse
 
+export type ExperimentalSessionStopPromptInput = { readonly sessionID: string; readonly inboxID: string }
+
+export type ExperimentalSessionStopPromptOutput = {
+  status: "withdrawn" | "interrupted" | "shared" | "inactive" | "unknown"
+}
+
 export type ExperimentalSessionInstructionsEntryListInput = { readonly sessionID: string }
 
 export type ExperimentalSessionInstructionsEntryListOutput = { data: Array<InstructionEntryInfo> }["data"]
@@ -4792,6 +4940,8 @@ export type ExperimentalGenerateImageInput = {
   readonly n?: number | undefined
   readonly aspect?: `${number}${":"}${number}` | undefined
   readonly resolution?: ("1K" | "2K" | "4K" | (string & {})) | undefined
+  readonly providerOptions?: { readonly [x: string]: JsonValue } | undefined
+  readonly mask?: { readonly data: string; readonly mime: string; readonly name?: string } | undefined
 }
 
 export type ExperimentalGenerateImageOutput = GenerateImageResponse["data"]
@@ -5129,6 +5279,9 @@ export type ProjectUpdateInput = {
   readonly projectID: string
   readonly canonical?: string | undefined
   readonly name?: string | undefined
+  readonly myTodo?:
+    | { readonly project_id: number; readonly project_name: string; readonly work_package_id: number }
+    | undefined
   readonly icon?: { readonly url?: string; readonly override?: string; readonly color?: string } | undefined
   readonly commands?: { readonly start?: string } | undefined
 }
@@ -5189,6 +5342,13 @@ export type PermissionReplyInput = {
 
 export type PermissionReplyOutput = void
 
+export type FileArchiveInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly path: string
+}
+
+export type FileArchiveOutput = { location: LocationPublicRef; data: FileSystemArchive }
+
 export type FileReadInput = {
   readonly location?: { readonly directory?: string | undefined } | undefined
   readonly path: string
@@ -5242,6 +5402,16 @@ export type SkillListInput = { readonly location?: { readonly directory?: string
 
 export type SkillListOutput = { location: LocationPublicRef; data: Array<SkillInfo> }
 
+export type ExperimentalSkillForAgentInput = {
+  readonly agentID: string
+  readonly location?: { readonly directory?: string | undefined } | undefined
+}
+
+export type ExperimentalSkillForAgentOutput = {
+  location: LocationPublicRef
+  data: Array<{ id: SkillID; name: SkillName }>
+}
+
 export type ExperimentalSkillFileInput = {
   readonly skillID: string
   readonly location?: { readonly directory?: string | undefined } | undefined
@@ -5267,6 +5437,7 @@ export type EventSubscribeInput = {
         | "credential.updated"
         | "credential.switched"
         | "integration.updated"
+        | "integration.connection.switched"
         | "provider.updated"
         | "model.updated"
         | "agent.updated"
@@ -5307,6 +5478,7 @@ export type EventSubscribeInput = {
         | "session.reasoning.started"
         | "session.reasoning.delta"
         | "session.reasoning.ended"
+        | "session.file.generated"
         | "session.tool.input.started"
         | "session.tool.input.delta"
         | "session.tool.input.ended"
@@ -5732,6 +5904,12 @@ export type ExperimentalDeviceFileListInput = { readonly path: string }
 
 export type ExperimentalDeviceFileListOutput = { data: Array<DeviceFileEntry> }["data"]
 
+export type ExperimentalJobLinkInput = { readonly childSessionID: string }
+
+export type ExperimentalJobLinkOutput = {
+  data: Array<{ childSessionID: SessionID; sessionID: SessionID; agent: string }>
+}["data"]
+
 export type ExperimentalJobListInput = {
   readonly sessionID?: string | undefined
   readonly kind?: ("shell" | "subagent" | "image" | "video" | "codemode") | undefined
@@ -5944,6 +6122,814 @@ export type DebugLocationEvictInput = { readonly location?: { readonly directory
 
 export type DebugLocationEvictOutput = void
 
+export type ExperimentalDebugAgentToolsInput = {
+  readonly agentID: string
+  readonly location?: { readonly directory?: string | undefined } | undefined
+}
+
+export type ExperimentalDebugAgentToolsOutput = { location: LocationPublicRef; data: { [x: string]: boolean } }
+
+export type ExperimentalDebugAgentExecuteToolInput = {
+  readonly agentID: string
+  readonly toolID: string
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly payload: { readonly [x: string]: JsonValue }
+}
+
+export type ExperimentalDebugAgentExecuteToolOutput = { location: LocationPublicRef; data: AgentToolResult }
+
+export type ExperimentalNexusRunInput = {
+  readonly key: string
+  readonly prompt: string
+  readonly workspace?: string | undefined
+  readonly model?: string | undefined
+  readonly runner?: string | null | undefined
+  readonly agent?: string | undefined
+  readonly instructions?: string | undefined
+  readonly directory?: string | undefined
+  readonly attachments?: ReadonlyArray<string> | undefined
+  readonly code_mode?: boolean | undefined
+  readonly timeout_ms?: number | undefined
+  readonly until?: { readonly command: string; readonly attempts?: number } | undefined
+}
+
+export type ExperimentalNexusRunOutput = { [x: string]: JsonValue }
+
+export type ExperimentalNexusExtensionsOutput = Array<{
+  id: string
+  name: string
+  description: string
+  configuration_version: number
+  configuration_schema: JsonValue
+  enabled: boolean
+  active: boolean
+  ready: boolean
+  restart_required: boolean
+  configuration: { [x: string]: JsonValue }
+  diagnostics: Array<string>
+  tools: Array<string>
+  commands?: Array<string>
+  command_details?: Array<{ name: string; description?: string; input_schema?: JsonValue }>
+  agents?: Array<string>
+  requires?: Array<string>
+  source?: JsonValue
+  active_source?: JsonValue
+  webui?: { version: string; entry: string }
+}>
+
+export type ExperimentalNexusConfigureExtensionInput = {
+  readonly id: string
+  readonly enabled?: boolean | undefined
+  readonly operations?:
+    | ReadonlyArray<
+        | { readonly op: "set"; readonly path: readonly [string, ...Array<string>]; readonly value: JsonValue }
+        | { readonly op: "unset"; readonly path: readonly [string, ...Array<string>] }
+      >
+    | undefined
+}
+
+export type ExperimentalNexusConfigureExtensionOutput = {
+  saved: boolean
+  applied: boolean
+  published: boolean
+  restart_required: boolean
+}
+
+export type ExperimentalNexusStatusOutput = {
+  origin: string
+  model: string
+  workspace: string
+  directory: string
+  state: "unpaired" | "pairing" | "connecting" | "ready" | "error"
+  identity?: { agent: string; name: string; runner: string; workspace: string; workspaceName: string }
+  pairing?: { code: string; url: string }
+  error?: string
+  executor?: NexusExecutorStatus
+}
+
+export type ExperimentalNexusPairInput = {
+  readonly origin: string
+  readonly model: string
+  readonly workspace: string
+  readonly directory: string
+}
+
+export type ExperimentalNexusPairOutput = {
+  origin: string
+  model: string
+  workspace: string
+  directory: string
+  state: "unpaired" | "pairing" | "connecting" | "ready" | "error"
+  identity?: { agent: string; name: string; runner: string; workspace: string; workspaceName: string }
+  pairing?: { code: string; url: string }
+  error?: string
+  executor?: NexusExecutorStatus
+}
+
+export type ExperimentalNexusDisconnectOutput = {
+  origin: string
+  model: string
+  workspace: string
+  directory: string
+  state: "unpaired" | "pairing" | "connecting" | "ready" | "error"
+  identity?: { agent: string; name: string; runner: string; workspace: string; workspaceName: string }
+  pairing?: { code: string; url: string }
+  error?: string
+  executor?: NexusExecutorStatus
+}
+
+export type ExperimentalNexusLoginOutput = { url: string }
+
+export type ExperimentalNexusAccountOutput = { id: string; role: string } | null
+
+export type ExperimentalNexusLogoutOutput = void
+
+export type ExperimentalNexusOperatorInput = {
+  readonly workspace: string
+  readonly conversation: string
+  readonly runner: string
+  readonly receipt: string
+  readonly operation:
+    | { readonly tool: "files_bytes"; readonly path: string }
+    | { readonly tool: "checkpoint_restore"; readonly run: string; readonly task: string }
+}
+
+export type ExperimentalNexusOperatorOutput = { upload: string | null }
+
+export type ExperimentalNexusManageInput = {
+  readonly "x-nexus-origin"?: string | undefined
+  readonly "x-nexus-member-token"?: string | undefined
+  readonly payload:
+    | {
+        readonly action: "inference.create"
+        readonly workspace?: string | null
+        readonly key: string
+        readonly model: string
+        readonly workload?:
+          | "decision"
+          | "text_generation"
+          | "embedding"
+          | "image_generation"
+          | "speech_generation"
+          | "transcription"
+          | null
+        readonly input: JsonValue
+        readonly live?: boolean | null
+        readonly configuration?: { readonly [x: string]: JsonValue } | null | null
+        readonly reasoning_effort?: string | null | null
+        readonly reasoning_enabled?: boolean | null | null
+        readonly upload_public_ids?: ReadonlyArray<string> | null | null
+        readonly billing_subject?: string | null | null
+        readonly fallback_models?: ReadonlyArray<string> | null | null
+        readonly model_selection?: {
+          readonly source: "default" | "inherited" | "explicit"
+          readonly model: string
+          readonly constraint: "any" | "model" | "provider" | "route"
+          readonly alternatives?: ReadonlyArray<string> | null
+        } | null | null
+      }
+    | { readonly action: "inference.list"; readonly workspace?: string | null }
+    | {
+        readonly action: "inference.subscribe" | "inference.unsubscribe"
+        readonly workspace?: string | null
+        readonly request: string
+      }
+    | { readonly action: "workspace.list" }
+    | { readonly action: "workspace.create"; readonly name: string; readonly key: string }
+    | { readonly action: "workspace.use"; readonly workspace: string }
+    | { readonly action: "settings.read" }
+    | {
+        readonly action: "settings.update"
+        readonly patch: {
+          readonly default_model?: string | null
+          readonly fallback_models?: ReadonlyArray<string>
+          readonly kernel_tools?: ReadonlyArray<string>
+          readonly subagent_default?: boolean
+          readonly adaptations?: string
+          readonly adaptations_dir?: string | null
+          readonly conversation_title_model?: string | null
+        }
+      }
+    | {
+        readonly action: "connection.import"
+        readonly origin: string
+        readonly model: string
+        readonly workspace: string
+        readonly directory: string
+        readonly access_token: string
+        readonly executor_access_token: string
+      }
+    | { readonly action: "preset.tools" }
+    | { readonly action: "preset.list" }
+    | {
+        readonly action: "preset.create"
+        readonly value: {
+          readonly name: string
+          readonly description: string
+          readonly configuration: {
+            readonly system_prompt?: string | null
+            readonly model?: string | null
+            readonly model_mode?: "default" | "follow"
+            readonly fallback_models?: ReadonlyArray<string> | null
+            readonly tools?: ReadonlyArray<string> | null
+            readonly runner_tool_names?: ReadonlyArray<string> | null
+            readonly mcp?: {
+              readonly disabled_connections: ReadonlyArray<
+                | { readonly source: "nexus"; readonly connection_public_id: string }
+                | { readonly source: "executor"; readonly executor_public_id: string; readonly server_key: string }
+              >
+              readonly disabled_tools: ReadonlyArray<
+                | { readonly source: "nexus"; readonly connection_public_id: string; readonly tool_name: string }
+                | {
+                    readonly source: "executor"
+                    readonly executor_public_id: string
+                    readonly server_key: string
+                    readonly tool_name: string
+                  }
+              >
+            }
+            readonly prompt_template?: { readonly [x: string]: JsonValue } | null
+            readonly approval_mode?: "bypass" | "ask" | "rules" | null
+            readonly approval_rules?: ReadonlyArray<{ readonly [x: string]: JsonValue }> | null
+            readonly compaction_policy?: { readonly [x: string]: JsonValue } | null
+            readonly lifecycle_hooks?: { readonly [x: string]: JsonValue } | null
+            readonly memory_context_limit?: {
+              readonly bindings: ReadonlyArray<{
+                readonly name: "conversation" | "workspace" | "user" | "agent" | "speaker"
+                readonly source: { readonly scope: "conversation" | "workspace" | "user" | "agent" | "speaker" }
+                readonly access: "read" | "read_write"
+              }>
+            } | null
+            readonly conversation_reach?: "workspace" | "subtree" | null
+          }
+        }
+      }
+    | {
+        readonly action: "preset.replace"
+        readonly id: string
+        readonly value: {
+          readonly name: string
+          readonly description: string
+          readonly configuration: {
+            readonly system_prompt?: string | null
+            readonly model?: string | null
+            readonly model_mode?: "default" | "follow"
+            readonly fallback_models?: ReadonlyArray<string> | null
+            readonly tools?: ReadonlyArray<string> | null
+            readonly runner_tool_names?: ReadonlyArray<string> | null
+            readonly mcp?: {
+              readonly disabled_connections: ReadonlyArray<
+                | { readonly source: "nexus"; readonly connection_public_id: string }
+                | { readonly source: "executor"; readonly executor_public_id: string; readonly server_key: string }
+              >
+              readonly disabled_tools: ReadonlyArray<
+                | { readonly source: "nexus"; readonly connection_public_id: string; readonly tool_name: string }
+                | {
+                    readonly source: "executor"
+                    readonly executor_public_id: string
+                    readonly server_key: string
+                    readonly tool_name: string
+                  }
+              >
+            }
+            readonly prompt_template?: { readonly [x: string]: JsonValue } | null
+            readonly approval_mode?: "bypass" | "ask" | "rules" | null
+            readonly approval_rules?: ReadonlyArray<{ readonly [x: string]: JsonValue }> | null
+            readonly compaction_policy?: { readonly [x: string]: JsonValue } | null
+            readonly lifecycle_hooks?: { readonly [x: string]: JsonValue } | null
+            readonly memory_context_limit?: {
+              readonly bindings: ReadonlyArray<{
+                readonly name: "conversation" | "workspace" | "user" | "agent" | "speaker"
+                readonly source: { readonly scope: "conversation" | "workspace" | "user" | "agent" | "speaker" }
+                readonly access: "read" | "read_write"
+              }>
+            } | null
+            readonly conversation_reach?: "workspace" | "subtree" | null
+          }
+        }
+      }
+    | { readonly action: "preset.duplicate"; readonly id: string; readonly name: string }
+    | {
+        readonly action:
+          | "preset.read"
+          | "preset.remove"
+          | "preset.unpublish"
+          | "preset.select-main"
+          | "preset.select-default-bot"
+          | "preset.export"
+        readonly id: string
+      }
+    | {
+        readonly action: "preset.publish"
+        readonly id: string
+        readonly role: { readonly name: string; readonly description: string }
+      }
+    | {
+        readonly action: "preset.import"
+        readonly value: {
+          readonly name: string
+          readonly description: string
+          readonly configuration: {
+            readonly system_prompt?: string | null
+            readonly model?: string | null
+            readonly model_mode?: "default" | "follow"
+            readonly fallback_models?: ReadonlyArray<string> | null
+            readonly tools?: ReadonlyArray<string> | null
+            readonly runner_tool_names?: ReadonlyArray<string> | null
+            readonly mcp?: {
+              readonly disabled_connections: ReadonlyArray<
+                | { readonly source: "nexus"; readonly connection_public_id: string }
+                | { readonly source: "executor"; readonly executor_public_id: string; readonly server_key: string }
+              >
+              readonly disabled_tools: ReadonlyArray<
+                | { readonly source: "nexus"; readonly connection_public_id: string; readonly tool_name: string }
+                | {
+                    readonly source: "executor"
+                    readonly executor_public_id: string
+                    readonly server_key: string
+                    readonly tool_name: string
+                  }
+              >
+            }
+            readonly prompt_template?: { readonly [x: string]: JsonValue } | null
+            readonly approval_mode?: "bypass" | "ask" | "rules" | null
+            readonly approval_rules?: ReadonlyArray<{ readonly [x: string]: JsonValue }> | null
+            readonly compaction_policy?: { readonly [x: string]: JsonValue } | null
+            readonly lifecycle_hooks?: { readonly [x: string]: JsonValue } | null
+            readonly memory_context_limit?: {
+              readonly bindings: ReadonlyArray<{
+                readonly name: "conversation" | "workspace" | "user" | "agent" | "speaker"
+                readonly source: { readonly scope: "conversation" | "workspace" | "user" | "agent" | "speaker" }
+                readonly access: "read" | "read_write"
+              }>
+            } | null
+            readonly conversation_reach?: "workspace" | "subtree" | null
+          }
+        }
+      }
+    | { readonly action: "preset.import-project"; readonly names?: ReadonlyArray<string> }
+    | {
+        readonly action: "preset.import-document"
+        readonly content: string
+        readonly format: "md" | "json"
+        readonly filename?: string
+        readonly name?: string
+      }
+    | { readonly action: "preset.export-document"; readonly id: string; readonly format: "md" | "json" }
+    | {
+        readonly action: "preset.defaults"
+        readonly main_preset_public_id?: string
+        readonly default_bot_preset_public_id?: string
+      }
+    | { readonly action: "bot.list" }
+    | {
+        readonly action: "bot.create"
+        readonly name: string
+        readonly description: string
+        readonly display_name?: string
+        readonly settings: {
+          readonly audience?: "owner" | "external"
+          readonly home_workspace_public_id?: string | null
+          readonly preset_public_id?: string
+          readonly welcome_message?: string | null
+          readonly subagent?: boolean
+        }
+      }
+    | {
+        readonly action: "bot.configure"
+        readonly id: string
+        readonly settings: {
+          readonly audience?: "owner" | "external"
+          readonly home_workspace_public_id?: string | null
+          readonly preset_public_id?: string
+          readonly welcome_message?: string | null
+          readonly subagent?: boolean
+        }
+        readonly display_name?: string
+        readonly description?: string
+      }
+    | {
+        readonly action: "bot.duplicate"
+        readonly id: string
+        readonly name: string
+        readonly display_name?: string | null
+        readonly audience?: "owner" | "external"
+      }
+    | {
+        readonly action: "bot.submit"
+        readonly id: string
+        readonly workspace: string
+        readonly conversation: string
+        readonly key: string
+        readonly text: string
+        readonly model?: string | null
+        readonly speaker?: string
+        readonly attachments?: ReadonlyArray<string>
+        readonly delivery?: "queue" | "steer" | "steer_now"
+        readonly observe?: boolean
+        readonly deliver_at?: string
+        readonly expected_steering_run_public_id?: string
+      }
+    | { readonly action: "bot.read" | "bot.remove"; readonly id: string }
+    | {
+        readonly action: "bot.history"
+        readonly id: string
+        readonly after?: string
+        readonly archived?: boolean
+        readonly limit?: number
+      }
+    | { readonly action: "bot.current" | "bot.new"; readonly id: string; readonly key: string }
+    | { readonly action: "bot.workspace"; readonly id: string; readonly key: string; readonly workspace: string }
+    | {
+        readonly action: "bot.resume"
+        readonly id: string
+        readonly key: string
+        readonly conversation: string
+        readonly workspace: string
+      }
+    | {
+        readonly action: "bot.fork"
+        readonly id: string
+        readonly key: string
+        readonly conversation: string
+        readonly workspace: string
+        readonly turn: string
+        readonly variant?: string
+      }
+    | { readonly action: "acp.list" | "acp.sessions" }
+    | { readonly action: "acp.probe"; readonly agent: string; readonly workdir?: string }
+    | { readonly action: "acp.kill" | "acp.logs"; readonly session: string }
+    | { readonly action: "acp.release"; readonly workspace: string; readonly conversation: string }
+    | {
+        readonly action: "application.accepted"
+        readonly workspace: string
+        readonly conversation: string
+        readonly input: string
+        readonly text: string
+        readonly model?: string | null
+        readonly replayed: boolean
+      }
+    | { readonly action: "application.skills" }
+    | {
+        readonly action: "application.memory"
+        readonly workspace?: string | null
+        readonly conversation: string
+        readonly speaker?: string | null
+        readonly command: string
+        readonly format?: "text" | "json" | null
+      }
+    | {
+        readonly action: "application.approve"
+        readonly workspace: string
+        readonly conversation: string
+        readonly run: string
+        readonly task: string
+        readonly always?: boolean | null
+      }
+    | { readonly action: "persona.read" }
+    | { readonly action: "persona.reset" }
+    | { readonly action: "persona.write"; readonly content: string }
+    | {
+        readonly action: "application.open"
+        readonly workspace?: string | null
+        readonly key: string
+        readonly model?: string | null
+        readonly title?: string | null
+        readonly runner?: string | null | null
+        readonly environment?: { readonly root: string; readonly directories?: ReadonlyArray<string> } | null
+      }
+    | {
+        readonly action: "application.prepare" | "application.submit"
+        readonly addressed?: boolean | null
+        readonly answering_user_public_id?: string | null
+        readonly key: string
+        readonly workspace: string
+        readonly conversation: string
+        readonly text: string
+        readonly attachments?: ReadonlyArray<string> | null
+        readonly until?: {
+          readonly command: string
+          readonly attempts?: number | null
+          readonly directory?: string | null
+        } | null
+        readonly model?: string | null | null
+        readonly preset?: string | null
+        readonly approval?: "bypass" | "ask" | "rules" | null
+        readonly target?: string | null
+        readonly instructions?: string | null
+        readonly delivery?: "queue" | "steer" | "steer_now" | null
+      }
+    | {
+        readonly action: "application.result"
+        readonly workspace: string
+        readonly conversation: string
+        readonly input: string
+      }
+    | { readonly action: "extension.list" }
+    | { readonly action: "extension.asset"; readonly id: string; readonly version: string; readonly path: string }
+    | { readonly action: "application.defaults" }
+    | { readonly action: "application.operation"; readonly workspace?: string | null; readonly operation: JsonValue }
+    | {
+        readonly action: "platform.request"
+        readonly principal: string
+        readonly path: string
+        readonly method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
+        readonly body?: JsonValue | null
+        readonly key?: string | null
+        readonly headers?: { readonly [x: string]: string } | null
+        readonly timeout?: number | null
+        readonly response?: boolean | null
+      }
+    | {
+        readonly action: "platform.command"
+        readonly principal: string
+        readonly operation:
+          | { readonly action: "provider.list" }
+          | { readonly action: "provider.configuration"; readonly id: string }
+          | {
+              readonly action: "provider.lane"
+              readonly id: string
+              readonly expected_lock_version: number | null
+              readonly enabled: boolean
+            }
+          | { readonly action: "provider.key.install"; readonly id: string; readonly api_key: string }
+          | { readonly action: "provider.key.remove"; readonly id: string }
+          | { readonly action: "provider.authorization.start"; readonly id: string }
+          | { readonly action: "provider.authorization.clear"; readonly id: string }
+          | { readonly action: "provider.authorization.session"; readonly id: string; readonly session: string }
+          | {
+              readonly action: "provider.definition.set"
+              readonly id: string
+              readonly expected_lock_version: number | null
+              readonly definition: { readonly [x: string]: JsonValue }
+            }
+          | {
+              readonly action: "provider.definition.reset"
+              readonly id: string
+              readonly expected_lock_version: number | null
+            }
+          | {
+              readonly action: "provider.models.discover"
+              readonly id: string
+              readonly expected_lock_version: number | null
+            }
+          | {
+              readonly action: "provider.model.set"
+              readonly id: string
+              readonly expected_lock_version: number | null
+              readonly model: string
+              readonly definition: { readonly [x: string]: JsonValue }
+            }
+          | {
+              readonly action: "provider.model.reset"
+              readonly id: string
+              readonly expected_lock_version: number | null
+              readonly model: string
+            }
+          | {
+              readonly action: "provider.model.remove"
+              readonly id: string
+              readonly expected_lock_version: number | null
+              readonly model: string
+            }
+          | {
+              readonly action: "provider.model.visibility"
+              readonly id: string
+              readonly expected_lock_version: number | null
+              readonly model: string
+              readonly visible: boolean
+            }
+          | {
+              readonly action: "provider.model.availability"
+              readonly id: string
+              readonly expected_lock_version: number | null
+              readonly model: string
+              readonly available: boolean
+            }
+          | {
+              readonly action: "provider.model.test"
+              readonly id: string
+              readonly expected_lock_version: number | null
+              readonly model: string
+            }
+          | { readonly action: "deployment.get" }
+          | { readonly action: "deployment.release.check"; readonly tag?: string | null; readonly backup: boolean }
+          | {
+              readonly action: "deployment.upgrade"
+              readonly key: string
+              readonly candidate: {
+                readonly release: string
+                readonly images: ReadonlyArray<{ readonly name: string; readonly reference: string }>
+              }
+              readonly backup: boolean
+            }
+          | { readonly action: "deployment.log"; readonly id: string; readonly cursor?: string | null }
+      }
+    | { readonly action: "memory.conversation.list"; readonly workspace: string; readonly conversation: string }
+    | {
+        readonly action: "memory.conversation.read"
+        readonly workspace: string
+        readonly conversation: string
+        readonly path: string
+      }
+    | {
+        readonly action: "memory.conversation.write"
+        readonly workspace: string
+        readonly conversation: string
+        readonly path: string
+        readonly content: string
+        readonly collection: string | null
+        readonly id: string | null
+        readonly version: number | null
+      }
+    | {
+        readonly action: "memory.conversation.delete"
+        readonly workspace: string
+        readonly conversation: string
+        readonly path: string
+        readonly collection: string
+        readonly id: string
+        readonly version: number
+      }
+    | { readonly action: "login.device" }
+    | {
+        readonly action: "extension.configure"
+        readonly change: {
+          readonly id: string
+          readonly enabled?: boolean
+          readonly operations?: ReadonlyArray<
+            | { readonly op: "set"; readonly path: readonly [string, ...Array<string>]; readonly value: JsonValue }
+            | { readonly op: "unset"; readonly path: readonly [string, ...Array<string>] }
+          >
+        }
+      }
+    | { readonly action: "extension.call"; readonly name: string; readonly input: JsonValue }
+    | {
+        readonly action: "schedule.list"
+        readonly workspace?: string | null
+        readonly conversation?: string | null
+        readonly after?: string | null
+      }
+    | { readonly action: "memory.collections"; readonly workspace?: string | null }
+    | { readonly action: "schedule.defaults"; readonly workspace?: string | null; readonly conversation: string }
+    | {
+        readonly action: "schedule.create"
+        readonly model?: string | null
+        readonly reasoning_effort?: string | null
+        readonly reasoning_enabled?: boolean | null
+        readonly fallback_models?: ReadonlyArray<string> | null
+        readonly tool_names?: ReadonlyArray<string> | null
+        readonly wake?: "auto" | "passive" | null
+        readonly workspace?: string | null
+        readonly approval?: "ask" | "rules" | "bypass" | null
+        readonly conversation: string
+        readonly key: string
+        readonly prompt: string
+        readonly name?: string | null
+        readonly rule:
+          | { readonly kind: "once"; readonly run_at: string }
+          | { readonly kind: "interval"; readonly starts_at: string; readonly every_seconds: number }
+          | { readonly kind: "daily"; readonly local_time: string; readonly time_zone: string }
+      }
+    | {
+        readonly action: "routine.create"
+        readonly model?: string | null
+        readonly reasoning_effort?: string | null
+        readonly reasoning_enabled?: boolean | null
+        readonly fallback_models?: ReadonlyArray<string> | null
+        readonly tool_names?: ReadonlyArray<string> | null
+        readonly workspace?: string | null
+        readonly conversation?: string | null
+        readonly approval?: "ask" | "rules" | "bypass" | null
+        readonly key?: string | null
+        readonly what: string
+        readonly does?: "act" | "check_in" | null
+        readonly name?: string | null
+        readonly rule:
+          | { readonly kind: "once"; readonly run_at: string }
+          | { readonly kind: "interval"; readonly starts_at: string; readonly every_seconds: number }
+          | { readonly kind: "daily"; readonly local_time: string; readonly time_zone: string }
+      }
+    | {
+        readonly action: "schedule.pause" | "schedule.resume" | "schedule.cancel" | "schedule.run" | "schedule.read"
+        readonly workspace?: string | null
+        readonly conversation: string
+        readonly id: string
+      }
+    | {
+        readonly action: "schedule.executions"
+        readonly workspace?: string | null
+        readonly conversation: string
+        readonly id: string
+        readonly after?: string | null
+      }
+    | {
+        readonly action: "schedule.update"
+        readonly model?: string | null
+        readonly reasoning_effort?: string | null
+        readonly reasoning_enabled?: boolean | null
+        readonly fallback_models?: ReadonlyArray<string> | null
+        readonly tool_names?: ReadonlyArray<string> | null
+        readonly wake?: "auto" | "passive" | null
+        readonly workspace?: string | null
+        readonly conversation: string
+        readonly id: string
+        readonly version: number
+        readonly name?: string | null | null
+        readonly approval?: "ask" | "rules" | "bypass" | null
+        readonly prompt?: string | null
+        readonly rule?:
+          | { readonly kind: "once"; readonly run_at: string }
+          | { readonly kind: "interval"; readonly starts_at: string; readonly every_seconds: number }
+          | { readonly kind: "daily"; readonly local_time: string; readonly time_zone: string }
+          | null
+      }
+    | { readonly action: "memory.create"; readonly name: string; readonly workspace?: string | null }
+    | {
+        readonly action: "memory.list" | "memory.read" | "memory.grep"
+        readonly workspace?: string | null
+        readonly collection: string
+        readonly path?: string | null
+        readonly pattern?: string | null
+      }
+    | {
+        readonly action: "memory.write"
+        readonly workspace?: string | null
+        readonly collection: string
+        readonly path: string
+        readonly content: string
+        readonly id: string | null
+        readonly version: number | null
+      }
+    | {
+        readonly action: "memory.delete"
+        readonly workspace?: string | null
+        readonly collection: string
+        readonly path: string
+        readonly id: string
+        readonly version: number
+      }
+    | {
+        readonly action: "memory.archive" | "memory.restore"
+        readonly workspace?: string | null
+        readonly collection: string
+        readonly version: number
+      }
+}
+
+export type ExperimentalNexusManageOutput = JsonValue
+
+export type ExperimentalNexusCatalogInput = {
+  readonly kind: "schedules" | "memory" | "mcp"
+  readonly after?: string | undefined
+}
+
+export type ExperimentalNexusCatalogOutput = {
+  items: Array<{ id: string; name: string; state: string; detail: string | null }>
+  next: string | null
+}
+
+export type ExperimentalNexusRunnersOutput = Array<{ id: string; name: string }>
+
+export type ExperimentalNexusModesInput = {
+  readonly workspace: string
+  readonly conversation: string
+  readonly patch?: { readonly code_mode?: boolean | undefined; readonly subagent?: boolean | undefined } | undefined
+}
+
+export type ExperimentalNexusModesOutput = {
+  code_mode: boolean
+  subagent: boolean
+  available?: boolean | undefined
+  code_mode_available?: boolean | undefined
+}
+
+export type ExperimentalNexusGrantInput = {
+  readonly workspace: string
+  readonly conversation: string
+  readonly run: string
+  readonly task: string
+}
+
+export type ExperimentalNexusGrantOutput = void
+
+export type ExperimentalNexusPolicyInput = {
+  readonly workspace: string
+  readonly conversation: string
+  readonly model?: string | undefined
+}
+
+export type ExperimentalNexusPolicyOutput = {
+  instructions?: string | undefined
+  executor_contexts?: { [x: string]: { [x: string]: JsonValue } } | undefined
+  tools: Array<string>
+  directory: string | null
+  runner: string | null
+  agent_configuration?: { [x: string]: JsonValue } | undefined
+  model?: string | undefined
+  fallback_models?: Array<string> | undefined
+}
+
 export type ExperimentalMigrationV1StatusOutput =
   | { status: "required" | "completed" }
   | { status: "running"; progress: { label: string; numerator?: number | undefined; denominator?: number | undefined } }
@@ -5980,15 +6966,51 @@ export type ConfigGetOutput = Array<ConfigEntry>
 
 export type ConfigShellsOutput = Array<ConfigShellOption>
 
+export type ConfigGlobalOutput = GlobalConfig
+
 export type ExperimentalConfigUpdateInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly target?: "global" | "user" | undefined
+  readonly experimental?:
+    | {
+        readonly mcp_apps?: boolean | null
+        readonly remote_gui_plugins?: boolean | null
+        readonly webfetch?: { readonly provider: "direct" | "kimi" | "exa" } | null
+        readonly image_generate?:
+          | boolean
+          | {
+              readonly model?:
+                | string
+                | { readonly providerID: string; readonly model: string; readonly variant?: string }
+            }
+          | null
+      }
+    | undefined
   readonly shell?: string | null | undefined
   readonly agents?: { readonly [x: string]: { readonly model?: string | null } } | undefined
-  readonly experimental?:
-    | { readonly mcp_apps?: boolean | null; readonly remote_gui_plugins?: boolean | null }
-    | undefined
+  readonly websearch?: false | { readonly provider: "random" | string } | null | undefined
 }
 
 export type ExperimentalConfigUpdateOutput = void
+
+export type AudioRecordingStartOutput = AudioStatus
+
+export type AudioRecordingStopInput = { readonly recordingID: string }
+
+export type AudioRecordingStopOutput = globalThis.Uint8Array
+
+export type AudioRecordingReleaseInput = { readonly recordingID: string }
+
+export type AudioRecordingReleaseOutput = void
+
+export type AudioRecordingStatusOutput = AudioStatus
+
+export type AudioTranscriptionsInput = {
+  readonly sessionID: string
+  readonly payload: globalThis.Uint8Array | globalThis.Blob
+}
+
+export type AudioTranscriptionsOutput = { data: SessionMessageAssistant }["data"]
 
 /** @deprecated Use `ExperimentalSessionStatsInput`. Removed in the next minor. */
 export type SessionStatsInput = ExperimentalSessionStatsInput
@@ -6124,6 +7146,81 @@ export type FileUnwatchInput = ExperimentalFileUnwatchInput
 
 /** @deprecated Use `ExperimentalFileUnwatchOutput`. Removed in the next minor. */
 export type FileUnwatchOutput = ExperimentalFileUnwatchOutput
+
+/** @deprecated Use `ExperimentalNexusRunInput`. Removed in the next minor. */
+export type NexusRunInput = ExperimentalNexusRunInput
+
+/** @deprecated Use `ExperimentalNexusRunOutput`. Removed in the next minor. */
+export type NexusRunOutput = ExperimentalNexusRunOutput
+
+/** @deprecated Use `ExperimentalNexusExtensionsOutput`. Removed in the next minor. */
+export type NexusExtensionsOutput = ExperimentalNexusExtensionsOutput
+
+/** @deprecated Use `ExperimentalNexusConfigureExtensionInput`. Removed in the next minor. */
+export type NexusConfigureExtensionInput = ExperimentalNexusConfigureExtensionInput
+
+/** @deprecated Use `ExperimentalNexusConfigureExtensionOutput`. Removed in the next minor. */
+export type NexusConfigureExtensionOutput = ExperimentalNexusConfigureExtensionOutput
+
+/** @deprecated Use `ExperimentalNexusStatusOutput`. Removed in the next minor. */
+export type NexusStatusOutput = ExperimentalNexusStatusOutput
+
+/** @deprecated Use `ExperimentalNexusPairInput`. Removed in the next minor. */
+export type NexusPairInput = ExperimentalNexusPairInput
+
+/** @deprecated Use `ExperimentalNexusPairOutput`. Removed in the next minor. */
+export type NexusPairOutput = ExperimentalNexusPairOutput
+
+/** @deprecated Use `ExperimentalNexusDisconnectOutput`. Removed in the next minor. */
+export type NexusDisconnectOutput = ExperimentalNexusDisconnectOutput
+
+/** @deprecated Use `ExperimentalNexusLoginOutput`. Removed in the next minor. */
+export type NexusLoginOutput = ExperimentalNexusLoginOutput
+
+/** @deprecated Use `ExperimentalNexusAccountOutput`. Removed in the next minor. */
+export type NexusAccountOutput = ExperimentalNexusAccountOutput
+
+/** @deprecated Use `ExperimentalNexusLogoutOutput`. Removed in the next minor. */
+export type NexusLogoutOutput = ExperimentalNexusLogoutOutput
+
+/** @deprecated Use `ExperimentalNexusOperatorInput`. Removed in the next minor. */
+export type NexusOperatorInput = ExperimentalNexusOperatorInput
+
+/** @deprecated Use `ExperimentalNexusOperatorOutput`. Removed in the next minor. */
+export type NexusOperatorOutput = ExperimentalNexusOperatorOutput
+
+/** @deprecated Use `ExperimentalNexusManageInput`. Removed in the next minor. */
+export type NexusManageInput = ExperimentalNexusManageInput
+
+/** @deprecated Use `ExperimentalNexusManageOutput`. Removed in the next minor. */
+export type NexusManageOutput = ExperimentalNexusManageOutput
+
+/** @deprecated Use `ExperimentalNexusCatalogInput`. Removed in the next minor. */
+export type NexusCatalogInput = ExperimentalNexusCatalogInput
+
+/** @deprecated Use `ExperimentalNexusCatalogOutput`. Removed in the next minor. */
+export type NexusCatalogOutput = ExperimentalNexusCatalogOutput
+
+/** @deprecated Use `ExperimentalNexusRunnersOutput`. Removed in the next minor. */
+export type NexusRunnersOutput = ExperimentalNexusRunnersOutput
+
+/** @deprecated Use `ExperimentalNexusModesInput`. Removed in the next minor. */
+export type NexusModesInput = ExperimentalNexusModesInput
+
+/** @deprecated Use `ExperimentalNexusModesOutput`. Removed in the next minor. */
+export type NexusModesOutput = ExperimentalNexusModesOutput
+
+/** @deprecated Use `ExperimentalNexusGrantInput`. Removed in the next minor. */
+export type NexusGrantInput = ExperimentalNexusGrantInput
+
+/** @deprecated Use `ExperimentalNexusGrantOutput`. Removed in the next minor. */
+export type NexusGrantOutput = ExperimentalNexusGrantOutput
+
+/** @deprecated Use `ExperimentalNexusPolicyInput`. Removed in the next minor. */
+export type NexusPolicyInput = ExperimentalNexusPolicyInput
+
+/** @deprecated Use `ExperimentalNexusPolicyOutput`. Removed in the next minor. */
+export type NexusPolicyOutput = ExperimentalNexusPolicyOutput
 
 /** @deprecated Use `ExperimentalMigrationV1StatusOutput`. Removed in the next minor. */
 export type MigrationV1StatusOutput = ExperimentalMigrationV1StatusOutput

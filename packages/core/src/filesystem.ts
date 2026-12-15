@@ -106,7 +106,7 @@ export interface File {
 }
 
 export interface Interface {
-  readonly archive: (input: ReadInput) => Effect.Effect<Archive, NotFoundError | UnavailableError>
+  readonly archive: (input: ReadInput) => Effect.Effect<Archive, NotFoundError | AccessDeniedError | UnavailableError>
   readonly read: (input: ReadInput) => Effect.Effect<File, NotFoundError | AccessDeniedError | UnavailableError>
   /** Fails with `NotFoundError` when the path is missing or is not a directory. */
   readonly list: (input?: ListInput) => Effect.Effect<Entry[], NotFoundError | AccessDeniedError | UnavailableError>
@@ -191,7 +191,7 @@ const baseLayer = Layer.effect(
       const absolute = envPath.resolve(location.directory, input)
       if (!FSUtil.contains(location.directory, absolute, envPath)) return yield* new NotFoundError({ path: input })
       const realpath = environment.local ? environment.files.realpath : undefined
-      const target = realpath ? yield* mapMissing(realpath(absolute), input) : absolute
+      const target = realpath ? yield* mapFileErrors(realpath(absolute), input) : absolute
       if (realpath && !FSUtil.contains(root, target, envPath)) return yield* new NotFoundError({ path: input })
       return target
     })
@@ -203,7 +203,7 @@ const baseLayer = Layer.effect(
         if (unavailable) return yield* new UnavailableError({ message: UNAVAILABLE_MESSAGE })
         if (!environment.local) {
           const target = yield* resolve(input.path)
-          const file = yield* mapMissing(environment.files.read(target, { offset: 0, length: 0 }), input.path)
+          const file = yield* mapFileErrors(environment.files.read(target, { offset: 0, length: 0 }), input.path)
           return { status: "unsupported", size: file.info.size } satisfies Archive
         }
 
@@ -213,7 +213,10 @@ const baseLayer = Layer.effect(
             "PlatformError",
             "NotFound",
             () => Effect.fail(new NotFoundError({ path: input.path })),
-            (_, error) => Effect.die(error),
+            (_, error) =>
+              FSUtil.isAccessDenied(error)
+                ? Effect.fail(new AccessDeniedError({ path: input.path }))
+                : Effect.die(error),
           ),
         )
 
@@ -224,7 +227,10 @@ const baseLayer = Layer.effect(
             "PlatformError",
             "NotFound",
             () => Effect.fail(new NotFoundError({ path: input.path })),
-            (_, error) => Effect.die(error),
+            (_, error) =>
+              FSUtil.isAccessDenied(error)
+                ? Effect.fail(new AccessDeniedError({ path: input.path }))
+                : Effect.die(error),
           ),
         )
 
@@ -232,13 +238,7 @@ const baseLayer = Layer.effect(
       }, Effect.scoped),
       read: Effect.fn("FileSystem.read")(function* (input) {
         if (unavailable) return yield* new UnavailableError({ message: UNAVAILABLE_MESSAGE })
-        if (input.path.includes("\u0000")) return yield* new NotFoundError({ path: input.path })
-        const absolute = envPath.resolve(location.directory, input.path)
-        if (!FSUtil.contains(location.directory, absolute, envPath))
-          return yield* new NotFoundError({ path: input.path })
-        const realpath = environment.local ? environment.files.realpath : undefined
-        const target = realpath ? yield* mapFileErrors(realpath(absolute), input.path) : absolute
-        if (realpath && !FSUtil.contains(root, target, envPath)) return yield* new NotFoundError({ path: input.path })
+        const target = yield* resolve(input.path)
         // Zero-byte ranged read checks existence, file kind, size, and mtime without transferring file bytes
         // until the caller actually consumes stream().
         const probe = yield* mapFileErrors(environment.files.read(target, { offset: 0, length: 0 }), input.path)

@@ -42,7 +42,7 @@ export const FileSystemGroup = HttpApiGroup.make("server.fs")
     HttpApiEndpoint.get("fs.archive", "/api/fs/archive", {
       query: ArchiveQuery,
       success: Location.response(FileSystem.Archive),
-      error: [FileNotFoundError, ServiceUnavailableError],
+      error: [FileNotFoundError, ForbiddenError, ServiceUnavailableError],
     })
       .annotateMerge(locationQueryOpenApi)
       .annotateMerge(

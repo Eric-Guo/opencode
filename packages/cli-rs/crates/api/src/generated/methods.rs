@@ -23,6 +23,13 @@ impl Client {
     endpoint!(" `GET /api/info` (`info`)", server_info, server_info_call, json, ServerInfoOutput);
     endpoint!(" `POST /api/pair` (`pair`)", server_pair, server_pair_call, json, ServerPairOutput);
     endpoint!(" `GET /auth/connect/:code` (`connect`)", server_connect, server_connect_call, json, ServerConnectOutput, input: ServerConnectInput);
+    endpoint!(
+        " `GET /api/server/my-todo/projects` (`myTodoProjects`)",
+        server_my_todo_projects,
+        server_my_todo_projects_call,
+        json,
+        ServerMyTodoProjectsOutput
+    );
     endpoint!(" `GET /api/location` (`get`)", location_get, location_get_call, json, LocationGetOutput, input: LocationGetInput);
     endpoint!(" `POST /api/location/reload` (`reload`)", location_reload, location_reload_call, empty, ());
     endpoint!(" `GET /api/agent` (`list`)", agent_list, agent_list_call, json, AgentListOutput, input: AgentListInput);
@@ -77,6 +84,7 @@ impl Client {
     endpoint!(" `GET /api/experimental/session/:sessionID/context/usage` (`contextUsage`)", experimental_session_context_usage, experimental_session_context_usage_call, data, ExperimentalSessionContextUsageOutput, input: ExperimentalSessionContextUsageInput);
     endpoint!(" `GET /api/experimental/session/:sessionID/context/raw` (`contextRaw`)", experimental_session_context_raw, experimental_session_context_raw_call, data, ExperimentalSessionContextRawOutput, input: ExperimentalSessionContextRawInput);
     endpoint!(" `GET /api/experimental/session/:sessionID/asset` (`asset`)", experimental_session_asset, experimental_session_asset_call, json, ExperimentalSessionAssetOutput, input: ExperimentalSessionAssetInput);
+    endpoint!(" `POST /api/experimental/session/:sessionID/inbox/:inboxID/stop` (`stopPrompt`)", experimental_session_stop_prompt, experimental_session_stop_prompt_call, json, ExperimentalSessionStopPromptOutput, input: ExperimentalSessionStopPromptInput);
     endpoint!(" `GET /api/experimental/session/:sessionID/instructions/entries` (`instructions.entry.list`)", experimental_session_instructions_entry_list, experimental_session_instructions_entry_list_call, data, ExperimentalSessionInstructionsEntryListOutput, input: ExperimentalSessionInstructionsEntryListInput);
     endpoint!(" `PUT /api/experimental/session/:sessionID/instructions/entries/:key` (`instructions.entry.put`)", experimental_session_instructions_entry_put, experimental_session_instructions_entry_put_call, empty, (), input: ExperimentalSessionInstructionsEntryPutInput);
     endpoint!(" `DELETE /api/experimental/session/:sessionID/instructions/entries/:key` (`instructions.entry.remove`)", experimental_session_instructions_entry_remove, experimental_session_instructions_entry_remove_call, empty, (), input: ExperimentalSessionInstructionsEntryRemoveInput);
@@ -138,6 +146,7 @@ impl Client {
     endpoint!(" `GET /api/session/:sessionID/permission` (`list`)", permission_list, permission_list_call, data, PermissionListOutput, input: PermissionListInput);
     endpoint!(" `GET /api/session/:sessionID/permission/:requestID` (`get`)", permission_get, permission_get_call, data, PermissionGetOutput, input: PermissionGetInput);
     endpoint!(" `POST /api/session/:sessionID/permission/:requestID/reply` (`reply`)", permission_reply, permission_reply_call, empty, (), input: PermissionReplyInput);
+    endpoint!(" `GET /api/fs/archive` (`archive`)", file_archive, file_archive_call, json, FileArchiveOutput, input: FileArchiveInput);
     endpoint!(" `GET /api/fs/read/*` (`read`)", file_read, file_read_call, binary, bytes::Bytes, input: FileReadInput);
     endpoint!(" `GET /api/fs/list` (`list`)", file_list, file_list_call, json, FileListOutput, input: FileListInput);
     endpoint!(" `GET /api/fs/find` (`find`)", file_find, file_find_call, json, FileFindOutput, input: FileFindInput);
@@ -146,6 +155,7 @@ impl Client {
     endpoint!(" `DELETE /api/experimental/fs/watch` (`unwatch`)", experimental_file_unwatch, experimental_file_unwatch_call, empty, (), input: ExperimentalFileUnwatchInput);
     endpoint!(" `GET /api/command` (`list`)", command_list, command_list_call, json, CommandListOutput, input: CommandListInput);
     endpoint!(" `GET /api/skill` (`list`)", skill_list, skill_list_call, json, SkillListOutput, input: SkillListInput);
+    endpoint!(" `GET /api/experimental/skill/agent/:agentID` (`forAgent`)", experimental_skill_for_agent, experimental_skill_for_agent_call, json, ExperimentalSkillForAgentOutput, input: ExperimentalSkillForAgentInput);
     endpoint!(" `GET /api/experimental/skill/:skillID/file/*` (`file`)", experimental_skill_file, experimental_skill_file_call, binary, bytes::Bytes, input: ExperimentalSkillFileInput);
     endpoint!(" `POST /api/rpc/:rpcID/:method` (`call`)", rpc_call, rpc_call_call, json, RpcCallOutput, input: RpcCallInput);
     endpoint!(" `GET /api/event` (`subscribe`)", event_subscribe, event_subscribe_call, sse, SseResponse<EventSubscribeOutput>, input: EventSubscribeInput);
@@ -217,6 +227,7 @@ impl Client {
     endpoint!(" `POST /api/experimental/device/file/ticket` (`device.file.ticket`)", experimental_device_file_ticket, experimental_device_file_ticket_call, data, ExperimentalDeviceFileTicketOutput, input: ExperimentalDeviceFileTicketInput);
     endpoint!(" `GET /api/experimental/device/file/read` (`device.file.read`)", experimental_device_file_read, experimental_device_file_read_call, binary, bytes::Bytes, input: ExperimentalDeviceFileReadInput);
     endpoint!(" `GET /api/experimental/device/file/list` (`device.file.list`)", experimental_device_file_list, experimental_device_file_list_call, data, ExperimentalDeviceFileListOutput, input: ExperimentalDeviceFileListInput);
+    endpoint!(" `GET /api/experimental/job/link/:childSessionID` (`job.link`)", experimental_job_link, experimental_job_link_call, data, ExperimentalJobLinkOutput, input: ExperimentalJobLinkInput);
     endpoint!(" `GET /api/experimental/job` (`job.list`)", experimental_job_list, experimental_job_list_call, data, ExperimentalJobListOutput, input: ExperimentalJobListInput);
     endpoint!(" `POST /api/experimental/job/:id/cancel` (`job.cancel`)", experimental_job_cancel, experimental_job_cancel_call, empty, (), input: ExperimentalJobCancelInput);
     endpoint!(
@@ -270,6 +281,66 @@ impl Client {
         DebugLocationListOutput
     );
     endpoint!(" `DELETE /api/debug/location` (`location.evict`)", debug_location_evict, debug_location_evict_call, empty, (), input: DebugLocationEvictInput);
+    endpoint!(" `GET /api/experimental/debug/agent/:agentID/tool` (`agent.tools`)", experimental_debug_agent_tools, experimental_debug_agent_tools_call, json, ExperimentalDebugAgentToolsOutput, input: ExperimentalDebugAgentToolsInput);
+    endpoint!(" `POST /api/experimental/debug/agent/:agentID/tool/:toolID` (`agent.executeTool`)", experimental_debug_agent_execute_tool, experimental_debug_agent_execute_tool_call, json, ExperimentalDebugAgentExecuteToolOutput, input: ExperimentalDebugAgentExecuteToolInput);
+    endpoint!(" `POST /api/experimental/nexus/run` (`run`)", experimental_nexus_run, experimental_nexus_run_call, sse, SseResponse<ExperimentalNexusRunOutput>, input: ExperimentalNexusRunInput);
+    endpoint!(
+        " `GET /api/experimental/nexus/extensions` (`extensions`)",
+        experimental_nexus_extensions,
+        experimental_nexus_extensions_call,
+        json,
+        ExperimentalNexusExtensionsOutput
+    );
+    endpoint!(" `PATCH /api/experimental/nexus/extensions/configuration` (`configureExtension`)", experimental_nexus_configure_extension, experimental_nexus_configure_extension_call, json, ExperimentalNexusConfigureExtensionOutput, input: ExperimentalNexusConfigureExtensionInput);
+    endpoint!(
+        " `GET /api/experimental/nexus/status` (`status`)",
+        experimental_nexus_status,
+        experimental_nexus_status_call,
+        json,
+        ExperimentalNexusStatusOutput
+    );
+    endpoint!(" `POST /api/experimental/nexus/pair` (`pair`)", experimental_nexus_pair, experimental_nexus_pair_call, json, ExperimentalNexusPairOutput, input: ExperimentalNexusPairInput);
+    endpoint!(
+        " `POST /api/experimental/nexus/disconnect` (`disconnect`)",
+        experimental_nexus_disconnect,
+        experimental_nexus_disconnect_call,
+        json,
+        ExperimentalNexusDisconnectOutput
+    );
+    endpoint!(
+        " `POST /api/experimental/nexus/login` (`login`)",
+        experimental_nexus_login,
+        experimental_nexus_login_call,
+        json,
+        ExperimentalNexusLoginOutput
+    );
+    endpoint!(
+        " `GET /api/experimental/nexus/account` (`account`)",
+        experimental_nexus_account,
+        experimental_nexus_account_call,
+        json,
+        ExperimentalNexusAccountOutput
+    );
+    endpoint!(
+        " `POST /api/experimental/nexus/logout` (`logout`)",
+        experimental_nexus_logout,
+        experimental_nexus_logout_call,
+        empty,
+        ()
+    );
+    endpoint!(" `POST /api/experimental/nexus/operator` (`operator`)", experimental_nexus_operator, experimental_nexus_operator_call, json, ExperimentalNexusOperatorOutput, input: ExperimentalNexusOperatorInput);
+    endpoint!(" `POST /api/experimental/nexus/manage` (`manage`)", experimental_nexus_manage, experimental_nexus_manage_call, json, ExperimentalNexusManageOutput, input: ExperimentalNexusManageInput);
+    endpoint!(" `GET /api/experimental/nexus/catalog` (`catalog`)", experimental_nexus_catalog, experimental_nexus_catalog_call, json, ExperimentalNexusCatalogOutput, input: ExperimentalNexusCatalogInput);
+    endpoint!(
+        " `GET /api/experimental/nexus/runners` (`runners`)",
+        experimental_nexus_runners,
+        experimental_nexus_runners_call,
+        json,
+        ExperimentalNexusRunnersOutput
+    );
+    endpoint!(" `POST /api/experimental/nexus/modes` (`modes`)", experimental_nexus_modes, experimental_nexus_modes_call, json, ExperimentalNexusModesOutput, input: ExperimentalNexusModesInput);
+    endpoint!(" `POST /api/experimental/nexus/grant` (`grant`)", experimental_nexus_grant, experimental_nexus_grant_call, empty, (), input: ExperimentalNexusGrantInput);
+    endpoint!(" `POST /api/experimental/nexus/policy` (`policy`)", experimental_nexus_policy, experimental_nexus_policy_call, json, ExperimentalNexusPolicyOutput, input: ExperimentalNexusPolicyInput);
     endpoint!(
         " `GET /api/experimental/migration/v1` (`v1.status`)",
         experimental_migration_v1_status,
@@ -283,5 +354,23 @@ impl Client {
     endpoint!(" `GET /api/experimental/flag` (`get`)", experimental_flag_get, experimental_flag_get_call, json, ExperimentalFlagGetOutput, input: ExperimentalFlagGetInput);
     endpoint!(" `GET /api/config` (`get`)", config_get, config_get_call, json, ConfigGetOutput, input: ConfigGetInput);
     endpoint!(" `GET /api/config/shell` (`shells`)", config_shells, config_shells_call, json, ConfigShellsOutput);
+    endpoint!(" `GET /global/config` (`global`)", config_global, config_global_call, json, ConfigGlobalOutput);
     endpoint!(" `PATCH /api/experimental/config` (`update`)", experimental_config_update, experimental_config_update_call, empty, (), input: ExperimentalConfigUpdateInput);
+    endpoint!(
+        " `POST /api/audio/recording/start` (`recording.start`)",
+        audio_recording_start,
+        audio_recording_start_call,
+        json,
+        AudioRecordingStartOutput
+    );
+    endpoint!(" `POST /api/audio/recording/:recordingID/stop` (`recording.stop`)", audio_recording_stop, audio_recording_stop_call, binary, bytes::Bytes, input: AudioRecordingStopInput);
+    endpoint!(" `POST /api/audio/recording/:recordingID/release` (`recording.release`)", audio_recording_release, audio_recording_release_call, empty, (), input: AudioRecordingReleaseInput);
+    endpoint!(
+        " `GET /api/audio/recording/status` (`recording.status`)",
+        audio_recording_status,
+        audio_recording_status_call,
+        json,
+        AudioRecordingStatusOutput
+    );
+    endpoint!(" `POST /api/audio/transcriptions/:sessionID` (`transcriptions`)", audio_transcriptions, audio_transcriptions_call, data, AudioTranscriptionsOutput, input: AudioTranscriptionsInput);
 }

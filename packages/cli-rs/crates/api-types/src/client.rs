@@ -25,6 +25,11 @@ pub fn server_connect(input: &ServerConnectInput) -> Call<ServerConnectOutput> {
     call
 }
 
+/// `GET /api/server/my-todo/projects` (`myTodoProjects`)
+pub fn server_my_todo_projects() -> Call<ServerMyTodoProjectsOutput> {
+    Call::new("GET", "/api/server/my-todo/projects".to_owned(), Reply::Json, 200, &[400, 401, 503])
+}
+
 /// `GET /api/location` (`get`)
 pub fn location_get(input: &LocationGetInput) -> Call<LocationGetOutput> {
     let mut call = Call::new("GET", "/api/location".to_owned(), Reply::Json, 200, &[400, 401, 404]);
@@ -685,6 +690,19 @@ pub fn experimental_session_asset(input: &ExperimentalSessionAssetInput) -> Call
     call
 }
 
+/// `POST /api/experimental/session/:sessionID/inbox/:inboxID/stop` (`stopPrompt`)
+pub fn experimental_session_stop_prompt(
+    input: &ExperimentalSessionStopPromptInput,
+) -> Call<ExperimentalSessionStopPromptOutput> {
+    let mut call = Call::new("POST", String::new(), Reply::Json, 200, &[400, 401, 404]);
+    call.path = format!(
+        "/api/experimental/session/{}/inbox/{}/stop",
+        call.param(&input.session_id),
+        call.param(&input.inbox_id)
+    );
+    call
+}
+
 /// `GET /api/experimental/session/:sessionID/instructions/entries` (`instructions.entry.list`)
 pub fn experimental_session_instructions_entry_list(
     input: &ExperimentalSessionInstructionsEntryListInput,
@@ -813,6 +831,12 @@ pub fn experimental_generate_image(input: &ExperimentalGenerateImageInput) -> Ca
     }
     if let Some(value) = &input.resolution {
         call.field("resolution", value);
+    }
+    if let Some(value) = &input.provider_options {
+        call.field("providerOptions", value);
+    }
+    if let Some(value) = &input.mask {
+        call.field("mask", value);
     }
     call
 }
@@ -1325,6 +1349,9 @@ pub fn project_update(input: &ProjectUpdateInput) -> Call<ProjectUpdateOutput> {
     if let Some(value) = &input.name {
         call.field("name", value);
     }
+    if let Some(value) = &input.my_todo {
+        call.field("myTodo", value);
+    }
     if let Some(value) = &input.icon {
         call.field("icon", value);
     }
@@ -1434,6 +1461,16 @@ pub fn permission_reply(input: &PermissionReplyInput) -> Call<()> {
     call
 }
 
+/// `GET /api/fs/archive` (`archive`)
+pub fn file_archive(input: &FileArchiveInput) -> Call<FileArchiveOutput> {
+    let mut call = Call::new("GET", "/api/fs/archive".to_owned(), Reply::Json, 200, &[400, 401, 403, 404, 503]);
+    if let Some(value) = &input.location {
+        call.query("location", value);
+    }
+    call.query("path", &input.path);
+    call
+}
+
 /// `GET /api/fs/read/*` (`read`)
 pub fn file_read(input: &FileReadInput) -> Call<bytes::Bytes> {
     let mut call = Call::new("GET", String::new(), Reply::Binary, 200, &[400, 401, 403, 404, 503]);
@@ -1518,6 +1555,16 @@ pub fn command_list(input: &CommandListInput) -> Call<CommandListOutput> {
 /// `GET /api/skill` (`list`)
 pub fn skill_list(input: &SkillListInput) -> Call<SkillListOutput> {
     let mut call = Call::new("GET", "/api/skill".to_owned(), Reply::Json, 200, &[400, 401, 404]);
+    if let Some(value) = &input.location {
+        call.query("location", value);
+    }
+    call
+}
+
+/// `GET /api/experimental/skill/agent/:agentID` (`forAgent`)
+pub fn experimental_skill_for_agent(input: &ExperimentalSkillForAgentInput) -> Call<ExperimentalSkillForAgentOutput> {
+    let mut call = Call::new("GET", String::new(), Reply::Json, 200, &[400, 401, 404]);
+    call.path = format!("/api/experimental/skill/agent/{}", call.param(&input.agent_id));
     if let Some(value) = &input.location {
         call.query("location", value);
     }
@@ -2189,6 +2236,13 @@ pub fn experimental_device_file_list(
     call
 }
 
+/// `GET /api/experimental/job/link/:childSessionID` (`job.link`)
+pub fn experimental_job_link(input: &ExperimentalJobLinkInput) -> Call<ExperimentalJobLinkOutput> {
+    let mut call = Call::new("GET", String::new(), Reply::Data, 200, &[400, 401]);
+    call.path = format!("/api/experimental/job/link/{}", call.param(&input.child_session_id));
+    call
+}
+
 /// `GET /api/experimental/job` (`job.list`)
 pub fn experimental_job_list(input: &ExperimentalJobListInput) -> Call<ExperimentalJobListOutput> {
     let mut call = Call::new("GET", "/api/experimental/job".to_owned(), Reply::Data, 200, &[400, 401, 404]);
@@ -2580,6 +2634,216 @@ pub fn debug_location_evict(input: &DebugLocationEvictInput) -> Call<()> {
     call
 }
 
+/// `GET /api/experimental/debug/agent/:agentID/tool` (`agent.tools`)
+pub fn experimental_debug_agent_tools(
+    input: &ExperimentalDebugAgentToolsInput,
+) -> Call<ExperimentalDebugAgentToolsOutput> {
+    let mut call = Call::new("GET", String::new(), Reply::Json, 200, &[400, 401, 404]);
+    call.path = format!("/api/experimental/debug/agent/{}/tool", call.param(&input.agent_id));
+    if let Some(value) = &input.location {
+        call.query("location", value);
+    }
+    call
+}
+
+/// `POST /api/experimental/debug/agent/:agentID/tool/:toolID` (`agent.executeTool`)
+pub fn experimental_debug_agent_execute_tool(
+    input: &ExperimentalDebugAgentExecuteToolInput,
+) -> Call<ExperimentalDebugAgentExecuteToolOutput> {
+    let mut call = Call::new("POST", String::new(), Reply::Json, 200, &[400, 401, 403, 404]);
+    call.path =
+        format!("/api/experimental/debug/agent/{}/tool/{}", call.param(&input.agent_id), call.param(&input.tool_id));
+    if let Some(value) = &input.location {
+        call.query("location", value);
+    }
+    call.json(&input.payload);
+    call
+}
+
+/// `POST /api/experimental/nexus/run` (`run`)
+pub fn experimental_nexus_run(input: &ExperimentalNexusRunInput) -> Call<Sse<ExperimentalNexusRunOutput>> {
+    let mut call = Call::new("POST", "/api/experimental/nexus/run".to_owned(), Reply::Sse, 200, &[400, 401, 403, 503]);
+    call.object();
+    call.field("key", &input.key);
+    call.field("prompt", &input.prompt);
+    if let Some(value) = &input.workspace {
+        call.field("workspace", value);
+    }
+    if let Some(value) = &input.model {
+        call.field("model", value);
+    }
+    if let Some(value) = &input.runner {
+        call.field("runner", value);
+    }
+    if let Some(value) = &input.agent {
+        call.field("agent", value);
+    }
+    if let Some(value) = &input.instructions {
+        call.field("instructions", value);
+    }
+    if let Some(value) = &input.directory {
+        call.field("directory", value);
+    }
+    if let Some(value) = &input.attachments {
+        call.field("attachments", value);
+    }
+    if let Some(value) = &input.code_mode {
+        call.field("code_mode", value);
+    }
+    if let Some(value) = &input.timeout_ms {
+        call.field("timeout_ms", value);
+    }
+    if let Some(value) = &input.until {
+        call.field("until", value);
+    }
+    call
+}
+
+/// `GET /api/experimental/nexus/extensions` (`extensions`)
+pub fn experimental_nexus_extensions() -> Call<ExperimentalNexusExtensionsOutput> {
+    Call::new("GET", "/api/experimental/nexus/extensions".to_owned(), Reply::Json, 200, &[400, 401, 403, 503])
+}
+
+/// `PATCH /api/experimental/nexus/extensions/configuration` (`configureExtension`)
+pub fn experimental_nexus_configure_extension(
+    input: &ExperimentalNexusConfigureExtensionInput,
+) -> Call<ExperimentalNexusConfigureExtensionOutput> {
+    let mut call = Call::new(
+        "PATCH",
+        "/api/experimental/nexus/extensions/configuration".to_owned(),
+        Reply::Json,
+        200,
+        &[400, 401, 403, 503],
+    );
+    call.object();
+    call.field("id", &input.id);
+    if let Some(value) = &input.enabled {
+        call.field("enabled", value);
+    }
+    if let Some(value) = &input.operations {
+        call.field("operations", value);
+    }
+    call
+}
+
+/// `GET /api/experimental/nexus/status` (`status`)
+pub fn experimental_nexus_status() -> Call<ExperimentalNexusStatusOutput> {
+    Call::new("GET", "/api/experimental/nexus/status".to_owned(), Reply::Json, 200, &[400, 401, 403, 503])
+}
+
+/// `POST /api/experimental/nexus/pair` (`pair`)
+pub fn experimental_nexus_pair(input: &ExperimentalNexusPairInput) -> Call<ExperimentalNexusPairOutput> {
+    let mut call =
+        Call::new("POST", "/api/experimental/nexus/pair".to_owned(), Reply::Json, 200, &[400, 401, 403, 503]);
+    call.object();
+    call.field("origin", &input.origin);
+    call.field("model", &input.model);
+    call.field("workspace", &input.workspace);
+    call.field("directory", &input.directory);
+    call
+}
+
+/// `POST /api/experimental/nexus/disconnect` (`disconnect`)
+pub fn experimental_nexus_disconnect() -> Call<ExperimentalNexusDisconnectOutput> {
+    Call::new("POST", "/api/experimental/nexus/disconnect".to_owned(), Reply::Json, 200, &[400, 401, 403, 503])
+}
+
+/// `POST /api/experimental/nexus/login` (`login`)
+pub fn experimental_nexus_login() -> Call<ExperimentalNexusLoginOutput> {
+    Call::new("POST", "/api/experimental/nexus/login".to_owned(), Reply::Json, 200, &[400, 401, 403, 503])
+}
+
+/// `GET /api/experimental/nexus/account` (`account`)
+pub fn experimental_nexus_account() -> Call<ExperimentalNexusAccountOutput> {
+    Call::new("GET", "/api/experimental/nexus/account".to_owned(), Reply::Json, 200, &[400, 401, 403, 503])
+}
+
+/// `POST /api/experimental/nexus/logout` (`logout`)
+pub fn experimental_nexus_logout() -> Call<()> {
+    Call::new("POST", "/api/experimental/nexus/logout".to_owned(), Reply::Empty, 200, &[400, 401, 403, 503])
+}
+
+/// `POST /api/experimental/nexus/operator` (`operator`)
+pub fn experimental_nexus_operator(input: &ExperimentalNexusOperatorInput) -> Call<ExperimentalNexusOperatorOutput> {
+    let mut call =
+        Call::new("POST", "/api/experimental/nexus/operator".to_owned(), Reply::Json, 200, &[400, 401, 403, 503]);
+    call.object();
+    call.field("workspace", &input.workspace);
+    call.field("conversation", &input.conversation);
+    call.field("runner", &input.runner);
+    call.field("receipt", &input.receipt);
+    call.field("operation", &input.operation);
+    call
+}
+
+/// `POST /api/experimental/nexus/manage` (`manage`)
+pub fn experimental_nexus_manage(input: &ExperimentalNexusManageInput) -> Call<ExperimentalNexusManageOutput> {
+    let mut call =
+        Call::new("POST", "/api/experimental/nexus/manage".to_owned(), Reply::Json, 200, &[400, 401, 403, 409, 503]);
+    if let Some(value) = &input.x_nexus_origin {
+        call.header("x-nexus-origin", value);
+    }
+    if let Some(value) = &input.x_nexus_member_token {
+        call.header("x-nexus-member-token", value);
+    }
+    call.json(&input.payload);
+    call
+}
+
+/// `GET /api/experimental/nexus/catalog` (`catalog`)
+pub fn experimental_nexus_catalog(input: &ExperimentalNexusCatalogInput) -> Call<ExperimentalNexusCatalogOutput> {
+    let mut call =
+        Call::new("GET", "/api/experimental/nexus/catalog".to_owned(), Reply::Json, 200, &[400, 401, 403, 503]);
+    call.query("kind", &input.kind);
+    if let Some(value) = &input.after {
+        call.query("after", value);
+    }
+    call
+}
+
+/// `GET /api/experimental/nexus/runners` (`runners`)
+pub fn experimental_nexus_runners() -> Call<ExperimentalNexusRunnersOutput> {
+    Call::new("GET", "/api/experimental/nexus/runners".to_owned(), Reply::Json, 200, &[400, 401, 403, 503])
+}
+
+/// `POST /api/experimental/nexus/modes` (`modes`)
+pub fn experimental_nexus_modes(input: &ExperimentalNexusModesInput) -> Call<ExperimentalNexusModesOutput> {
+    let mut call =
+        Call::new("POST", "/api/experimental/nexus/modes".to_owned(), Reply::Json, 200, &[400, 401, 403, 503]);
+    call.object();
+    call.field("workspace", &input.workspace);
+    call.field("conversation", &input.conversation);
+    if let Some(value) = &input.patch {
+        call.field("patch", value);
+    }
+    call
+}
+
+/// `POST /api/experimental/nexus/grant` (`grant`)
+pub fn experimental_nexus_grant(input: &ExperimentalNexusGrantInput) -> Call<()> {
+    let mut call =
+        Call::new("POST", "/api/experimental/nexus/grant".to_owned(), Reply::Empty, 200, &[400, 401, 403, 503]);
+    call.object();
+    call.field("workspace", &input.workspace);
+    call.field("conversation", &input.conversation);
+    call.field("run", &input.run);
+    call.field("task", &input.task);
+    call
+}
+
+/// `POST /api/experimental/nexus/policy` (`policy`)
+pub fn experimental_nexus_policy(input: &ExperimentalNexusPolicyInput) -> Call<ExperimentalNexusPolicyOutput> {
+    let mut call =
+        Call::new("POST", "/api/experimental/nexus/policy".to_owned(), Reply::Json, 200, &[400, 401, 403, 503]);
+    call.object();
+    call.field("workspace", &input.workspace);
+    call.field("conversation", &input.conversation);
+    if let Some(value) = &input.model {
+        call.field("model", value);
+    }
+    call
+}
+
 /// `GET /api/experimental/migration/v1` (`v1.status`)
 pub fn experimental_migration_v1_status() -> Call<ExperimentalMigrationV1StatusOutput> {
     Call::new("GET", "/api/experimental/migration/v1".to_owned(), Reply::Json, 200, &[400, 401])
@@ -2641,19 +2905,65 @@ pub fn config_shells() -> Call<ConfigShellsOutput> {
     Call::new("GET", "/api/config/shell".to_owned(), Reply::Json, 200, &[400, 401, 404])
 }
 
+/// `GET /global/config` (`global`)
+pub fn config_global() -> Call<ConfigGlobalOutput> {
+    Call::new("GET", "/global/config".to_owned(), Reply::Json, 200, &[400, 401, 404])
+}
+
 /// `PATCH /api/experimental/config` (`update`)
 pub fn experimental_config_update(input: &ExperimentalConfigUpdateInput) -> Call<()> {
     let mut call = Call::new("PATCH", "/api/experimental/config".to_owned(), Reply::Empty, 204, &[400, 401, 404]);
     call.object();
+    if let Some(value) = &input.location {
+        call.query("location", value);
+    }
+    if let Some(value) = &input.target {
+        call.query("target", value);
+    }
+    if let Some(value) = &input.experimental {
+        call.field("experimental", value);
+    }
     if let Some(value) = &input.shell {
         call.field("shell", value);
     }
     if let Some(value) = &input.agents {
         call.field("agents", value);
     }
-    if let Some(value) = &input.experimental {
-        call.field("experimental", value);
+    if let Some(value) = &input.websearch {
+        call.field("websearch", value);
     }
+    call
+}
+
+/// `POST /api/audio/recording/start` (`recording.start`)
+pub fn audio_recording_start() -> Call<AudioRecordingStartOutput> {
+    Call::new("POST", "/api/audio/recording/start".to_owned(), Reply::Json, 200, &[400, 401, 403, 409, 500, 503])
+}
+
+/// `POST /api/audio/recording/:recordingID/stop` (`recording.stop`)
+pub fn audio_recording_stop(input: &AudioRecordingStopInput) -> Call<bytes::Bytes> {
+    let mut call = Call::new("POST", String::new(), Reply::Binary, 200, &[400, 401, 403, 409, 500, 503]);
+    call.path = format!("/api/audio/recording/{}/stop", call.param(&input.recording_id));
+    call
+}
+
+/// `POST /api/audio/recording/:recordingID/release` (`recording.release`)
+pub fn audio_recording_release(input: &AudioRecordingReleaseInput) -> Call<()> {
+    let mut call = Call::new("POST", String::new(), Reply::Empty, 204, &[400, 401, 403, 409, 500, 503]);
+    call.path = format!("/api/audio/recording/{}/release", call.param(&input.recording_id));
+    call
+}
+
+/// `GET /api/audio/recording/status` (`recording.status`)
+pub fn audio_recording_status() -> Call<AudioRecordingStatusOutput> {
+    Call::new("GET", "/api/audio/recording/status".to_owned(), Reply::Json, 200, &[400])
+}
+
+/// `POST /api/audio/transcriptions/:sessionID` (`transcriptions`)
+pub fn audio_transcriptions(input: &AudioTranscriptionsInput) -> Call<AudioTranscriptionsOutput> {
+    let mut call = Call::new("POST", String::new(), Reply::Data, 200, &[400, 401, 403, 404, 409, 500, 503]);
+    call.path = format!("/api/audio/transcriptions/{}", call.param(&input.session_id));
+    call.bytes(input.payload.clone());
     call
 }
 
@@ -2669,6 +2979,7 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
         "server.connect" => Some((|| {
             Ok(server_connect(&ServerConnectInput { code: field(input, "code")?, name: field(input, "name")? }).cast())
         })()),
+        "server.myTodoProjects" => Some((|| Ok(server_my_todo_projects().cast()))()),
         "location.get" => {
             Some((|| Ok(location_get(&LocationGetInput { location: field(input, "location")? }).cast()))())
         }
@@ -3032,6 +3343,13 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
             })
             .cast())
         })()),
+        "experimental.session.stopPrompt" => Some((|| {
+            Ok(experimental_session_stop_prompt(&ExperimentalSessionStopPromptInput {
+                session_id: field(input, "sessionID")?,
+                inbox_id: field(input, "inboxID")?,
+            })
+            .cast())
+        })()),
         "experimental.session.instructions.entry.list" => Some((|| {
             Ok(experimental_session_instructions_entry_list(&ExperimentalSessionInstructionsEntryListInput {
                 session_id: field(input, "sessionID")?,
@@ -3093,6 +3411,8 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
                 n: field(input, "n")?,
                 aspect: field(input, "aspect")?,
                 resolution: field(input, "resolution")?,
+                provider_options: field(input, "providerOptions")?,
+                mask: field(input, "mask")?,
             })
             .cast())
         })()),
@@ -3355,6 +3675,7 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
                 project_id: field(input, "projectID")?,
                 canonical: field(input, "canonical")?,
                 name: field(input, "name")?,
+                my_todo: field(input, "myTodo")?,
                 icon: field(input, "icon")?,
                 commands: field(input, "commands")?,
             })
@@ -3410,6 +3731,10 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
             })
             .cast())
         })()),
+        "file.archive" => Some((|| {
+            Ok(file_archive(&FileArchiveInput { location: field(input, "location")?, path: field(input, "path")? })
+                .cast())
+        })()),
         "file.read" => Some((|| {
             Ok(file_read(&FileReadInput { location: field(input, "location")?, path: field(input, "path")? }).cast())
         })()),
@@ -3444,6 +3769,13 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
             Some((|| Ok(command_list(&CommandListInput { location: field(input, "location")? }).cast()))())
         }
         "skill.list" => Some((|| Ok(skill_list(&SkillListInput { location: field(input, "location")? }).cast()))()),
+        "experimental.skill.forAgent" => Some((|| {
+            Ok(experimental_skill_for_agent(&ExperimentalSkillForAgentInput {
+                agent_id: field(input, "agentID")?,
+                location: field(input, "location")?,
+            })
+            .cast())
+        })()),
         "experimental.skill.file" => Some((|| {
             Ok(experimental_skill_file(&ExperimentalSkillFileInput {
                 skill_id: field(input, "skillID")?,
@@ -3778,6 +4110,10 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
         "experimental.device.file.list" => Some((|| {
             Ok(experimental_device_file_list(&ExperimentalDeviceFileListInput { path: field(input, "path")? }).cast())
         })()),
+        "experimental.job.link" => Some((|| {
+            Ok(experimental_job_link(&ExperimentalJobLinkInput { child_session_id: field(input, "childSessionID")? })
+                .cast())
+        })()),
         "experimental.job.list" => Some((|| {
             Ok(experimental_job_list(&ExperimentalJobListInput {
                 session_id: field(input, "sessionID")?,
@@ -3967,6 +4303,113 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
                 ),
             )
         }
+        "experimental.debug.agent.tools" => Some((|| {
+            Ok(experimental_debug_agent_tools(&ExperimentalDebugAgentToolsInput {
+                agent_id: field(input, "agentID")?,
+                location: field(input, "location")?,
+            })
+            .cast())
+        })()),
+        "experimental.debug.agent.executeTool" => Some((|| {
+            Ok(experimental_debug_agent_execute_tool(&ExperimentalDebugAgentExecuteToolInput {
+                agent_id: field(input, "agentID")?,
+                tool_id: field(input, "toolID")?,
+                location: field(input, "location")?,
+                payload: field(input, "payload")?,
+            })
+            .cast())
+        })()),
+        "experimental.nexus.run" => Some((|| {
+            Ok(experimental_nexus_run(&ExperimentalNexusRunInput {
+                key: field(input, "key")?,
+                prompt: field(input, "prompt")?,
+                workspace: field(input, "workspace")?,
+                model: field(input, "model")?,
+                runner: field(input, "runner")?,
+                agent: field(input, "agent")?,
+                instructions: field(input, "instructions")?,
+                directory: field(input, "directory")?,
+                attachments: field(input, "attachments")?,
+                code_mode: field(input, "code_mode")?,
+                timeout_ms: field(input, "timeout_ms")?,
+                until: field(input, "until")?,
+            })
+            .cast())
+        })()),
+        "experimental.nexus.extensions" => Some((|| Ok(experimental_nexus_extensions().cast()))()),
+        "experimental.nexus.configureExtension" => Some((|| {
+            Ok(experimental_nexus_configure_extension(&ExperimentalNexusConfigureExtensionInput {
+                id: field(input, "id")?,
+                enabled: field(input, "enabled")?,
+                operations: field(input, "operations")?,
+            })
+            .cast())
+        })()),
+        "experimental.nexus.status" => Some((|| Ok(experimental_nexus_status().cast()))()),
+        "experimental.nexus.pair" => Some((|| {
+            Ok(experimental_nexus_pair(&ExperimentalNexusPairInput {
+                origin: field(input, "origin")?,
+                model: field(input, "model")?,
+                workspace: field(input, "workspace")?,
+                directory: field(input, "directory")?,
+            })
+            .cast())
+        })()),
+        "experimental.nexus.disconnect" => Some((|| Ok(experimental_nexus_disconnect().cast()))()),
+        "experimental.nexus.login" => Some((|| Ok(experimental_nexus_login().cast()))()),
+        "experimental.nexus.account" => Some((|| Ok(experimental_nexus_account().cast()))()),
+        "experimental.nexus.logout" => Some((|| Ok(experimental_nexus_logout().cast()))()),
+        "experimental.nexus.operator" => Some((|| {
+            Ok(experimental_nexus_operator(&ExperimentalNexusOperatorInput {
+                workspace: field(input, "workspace")?,
+                conversation: field(input, "conversation")?,
+                runner: field(input, "runner")?,
+                receipt: field(input, "receipt")?,
+                operation: field(input, "operation")?,
+            })
+            .cast())
+        })()),
+        "experimental.nexus.manage" => Some((|| {
+            Ok(experimental_nexus_manage(&ExperimentalNexusManageInput {
+                x_nexus_origin: field(input, "x-nexus-origin")?,
+                x_nexus_member_token: field(input, "x-nexus-member-token")?,
+                payload: field(input, "payload")?,
+            })
+            .cast())
+        })()),
+        "experimental.nexus.catalog" => Some((|| {
+            Ok(experimental_nexus_catalog(&ExperimentalNexusCatalogInput {
+                kind: field(input, "kind")?,
+                after: field(input, "after")?,
+            })
+            .cast())
+        })()),
+        "experimental.nexus.runners" => Some((|| Ok(experimental_nexus_runners().cast()))()),
+        "experimental.nexus.modes" => Some((|| {
+            Ok(experimental_nexus_modes(&ExperimentalNexusModesInput {
+                workspace: field(input, "workspace")?,
+                conversation: field(input, "conversation")?,
+                patch: field(input, "patch")?,
+            })
+            .cast())
+        })()),
+        "experimental.nexus.grant" => Some((|| {
+            Ok(experimental_nexus_grant(&ExperimentalNexusGrantInput {
+                workspace: field(input, "workspace")?,
+                conversation: field(input, "conversation")?,
+                run: field(input, "run")?,
+                task: field(input, "task")?,
+            })
+            .cast())
+        })()),
+        "experimental.nexus.policy" => Some((|| {
+            Ok(experimental_nexus_policy(&ExperimentalNexusPolicyInput {
+                workspace: field(input, "workspace")?,
+                conversation: field(input, "conversation")?,
+                model: field(input, "model")?,
+            })
+            .cast())
+        })()),
         "experimental.migration.v1.status" => Some((|| Ok(experimental_migration_v1_status().cast()))()),
         "websearch.providers" => {
             Some((|| Ok(websearch_providers(&WebsearchProvidersInput { location: field(input, "location")? }).cast()))())
@@ -3987,14 +4430,28 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
         })()),
         "config.get" => Some((|| Ok(config_get(&ConfigGetInput { location: field(input, "location")? }).cast()))()),
         "config.shells" => Some((|| Ok(config_shells().cast()))()),
+        "config.global" => Some((|| Ok(config_global().cast()))()),
         "experimental.config.update" => Some((|| {
             Ok(experimental_config_update(&ExperimentalConfigUpdateInput {
+                location: field(input, "location")?,
+                target: field(input, "target")?,
+                experimental: field(input, "experimental")?,
                 shell: field(input, "shell")?,
                 agents: field(input, "agents")?,
-                experimental: field(input, "experimental")?,
+                websearch: field(input, "websearch")?,
             })
             .cast())
         })()),
+        "audio.recording.start" => Some((|| Ok(audio_recording_start().cast()))()),
+        "audio.recording.stop" => Some((|| {
+            Ok(audio_recording_stop(&AudioRecordingStopInput { recording_id: field(input, "recordingID")? }).cast())
+        })()),
+        "audio.recording.release" => Some((|| {
+            Ok(audio_recording_release(&AudioRecordingReleaseInput { recording_id: field(input, "recordingID")? })
+                .cast())
+        })()),
+        "audio.recording.status" => Some((|| Ok(audio_recording_status().cast()))()),
+        "audio.transcriptions" => Some(Err("a byte body".to_owned())),
         _ => None,
     }
 }

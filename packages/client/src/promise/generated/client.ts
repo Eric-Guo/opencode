@@ -3,6 +3,7 @@ import type {
   ServerPairOutput,
   ServerConnectInput,
   ServerConnectOutput,
+  ServerMyTodoProjectsOutput,
   LocationGetInput,
   LocationGetOutput,
   LocationReloadOutput,
@@ -109,6 +110,8 @@ import type {
   ExperimentalSessionContextRawOutput,
   ExperimentalSessionAssetInput,
   ExperimentalSessionAssetOutput,
+  ExperimentalSessionStopPromptInput,
+  ExperimentalSessionStopPromptOutput,
   ExperimentalSessionInstructionsEntryListInput,
   ExperimentalSessionInstructionsEntryListOutput,
   ExperimentalSessionInstructionsEntryPutInput,
@@ -217,6 +220,8 @@ import type {
   PermissionGetOutput,
   PermissionReplyInput,
   PermissionReplyOutput,
+  FileArchiveInput,
+  FileArchiveOutput,
   FileReadInput,
   FileReadOutput,
   FileListInput,
@@ -233,6 +238,8 @@ import type {
   CommandListOutput,
   SkillListInput,
   SkillListOutput,
+  ExperimentalSkillForAgentInput,
+  ExperimentalSkillForAgentOutput,
   ExperimentalSkillFileInput,
   ExperimentalSkillFileOutput,
   RpcCallInput,
@@ -336,6 +343,8 @@ import type {
   ExperimentalDeviceFileReadOutput,
   ExperimentalDeviceFileListInput,
   ExperimentalDeviceFileListOutput,
+  ExperimentalJobLinkInput,
+  ExperimentalJobLinkOutput,
   ExperimentalJobListInput,
   ExperimentalJobListOutput,
   ExperimentalJobCancelInput,
@@ -403,6 +412,35 @@ import type {
   DebugLocationListOutput,
   DebugLocationEvictInput,
   DebugLocationEvictOutput,
+  ExperimentalDebugAgentToolsInput,
+  ExperimentalDebugAgentToolsOutput,
+  ExperimentalDebugAgentExecuteToolInput,
+  ExperimentalDebugAgentExecuteToolOutput,
+  ExperimentalNexusRunInput,
+  ExperimentalNexusRunOutput,
+  ExperimentalNexusExtensionsOutput,
+  ExperimentalNexusConfigureExtensionInput,
+  ExperimentalNexusConfigureExtensionOutput,
+  ExperimentalNexusStatusOutput,
+  ExperimentalNexusPairInput,
+  ExperimentalNexusPairOutput,
+  ExperimentalNexusDisconnectOutput,
+  ExperimentalNexusLoginOutput,
+  ExperimentalNexusAccountOutput,
+  ExperimentalNexusLogoutOutput,
+  ExperimentalNexusOperatorInput,
+  ExperimentalNexusOperatorOutput,
+  ExperimentalNexusManageInput,
+  ExperimentalNexusManageOutput,
+  ExperimentalNexusCatalogInput,
+  ExperimentalNexusCatalogOutput,
+  ExperimentalNexusRunnersOutput,
+  ExperimentalNexusModesInput,
+  ExperimentalNexusModesOutput,
+  ExperimentalNexusGrantInput,
+  ExperimentalNexusGrantOutput,
+  ExperimentalNexusPolicyInput,
+  ExperimentalNexusPolicyOutput,
   ExperimentalMigrationV1StatusOutput,
   WebsearchProvidersInput,
   WebsearchProvidersOutput,
@@ -415,8 +453,17 @@ import type {
   ConfigGetInput,
   ConfigGetOutput,
   ConfigShellsOutput,
+  ConfigGlobalOutput,
   ExperimentalConfigUpdateInput,
   ExperimentalConfigUpdateOutput,
+  AudioRecordingStartOutput,
+  AudioRecordingStopInput,
+  AudioRecordingStopOutput,
+  AudioRecordingReleaseInput,
+  AudioRecordingReleaseOutput,
+  AudioRecordingStatusOutput,
+  AudioTranscriptionsInput,
+  AudioTranscriptionsOutput,
 } from "./types.js"
 import { ClientError } from "./client-error.js"
 
@@ -433,18 +480,18 @@ export interface RequestOptions {
   readonly onActivity?: () => void
 }
 
-interface RequestDescriptor {
+type RequestDescriptor = {
   readonly method: string
   readonly path: string
   readonly query?: Record<string, unknown>
   readonly headers?: Record<string, unknown>
   readonly body?: unknown
-  readonly binaryBody?: true
-  readonly successStatus: number
   readonly declaredStatuses: ReadonlyArray<number>
   readonly empty: boolean
   readonly binary?: true
-}
+  readonly binaryBody?: true
+  readonly contentType?: string
+} & ({ readonly successStatus: number } | { readonly successStatuses: ReadonlyArray<number> })
 
 const maxSseEventBytes = 16 * 1024 * 1024
 
@@ -463,7 +510,10 @@ export function make(options: ClientOptions) {
     }
     for (const [key, value] of new Headers(requestOptions?.headers)) headers.set(key, value)
     if (descriptor.body !== undefined && !headers.has("content-type"))
-      headers.set("content-type", descriptor.binaryBody ? "application/octet-stream" : "application/json")
+      headers.set(
+        "content-type",
+        descriptor.binaryBody ? (descriptor.contentType ?? "application/octet-stream") : "application/json",
+      )
     return {
       url,
       init: {
@@ -498,9 +548,14 @@ export function make(options: ClientOptions) {
     throw new ClientError("UnexpectedStatus", { cause: { status: response.status }, detail: String(response.status) })
   }
 
+  const success = (response: Response, descriptor: RequestDescriptor) =>
+    "successStatus" in descriptor
+      ? response.status === descriptor.successStatus
+      : descriptor.successStatuses.includes(response.status)
+
   const request = async <A>(descriptor: RequestDescriptor, requestOptions?: RequestOptions): Promise<A> => {
     const response = await execute(descriptor, requestOptions)
-    if (response.status !== descriptor.successStatus) return responseError(response, descriptor)
+    if (!success(response, descriptor)) return responseError(response, descriptor)
     if (descriptor.binary) return new Uint8Array(await response.arrayBuffer()) as A
     if (descriptor.empty) {
       try {
@@ -514,7 +569,7 @@ export function make(options: ClientOptions) {
   const sse = <A>(descriptor: RequestDescriptor, requestOptions?: RequestOptions): AsyncIterable<A> => ({
     async *[Symbol.asyncIterator]() {
       const response = await execute(descriptor, requestOptions)
-      if (response.status !== descriptor.successStatus) await responseError(response, descriptor)
+      if (!success(response, descriptor)) await responseError(response, descriptor)
       if (!isContentType(response, "text/event-stream")) {
         try {
           await response.body?.cancel()
@@ -589,6 +644,17 @@ export function make(options: ClientOptions) {
             query: { name: input["name"] },
             successStatus: 200,
             declaredStatuses: [400, 401, 403],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      myTodoProjects: (requestOptions?: RequestOptions) =>
+        request<ServerMyTodoProjectsOutput>(
+          {
+            method: "GET",
+            path: `/api/server/my-todo/projects`,
+            successStatus: 200,
+            declaredStatuses: [400, 401, 503],
             empty: false,
           },
           requestOptions,
@@ -862,6 +928,17 @@ export function make(options: ClientOptions) {
             },
             requestOptions,
           ),
+        stopPrompt: (input: ExperimentalSessionStopPromptInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalSessionStopPromptOutput>(
+            {
+              method: "POST",
+              path: `/api/experimental/session/${encodeURIComponent(input.sessionID)}/inbox/${encodeURIComponent(input.inboxID)}/stop`,
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ),
         instructions: {
           entry: {
             list: (input: ExperimentalSessionInstructionsEntryListInput, requestOptions?: RequestOptions) =>
@@ -941,6 +1018,8 @@ export function make(options: ClientOptions) {
                 n: input["n"],
                 aspect: input["aspect"],
                 resolution: input["resolution"],
+                providerOptions: input["providerOptions"],
+                mask: input["mask"],
               },
               successStatus: 200,
               declaredStatuses: [400, 401, 404, 422, 502, 503],
@@ -1184,6 +1263,7 @@ export function make(options: ClientOptions) {
               declaredStatuses: [400, 401, 404, 503],
               empty: false,
               binaryBody: true,
+              contentType: "application/octet-stream",
             },
             requestOptions,
           ),
@@ -1215,6 +1295,18 @@ export function make(options: ClientOptions) {
           ),
       },
       skill: {
+        forAgent: (input: ExperimentalSkillForAgentInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalSkillForAgentOutput>(
+            {
+              method: "GET",
+              path: `/api/experimental/skill/agent/${encodeURIComponent(input.agentID)}`,
+              query: { location: input["location"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ),
         file: (input: ExperimentalSkillFileInput, requestOptions?: RequestOptions) =>
           request<ExperimentalSkillFileOutput>(
             {
@@ -1395,6 +1487,7 @@ export function make(options: ClientOptions) {
               declaredStatuses: [400, 401, 404, 503],
               empty: false,
               binaryBody: true,
+              contentType: "application/octet-stream",
             },
             requestOptions,
           ).then((value) => value.data),
@@ -1816,6 +1909,17 @@ export function make(options: ClientOptions) {
           ).then((value) => value.data),
       },
       job: {
+        link: (input: ExperimentalJobLinkInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalJobLinkOutput }>(
+            {
+              method: "GET",
+              path: `/api/experimental/job/link/${encodeURIComponent(input.childSessionID)}`,
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
         list: (input?: ExperimentalJobListInput, requestOptions?: RequestOptions) =>
           request<{ readonly data: ExperimentalJobListOutput }>(
             {
@@ -2028,6 +2132,258 @@ export function make(options: ClientOptions) {
             requestOptions,
           ),
       },
+      debug: {
+        agent: {
+          tools: (input: ExperimentalDebugAgentToolsInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalDebugAgentToolsOutput>(
+              {
+                method: "GET",
+                path: `/api/experimental/debug/agent/${encodeURIComponent(input.agentID)}/tool`,
+                query: { location: input["location"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 404],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          executeTool: (input: ExperimentalDebugAgentExecuteToolInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalDebugAgentExecuteToolOutput>(
+              {
+                method: "POST",
+                path: `/api/experimental/debug/agent/${encodeURIComponent(input.agentID)}/tool/${encodeURIComponent(input.toolID)}`,
+                query: { location: input["location"] },
+                body: input["payload"],
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403, 404],
+                empty: false,
+              },
+              requestOptions,
+            ),
+        },
+      },
+      nexus: {
+        run: (
+          input: ExperimentalNexusRunInput,
+          requestOptions?: RequestOptions,
+        ): AsyncIterable<ExperimentalNexusRunOutput> =>
+          sse<ExperimentalNexusRunOutput>(
+            {
+              method: "POST",
+              path: `/api/experimental/nexus/run`,
+              body: {
+                key: input["key"],
+                prompt: input["prompt"],
+                workspace: input["workspace"],
+                model: input["model"],
+                runner: input["runner"],
+                agent: input["agent"],
+                instructions: input["instructions"],
+                directory: input["directory"],
+                attachments: input["attachments"],
+                code_mode: input["code_mode"],
+                timeout_ms: input["timeout_ms"],
+                until: input["until"],
+              },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 403, 503],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        extensions: (requestOptions?: RequestOptions) =>
+          request<ExperimentalNexusExtensionsOutput>(
+            {
+              method: "GET",
+              path: `/api/experimental/nexus/extensions`,
+              successStatus: 200,
+              declaredStatuses: [400, 401, 403, 503],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        configureExtension: (input: ExperimentalNexusConfigureExtensionInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalNexusConfigureExtensionOutput>(
+            {
+              method: "PATCH",
+              path: `/api/experimental/nexus/extensions/configuration`,
+              body: { id: input["id"], enabled: input["enabled"], operations: input["operations"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 403, 503],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        status: (requestOptions?: RequestOptions) =>
+          request<ExperimentalNexusStatusOutput>(
+            {
+              method: "GET",
+              path: `/api/experimental/nexus/status`,
+              successStatus: 200,
+              declaredStatuses: [400, 401, 403, 503],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        pair: (input: ExperimentalNexusPairInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalNexusPairOutput>(
+            {
+              method: "POST",
+              path: `/api/experimental/nexus/pair`,
+              body: {
+                origin: input["origin"],
+                model: input["model"],
+                workspace: input["workspace"],
+                directory: input["directory"],
+              },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 403, 503],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        disconnect: (requestOptions?: RequestOptions) =>
+          request<ExperimentalNexusDisconnectOutput>(
+            {
+              method: "POST",
+              path: `/api/experimental/nexus/disconnect`,
+              successStatus: 200,
+              declaredStatuses: [400, 401, 403, 503],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        login: (requestOptions?: RequestOptions) =>
+          request<ExperimentalNexusLoginOutput>(
+            {
+              method: "POST",
+              path: `/api/experimental/nexus/login`,
+              successStatus: 200,
+              declaredStatuses: [400, 401, 403, 503],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        account: (requestOptions?: RequestOptions) =>
+          request<ExperimentalNexusAccountOutput>(
+            {
+              method: "GET",
+              path: `/api/experimental/nexus/account`,
+              successStatus: 200,
+              declaredStatuses: [400, 401, 403, 503],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        logout: (requestOptions?: RequestOptions) =>
+          request<ExperimentalNexusLogoutOutput>(
+            {
+              method: "POST",
+              path: `/api/experimental/nexus/logout`,
+              successStatus: 200,
+              declaredStatuses: [400, 401, 403, 503],
+              empty: true,
+            },
+            requestOptions,
+          ),
+        operator: (input: ExperimentalNexusOperatorInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalNexusOperatorOutput>(
+            {
+              method: "POST",
+              path: `/api/experimental/nexus/operator`,
+              body: {
+                workspace: input["workspace"],
+                conversation: input["conversation"],
+                runner: input["runner"],
+                receipt: input["receipt"],
+                operation: input["operation"],
+              },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 403, 503],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        manage: (input: ExperimentalNexusManageInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalNexusManageOutput>(
+            {
+              method: "POST",
+              path: `/api/experimental/nexus/manage`,
+              headers: {
+                "x-nexus-origin": input["x-nexus-origin"],
+                "x-nexus-member-token": input["x-nexus-member-token"],
+              },
+              body: input["payload"],
+              successStatus: 200,
+              declaredStatuses: [400, 401, 403, 409, 503],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        catalog: (input: ExperimentalNexusCatalogInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalNexusCatalogOutput>(
+            {
+              method: "GET",
+              path: `/api/experimental/nexus/catalog`,
+              query: { kind: input["kind"], after: input["after"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 403, 503],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        runners: (requestOptions?: RequestOptions) =>
+          request<ExperimentalNexusRunnersOutput>(
+            {
+              method: "GET",
+              path: `/api/experimental/nexus/runners`,
+              successStatus: 200,
+              declaredStatuses: [400, 401, 403, 503],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        modes: (input: ExperimentalNexusModesInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalNexusModesOutput>(
+            {
+              method: "POST",
+              path: `/api/experimental/nexus/modes`,
+              body: { workspace: input["workspace"], conversation: input["conversation"], patch: input["patch"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 403, 503],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        grant: (input: ExperimentalNexusGrantInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalNexusGrantOutput>(
+            {
+              method: "POST",
+              path: `/api/experimental/nexus/grant`,
+              body: {
+                workspace: input["workspace"],
+                conversation: input["conversation"],
+                run: input["run"],
+                task: input["task"],
+              },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 403, 503],
+              empty: true,
+            },
+            requestOptions,
+          ),
+        policy: (input: ExperimentalNexusPolicyInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalNexusPolicyOutput>(
+            {
+              method: "POST",
+              path: `/api/experimental/nexus/policy`,
+              body: { workspace: input["workspace"], conversation: input["conversation"], model: input["model"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 403, 503],
+              empty: false,
+            },
+            requestOptions,
+          ),
+      },
       migration: {
         v1: {
           status: (requestOptions?: RequestOptions) =>
@@ -2077,7 +2433,13 @@ export function make(options: ClientOptions) {
             {
               method: "PATCH",
               path: `/api/experimental/config`,
-              body: { shell: input?.["shell"], agents: input?.["agents"], experimental: input?.["experimental"] },
+              query: { location: input?.["location"], target: input?.["target"] },
+              body: {
+                experimental: input?.["experimental"],
+                shell: input?.["shell"],
+                agents: input?.["agents"],
+                websearch: input?.["websearch"],
+              },
               successStatus: 204,
               declaredStatuses: [400, 401, 404],
               empty: true,
@@ -2858,6 +3220,7 @@ export function make(options: ClientOptions) {
             body: {
               canonical: input["canonical"],
               name: input["name"],
+              myTodo: input["myTodo"],
               icon: input["icon"],
               commands: input["commands"],
             },
@@ -2990,6 +3353,18 @@ export function make(options: ClientOptions) {
         ),
     },
     file: {
+      archive: (input: FileArchiveInput, requestOptions?: RequestOptions) =>
+        request<FileArchiveOutput>(
+          {
+            method: "GET",
+            path: `/api/fs/archive`,
+            query: { location: input["location"], path: input["path"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 403, 404, 503],
+            empty: false,
+          },
+          requestOptions,
+        ),
       read: (input: FileReadInput, requestOptions?: RequestOptions) =>
         request<FileReadOutput>(
           {
@@ -3480,6 +3855,80 @@ export function make(options: ClientOptions) {
           },
           requestOptions,
         ),
+      global: (requestOptions?: RequestOptions) =>
+        request<ConfigGlobalOutput>(
+          {
+            method: "GET",
+            path: `/global/config`,
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+    },
+    audio: {
+      recording: {
+        start: (requestOptions?: RequestOptions) =>
+          request<AudioRecordingStartOutput>(
+            {
+              method: "POST",
+              path: `/api/audio/recording/start`,
+              successStatuses: [200, 201],
+              declaredStatuses: [400, 401, 403, 409, 500, 503],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        stop: (input: AudioRecordingStopInput, requestOptions?: RequestOptions) =>
+          request<AudioRecordingStopOutput>(
+            {
+              method: "POST",
+              path: `/api/audio/recording/${encodeURIComponent(input.recordingID)}/stop`,
+              successStatus: 200,
+              declaredStatuses: [400, 401, 403, 409, 500, 503],
+              empty: false,
+              binary: true,
+            },
+            requestOptions,
+          ),
+        release: (input: AudioRecordingReleaseInput, requestOptions?: RequestOptions) =>
+          request<AudioRecordingReleaseOutput>(
+            {
+              method: "POST",
+              path: `/api/audio/recording/${encodeURIComponent(input.recordingID)}/release`,
+              successStatus: 204,
+              declaredStatuses: [400, 401, 403, 409, 500, 503],
+              empty: true,
+            },
+            requestOptions,
+          ),
+        status: (requestOptions?: RequestOptions) =>
+          request<AudioRecordingStatusOutput>(
+            {
+              method: "GET",
+              path: `/api/audio/recording/status`,
+              successStatus: 200,
+              declaredStatuses: [400],
+              empty: false,
+            },
+            requestOptions,
+          ),
+      },
+      transcriptions: (input: AudioTranscriptionsInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: AudioTranscriptionsOutput }>(
+          {
+            method: "POST",
+            path: `/api/audio/transcriptions/${encodeURIComponent(input.sessionID)}`,
+            body: input["payload"],
+            successStatus: 200,
+            declaredStatuses: [400, 401, 403, 404, 409, 500, 503],
+            empty: false,
+            binaryBody: true,
+            contentType: "audio/mpeg",
+          },
+          requestOptions,
+        ).then((value) => value.data),
     },
   }
   return {
@@ -3559,6 +4008,41 @@ export function make(options: ClientOptions) {
       watch: client.experimental.file.watch,
       /** @deprecated Use `client.experimental.file.unwatch`. Removed in the next minor. */
       unwatch: client.experimental.file.unwatch,
+    },
+    /** @deprecated Use `client.experimental.nexus`. Removed in the next minor. */
+    nexus: {
+      /** @deprecated Use `client.experimental.nexus.run`. Removed in the next minor. */
+      run: client.experimental.nexus.run,
+      /** @deprecated Use `client.experimental.nexus.extensions`. Removed in the next minor. */
+      extensions: client.experimental.nexus.extensions,
+      /** @deprecated Use `client.experimental.nexus.configureExtension`. Removed in the next minor. */
+      configureExtension: client.experimental.nexus.configureExtension,
+      /** @deprecated Use `client.experimental.nexus.status`. Removed in the next minor. */
+      status: client.experimental.nexus.status,
+      /** @deprecated Use `client.experimental.nexus.pair`. Removed in the next minor. */
+      pair: client.experimental.nexus.pair,
+      /** @deprecated Use `client.experimental.nexus.disconnect`. Removed in the next minor. */
+      disconnect: client.experimental.nexus.disconnect,
+      /** @deprecated Use `client.experimental.nexus.login`. Removed in the next minor. */
+      login: client.experimental.nexus.login,
+      /** @deprecated Use `client.experimental.nexus.account`. Removed in the next minor. */
+      account: client.experimental.nexus.account,
+      /** @deprecated Use `client.experimental.nexus.logout`. Removed in the next minor. */
+      logout: client.experimental.nexus.logout,
+      /** @deprecated Use `client.experimental.nexus.operator`. Removed in the next minor. */
+      operator: client.experimental.nexus.operator,
+      /** @deprecated Use `client.experimental.nexus.manage`. Removed in the next minor. */
+      manage: client.experimental.nexus.manage,
+      /** @deprecated Use `client.experimental.nexus.catalog`. Removed in the next minor. */
+      catalog: client.experimental.nexus.catalog,
+      /** @deprecated Use `client.experimental.nexus.runners`. Removed in the next minor. */
+      runners: client.experimental.nexus.runners,
+      /** @deprecated Use `client.experimental.nexus.modes`. Removed in the next minor. */
+      modes: client.experimental.nexus.modes,
+      /** @deprecated Use `client.experimental.nexus.grant`. Removed in the next minor. */
+      grant: client.experimental.nexus.grant,
+      /** @deprecated Use `client.experimental.nexus.policy`. Removed in the next minor. */
+      policy: client.experimental.nexus.policy,
     },
     /** @deprecated Use `client.experimental.migration`. Removed in the next minor. */
     migration: {

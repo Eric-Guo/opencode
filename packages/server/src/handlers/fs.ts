@@ -26,6 +26,7 @@ export const FileSystemHandler = HttpApiBuilder.group(Api, "server.fs", (handler
               Effect.catchTags({
                 "FileSystem.NotFoundError": (error) =>
                   Effect.fail(new FileNotFoundError({ path: error.path, message: `File not found: ${error.path}` })),
+                "FileSystem.AccessDeniedError": (error) => Effect.fail(new ForbiddenError({ message: error.message })),
                 "FileSystem.UnavailableError": (error) => Effect.fail(serviceUnavailable(error)),
               }),
             )
