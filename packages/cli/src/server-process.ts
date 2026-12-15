@@ -108,6 +108,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           hostname,
           port,
           cors: options.cors ?? config.cors,
+          audio: { allowRemote: options.allowRemoteAudio },
           password,
           pty: { handoff },
           simulation: truthy(process.env.OPENCODE_SIMULATE),
