@@ -75,6 +75,7 @@ const MEDIA_ONLY_PROVIDERS: &[&str] = &[
     "DEEPGRAM",
     "ELEVENLABS",
     "TYPESAFE_AI",
+    "VIPAI",
     "VOLCENGINE",
 ];
 
