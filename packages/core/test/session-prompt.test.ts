@@ -1,4 +1,4 @@
-import { describe, expect } from "bun:test"
+import { afterAll, describe, expect } from "bun:test"
 import type { FileSystem } from "@opencode/core/filesystem"
 import { DateTime, Effect, Fiber, Layer, Schema, Stream } from "effect"
 import path from "path"
@@ -34,11 +34,12 @@ import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { makeLocationServiceMap } from "./fixture/location-service-map"
 import type { LocationServices } from "@opencode/core/location-services"
 import { Image } from "@opencode/core/image"
+import { Mcp } from "@opencode/core/mcp/index"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { Snapshot } from "@opencode/core/snapshot"
 import { Skill } from "@opencode/core/skill"
-import { tmpdirScoped } from "./fixture/tmpdir"
+import { tmpdir, tmpdirScoped } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
 import { Config } from "@opencode/core/config"
 import { Flag } from "@opencode/core/flag"
@@ -47,6 +48,10 @@ import { ConfigExperimental } from "@opencode/schema/config/experimental"
 import { SessionStored } from "@opencode/core/session/stored"
 import { SessionTransfer } from "@opencode/core/session/transfer"
 import { PromptInput } from "@opencode/schema/prompt-input"
+
+const directory = await tmpdir("opencode-session-prompt-")
+afterAll(() => directory[Symbol.asyncDispose]())
+const projectDirectory = AbsolutePath.make(path.join(directory.path, "project"))
 
 const executionCalls: Session.ID[] = []
 const interruptCalls: Session.ID[] = []
@@ -121,6 +126,34 @@ const locations = makeGlobalNode({
               restore: () => Effect.void,
             }),
             Layer.mock(Plugin.Service, { awaitActivation: Effect.void }),
+            Layer.mock(Mcp.Service, {
+              resourceCatalog: () =>
+                Effect.succeed({
+                  resources: [
+                    {
+                      server: "cybros",
+                      name: "year_report_history",
+                      uri: "http://localhost:3000/report/year_report_history?view_orgcode_sum=true",
+                      description: "Aggregated group operating history",
+                      mimeType: "application/json",
+                    },
+                  ],
+                  templates: [],
+                }),
+              readResource: (input) =>
+                Effect.succeed(
+                  input.server === "cybros" &&
+                    input.uri === "http://localhost:3000/report/year_report_history?view_orgcode_sum=true"
+                    ? {
+                        server: "cybros",
+                        uri: input.uri,
+                        contents: [
+                          { type: "text", uri: input.uri, text: '{"year":2025}', mimeType: "application/json" },
+                        ],
+                      }
+                    : undefined,
+                ),
+            }),
           ).pipe(Layer.fresh) as unknown as Layer.Layer<LocationServices, FileSystem.DirectoryNotFoundError>,
       )
     }),
@@ -158,7 +191,7 @@ const setup = Effect.gen(function* () {
   const { db } = yield* Database.Service
   yield* db
     .insert(ProjectTable)
-    .values({ id: Project.ID.global, worktree: AbsolutePath.make("/project"), sandboxes: [] })
+    .values({ id: Project.ID.global, worktree: projectDirectory, sandboxes: [] })
     .onConflictDoNothing()
     .run()
     .pipe(Effect.orDie)
@@ -168,7 +201,7 @@ const setup = Effect.gen(function* () {
       id: sessionID,
       project_id: Project.ID.global,
       slug: "test",
-      directory: "/project",
+      directory: projectDirectory,
       title: "test",
       version: "test",
     })
@@ -478,7 +511,7 @@ describe("Session.prompt", () => {
         Buffer.from(message.payload.files?.[0]?.data ?? "", "base64")
           .toString("utf8")
           .replace(/\r$/, ""),
-      ).toBe('import { describe, expect } from "bun:test"')
+      ).toBe('import { afterAll, describe, expect } from "bun:test"')
     }),
   )
 
@@ -504,6 +537,30 @@ describe("Session.prompt", () => {
       expect(Buffer.from(message.payload.files?.[0]?.data ?? "", "base64").toString("utf8")).toContain(
         "session-prompt.test.ts",
       )
+    }),
+  )
+
+  it.effect("materializes an MCP resource URI embedded in a file attachment", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* Session.Service
+      const uri = `${pathToFileURL(import.meta.dir).href}/http%3A//localhost%3A3000/report/year_report_history%3Fview_orgcode_sum%3Dtrue`
+
+      const message = yield* session.prompt({
+        sessionID,
+        text: "Inspect this report",
+        files: [{ uri, name: "year_report_history" }],
+        resume: false,
+      })
+
+      expect(message.payload.files).toEqual([
+        {
+          data: Buffer.from('{"year":2025}').toString("base64"),
+          mime: "text/plain",
+          source: { type: "uri", uri: "http://localhost:3000/report/year_report_history?view_orgcode_sum=true" },
+          name: "year_report_history",
+        },
+      ])
     }),
   )
 
@@ -1229,7 +1286,7 @@ describe("Session.prompt", () => {
           id: other,
           project_id: Project.ID.global,
           slug: "other",
-          directory: "/project",
+          directory: projectDirectory,
           title: "other",
           version: "test",
         })
