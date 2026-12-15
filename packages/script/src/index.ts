@@ -1,6 +1,7 @@
 import { $ } from "bun"
 import semver from "semver"
 import path from "path"
+import { resolveBuildBranch } from "./branch"
 
 const rootPkgPath = path.resolve(import.meta.dir, "../../../package.json")
 const rootPkg = await Bun.file(rootPkgPath).json()
@@ -21,12 +22,16 @@ const env = {
   OPENCODE_CHANNEL: process.env["OPENCODE_CHANNEL"],
   OPENCODE_VERSION: process.env["OPENCODE_VERSION"],
 }
-const CHANNEL = await (async () => {
+const checkoutBranch = (
+  await $`git branch --show-current`.cwd(path.dirname(rootPkgPath)).quiet().nothrow().text()
+).trim()
+// CI often checks out a detached commit; a tag build can supply its source branch explicitly.
+const branch = resolveBuildBranch(checkoutBranch)
+const CHANNEL = (() => {
   if (env.OPENCODE_CHANNEL) return env.OPENCODE_CHANNEL
   if (env.OPENCODE_VERSION && !env.OPENCODE_VERSION.startsWith("0.0.0-")) return "latest"
-  const branch = await $`git branch --show-current`.text().then((x) => x.trim())
-  if (!branch) return "detached"
-  const channel = branch.replace(/[^a-zA-Z0-9._-]/g, "-")
+  if (!checkoutBranch) return "detached"
+  const channel = checkoutBranch.replace(/[^a-zA-Z0-9._-]/g, "-")
   if (/^[a-zA-Z0-9]/.test(channel)) return channel
   return `branch-${channel}`
 })()
@@ -58,6 +63,7 @@ const team = [
 ]
 
 export const Script = {
+  branch,
   get channel() {
     return CHANNEL
   },

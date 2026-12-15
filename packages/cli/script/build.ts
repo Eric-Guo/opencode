@@ -12,6 +12,7 @@ import type { BunPlugin } from "bun"
 import pkg from "../package.json"
 import corePkg from "../../core/package.json"
 import { discoverPluginRuntimeSpecifiers, pluginRuntimeLoaderCode } from "@opencode/plugin/runtime-modules"
+import { ssoKey } from "./sso-key"
 import { buildAppArchive } from "./app-assets"
 import { verifyArtifact, verifySimulationGraph } from "./verify-artifact"
 import { resolveOpencodePty } from "./opencode-pty"
@@ -28,6 +29,7 @@ const outdir = path.resolve(
 if (outdir === dir) throw new Error("--outdir must not be the package directory")
 process.chdir(dir)
 
+const sigmaKey = ssoKey()
 await rm(outdir, { recursive: true, force: true })
 
 const singleFlag = process.argv.includes("--single")
@@ -341,6 +343,8 @@ export default loadBinding
       windows: {},
     },
     define: {
+      SIGMA_AES_128_ECB_KEY: JSON.stringify(sigmaKey),
+      OPENCODE_BUILD_BRANCH: JSON.stringify(Script.branch),
       OPENCODE_VERSION: `'${Script.version}'`,
       OPENCODE_CLI_NAME: "'opencode'",
       OPENCODE_CHANNEL: `'${Script.channel}'`,

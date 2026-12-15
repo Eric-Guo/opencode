@@ -10,14 +10,17 @@ import { Script } from "@opencode/script"
 import { embed } from "@opencode/script/highlights"
 import pkg from "../package.json"
 import { collectNodeAssets, copyNodeAssets, hashNodeAssets, seaAssetMap } from "./node-assets"
-import { appArchiveAsset, mainConfig } from "../vite.node.config"
+import { appArchiveAsset, mainConfig, nodePrelude } from "../vite.node.config"
 import { nodeExecArgv, nodeTarget, type NodeTarget } from "../src/node/target"
+import { collectFiles } from "./files"
+import { resolveRipgrep } from "./ripgrep"
+import { ssoKey } from "./sso-key"
 import { buildAppArchive } from "./app-assets"
 import { verifyArtifact } from "./verify-artifact"
 import { NativeArch } from "../../../script/native-arch"
 import { bundledModelsSnapshot, compiledModelsSnapshotModule } from "../../core/script/models-snapshot"
 
-const NODE_VERSION = "26.4.0"
+import { NODE_VERSION } from "./node-version"
 const dir = path.resolve(import.meta.dirname, "..")
 const outdir = path.resolve(
   dir,
@@ -32,6 +35,7 @@ const single = process.argv.includes("--single")
 const skipInstall = process.argv.includes("--skip-install")
 const skipWebUi = process.argv.includes("--skip-web-ui")
 const appArchiveOnly = process.argv.includes("--app-archive-only")
+const sigmaKey = appArchiveOnly ? undefined : ssoKey()
 const highlights = Script.preview ? undefined : embed(process.env.OPENCODE_RELEASE_NOTES)
 const requestedArchive = process.env.OPENCODE_APP_ARCHIVE
 const archivePath = requestedArchive ? path.resolve(dir, requestedArchive) : undefined
@@ -58,14 +62,16 @@ if (appArchiveOnly) {
   process.exit(0)
 }
 if (targets.length === 0) {
-  if (requested === "darwin-x64") throw new Error("Node 26.4 SEA does not support macOS x64")
+  if (requested === "darwin-x64") throw new Error("macOS x64 is not a supported Node SEA target")
   throw new Error(`Unknown Node target: ${requested}`)
 }
 if (!bundleOnly && targets.some((target) => target.platform === "darwin" && target.arch === "x64")) {
-  throw new Error("Node 26.4 SEA does not support macOS x64")
+  throw new Error("macOS x64 is not a supported Node SEA target")
 }
 const modelsSnapshot = compiledModelsSnapshotModule(await bundledModelsSnapshot())
-const appArchive = archivePath ? await Bun.file(archivePath).bytes() : await buildAppArchive(Script.channel, Script.version, { skipBuild: skipWebUi })
+const appArchive = archivePath
+  ? await Bun.file(archivePath).bytes()
+  : await buildAppArchive(Script.channel, Script.version, { skipBuild: skipWebUi })
 if (!bundleOnly) await rm(outdir, { recursive: true, force: true })
 const builder =
   !bundleOnly || targets.some((target) => target.platform === process.platform && target.arch === process.arch)
@@ -77,8 +83,9 @@ const builder =
 // bundle still builds and `--help` still runs, so only content assertions
 // catch it. Guards the models.dev snapshot and the prompt/tool description
 // text that ships inside the bundle.
-async function assertTextImportsInlined(bundlePath: string) {
-  const bundle = await readFile(bundlePath, "utf8")
+async function assertTextImportsInlined(root: string) {
+  const files = (await collectFiles(root)).filter((file) => file.endsWith(".mjs"))
+  const bundle = (await Promise.all(files.map((file) => readFile(path.join(root, file), "utf8")))).join("\n")
   const markers = [
     { marker: '"H4sI', source: "compiled models-dev snapshot" },
     { marker: "You are an AI agent running in OpenCode", source: "system prompt text" },
@@ -88,28 +95,40 @@ async function assertTextImportsInlined(bundlePath: string) {
   for (const { marker, source, forbidden } of markers) {
     const present = bundle.includes(marker)
     if (forbidden ? present : !present)
-      throw new Error(`${bundlePath}: ${source} — text imports are not inlined as content (marker ${marker})`)
+      throw new Error(`${root}: ${source} — text imports are not inlined as content (marker ${marker})`)
   }
 }
 
 for (const target of targets) {
   console.log(`building cli-node-${targetName(target)}`)
-  const assets = await collectNodeAssets(target)
+  const ripgrep = await resolveRipgrep({ os: target.platform, arch: target.arch })
+  const assets = await collectNodeAssets(target, ripgrep?.path)
   await rm("dist-node", { recursive: true, force: true })
-  const assetHash = await hashNodeAssets(assets)
   const input = {
     version: Script.version,
+    sigmaKey,
+    branch: Script.branch,
     channel: Script.channel,
     highlights,
     modelsSnapshot,
-    assetHash,
     target,
   }
   await copyNodeAssets(assets)
   await writeFile(path.join("dist-node", "assets", appArchiveAsset), appArchive)
   await build(mainConfig(input))
-  await assertTextImportsInlined("dist-node/opencode.mjs")
-  if (bundleOnly) await verifyArtifact("dist-node/opencode.mjs")
+  await assertTextImportsInlined("dist-node/assets/cli")
+  // SEA can only import builtins directly. A filesystem loader starts the split ESM graph.
+  await writeFile("dist-node/assets/cli/load.cjs", 'module.exports = import("./index.mjs")\n')
+  const packaged = await seaAssetMap()
+  const assetHash = await hashNodeAssets(Object.entries(packaged).map(([key, source]) => ({ key, source })))
+  await writeFile(
+    "dist-node/opencode.mjs",
+    `${nodePrelude({ ...input, assetHash })}\nawait require(__ocPath.join(__ocAssetRoot, "cli/load.cjs"))\n`,
+  )
+  if (bundleOnly) {
+    await verifyArtifact("dist-node/opencode.mjs")
+    await verifyArtifact("dist-node/assets")
+  }
 
   const host = target.platform === process.platform && target.arch === process.arch
   if (host) {
@@ -134,11 +153,12 @@ for (const target of targets) {
     useCodeCache: false,
     execArgv: nodeExecArgv,
     execArgvExtension: "none",
-    assets: await seaAssetMap(),
+    assets: packaged,
   }
   await writeFile("dist-node/sea.json", `${JSON.stringify(config, null, 2)}\n`)
   run(builder, ["--build-sea", "dist-node/sea.json"])
-  if (target.platform !== "win32") await chmod(output, 0o755)
+  if (target.platform === "win32") await finalizeWindowsSea(output, config.executable)
+  else await chmod(output, 0o755)
   await NativeArch.verify(output, target.arch)
   if (target.platform === "darwin" && process.platform === "darwin") run("codesign", ["--sign", "-", output])
   if (target.platform === "darwin" && process.platform !== "darwin") {
@@ -163,19 +183,45 @@ for (const target of targets) {
   if (host) await smoke(output)
 }
 
+// Node 26 SEA rebuilds the PE sections but leaves the input certificate directory
+// pointing into the new image. Only clear the copied header on our unsigned output.
+// Never truncate the file at the old offset, which is now part of the SEA payload.
+async function finalizeWindowsSea(output: string, source: string) {
+  const image = await readFile(output)
+  const header = image.readUInt32LE(60) + 24
+  if (image.readUInt16LE(header) !== 0x20b) throw new Error("Expected a PE32+ Node image")
+  const directory = header + 144
+  const offset = image.readUInt32LE(directory)
+  if (!offset) return
+  const original = await readFile(source)
+  const input = original.readUInt32LE(60) + 24 + 144
+  if (
+    original.readBigUInt64LE(input) !== image.readBigUInt64LE(directory) ||
+    offset + image.readUInt32LE(directory + 4) !== original.length ||
+    image.readBigUInt64LE(offset) !== 0n
+  )
+    throw new Error("Unexpected Windows SEA certificate directory")
+  image.writeBigUInt64LE(0n, directory)
+  image.writeUInt32LE(0, header + 64)
+  await writeFile(output, image)
+}
+
 async function resolveHostNode() {
   const candidates = [process.env.NODE_BIN, "node"].filter((item): item is string => Boolean(item))
   for (const candidate of candidates) {
     const result = spawnSync(
       candidate,
-      ["-p", "JSON.stringify({version:process.versions.node,path:process.execPath})"],
+      [
+        "-p",
+        "JSON.stringify({version:process.versions.node,path:process.execPath,sea:process.config.variables.single_executable_application})",
+      ],
       {
         encoding: "utf8",
       },
     )
     if (result.status !== 0) continue
-    const info = JSON.parse(result.stdout) as { version: string; path: string }
-    if (info.version === NODE_VERSION) return realpath(info.path)
+    const info = JSON.parse(result.stdout) as { version: string; path: string; sea: boolean }
+    if (info.version === NODE_VERSION && info.sea) return realpath(info.path)
   }
   return resolveTargetNode(nodeTarget(process.platform, process.arch))
 }

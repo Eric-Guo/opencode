@@ -6,7 +6,6 @@ import { getNodeAssets } from "@opentui/core/node-assets"
 import { attentionSoundAssets, type NodeTarget, photonWasmAsset } from "../src/node/target"
 import { collectFiles } from "./files"
 import { resolveOpencodePty } from "./opencode-pty"
-import { resolveRipgrep } from "./ripgrep"
 
 const dir = path.resolve(import.meta.dirname, "..")
 
@@ -19,15 +18,18 @@ export type NodeAsset = {
   readonly source: string
 }
 
-export async function collectNodeAssets(target: NodeTarget) {
+export async function collectNodeAssets(target: NodeTarget, ripgrep: string | undefined) {
   const opencodePty = await resolveOpencodePty({
     platform: target.platform,
     arch: target.arch,
     ...(target.platform === "linux" ? { libc: "glibc" as const } : {}),
   })
-  const ripgrep = await resolveRipgrep({ os: target.platform, arch: target.arch })
   const ptyEntry = fileURLToPath(import.meta.resolve(target.nodePtyPackage))
   const ptyRoot = path.resolve(path.dirname(ptyEntry), "..")
+  const audioRecorderRoot = path.resolve(
+    path.dirname(fileURLToPath(import.meta.resolve("@mixtint/audio-recorder-node"))),
+    "..",
+  )
   const assets: NodeAsset[] = [
     ...getNodeAssets({
       platform: target.platform,
@@ -46,7 +48,17 @@ export async function collectNodeAssets(target: NodeTarget) {
       source: path.resolve(dir, "../ui/src/assets/audio", path.basename(key)),
     })),
     ...(opencodePty && target.opencodePtyAsset ? [{ key: target.opencodePtyAsset, source: opencodePty.source }] : []),
-    ...(ripgrep ? [{ key: target.ripgrepAsset, source: ripgrep.path }] : []),
+    ...(ripgrep ? [{ key: target.ripgrepAsset, source: ripgrep }] : []),
+    {
+      key: target.audioRecorderAsset,
+      source: path.join(
+        audioRecorderRoot,
+        "vendor",
+        "audio-capture",
+        `${target.arch}-${target.platform}`,
+        "audio-capture.node",
+      ),
+    },
     ...(await collectFiles(ptyRoot))
       .filter((relative) => !relative.endsWith(".map") && !relative.endsWith(".pdb"))
       .map((relative) => ({
