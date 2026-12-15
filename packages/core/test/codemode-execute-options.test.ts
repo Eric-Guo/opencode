@@ -103,7 +103,7 @@ describe("execute timeout and background", () => {
       for (const full of [false, true]) {
         expect(tool(full).input).toBe(CodeModeTool.FullInput)
         expect(Object.keys(tool(full).input.fields)).toEqual(["code", "timeout", "background"])
-        expect(tool(full).description).toContain("Don't poll, sleep, or run it again.")
+        expect(tool(full).description).toContain("Avoid polling, sleeping, or rerunning the script.")
       }
       expect(tool(false).description).not.toContain("// @input:")
       expect(tool(true).description).toContain("// @input:")

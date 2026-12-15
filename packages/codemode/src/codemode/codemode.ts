@@ -187,6 +187,8 @@ export type Options<
   extensions?: Extensions
   /** Resource limits enforced on each execution. Time counts active time only, across every resume of a run. */
   limits?: ExecutionLimits
+  /** Observes each formatted console line synchronously, before result truncation. */
+  onConsole?: (line: string) => void
 }
 
 /** The Effect environment an execution needs: what the tools, unlisted resolver, and extensions' Effect globals require. */
@@ -219,6 +221,8 @@ const ToolCallSchema = Schema.Struct({ name: Schema.String })
 export const Success = Schema.Struct({
   ok: Schema.Literal(true),
   value: Schema.Json,
+  /** The program produced undefined; value remains null for JSON compatibility. */
+  valueAbsent: Schema.optionalKey(Schema.Literal(true)),
   warnings: Schema.optionalKey(Schema.Array(Diagnostic)),
   logs: Schema.optionalKey(Schema.Array(Schema.String)),
   truncated: Schema.optionalKey(Schema.Boolean),
@@ -370,6 +374,7 @@ export function make<
       hooks,
       limits,
       globalObject,
+      options.onConsole,
     )
     runtimes.set(key, made)
     return made
@@ -467,9 +472,11 @@ const makeLanguageRuntime = <R>(
   hooks: ToolRuntime.Hooks<R>,
   limits: ResolvedExecutionLimits,
   globalObject: boolean,
+  onConsole: Options["onConsole"],
 ): Language.Runtime<R> =>
   // The tools' and extensions' environment, which the language runtime can't infer through them.
   Language.make({
+    onConsole,
     globals: (run) => {
       if (globalObject) slot.run = run
       const binding: ToolRuntime.Binding<R> = { base: slot.table!, cells: new Map() }
