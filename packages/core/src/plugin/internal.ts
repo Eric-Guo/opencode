@@ -93,6 +93,7 @@ import { McpResourceTools } from "../tool/plugin/mcp-resource.js"
 import { OpenCodeTools } from "../tool/plugin/opencode.js"
 import { QuestionTool } from "../tool/plugin/question.js"
 import { HandoffTool } from "../tool/plugin/handoff.js"
+import { MeetingAudioTool } from "../tool/plugin/meeting-audio.js"
 import { ReadTool } from "../tool/plugin/read.js"
 import { ArtifactTools } from "../tool/plugin/artifact.js"
 import { AutomationTools } from "../tool/plugin/automation.js"
@@ -288,6 +289,7 @@ const pre = [
   QuestionTool.Plugin,
   HandoffTool.Plugin,
   ReadTool.Plugin,
+  MeetingAudioTool.Plugin,
   ArtifactTools.Plugin,
   AutomationTools.Plugin,
   CancelTool.Plugin,
