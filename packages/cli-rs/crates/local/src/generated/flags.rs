@@ -6,6 +6,7 @@ pub const FLAGS: &[&str] = &[
     "nexus_runtime",
     "media_blob",
     "session_asset",
+    "kimi_weekly_quota_retry",
     "artifacts",
     "console_watches",
     "model_promotions",
