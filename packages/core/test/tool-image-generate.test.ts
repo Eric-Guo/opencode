@@ -1,6 +1,7 @@
 import { describe, expect } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
+import { pathToFileURL } from "node:url"
 import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
 import { Generate } from "@opencode/core/generate"
@@ -275,7 +276,7 @@ describe("generate_image", () => {
       )
       // The notice carries the job ID from the start result, like shell notices.
       expect(yield* notice(result)).toBe(
-        `<background-result kind="image" id="${id}" state="completed">\nImage request finished. Saved image: ${file} (test/painter).\nUse the read tool on this path to view the image.\n</background-result>`,
+        `<background-result kind="image" id="${id}" state="completed">\nImage request finished. Saved image: ${file} (test/painter).\nUse the read tool on this path to view the image.\nActual pixel dimensions: ${file}: 1x1.\nSubmitted settings: {"n":1}\nReport the actual dimensions. The provider may return a different size; submitted settings do not prove the requested resolution was achieved.\n</background-result>`,
       )
       expect((yield* Effect.promise(() => fs.readFile(file))).toString("base64")).toBe(PNG)
       expect(fixture.requests).toEqual([
@@ -328,13 +329,15 @@ describe("generate_image", () => {
         ],
         warnings: ["Image 2 of 3 was withheld by xAI moderation"],
       }
-      const explicit = yield* run({ prompt: "a cat", path: "cat.png" })
+      const explicit = yield* run({ prompt: "a cat", path: "cat.png", n: 3 })
+      const first = path.join(directory, "cat.jpg")
+      const second = path.join(directory, "cat-1.jpg")
       expect(yield* notice(explicit)).toContain(
-        `Saved 2 images: ${path.join(directory, "cat.jpg")}, ${path.join(directory, "cat-1.jpg")} (test/painter).\nNote: Image 2 of 3 was withheld by xAI moderation.\nUse the read tool on these paths`,
+        `Saved 2 images: ${first}, ${second} (test/painter).\nNote: Image 2 of 3 was withheld by xAI moderation.\nUse the read tool`,
       )
-      expect(yield* Effect.promise(() => Bun.file(path.join(directory, "cat.jpg")).exists())).toBe(true)
-      expect(yield* Effect.promise(() => Bun.file(path.join(directory, "cat-1.jpg")).exists())).toBe(true)
-      // The edit prompt covered cat.png; the file actually written is still checked against deny rules.
+      expect(yield* Effect.promise(() => Bun.file(first).exists())).toBe(true)
+      expect(yield* Effect.promise(() => Bun.file(second).exists())).toBe(true)
+      // The edit prompt covered cat.png. Each output path is still checked against deny rules.
       expect(fixture.assertions.filter((item) => item.action === "edit").map((item) => item.resources)).toEqual([
         ["cat.png"],
       ])
@@ -346,7 +349,7 @@ describe("generate_image", () => {
       // Replacing an existing file under the real extension asks for its own edit approval.
       fixture.assertions.length = 0
       fixture.checked.length = 0
-      const again = yield* run({ prompt: "a cat", path: "cat.png" })
+      const again = yield* run({ prompt: "a cat", path: "cat.png", n: 3 })
       yield* notice(again)
       expect(fixture.assertions.filter((item) => item.action === "edit").map((item) => item.resources)).toEqual([
         ["cat.png"],
@@ -724,6 +727,103 @@ describe("generate_image", () => {
       const result = yield* run({ prompt: "bad aspect", aspect: "wide" })
       expect(result.status).toBe("error")
       expect(failure(result)).toContain('Invalid aspect "wide"')
+      expect(fixture.requests).toHaveLength(0)
+    }),
+  )
+})
+
+describe("image generation migration", () => {
+  it.live("reports the actual smaller image when the provider ignores a 2K request", () =>
+    Effect.gen(function* () {
+      yield* imageModel("test", "painter")
+      const { run, notice } = yield* setup()
+      const bytes = yield* Effect.promise(() =>
+        Bun.file(new URL("./fixture/image-dimensions/smaller-than-2k.png", import.meta.url)).bytes(),
+      )
+      fixture.result = { images: [{ type: "image", data: Buffer.from(bytes).toString("base64"), mime: "image/png" }] }
+
+      const result = yield* run({ prompt: "weather card", aspect: "3:4", resolution: "2K" })
+      const saved = `${result.metadata?.path}.png`
+      const completed = yield* notice(result)
+      expect(completed).toContain(`Actual pixel dimensions: ${saved}: 1086x1448.`)
+      expect(completed).toContain('Submitted settings: {"n":1,"aspect":"3:4","resolution":"2K"}')
+      expect(completed).toContain("submitted settings do not prove the requested resolution was achieved")
+      expect(yield* Effect.promise(() => Bun.file(saved).bytes())).toEqual(bytes)
+      expect(fixture.requests).toHaveLength(1)
+    }),
+  )
+
+  it.live("loads file/data inputs and mask, forwards options and saves all variations", () =>
+    Effect.gen(function* () {
+      yield* imageModel("test", "painter", (model) => {
+        model.capabilities.input = ["text", "image"]
+      })
+      const { run, notice, directory } = yield* setup()
+      yield* Effect.promise(() => fs.writeFile(path.join(directory, "source.png"), Buffer.from(PNG, "base64")))
+      fixture.result = {
+        images: [
+          { type: "image", data: PNG, mime: "image/png" },
+          { type: "image", data: JPEG, mime: "image/jpeg" },
+        ],
+      }
+      const result = yield* run({
+        prompt: "variations",
+        images: [pathToFileURL(path.join(directory, "source.png")).href, `data:image/png;base64,${PNG}`],
+        mask: `data:image/png;base64,${PNG}`,
+        n: 2,
+        aspect: "3:2",
+        resolution: "4K",
+        style: "warm",
+        path: "page-01.png",
+      })
+      const completed = yield* notice(result)
+      expect(completed).toContain(path.join(directory, "page-01.png"))
+      expect(completed).toContain(path.join(directory, "page-01-1.jpg"))
+      expect(fixture.requests[0]).toMatchObject({
+        n: 2,
+        aspect: "3:2",
+        resolution: "4K",
+        providerOptions: { style: "warm" },
+        mask: { data: PNG, mime: "image/png" },
+      })
+      expect(fixture.requests[0].images?.map((image) => image.data)).toEqual([PNG, PNG])
+      expect((yield* Effect.promise(() => fs.readFile(path.join(directory, "page-01-1.jpg")))).toString("base64")).toBe(
+        JPEG,
+      )
+    }),
+  )
+
+  it.live("reports saved files when a later batch output cannot be written", () =>
+    Effect.gen(function* () {
+      yield* imageModel("test", "painter")
+      const { run, notice, directory } = yield* setup()
+      fixture.result = {
+        images: [
+          { type: "image", data: PNG, mime: "image/png" },
+          { type: "image", data: JPEG, mime: "image/jpeg" },
+        ],
+      }
+      yield* Effect.promise(() => fs.mkdir(path.join(directory, "page-1.jpg")))
+      const result = yield* run({ prompt: "two variations", n: 2, path: "page.png" })
+      const completed = yield* notice(result)
+      expect(completed).toContain('state="completed"')
+      expect(completed).toContain(`Saved 1 of 2 images: ${path.join(directory, "page.png")} (test/painter); stopped at ${path.join(directory, "page-1.jpg")}`)
+      expect((yield* Effect.promise(() => fs.readFile(path.join(directory, "page.png")))).toString("base64")).toBe(PNG)
+    }),
+  )
+
+  it.live("rejects mask-without-source and conflicting sizing before creating a job", () =>
+    Effect.gen(function* () {
+      yield* imageModel("test", "painter")
+      const { run } = yield* setup()
+      for (const input of [
+        { mask: `data:image/png;base64,${PNG}` },
+        { size: "1024x1024", aspect: "1:1" },
+        { images: ["data:image/png;base64,!!!"] },
+      ]) {
+        const result = yield* run({ prompt: "invalid", ...input })
+        expect(failure(result)?.length).toBeGreaterThan(0)
+      }
       expect(fixture.requests).toHaveLength(0)
     }),
   )

@@ -1,10 +1,11 @@
 export * as ImageGenerateTool from "./image-generate.js"
 
 import path from "path"
+import { fileURLToPath } from "node:url"
+import { ImageAspect, ImageResolution } from "@opencode/schema/generate"
 import { ToolFailure } from "@opencode/ai/effect"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import type { Document, Entry } from "@opencode/schema/config"
-import { ImageAspect, ImageResolution } from "@opencode/schema/generate"
 import { Identifier } from "@opencode/schema/identifier"
 import { Global } from "@opencode/util/global"
 import { Duration, Effect, Result, Schema, Scope, Stream } from "effect"
@@ -15,6 +16,7 @@ import { ConfigEntryObserver } from "../../config/plugin/entry-observer.js"
 import { Environment } from "../../environment/index.js"
 import { FileAccess } from "../../file-access.js"
 import { Generate } from "../../generate.js"
+import { ImageDimensions } from "../../image/dimensions.js"
 import { Job } from "../../job.js"
 import { Mime } from "../../mime.js"
 import { Model } from "../../model.js"
@@ -58,12 +60,30 @@ export const description = [
   "Generates a new image, or edits existing ones.",
   "Only call this when the user asks you to create or edit an image. If you think an image would help but the user didn't ask for one, ask them first instead of generating it.",
   "Images you pass are used as the source to edit, or as references for style and subject.",
-  "Each call makes one image. For several images, call it once per image.",
+  "Each call makes one image by default. Use n for variations of the same prompt when supported; different prompts need separate calls.",
   "It runs in the background: the call starts a job and returns right away, and you are notified automatically when the image is saved, with its path. Never poll, sleep, or check for the file while you wait.",
   "Don't repeat a request unless the user asks.",
 ].join("\n")
 
 export const Input = Schema.Struct({
+  n: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 }))).annotate({
+    description: "Variations of the same prompt, 1–10; Gemini supports one image.",
+  }),
+  aspect: Schema.optionalKey(Schema.String).annotate({ description: 'Aspect ratio as "width:height", such as "16:9" or "1:1".' }),
+  resolution: Schema.optionalKey(ImageResolution),
+  size: Schema.optionalKey(Schema.String).annotate({
+    description: "Provider pixel size or legacy size alias. Omit when using aspect/resolution.",
+  }),
+  quality: Schema.optionalKey(Schema.String).annotate({
+    description: "GPT image rendering quality, separate from aspect/resolution. Do not set for Gemini.",
+  }),
+  style: Schema.optionalKey(Schema.String).annotate({
+    description: "Style preset or instruction supported by the selected provider.",
+  }),
+  mask: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "Mask for the first input image, loaded like images. For Gemini this is visual guidance; explain it in the prompt.",
+  }),
   prompt: Schema.String.check(Schema.isMinLength(1)).annotate({
     description:
       "What to create, or for edits, what to change. Be specific about subject, style, composition and any text that should appear in the image.",
@@ -72,13 +92,7 @@ export const Input = Schema.Struct({
     Schema.Array(Schema.String.check(Schema.isMinLength(1))).check(Schema.isMinLength(1), Schema.isMaxLength(16)),
   ).annotate({
     description:
-      "Images to edit, or to use as references for style and subject when creating a new image, in order (up to 16). Local file paths (relative to the session directory or absolute) or http(s) URLs.",
-  }),
-  aspect: Schema.optionalKey(Schema.String).annotate({
-    description: 'Aspect ratio as "width:height", such as "16:9" or "1:1".',
-  }),
-  resolution: Schema.optionalKey(Schema.String).annotate({
-    description: 'Output size tier, such as "1K", "2K", or "4K".',
+      "Images to edit, or to use as references for style and subject when creating a new image, in order. Local file paths (relative to the session directory or absolute), file URLs, image data URLs, or http(s) URLs. The original goes first, then ordered references; describe their roles in the prompt.",
   }),
   model: Schema.optionalKey(Schema.String).annotate({
     description:
@@ -177,55 +191,74 @@ export const Plugin = {
       source: string,
       context: FileAccess.Invocation,
     ) {
-      const loaded = /^https?:\/\//i.test(source)
-        ? yield* Effect.gen(function* () {
-            // Downloads follow the webfetch permission rule, so denying web access also covers image URLs.
-            yield* permission.assert({
-              action: "webfetch",
-              resources: [source],
-              save: Permission.site(source),
-              metadata: { url: source },
-              ...Permission.invocation(context),
+      const inline = source.startsWith("data:")
+        ? /^data:image\/(?:png|jpeg|webp|gif);base64,([A-Za-z0-9+/]+={0,2})$/.exec(source)
+        : undefined
+      if (source.startsWith("data:") && !inline)
+        return yield* new ToolFailure({ message: "Input image must be a base64 PNG, JPEG, WebP or GIF data URL." })
+      if (inline && inline[1].length > Math.ceil(MAX_INPUT_BYTES / 3) * 4)
+        return yield* new ToolFailure({ message: "Input image is larger than 20 MiB." })
+      const loaded = inline
+        ? { bytes: Buffer.from(inline[1], "base64"), name: undefined }
+        : /^https?:\/\//i.test(source)
+          ? yield* Effect.gen(function* () {
+              // Downloads follow the webfetch permission rule, so denying web access also covers image URLs.
+              yield* permission.assert({
+                action: "webfetch",
+                resources: [source],
+                save: Permission.site(source),
+                metadata: { url: source },
+                ...Permission.invocation(context),
+              })
+              const bytes = yield* Effect.gen(function* () {
+                const response = yield* http
+                  .execute(HttpClientRequest.get(source))
+                  .pipe(Effect.flatMap(HttpClientResponse.filterStatusOk))
+                return yield* collectBoundedResponseBody(
+                  response,
+                  MAX_INPUT_BYTES,
+                  () => new ToolFailure({ message: `${source} is larger than 20 MiB.` }),
+                )
+              }).pipe(
+                Effect.timeoutOrElse({
+                  duration: DOWNLOAD_TIMEOUT,
+                  orElse: () => Effect.fail(new ToolFailure({ message: `Timed out downloading ${source}.` })),
+                }),
+                Effect.mapError(toolFailure(`Unable to download ${source}`)),
+              )
+              return { bytes, name: path.basename(source) }
             })
-            const bytes = yield* Effect.gen(function* () {
-              const response = yield* http
-                .execute(HttpClientRequest.get(source))
-                .pipe(Effect.flatMap(HttpClientResponse.filterStatusOk))
-              return yield* collectBoundedResponseBody(
-                response,
-                MAX_INPUT_BYTES,
-                () => new ToolFailure({ message: `${source} is larger than 20 MiB.` }),
-              )
-            }).pipe(
-              Effect.timeoutOrElse({
-                duration: DOWNLOAD_TIMEOUT,
-                orElse: () => Effect.fail(new ToolFailure({ message: `Timed out downloading ${source}.` })),
-              }),
-              Effect.mapError(toolFailure(`Unable to download ${source}`)),
-            )
-            return { bytes, name: path.basename(source) }
-          })
-        : yield* Effect.gen(function* () {
-            const target = yield* access.authorizeRead(source, context)
-            const info = yield* target.environment.files
-              .stat(target.absolute)
-              .pipe(
-                Effect.catchTag(
-                  "Environment.NotFound",
-                  () => new ToolFailure({ message: `File not found: ${source}` }),
-                ),
-              )
-            if (info.size > MAX_INPUT_BYTES)
-              return yield* new ToolFailure({ message: `${source} is larger than 20 MiB.` })
-            return {
-              bytes: (yield* target.environment.files.read(target.absolute)).bytes,
-              name: target.environment.path.basename(target.absolute),
-            }
-          })
+          : yield* Effect.gen(function* () {
+              const file = source.startsWith("file:")
+                ? yield* Effect.try({
+                    try: () => fileURLToPath(source),
+                    catch: () => new ToolFailure({ message: `Invalid file URL: ${source}` }),
+                  })
+                : source
+              const target = yield* access.authorizeRead(file, context)
+              const info = yield* target.environment.files
+                .stat(target.absolute)
+                .pipe(
+                  Effect.catchTag(
+                    "Environment.NotFound",
+                    () => new ToolFailure({ message: `File not found: ${source}` }),
+                  ),
+                )
+              if (info.size > MAX_INPUT_BYTES)
+                return yield* new ToolFailure({ message: `${source} is larger than 20 MiB.` })
+              return {
+                bytes: (yield* target.environment.files.read(target.absolute)).bytes,
+                name: target.environment.path.basename(target.absolute),
+              }
+            })
       const mime = Mime.detectMedia(loaded.bytes)
       if (!mime || !INPUT_TYPES.includes(mime))
         return yield* new ToolFailure({ message: `${source} is not a PNG, JPEG, WebP or GIF image.` })
-      return { data: Buffer.from(loaded.bytes).toString("base64"), mime, name: loaded.name }
+      return {
+        data: Buffer.from(loaded.bytes).toString("base64"),
+        mime,
+        name: loaded.name ?? `input${EXTENSIONS[mime]}`,
+      }
     })
 
     const notifyWhenDone = Effect.fn("ImageGenerateTool.notifyWhenDone")(
@@ -286,15 +319,17 @@ export const Plugin = {
           output: Output,
           execute: (input, context) =>
             Effect.gen(function* () {
-              const resolved = yield* resolveModel(input.model, context.sessionID, input.images !== undefined)
-              const model = resolved.model
+              if (input.mask && !input.images?.length)
+                return yield* new ToolFailure({ message: "A mask requires at least one input image." })
               if (input.aspect !== undefined && !Schema.is(ImageAspect)(input.aspect))
                 return yield* new ToolFailure({
                   message: `Invalid aspect "${input.aspect}". Use "width:height", such as "16:9" or "1:1".`,
                 })
               const aspect = input.aspect
-              const resolution =
-                input.resolution !== undefined ? Schema.decodeUnknownSync(ImageResolution)(input.resolution) : undefined
+              if (input.size !== undefined && (input.aspect !== undefined || input.resolution !== undefined))
+                return yield* new ToolFailure({ message: "Use size or aspect/resolution, not both." })
+              const resolved = yield* resolveModel(input.model, context.sessionID, input.images !== undefined)
+              const model = resolved.model
               const variant = resolved.variant
               const ref = `${model.providerID}/${model.id}${variant ? `#${variant}` : ""}`
               const target = input.path ? yield* access.resolve({ path: input.path, kind: "file" }) : undefined
@@ -330,6 +365,13 @@ export const Plugin = {
                 ? yield* Effect.forEach(input.images, (image) => readImage(image, context))
                 : undefined
 
+              const mask = input.mask ? yield* readImage(input.mask, context) : undefined
+              const providerOptions = {
+                ...(input.size === undefined ? {} : { size: input.size }),
+                ...(input.quality === undefined ? {} : { quality: input.quality }),
+                ...(input.style === undefined ? {} : { style: input.style }),
+              }
+
               // Everything that needs the user or can fail fast happened above; the paid call runs as a background job.
               const run = Effect.gen(function* () {
                 const result = yield* generate
@@ -340,10 +382,12 @@ export const Plugin = {
                       ...(variant ? { variant } : {}),
                     }),
                     prompt: input.prompt,
-                    n: 1,
+                    n: input.n ?? 1,
+                    ...(aspect === undefined ? {} : { aspect }),
+                    ...(input.resolution === undefined ? {} : { resolution: input.resolution }),
+                    ...(Object.keys(providerOptions).length ? { providerOptions } : {}),
+                    ...(mask ? { mask } : {}),
                     ...(images ? { images } : {}),
-                    ...(aspect ? { aspect } : {}),
-                    ...(resolution ? { resolution } : {}),
                   })
                   .pipe(
                     Effect.timeoutOrElse({
@@ -414,6 +458,10 @@ export const Plugin = {
                   }
                   written.push(saved.success)
                 }
+                const dimensions = written.map((file, index) => {
+                  const size = ImageDimensions.read(outputs[index]!.bytes)
+                  return `${file}: ${size ? `${size.width}x${size.height}` : "unknown"}`
+                })
                 return [
                   failed
                     ? `Saved ${written.length} of ${outputs.length} images: ${written.join(", ")} (${ref}); stopped at ${failed.file}: ${failed.reason}.`
@@ -426,6 +474,9 @@ export const Plugin = {
                     : written.length === 1
                       ? "Use the read tool on this path to view the image."
                       : "Use the read tool on these paths to view the images.",
+                  `Actual pixel dimensions: ${dimensions.join(", ")}.`,
+                  `Submitted settings: ${JSON.stringify({ n: input.n ?? 1, aspect: input.aspect, resolution: input.resolution, ...providerOptions })}`,
+                  "Report the actual dimensions. The provider may return a different size; submitted settings do not prove the requested resolution was achieved.",
                 ].join("\n")
               }).pipe(
                 // The job keeps this text, so a restart can still deliver the outcome.
