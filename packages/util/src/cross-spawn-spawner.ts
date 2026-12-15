@@ -27,8 +27,7 @@ import {
   ProcessId,
   type ChildProcessHandle,
 } from "effect/process/ChildProcessSpawner"
-// ast-grep-ignore: no-star-import
-import * as NodeChildProcess from "node:child_process"
+import NodeChildProcess from "node:child_process"
 import { PassThrough } from "node:stream"
 import launch from "cross-spawn"
 import { makeGlobalNode } from "./effect/app-node.js"
@@ -397,6 +396,9 @@ const makeCrossSpawnSpawner = Effect.gen(function* () {
         return
       }
       const proc = launched.success
+      // Bun can emit EPIPE during stdin destruction after the sink has finished and removed its error listener.
+      // Keep a listener for the stream's lifetime; active sinks still receive and map the same errors.
+      proc.stdin?.on("error", () => {})
       let settle = () => {}
       let end = false
       let exit: readonly [code: number | null, signal: NodeJS.Signals | null] | undefined
