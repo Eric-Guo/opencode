@@ -50,7 +50,7 @@ serviceTest(
     )
     const before = await settled(home, "2.0.0-old")
 
-    await Promise.all([ensure(home), cli(home, "service", "start")])
+    await Promise.all([ensure(home), ensure(home)])
     expect((await settled(home, "2.0.0-old")).pid).toBe(before.pid)
 
     await Promise.all([ensure(home, OPENCODE_VERSION), ensure(home), cli(home, "service", "start")])
@@ -64,7 +64,7 @@ serviceTest(
 )
 
 serviceTest(
-  "an old-protocol server survives version-agnostic clients and yields to a required version",
+  "an old-protocol server survives version-agnostic clients and yields to CLI service start",
   async () => {
     await using home = await serviceHome()
     await using old = Bun.spawn(
@@ -78,11 +78,10 @@ serviceTest(
     )
     await until(() => snapshot(home).then((state) => state.info))
 
-    await expect(cli(home, "service", "start")).rejects.toThrow("incompatible health protocol")
     await expect(ensure(home)).rejects.toThrow("incompatible health protocol")
     expect(old.exitCode).toBe(null)
 
-    await ensure(home, OPENCODE_VERSION)
+    await cli(home, "service", "start")
     await old.exited
     await settled(home)
     await stopped(home)
@@ -96,15 +95,15 @@ serviceTest(
     await using home = await serviceHome()
     using listener = Bun.serve({ hostname: "127.0.0.1", port: home.port, fetch: () => new Response("unrelated") })
 
+    // lsof can be installed but fail or time out; exercise the best-effort fallback.
+    await fs.writeFile(path.join(home.root, "lsof"), "#!/bin/sh\nexit 1\n", { mode: 0o755 })
+    home.env.PATH = `${home.root}${path.delimiter}${home.env.PATH}`
+
     const conflict = await cli(home, "service", "start").then(
       () => undefined,
       (error: Error) => error.message,
     )
-    expect(conflict).toContain(
-      `Managed service port ${home.port} on 127.0.0.1 is already in use by ${
-        process.platform === "win32" || Bun.which("lsof") ? `PID ${process.pid} (` : "another process"
-      }`,
-    )
+    expect(conflict).toContain(`Managed service port ${home.port} on 127.0.0.1 is already in use by another process`)
     expect(conflict).toContain("opencode service set port <port>")
     expect(await servers(home)).toEqual([])
     expect(await Bun.file(home.registration).exists()).toBe(false)
@@ -117,6 +116,35 @@ serviceTest(
   120_000,
 )
 
+serviceTest(
+  "a damaged registration requires verified cleanup before replacement, while a crash recovers automatically",
+  async () => {
+    await using home = await serviceHome()
+    await ensure(home)
+    const original = await settled(home)
+
+    // The original server keeps the port until its registration self-check notices the damage.
+    await fs.writeFile(home.registration, "{")
+    await expect(cli(home, "service", "start")).rejects.toThrow("Invalid service registration")
+    expect(await Bun.file(home.registration).text()).toBe("{")
+    await exited(original.pid)
+    await expect(ensure(home)).rejects.toThrow("Invalid service registration")
+
+    // An operator can remove the damaged record only after verifying that its original owner has exited.
+    await fs.rm(home.registration)
+    await cli(home, "service", "start")
+    const replacement = await settled(home)
+    expect(replacement.pid).not.toBe(original.pid)
+
+    process.kill(replacement.pid, "SIGKILL")
+    await exited(replacement.pid)
+    await cli(home, "service", "start")
+    const recovered = await steady(home)
+    expect(recovered.pid).not.toBe(replacement.pid)
+    await stopped(home)
+  },
+  120_000,
+)
 
 serviceTest(
   "a server that fails to boot reports the failure without respawning",
