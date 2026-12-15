@@ -2187,6 +2187,13 @@ fn the_reserved_chord_goes_through_a_hold() {
 }
 
 #[cfg(target_os = "linux")]
+fn alive(pid: u32) -> bool {
+    // A zombie (Z) can briefly appear as dead (X) while it is being reaped.
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .is_ok_and(|stat| !stat.is_empty() && !stat.contains(") Z ") && !stat.contains(") X "))
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn the_js_host_exits_when_its_client_is_gone() {
     let Some(bun) = bun() else { return };
@@ -2201,14 +2208,10 @@ fn the_js_host_exits_when_its_client_is_gone() {
         std::process::Command::new("sh").arg("-c").arg(script).stderr(std::process::Stdio::null()).output().unwrap();
     let pid: u32 = String::from_utf8_lossy(&output.stdout).trim().parse().unwrap();
     let begun = Instant::now();
-    let alive = || {
-        let state = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
-        !state.is_empty() && !state.contains(") Z ")
-    };
-    while alive() && begun.elapsed() < Duration::from_secs(10) {
+    while alive(pid) && begun.elapsed() < Duration::from_secs(10) {
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert!(!alive(), "the JS host {pid} outlived its client");
+    assert!(!alive(pid), "the JS host {pid} outlived its client");
 }
 
 #[test]
@@ -2326,21 +2329,21 @@ fn a_client_killed_outright_leaves_nothing_its_plugins_started() {
     let host: u32 = lines.find_map(|line| line.ok()?.rsplit_once("host ")?.1.split(' ').next()?.parse().ok()).unwrap();
     let started: Vec<u32> =
         std::fs::read_to_string(&pids).unwrap().split_whitespace().map(|pid| pid.parse().unwrap()).collect();
-    let alive = |pid: &u32| {
-        let state = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
-        !state.is_empty() && !state.contains(") Z ")
-    };
     let all: Vec<u32> = started.iter().copied().chain([host]).collect();
     assert_eq!(all.len(), 3);
-    assert!(all.iter().all(alive), "{all:?} were not all running");
+    assert!(all.iter().copied().all(alive), "{all:?} were not all running");
     // SIGKILL on Unix.
     client.kill().unwrap();
     client.wait().unwrap();
     let begun = Instant::now();
-    while all.iter().any(alive) && begun.elapsed() < Duration::from_secs(5) {
+    let mut left = all;
+    loop {
+        left.retain(|&pid| alive(pid));
+        if left.is_empty() || begun.elapsed() >= Duration::from_secs(5) {
+            break;
+        }
         std::thread::sleep(Duration::from_millis(20));
     }
-    let left: Vec<&u32> = all.iter().filter(|pid| alive(pid)).collect();
     // Nothing must outlive the row either way.
     for pid in &left {
         let _ = std::process::Command::new("kill").args(["-9", &pid.to_string()]).status();
