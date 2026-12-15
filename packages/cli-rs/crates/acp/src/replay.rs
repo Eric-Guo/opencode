@@ -12,7 +12,7 @@ use crate::capabilities::Capabilities;
 use crate::client::classify;
 use crate::compaction;
 use crate::connection::Connection;
-use crate::content::{PromptPart, ReplayPart, parts_to_content_chunks};
+use crate::content::{PromptPart, ReplayPart, file_chunk, parts_to_content_chunks};
 use crate::error::Failure;
 use crate::permission;
 use crate::sessions::Attached;
@@ -123,6 +123,15 @@ fn assistant_updates<'a>(message: &'a Value, id: &Value, cwd: &'a str) -> Vec<(U
                 let ordinal = reasoning;
                 reasoning += 1;
                 vec![chunk("agent_thought_chunk", json!(Id::Reasoning(message_id, ordinal)), part)]
+            }
+            Some("file") => {
+                file_chunk(text(part, "url"), part.get("filename").and_then(Value::as_str), text(part, "mime"))
+                    .into_iter()
+                    .map(|chunk| {
+                        let update = json_object! { "sessionUpdate": "agent_message_chunk", "messageId": id, ..chunk };
+                        (Kind::Json(update).into(), None)
+                    })
+                    .collect()
             }
             _ => tool_updates(part, cwd),
         })
