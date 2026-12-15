@@ -651,6 +651,7 @@ mod tests {
             status: Some(status),
             response: Some(SessionStructuredErrorResponse { body: body.to_owned() }),
             retry_after_ms: None,
+            recovery: None,
         }
     }
 

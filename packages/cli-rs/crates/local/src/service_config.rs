@@ -359,25 +359,27 @@ pub fn process_env(env: Option<&IndexMap<String, String>>) -> Option<IndexMap<St
 pub struct ServiceConfig {
     pub file: PathBuf,
     /// Where earlier builds kept it; migrated on read.
-    pub legacy: Option<PathBuf>,
+    pub legacy: Vec<PathBuf>,
 }
 
 impl ServiceConfig {
     pub fn new(paths: &Paths, channel: &str) -> Self {
         Self {
             file: paths.config.join(channel::filename(channel)),
-            legacy: channel::legacy_filename(channel).map(|legacy| paths.config.join(legacy)),
+            legacy: channel::legacy_filenames(channel).map(|legacy| paths.config.join(legacy)).collect(),
         }
     }
 
     /// Reads the config. A missing file is empty; a file with the legacy boolean `remote` is repaired in place,
     /// so every reader sees the same route. Any other unreadable or invalid file fails without modifying it.
     pub fn read(&self) -> Result<Info, Error> {
-        if let Some(legacy) = &self.legacy
-            && let Ok(text) = crate::read_text(legacy)
-            && Info::parse(&text).is_some()
-        {
-            let _ = write_new_private(&self.file, &text);
+        for legacy in &self.legacy {
+            if let Ok(text) = crate::read_text(legacy)
+                && Info::parse(&text).is_some()
+            {
+                let _ = write_new_private(&self.file, &text);
+                break;
+            }
         }
         let text = match crate::read_text(&self.file) {
             Ok(text) => text,
@@ -621,11 +623,22 @@ mod tests {
             Info { port: Some(5), hostname: Some("caf\u{fffd}".into()), ..Info::default() }
         );
 
-        let dev = super::tests::config(dir.path(), "oc-x");
-        let legacy = dev.legacy.clone().unwrap();
-        fs::write(&legacy, r#"{"port":7}"#).unwrap();
+        let preview = super::tests::config(dir.path(), "oc-x");
+        fs::write(&preview.legacy[0], r#"{"port":7}"#).unwrap();
+        assert_eq!(preview.read().unwrap().port, Some(7));
+        assert_eq!(fs::read_to_string(&preview.file).unwrap(), r#"{"port":7}"#);
+    }
+
+    #[test]
+    fn dev_prefers_the_isolated_config_over_the_hashed_config() {
+        let dir = opencode_util::temp::tempdir().unwrap();
+        let dev = config(dir.path(), "dev");
+        let root = dev.file.parent().unwrap();
+        fs::create_dir_all(root).unwrap();
+        fs::write(root.join("service-dev.json"), r#"{"port":7}"#).unwrap();
+        fs::write(root.join(channel::legacy_filename("dev").unwrap()), r#"{"port":8}"#).unwrap();
         assert_eq!(dev.read().unwrap().port, Some(7));
-        assert_eq!(fs::read_to_string(&dev.file).unwrap(), r#"{"port":7}"#);
+        assert_eq!(config(dir.path(), "eric_dev").read().unwrap().port, Some(7));
     }
 
     #[test]
