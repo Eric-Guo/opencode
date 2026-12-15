@@ -91,13 +91,21 @@ export function toSessionError(cause: unknown): SessionError.Error {
   if (cause instanceof Permission.CorrectedError) return { type: "permission.rejected", message: cause.feedback }
   if (cause instanceof ToolFailure || cause instanceof Tool.Error) {
     if (cause.error === undefined) return { type: "tool.execution", message: cause.message }
-    // A machine failure says why, however the tool wrapped it; every other cause keeps the tool's curated message.
+    // A tool may wrap a machine failure in several layers.
     const machine = machineMessage(cause.error)
     if (machine !== undefined) return { type: "tool.execution", message: machine }
-    // The canonical error is the sole model-visible representation, so a cause
-    // with no message must not erase the tool's curated failure message.
+
+    // Keep provider/permission classifications, but an unclassified cause must
+    // not replace the tool's actionable message with raw diagnostics or [object Object].
     const unwrapped = toSessionError(cause.error)
-    return unwrapped.message === "" ? { ...unwrapped, type: "tool.execution", message: cause.message } : unwrapped
+    if (unwrapped.type !== "unknown" && unwrapped.message !== "") return unwrapped
+    const detail = cause.error instanceof Error ? unwrapped.message : ""
+    // A command can contain the cause's text. Only omit an already formatted diagnostic.
+    const message =
+      !detail || cause.message === detail || cause.message.endsWith(`: ${detail}`)
+        ? cause.message
+        : `${cause.message}: ${detail}`
+    return { ...unwrapped, type: "tool.execution", message }
   }
   if (cause instanceof StepFailedError) return cause.error
   if (cause instanceof ModelResolver.UnsupportedCompactionError)
@@ -213,7 +221,8 @@ function unreachable(reason: AIError["reason"]): SessionError.Error {
 function providerError(type: string, reason: AIError["reason"]): SessionError.Error {
   const status = reason.http?.status
   const retryAfterMs = "retryAfterMs" in reason ? reason.retryAfterMs : undefined
-  const message = Object.entries(tokenSharingMessages).find(([code]) => reason.body?.includes(code))?.[1] ?? reason.message
+  const message =
+    Object.entries(tokenSharingMessages).find(([code]) => reason.body?.includes(code))?.[1] ?? reason.message
   return {
     type,
     message: ModelRetry.isCertificateFailure(reason) ? message + CERTIFICATE_HINT : message,
