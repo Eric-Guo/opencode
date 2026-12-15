@@ -18,11 +18,13 @@ import { Credential } from "@opencode/core/credential"
 import { ConfigIntegration } from "@opencode/core/config/integration"
 import { WebSearch } from "@opencode/core/websearch"
 import { WebSearchExa } from "@opencode/core/plugin/websearch/exa"
+import { SearchKimi } from "@opencode/core/plugin/websearch/searchkimi"
 import { WebSearchTinyFish } from "@opencode/core/plugin/websearch/tinyfish"
 import { Effect, Schema } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { waitUntil } from "../lib/eventually"
 import { testEffect } from "../lib/effect"
+import { withEnv } from "../fixture/env"
 import { makeWorker } from "../fixture/machine-worker"
 import { organizationPolicy } from "../fixture/policy"
 import { PluginTestLayer } from "../plugin/fixture"
@@ -200,11 +202,15 @@ describe("ConfigPolicyPlugin.Plugin", () => {
     }),
   )
 
-  it.effect("prevents project policy from overriding user-global policy", () =>
+  it.effect("prevents selected global and project policy from overriding standard user policy", () =>
     Effect.gen(function* () {
       const catalog = yield* Provider.Service
       yield* catalog.transform((catalog) => catalog.update(Provider.ID.openai, () => {}))
-      yield* addPlugin([document(provider("deny", "openai")), document(provider("allow", "openai"))])
+      yield* addPlugin([
+        document(provider("deny", "openai")),
+        document(provider("allow", "openai")),
+        document(provider("allow", "openai")),
+      ])
 
       expect(yield* catalog.get(Provider.ID.openai)).toBeUndefined()
     }),
@@ -468,6 +474,35 @@ describe("integration policy", () => {
         expect(yield* catalog.get(Provider.ID.make("my-llm"))).toBeUndefined()
       }),
     )
+
+  it.effect("uses the bare Kimi integration policy for service overrides", () =>
+    withEnv({ KIMI_WEB_SEARCH_BASE_URL: undefined, KIMI_WEB_SEARCH_API_KEY: undefined }, () =>
+      Effect.gen(function* () {
+        const credentials = yield* Credential.Service
+        const websearch = yield* WebSearch.Service
+        const plugin = yield* Plugin.Service
+        const host = yield* PluginHost.make(plugin, "test")
+        yield* SearchKimi.Plugin.effect(host).pipe(Effect.provide(FetchHttpClient.layer))
+        yield* credentials.create({
+          integrationID: Integration.ID.make("searchkimi"),
+          value: { type: "key", key: "stored", metadata: { accountID: "team" } },
+        })
+        yield* addPlugin([
+          document(
+            integration("integration.use", "deny", "*"),
+            integration("integration.use", "allow", "searchkimi#team"),
+          ),
+        ])
+        expect((yield* websearch.providers()).map((provider) => provider.id)).toEqual([WebSearch.ID.make("searchkimi")])
+        yield* withEnv({ KIMI_WEB_SEARCH_API_KEY: "override" }, () =>
+          Effect.gen(function* () {
+            yield* websearch.reload()
+            expect(yield* websearch.providers()).toEqual([])
+          }),
+        )
+      }),
+    ),
+  )
 
   it.effect("removes built-in and plugin web search providers that websearch.use denies", () =>
     Effect.gen(function* () {

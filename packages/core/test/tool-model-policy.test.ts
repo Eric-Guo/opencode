@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { Agent } from "@opencode/core/agent"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
+import { Config } from "@opencode/core/config"
 import { FileMutation } from "@opencode/core/file-mutation"
 import { FileWrite } from "@opencode/core/file-write"
 import { Flag } from "@opencode/core/flag"
@@ -14,7 +15,6 @@ import { Model } from "@opencode/core/model"
 import { AgentPlugin } from "@opencode/core/plugin/agent"
 import { Provider } from "@opencode/core/provider"
 import { ReferenceInstructions } from "@opencode/core/reference/instructions"
-import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionContext } from "@opencode/core/session/context"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
@@ -25,8 +25,10 @@ import { EditTool } from "@opencode/core/tool/plugin/edit"
 import { PatchTool } from "@opencode/core/tool/plugin/patch"
 import { WriteTool } from "@opencode/core/tool/plugin/write"
 import { WebSearch } from "@opencode/core/websearch"
+import { Document } from "@opencode/schema/config"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Effect, Layer, Schema } from "effect"
+import { tempLocationLayer } from "./fixture/location"
 import { testEffect } from "./lib/effect"
 import { readInitial } from "./lib/instructions"
 import { codeModeListings, registerToolPlugin, toolIdentity } from "./lib/tool"
@@ -44,7 +46,7 @@ const makeModel = (
 })
 
 const policy = (model: Model.Info | undefined, websearch = true, fullCodeMode = true) => {
-  const result = modelTools({ model, websearch, fullCodeMode })
+  const result = modelTools({ model, websearch, webfetch: "direct", fullCodeMode })
   return { direct: [...result.direct].sort(), hidden: [...result.hidden].sort() }
 }
 
@@ -104,11 +106,13 @@ describe("modelTools", () => {
 })
 
 const emptyInstructions = () => Effect.succeed(Instructions.empty)
+const configLayer = Config.testLayer()
 const makeContextLayer = (overrides: string | undefined) =>
   Layer.mergeAll(
     PluginTestLayer,
     AppNodeBuilder.build(LayerNode.group([SessionContext.node, FileMutation.node, FileWrite.node, Formatter.node]), [
-      Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") })),
+      Config.node.replace(configLayer),
+      Location.node.replace(tempLocationLayer),
       Mcp.node.replace(
         Layer.mock(Mcp.Service, {
           awaitStartup: () => Effect.void,
@@ -129,6 +133,7 @@ const makeContextLayer = (overrides: string | undefined) =>
       SkillInstructions.node.replace(Layer.mock(SkillInstructions.Service, { load: emptyInstructions })),
       ReferenceInstructions.node.replace(Layer.mock(ReferenceInstructions.Service, { load: emptyInstructions })),
     ]),
+    configLayer,
   ).pipe(Layer.provide(Layer.succeed(Flag.Overrides, overrides)))
 
 const setupContext = Effect.gen(function* () {
@@ -138,6 +143,7 @@ const setupContext = Effect.gen(function* () {
   const registry = yield* Tool.Service
   const websearch = yield* WebSearch.Service
   const sessions = yield* Session.Service
+  const location = yield* Location.Service
   const context = yield* SessionContext.Service
   const flags = yield* Flag.Service
   const fullCodeMode = yield* flags.enabled("full_codemode")
@@ -202,7 +208,7 @@ const setupContext = Effect.gen(function* () {
   const select = (providerID: string, id: string, permissions?: Session.Info["permissions"]) =>
     sessions
       .create({
-        location: Location.Ref.make({ directory: AbsolutePath.make("/project") }),
+        location: Location.Ref.make({ directory: location.directory }),
         model: Model.Ref.make({ providerID: Provider.ID.make(providerID), id: Model.ID.make(id) }),
         ...(permissions ? { permissions } : {}),
       })
@@ -218,9 +224,10 @@ const selectExplore = Effect.gen(function* () {
   const { context } = yield* setupContext
   const agents = yield* Agent.Service
   const sessions = yield* Session.Service
+  const location = yield* Location.Service
   yield* AgentPlugin.Plugin.effect(host({ agent: agentHost(agents) }))
   const session = yield* sessions.create({
-    location: Location.Ref.make({ directory: AbsolutePath.make("/project") }),
+    location: Location.Ref.make({ directory: location.directory }),
     agent: Agent.ID.make("explore"),
     model: Model.Ref.make({ providerID: Provider.ID.make("anthropic"), id: Model.ID.make("claude-sonnet-4-5") }),
   })
@@ -230,6 +237,24 @@ const defaultIt = testEffect(makeContextLayer(undefined))
 const codeModeIt = testEffect(makeContextLayer("full_codemode"))
 
 describe("SessionContext.select model tool policy", () => {
+  codeModeIt.effect("offers webfetch in Full Code Mode when the location selects a hosted provider", () =>
+    Effect.gen(function* () {
+      const { select } = yield* setupContext
+      const config = yield* Config.Test
+      const document = Schema.decodeUnknownSync(Document)
+
+      for (const provider of ["kimi", "exa", "direct"]) {
+        yield* config.setEntries([
+          document({ type: "document", info: { experimental: { webfetch: { provider } } } }),
+          document({ type: "document", info: { experimental: { machines: true } } }),
+        ])
+        const tools = names(yield* select("openai", "gpt-5"))
+        expect(tools.includes("webfetch")).toBe(provider !== "direct")
+        expect(tools).toContain("execute")
+      }
+    }),
+  )
+
   defaultIt.effect("keeps built-in tools direct when full_codemode is off", () =>
     Effect.gen(function* () {
       const { select } = yield* setupContext

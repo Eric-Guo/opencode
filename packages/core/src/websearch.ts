@@ -51,7 +51,25 @@ export class DisabledError extends Schema.TaggedError<DisabledError>()("WebSearc
 export class RequestError extends Schema.TaggedError<RequestError>()("WebSearch.Request", {
   providerID: ID,
   cause: Schema.Defect(),
-}) {}
+}) {
+  override get message() {
+    if (Schema.is(WebSearchMcp.ToolError)(this.cause))
+      return `Web search via ${this.providerID} failed: ${this.cause.message}`
+    const status = HttpClientError.isHttpClientError(this.cause) ? this.cause.response?.status : undefined
+    if (status === 402 && this.providerID === "opencode")
+      return "OpenCode Web Search requires payment (HTTP 402). Check workspace credits in Console → Settings → Billing or choose another websearch.provider."
+    if (status !== undefined) {
+      const reason = status === 401 ? "authentication failed" : status === 429 ? "rate limited" : "request failed"
+      return `Web search via ${this.providerID}: ${reason} (HTTP ${status})`
+    }
+    if (
+      this.cause instanceof Error &&
+      (this.cause.message.endsWith("API key is not configured") || this.cause.message.endsWith("request timed out"))
+    )
+      return this.cause.message
+    return `Web search via ${this.providerID} failed`
+  }
+}
 
 export type Error = ProviderRequiredError | ProviderNotFoundError | DisabledError | RequestError
 
@@ -64,6 +82,7 @@ export interface Interface extends State.Transformable<Editor> {
     input: Input,
     options?: {
       readonly sessionID?: Session.ID
+      readonly toolCallID?: string
       readonly onProvider?: (provider: Provider) => Effect.Effect<void>
     },
   ) => Effect.Effect<Response, Error>
@@ -206,7 +225,7 @@ const layer = Layer.effect(
           if (!cooldown || cooldown.until <= (yield* Clock.currentTimeMillis)) {
             attempted.add(provider.id)
             const result = yield* provider
-              .execute({ query: input.query })
+              .execute({ query: input.query, ...(options?.toolCallID ? { toolCallID: options.toolCallID } : {}) })
               .pipe(Effect.flatMap(decodeResults), Effect.result)
             if (result._tag === "Success") return new Response({ providerID: provider.id, results: result.success })
             const cause = result.failure
