@@ -26,6 +26,9 @@ import { Provider } from "./provider.js"
 import { acceptsLiteLLMToken, isLiteLLMProvider } from "./oauth/litellm.js"
 import { foreignConnectionKeys, inheritedSettings, transcriptionEntrypoints } from "./model/inherit.js"
 import { ProviderPackages } from "./provider-packages.js"
+import { IntegrationConnection } from "./integration/connection.js"
+import { KimiKeyRotation } from "./integration/kimi-key-rotation.js"
+import { Hash } from "@opencode/util/hash"
 
 export class VariantUnavailableError extends Schema.TaggedError<VariantUnavailableError>()(
   "SessionRunnerModel.VariantUnavailableError",
@@ -145,6 +148,13 @@ export interface Resolved {
   readonly chunkTimeout?: number | false
   /** An AI SDK provider's own `fetch`, which each request on the model sends through as its `http.fetch`. */
   readonly fetch?: typeof globalThis.fetch
+  /** Non-secret identity of the integration connection used to build this runtime model. */
+  readonly connection?: {
+    readonly integrationID: Integration.ID
+    readonly ref: IntegrationConnection.Info
+    /** Captures which environment value backed a request without retaining that value. */
+    readonly fingerprint?: string
+  }
 }
 
 export type MediaError =
@@ -592,10 +602,8 @@ export const layer = Layer.effect(
       // Only an identity the provider names explicitly is used; one it doesn't define fails rather than falling back.
       const named = provider?.experimental?.identity
       const token = named === undefined ? undefined : yield* authorized(identities.token(named))
-      const connection =
-        token === undefined
-          ? yield* integrations.connection.active(provider?.integrationID ?? Integration.ID.make(selected.providerID))
-          : undefined
+      const integrationID = provider?.integrationID ?? Integration.ID.make(selected.providerID)
+      const connection = token === undefined ? yield* integrations.connection.active(integrationID) : undefined
       const credential = connection ? yield* integrations.connection.resolve(connection) : undefined
       const selectedVariant = yield* withVariant(selected, variant)
       const headers = yield* authorized(identities.headers(selectedVariant.headers))
@@ -638,15 +646,10 @@ export const layer = Layer.effect(
             cause: new Error(`Sign in to ${selected.providerID} for its configured LiteLLM proxy.`),
           })
       }
-      return {
-        provider,
-        credential,
-        credentialID: connection?.type === "credential" ? connection.id : undefined,
-        runtimeInfo,
-      }
+      return { provider, connection, integrationID, credential, runtimeInfo }
     })
     const load = Effect.fn("ModelResolver.resolveModel")(function* (selected: Info, variant?: VariantID) {
-      const { provider, credential, credentialID, runtimeInfo } = yield* prepare(selected, variant)
+      const { provider, connection, integrationID, credential, runtimeInfo } = yield* prepare(selected, variant)
       // AI SDK packages read their own environment, so they keep their settings.
       const model = yield* fromCatalogModel(
         Provider.isAISDK(runtimeInfo.package) ? runtimeInfo : withKeylessAuth(provider, credential, runtimeInfo),
@@ -660,7 +663,7 @@ export const layer = Layer.effect(
           providerID: selected.providerID,
           ...(variant === undefined ? {} : { variant }),
         }),
-        credentialID,
+        credentialID: connection?.type === "credential" ? connection.id : undefined,
         capabilities: selected.capabilities,
         cost: selected.cost,
         limit: selected.limit,
@@ -670,6 +673,17 @@ export const layer = Layer.effect(
         transport: Provider.tls(provider?.settings ?? {}) ? "http" : provider?.settings?.transport,
         chunkTimeout: Provider.timeout(provider?.settings?.chunkTimeout),
         fetch: Provider.isAISDK(runtimeInfo.package) ? AISDK.requestFetch(runtimeInfo.settings ?? {}) : undefined,
+        ...(connection
+          ? {
+              connection: {
+                integrationID,
+                ref: connection,
+                ...(KimiKeyRotation.supports(integrationID) && connection.type === "env" && credential?.type === "key"
+                  ? { fingerprint: Hash.sha256(credential.key) }
+                  : {}),
+              },
+            }
+          : {}),
       }
     })
     const loadMedia = Effect.fnUntraced(function* <K extends MediaModel["kind"]>(ref: Ref, kind: K) {
@@ -698,7 +712,7 @@ export const layer = Layer.effect(
       resolve: Effect.fn("ModelResolver.resolve")(function* (requested) {
         const selected = requested ? yield* models.get(requested.providerID, requested.id) : yield* fallback()
         if (!selected) return undefined
-        return yield* load(selected, requested?.variant)
+        return yield* load(selected, requested ? requested.variant : Model.fallbackDefaultVariant(selected))
       }),
       fallback,
       resolveModel: load,
