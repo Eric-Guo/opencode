@@ -280,6 +280,8 @@ impl Client {
         DebugLocationListOutput
     );
     endpoint!(" `DELETE /api/debug/location` (`location.evict`)", debug_location_evict, debug_location_evict_call, empty, (), input: DebugLocationEvictInput);
+    endpoint!(" `GET /api/experimental/debug/agent/:agentID/tool` (`agent.tools`)", experimental_debug_agent_tools, experimental_debug_agent_tools_call, json, ExperimentalDebugAgentToolsOutput, input: ExperimentalDebugAgentToolsInput);
+    endpoint!(" `POST /api/experimental/debug/agent/:agentID/tool/:toolID` (`agent.executeTool`)", experimental_debug_agent_execute_tool, experimental_debug_agent_execute_tool_call, json, ExperimentalDebugAgentExecuteToolOutput, input: ExperimentalDebugAgentExecuteToolInput);
     endpoint!(" `POST /api/experimental/nexus/run` (`run`)", experimental_nexus_run, experimental_nexus_run_call, sse, SseResponse<ExperimentalNexusRunOutput>, input: ExperimentalNexusRunInput);
     endpoint!(
         " `GET /api/experimental/nexus/extensions` (`extensions`)",

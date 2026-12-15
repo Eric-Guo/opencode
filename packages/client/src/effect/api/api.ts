@@ -29,9 +29,9 @@ import type { Instruction } from "@opencode/schema/instruction"
 import type { Snapshot } from "@opencode/schema/snapshot"
 import type { Credential } from "@opencode/schema/credential"
 import type { Shell } from "@opencode/schema/shell"
+import type { Integration } from "@opencode/schema/integration"
 import type { Generate } from "@opencode/schema/generate"
 import type { Provider } from "@opencode/schema/provider"
-import type { Integration } from "@opencode/schema/integration"
 import type { Mcp } from "@opencode/schema/mcp"
 import type { PtyTicket } from "@opencode/schema/pty-ticket"
 import type { PermissionSaved } from "@opencode/schema/permission-saved"
@@ -947,6 +947,65 @@ export type ExperimentalSessionLogOutput =
               readonly status?: number | undefined
               readonly response?: { readonly body: string } | undefined
               readonly retryAfterMs?: number | undefined
+              readonly recovery?:
+                | {
+                    readonly type: "connection-fallback"
+                    readonly integrationID: Integration.ID
+                    readonly previous:
+                      | {
+                          readonly type: "credential"
+                          readonly id: Credential.ID
+                          readonly label: string
+                          readonly method: "key" | "oauth" | "external"
+                          readonly status?:
+                            | {
+                                readonly status: "needs_auth"
+                                readonly message: string
+                                readonly url?: string | undefined
+                              }
+                            | undefined
+                          readonly experimental?: { readonly identity?: string | undefined } | undefined
+                        }
+                      | {
+                          readonly type: "env"
+                          readonly name: string
+                          readonly status?:
+                            | {
+                                readonly status: "needs_auth"
+                                readonly message: string
+                                readonly url?: string | undefined
+                              }
+                            | undefined
+                        }
+                    readonly promoted:
+                      | {
+                          readonly type: "credential"
+                          readonly id: Credential.ID
+                          readonly label: string
+                          readonly method: "key" | "oauth" | "external"
+                          readonly status?:
+                            | {
+                                readonly status: "needs_auth"
+                                readonly message: string
+                                readonly url?: string | undefined
+                              }
+                            | undefined
+                          readonly experimental?: { readonly identity?: string | undefined } | undefined
+                        }
+                      | {
+                          readonly type: "env"
+                          readonly name: string
+                          readonly status?:
+                            | {
+                                readonly status: "needs_auth"
+                                readonly message: string
+                                readonly url?: string | undefined
+                              }
+                            | undefined
+                        }
+                    readonly unavailableUntil: number
+                  }
+                | undefined
             }
           }
         }
@@ -1127,6 +1186,65 @@ export type ExperimentalSessionLogOutput =
               readonly status?: number | undefined
               readonly response?: { readonly body: string } | undefined
               readonly retryAfterMs?: number | undefined
+              readonly recovery?:
+                | {
+                    readonly type: "connection-fallback"
+                    readonly integrationID: Integration.ID
+                    readonly previous:
+                      | {
+                          readonly type: "credential"
+                          readonly id: Credential.ID
+                          readonly label: string
+                          readonly method: "key" | "oauth" | "external"
+                          readonly status?:
+                            | {
+                                readonly status: "needs_auth"
+                                readonly message: string
+                                readonly url?: string | undefined
+                              }
+                            | undefined
+                          readonly experimental?: { readonly identity?: string | undefined } | undefined
+                        }
+                      | {
+                          readonly type: "env"
+                          readonly name: string
+                          readonly status?:
+                            | {
+                                readonly status: "needs_auth"
+                                readonly message: string
+                                readonly url?: string | undefined
+                              }
+                            | undefined
+                        }
+                    readonly promoted:
+                      | {
+                          readonly type: "credential"
+                          readonly id: Credential.ID
+                          readonly label: string
+                          readonly method: "key" | "oauth" | "external"
+                          readonly status?:
+                            | {
+                                readonly status: "needs_auth"
+                                readonly message: string
+                                readonly url?: string | undefined
+                              }
+                            | undefined
+                          readonly experimental?: { readonly identity?: string | undefined } | undefined
+                        }
+                      | {
+                          readonly type: "env"
+                          readonly name: string
+                          readonly status?:
+                            | {
+                                readonly status: "needs_auth"
+                                readonly message: string
+                                readonly url?: string | undefined
+                              }
+                            | undefined
+                        }
+                    readonly unavailableUntil: number
+                  }
+                | undefined
             }
             readonly finish?: "content-filter" | undefined
             readonly rawFinish?: string | undefined
@@ -1347,6 +1465,65 @@ export type ExperimentalSessionLogOutput =
               readonly status?: number | undefined
               readonly response?: { readonly body: string } | undefined
               readonly retryAfterMs?: number | undefined
+              readonly recovery?:
+                | {
+                    readonly type: "connection-fallback"
+                    readonly integrationID: Integration.ID
+                    readonly previous:
+                      | {
+                          readonly type: "credential"
+                          readonly id: Credential.ID
+                          readonly label: string
+                          readonly method: "key" | "oauth" | "external"
+                          readonly status?:
+                            | {
+                                readonly status: "needs_auth"
+                                readonly message: string
+                                readonly url?: string | undefined
+                              }
+                            | undefined
+                          readonly experimental?: { readonly identity?: string | undefined } | undefined
+                        }
+                      | {
+                          readonly type: "env"
+                          readonly name: string
+                          readonly status?:
+                            | {
+                                readonly status: "needs_auth"
+                                readonly message: string
+                                readonly url?: string | undefined
+                              }
+                            | undefined
+                        }
+                    readonly promoted:
+                      | {
+                          readonly type: "credential"
+                          readonly id: Credential.ID
+                          readonly label: string
+                          readonly method: "key" | "oauth" | "external"
+                          readonly status?:
+                            | {
+                                readonly status: "needs_auth"
+                                readonly message: string
+                                readonly url?: string | undefined
+                              }
+                            | undefined
+                          readonly experimental?: { readonly identity?: string | undefined } | undefined
+                        }
+                      | {
+                          readonly type: "env"
+                          readonly name: string
+                          readonly status?:
+                            | {
+                                readonly status: "needs_auth"
+                                readonly message: string
+                                readonly url?: string | undefined
+                              }
+                            | undefined
+                        }
+                    readonly unavailableUntil: number
+                  }
+                | undefined
             }
             readonly content?:
               | readonly [
@@ -1395,6 +1572,65 @@ export type ExperimentalSessionLogOutput =
               readonly status?: number | undefined
               readonly response?: { readonly body: string } | undefined
               readonly retryAfterMs?: number | undefined
+              readonly recovery?:
+                | {
+                    readonly type: "connection-fallback"
+                    readonly integrationID: Integration.ID
+                    readonly previous:
+                      | {
+                          readonly type: "credential"
+                          readonly id: Credential.ID
+                          readonly label: string
+                          readonly method: "key" | "oauth" | "external"
+                          readonly status?:
+                            | {
+                                readonly status: "needs_auth"
+                                readonly message: string
+                                readonly url?: string | undefined
+                              }
+                            | undefined
+                          readonly experimental?: { readonly identity?: string | undefined } | undefined
+                        }
+                      | {
+                          readonly type: "env"
+                          readonly name: string
+                          readonly status?:
+                            | {
+                                readonly status: "needs_auth"
+                                readonly message: string
+                                readonly url?: string | undefined
+                              }
+                            | undefined
+                        }
+                    readonly promoted:
+                      | {
+                          readonly type: "credential"
+                          readonly id: Credential.ID
+                          readonly label: string
+                          readonly method: "key" | "oauth" | "external"
+                          readonly status?:
+                            | {
+                                readonly status: "needs_auth"
+                                readonly message: string
+                                readonly url?: string | undefined
+                              }
+                            | undefined
+                          readonly experimental?: { readonly identity?: string | undefined } | undefined
+                        }
+                      | {
+                          readonly type: "env"
+                          readonly name: string
+                          readonly status?:
+                            | {
+                                readonly status: "needs_auth"
+                                readonly message: string
+                                readonly url?: string | undefined
+                              }
+                            | undefined
+                        }
+                    readonly unavailableUntil: number
+                  }
+                | undefined
             }
           }
         }
@@ -1458,6 +1694,65 @@ export type ExperimentalSessionLogOutput =
               readonly status?: number | undefined
               readonly response?: { readonly body: string } | undefined
               readonly retryAfterMs?: number | undefined
+              readonly recovery?:
+                | {
+                    readonly type: "connection-fallback"
+                    readonly integrationID: Integration.ID
+                    readonly previous:
+                      | {
+                          readonly type: "credential"
+                          readonly id: Credential.ID
+                          readonly label: string
+                          readonly method: "key" | "oauth" | "external"
+                          readonly status?:
+                            | {
+                                readonly status: "needs_auth"
+                                readonly message: string
+                                readonly url?: string | undefined
+                              }
+                            | undefined
+                          readonly experimental?: { readonly identity?: string | undefined } | undefined
+                        }
+                      | {
+                          readonly type: "env"
+                          readonly name: string
+                          readonly status?:
+                            | {
+                                readonly status: "needs_auth"
+                                readonly message: string
+                                readonly url?: string | undefined
+                              }
+                            | undefined
+                        }
+                    readonly promoted:
+                      | {
+                          readonly type: "credential"
+                          readonly id: Credential.ID
+                          readonly label: string
+                          readonly method: "key" | "oauth" | "external"
+                          readonly status?:
+                            | {
+                                readonly status: "needs_auth"
+                                readonly message: string
+                                readonly url?: string | undefined
+                              }
+                            | undefined
+                          readonly experimental?: { readonly identity?: string | undefined } | undefined
+                        }
+                      | {
+                          readonly type: "env"
+                          readonly name: string
+                          readonly status?:
+                            | {
+                                readonly status: "needs_auth"
+                                readonly message: string
+                                readonly url?: string | undefined
+                              }
+                            | undefined
+                        }
+                    readonly unavailableUntil: number
+                  }
+                | undefined
             }
             readonly inputID?: SessionMessage.ID | undefined
             readonly cost?: Money.USD | undefined
@@ -1623,6 +1918,8 @@ export type ExperimentalGenerateImageInput = {
   readonly n?: number | undefined
   readonly aspect?: Generate.ImageAspect | undefined
   readonly resolution?: Generate.ImageResolution | undefined
+  readonly providerOptions?: { readonly [x: string]: Schema.Json } | undefined
+  readonly mask?: Generate.File | undefined
 }
 export type ExperimentalGenerateImageOutput = Generate.ImageResult
 export type ExperimentalGenerateImageOperation<E = never> = (
@@ -3331,6 +3628,46 @@ export interface DebugApi<E = never> {
   readonly location: { readonly list: DebugLocationListOperation<E>; readonly evict: DebugLocationEvictOperation<E> }
 }
 
+export type ExperimentalDebugAgentToolsInput = {
+  readonly agentID: Agent.ID
+  readonly location?: { readonly directory?: string | undefined } | undefined
+}
+export type ExperimentalDebugAgentToolsOutput = {
+  readonly location: Location.PublicRef
+  readonly data: { readonly [x: string]: boolean }
+}
+export type ExperimentalDebugAgentToolsOperation<E = never> = (
+  input: ExperimentalDebugAgentToolsInput,
+) => Effect.Effect<ExperimentalDebugAgentToolsOutput, E>
+
+export type ExperimentalDebugAgentExecuteToolInput = {
+  readonly agentID: Agent.ID
+  readonly toolID: string
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly payload: { readonly [x: string]: Schema.Json }
+}
+export type ExperimentalDebugAgentExecuteToolOutput = {
+  readonly location: Location.PublicRef
+  readonly data: {
+    readonly output?: Schema.Json | undefined
+    readonly content: ReadonlyArray<
+      | { readonly type: "text"; readonly text: string }
+      | { readonly type: "file"; readonly uri: string; readonly mime: string; readonly name?: string | undefined }
+    >
+    readonly metadata?: { readonly [x: string]: unknown } | undefined
+  }
+}
+export type ExperimentalDebugAgentExecuteToolOperation<E = never> = (
+  input: ExperimentalDebugAgentExecuteToolInput,
+) => Effect.Effect<ExperimentalDebugAgentExecuteToolOutput, E>
+
+export interface ExperimentalDebugApi<E = never> {
+  readonly agent: {
+    readonly tools: ExperimentalDebugAgentToolsOperation<E>
+    readonly executeTool: ExperimentalDebugAgentExecuteToolOperation<E>
+  }
+}
+
 export type ExperimentalNexusRunInput = {
   readonly key: string
   readonly prompt: string
@@ -4856,6 +5193,7 @@ export interface AppApi<E = never> {
     readonly integration: ExperimentalIntegrationApi<E>
     readonly mcp: ExperimentalMcpApi<E>
     readonly file: ExperimentalFileApi<E>
+    readonly debug: ExperimentalDebugApi<E>
     readonly nexus: ExperimentalNexusApi<E>
     readonly migration: ExperimentalMigrationApi<E>
     readonly usage: ExperimentalUsageApi<E>
