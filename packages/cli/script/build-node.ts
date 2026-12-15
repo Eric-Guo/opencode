@@ -10,8 +10,9 @@ import { Script } from "@opencode/script"
 import { embed } from "@opencode/script/highlights"
 import pkg from "../package.json"
 import { collectNodeAssets, copyNodeAssets, hashNodeAssets, seaAssetMap } from "./node-assets"
-import { appArchiveAsset, mainConfig } from "../vite.node.config"
+import { appArchiveAsset, mainConfig, nodePrelude } from "../vite.node.config"
 import { nodeExecArgv, nodeTarget, type NodeTarget } from "../src/node/target"
+import { collectFiles } from "./files"
 import { ssoKey } from "./sso-key"
 import { buildAppArchive } from "./app-assets"
 import { verifyArtifact } from "./verify-artifact"
@@ -67,7 +68,9 @@ if (!bundleOnly && targets.some((target) => target.platform === "darwin" && targ
   throw new Error("macOS x64 is not a supported Node SEA target")
 }
 const modelsSnapshot = compiledModelsSnapshotModule(await bundledModelsSnapshot())
-const appArchive = archivePath ? await Bun.file(archivePath).bytes() : await buildAppArchive(Script.channel, Script.version, { skipBuild: skipWebUi })
+const appArchive = archivePath
+  ? await Bun.file(archivePath).bytes()
+  : await buildAppArchive(Script.channel, Script.version, { skipBuild: skipWebUi })
 if (!bundleOnly) await rm(outdir, { recursive: true, force: true })
 const builder =
   !bundleOnly || targets.some((target) => target.platform === process.platform && target.arch === process.arch)
@@ -79,8 +82,9 @@ const builder =
 // bundle still builds and `--help` still runs, so only content assertions
 // catch it. Guards the models.dev snapshot and the prompt/tool description
 // text that ships inside the bundle.
-async function assertTextImportsInlined(bundlePath: string) {
-  const bundle = await readFile(bundlePath, "utf8")
+async function assertTextImportsInlined(root: string) {
+  const files = (await collectFiles(root)).filter((file) => file.endsWith(".mjs"))
+  const bundle = (await Promise.all(files.map((file) => readFile(path.join(root, file), "utf8")))).join("\n")
   const markers = [
     { marker: '"H4sI', source: "compiled models-dev snapshot" },
     { marker: "You are an AI agent running in OpenCode", source: "system prompt text" },
@@ -90,7 +94,7 @@ async function assertTextImportsInlined(bundlePath: string) {
   for (const { marker, source, forbidden } of markers) {
     const present = bundle.includes(marker)
     if (forbidden ? present : !present)
-      throw new Error(`${bundlePath}: ${source} — text imports are not inlined as content (marker ${marker})`)
+      throw new Error(`${root}: ${source} — text imports are not inlined as content (marker ${marker})`)
   }
 }
 
@@ -98,7 +102,6 @@ for (const target of targets) {
   console.log(`building cli-node-${targetName(target)}`)
   const assets = await collectNodeAssets(target)
   await rm("dist-node", { recursive: true, force: true })
-  const assetHash = await hashNodeAssets(assets)
   const input = {
     version: Script.version,
     sigmaKey,
@@ -106,14 +109,24 @@ for (const target of targets) {
     channel: Script.channel,
     highlights,
     modelsSnapshot,
-    assetHash,
     target,
   }
   await copyNodeAssets(assets)
   await writeFile(path.join("dist-node", "assets", appArchiveAsset), appArchive)
   await build(mainConfig(input))
-  await assertTextImportsInlined("dist-node/opencode.mjs")
-  if (bundleOnly) await verifyArtifact("dist-node/opencode.mjs")
+  await assertTextImportsInlined("dist-node/assets/cli")
+  // SEA can only import builtins directly. A filesystem loader starts the split ESM graph.
+  await writeFile("dist-node/assets/cli/load.cjs", 'module.exports = import("./index.mjs")\n')
+  const packaged = await seaAssetMap()
+  const assetHash = await hashNodeAssets(Object.entries(packaged).map(([key, source]) => ({ key, source })))
+  await writeFile(
+    "dist-node/opencode.mjs",
+    `${nodePrelude({ ...input, assetHash })}\nawait require(__ocPath.join(__ocAssetRoot, "cli/load.cjs"))\n`,
+  )
+  if (bundleOnly) {
+    await verifyArtifact("dist-node/opencode.mjs")
+    await verifyArtifact("dist-node/assets")
+  }
 
   const host = target.platform === process.platform && target.arch === process.arch
   if (host) {
@@ -138,7 +151,7 @@ for (const target of targets) {
     useCodeCache: false,
     execArgv: nodeExecArgv,
     execArgvExtension: "none",
-    assets: await seaAssetMap(),
+    assets: packaged,
   }
   await writeFile("dist-node/sea.json", `${JSON.stringify(config, null, 2)}\n`)
   run(builder, ["--build-sea", "dist-node/sea.json"])
