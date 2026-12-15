@@ -252,6 +252,7 @@ export const Service = {
   stop,
   headers,
   Info,
+  same,
   provenance: Effect.tryPromise({ try: provenance, catch: (cause) => cause }),
   windowsStarted: Effect.promise(windowsStarted),
   ownerAlive: (info: Info) => Effect.tryPromise({ try: () => ownerAlive(info), catch: (cause) => cause }),
