@@ -259,7 +259,7 @@ const resolveCatalogModel = Effect.fn("ModelResolver.resolveCatalogModel")(funct
     )
   }
   const { resolved, configured, module, settings } = yield* loadCatalogPackage(model, credential, dependencies)
-  const built = yield* constructPackageModel(resolved, module, settings)
+  const built = yield* constructPackageModel(resolved, module.languageModel ?? module.model, settings)
   if (built.kind !== "language") return yield* unsupported(resolved)
   return yield* Effect.try({
     try: () => {
@@ -404,11 +404,11 @@ const isPackageModel = (value: unknown): value is PackageModel => isRecord(value
 
 const constructPackageModel = Effect.fnUntraced(function* (
   resolved: RuntimeInfo,
-  module: Provider.Package,
+  create: Provider.Package["model"],
   settings: Readonly<Record<string, unknown>>,
 ) {
   const built = yield* Effect.try({
-    try: () => module.model(resolved.modelID ?? resolved.id, settings),
+    try: () => create(resolved.modelID ?? resolved.id, settings),
     catch: (cause) => constructionError(resolved, cause),
   })
   if (!isPackageModel(built))
@@ -439,7 +439,7 @@ const fromCatalogMedia = Effect.fn("ModelResolver.fromCatalogMedia")(function* <
   dependencies?: Dependencies,
 ) {
   const { resolved, configured, module, settings } = yield* loadCatalogPackage(model, credential, dependencies)
-  const runtime = yield* constructPackageModel(resolved, module, settings)
+  const runtime = yield* constructPackageModel(resolved, module.model, settings)
   // Catalog and config compatibility tell a decision route how its host takes media, as chat does above.
   const mediaInput = resolved.compatibility?.mediaInput
   const adapted =
