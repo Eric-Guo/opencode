@@ -11,6 +11,9 @@ use serde::Serialize;
 use crate::channel;
 use crate::paths::Paths;
 
+mod provenance;
+pub use provenance::{Provenance, provenance};
+
 /// The registration (`Service.Info`). Unknown fields are ignored, as the TypeScript decoder does.
 #[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct Registration {
@@ -22,6 +25,10 @@ pub struct Registration {
     pub pid: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub password: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<Provenance>,
+    #[serde(rename = "windowsStarted", skip_serializing_if = "Option::is_none")]
+    pub windows_started: Option<String>,
 }
 
 // Keeps the password out of logs.
@@ -32,6 +39,8 @@ impl fmt::Debug for Registration {
             .field("version", &self.version)
             .field("url", &self.url)
             .field("pid", &self.pid)
+            .field("provenance", &self.provenance)
+            .field("windows_started", &self.windows_started)
             .field("password", &self.password.as_ref().map(|_| "<redacted>"))
             .finish()
     }
@@ -39,7 +48,7 @@ impl fmt::Debug for Registration {
 
 impl Registration {
     /// Parses registration text; `None` when it does not match the schema: `url` a string, `pid` a
-    /// positive integer (`3.0` counts, as in JavaScript), and the optional fields absent or strings
+    /// positive integer (`3.0` counts, as in JavaScript), optional fields absent or well-typed
     /// (`null` fails, as with `Schema.optional`).
     pub fn parse(text: &str) -> Option<Self> {
         let value: serde_json::Map<String, serde_json::Value> = serde_json::from_str(text).ok()?;
@@ -50,25 +59,67 @@ impl Registration {
         };
         let pid =
             value.get("pid")?.as_f64().filter(|pid| pid.fract() == 0.0 && *pid > 0.0 && *pid <= f64::from(u32::MAX))?;
+        let windows_started = optional("windowsStarted")?;
+        if windows_started.as_ref().is_some_and(|time| !decimal(time)) {
+            return None;
+        }
+        let provenance = match value.get("provenance") {
+            None => None,
+            Some(owner) => {
+                if owner.get("platform")? != "linux" || owner.get("host").is_some_and(|host| !host.is_string()) {
+                    return None;
+                }
+                Some(serde_json::from_value(owner.clone()).ok()?)
+            }
+        };
         Some(Self {
             id: optional("id")?,
             version: optional("version")?,
             url: value.get("url")?.as_str()?.to_string(),
             pid: pid as u32,
             password: optional("password")?,
+            provenance,
+            windows_started,
         })
     }
 
     /// Compares service identity without comparing passwords.
     pub fn same(&self, other: &Self) -> bool {
-        self.id == other.id && self.version == other.version && self.url == other.url && self.pid == other.pid
+        self.id == other.id
+            && self.version == other.version
+            && self.url == other.url
+            && self.pid == other.pid
+            && self.provenance == other.provenance
+            && self.windows_started == other.windows_started
     }
 }
 
-/// Reads a registration file. A missing or corrupt file is `None`: clients treat both as "no
-/// service", and a registering server evicts itself.
+fn decimal(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// Ownership-sensitive operations must distinguish an absent registration from an unreadable one.
+pub fn read_checked(file: &Path) -> io::Result<Option<Registration>> {
+    let text = match crate::read_text(file) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        result => result?,
+    };
+    Registration::parse(&text).map(Some).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidData, "Invalid service registration; cannot safely replace its owner")
+    })
+}
+
+/// Best-effort lookup for non-owning callers such as the local TUI storage key.
 pub fn read(file: &Path) -> Option<Registration> {
-    Registration::parse(&crate::read_text(file).ok()?)
+    read_checked(file).ok().flatten()
+}
+
+/// Resolve the selected channel's file like `ServiceConfig.registrationFile`, including legacy
+/// migration for the installed CLI version. The build stamp matches `opencode-cli`'s `--version`.
+pub fn file(paths: &Paths, channel: &str) -> PathBuf {
+    let files = Files::new(paths, channel);
+    files.migrate(channel, option_env!("OPENCODE_VERSION").unwrap_or("local"));
+    files.file
 }
 
 /// The registration file for a channel and the legacy files migrated into it.
@@ -139,6 +190,44 @@ mod tests {
         let ok = Registration::parse(r#"{"url":"http://x","pid":3,"password":"hunter2"}"#).unwrap();
         assert_eq!(ok.password.as_deref(), Some("hunter2"));
         assert!(!format!("{ok:?}").contains("hunter2"), "{ok:?}");
+    }
+
+    #[test]
+    fn identity_includes_execution_domain_and_creation_time_but_not_password() {
+        let mut data = serde_json::json!({
+            "pid": 42, "url": "http://localhost", "password": "private", "windowsStarted": "133810590452000001",
+            "provenance": { "platform": "linux", "host": "host", "boot": "boot", "pidNamespace": "pid:[4]",
+                            "netNamespace": "net:[5]", "started": "654321" }
+        });
+        let parsed = Registration::parse(&data.to_string()).unwrap();
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), data);
+        data["password"] = "rotated".into();
+        assert!(parsed.same(&Registration::parse(&data.to_string()).unwrap()));
+        for key in ["host", "boot", "pidNamespace", "netNamespace", "started"] {
+            let mut changed = data.clone();
+            changed["provenance"][key] = "123".into();
+            assert!(!parsed.same(&Registration::parse(&changed.to_string()).unwrap()), "{key}");
+        }
+        data["windowsStarted"] = "133810590452000002".into();
+        assert!(!parsed.same(&Registration::parse(&data.to_string()).unwrap()));
+    }
+
+    #[test]
+    fn invalid_identity_fields_do_not_fall_back_to_a_pid_only_registration() {
+        for fields in [
+            r#""windowsStarted":null"#,
+            r#""windowsStarted":123"#,
+            r#""windowsStarted":"1.2""#,
+            r#""windowsStarted":"""#,
+            r#""provenance":null"#,
+            r#""provenance":{}"#,
+            r#""provenance":{"platform":"darwin","boot":"b","pidNamespace":"p","netNamespace":"n","started":"1"}"#,
+        ] {
+            assert!(
+                Registration::parse(&format!(r#"{{"pid":1,"url":"http://localhost",{fields}}}"#)).is_none(),
+                "{fields}"
+            );
+        }
     }
 
     #[test]

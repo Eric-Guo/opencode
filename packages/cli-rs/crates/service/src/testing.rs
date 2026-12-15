@@ -5,17 +5,28 @@ use std::sync::Mutex;
 
 use bytes::Bytes;
 use opencode_api::transport::{BoxFuture, Request, Response, Transport};
+use opencode_local::registration::{self, Registration};
 
 #[derive(Clone)]
 pub enum Reply {
-    Status(u16, &'static str),
+    Status(u16, String),
     Refused,
     Hang,
 }
 
 impl Reply {
-    pub fn json(status: u16, body: &'static str) -> Self {
-        Self::Status(status, body)
+    pub fn json(status: u16, body: impl Into<String>) -> Self {
+        Self::Status(status, body.into())
+    }
+
+    pub fn health(status: u16) -> Self {
+        Self::json(
+            status,
+            serde_json::json!({
+                "version": "2.0.0", "pid": std::process::id(), "urls": [], "paths": { "tmp": "/tmp" }
+            })
+            .to_string(),
+        )
     }
 }
 
@@ -59,9 +70,21 @@ impl Transport for Server {
                 Reply::Status(status, body) => Ok(Response {
                     status,
                     headers: vec![("content-type".to_owned(), "application/json".to_owned())],
-                    body: Box::pin(futures_util::stream::iter([Ok(Bytes::from_static(body.as_bytes()))])),
+                    body: Box::pin(futures_util::stream::iter([Ok(Bytes::from(body))])),
                 }),
             }
         })
+    }
+}
+
+pub fn registered(port: u16, password: &str) -> Registration {
+    Registration {
+        id: None,
+        version: None,
+        url: format!("http://127.0.0.1:{port}"),
+        pid: std::process::id(),
+        password: Some(password.into()),
+        provenance: registration::provenance(std::process::id()).unwrap(),
+        windows_started: None,
     }
 }

@@ -139,9 +139,11 @@ struct Run<'a> {
 impl Run<'_> {
     async fn round(&mut self) -> Result<Option<Ensured>, Error> {
         let file = &self.options.file;
-        let info = registration::read(file);
+        let info = registration::read_checked(file).map_err(|error| Error(error.to_string()))?;
         let probe = match &info {
-            Some(info) => probe::probe(self.transport.as_ref(), info, self.options.timing.request).await,
+            Some(info) => probe::owner(self.transport.as_ref(), info, self.options.timing.request)
+                .await
+                .map_err(|error| Error(error.to_string()))?,
             None => Probe { service: None, timed_out: false },
         };
         match (&info, probe.timed_out) {
@@ -203,15 +205,14 @@ impl Run<'_> {
         if count < UNRESPONSIVE {
             return Ok(());
         }
-        if !self.pool.owns(info.pid) && stop::running(info.pid) {
+        if !self.pool.owns(info.pid) && info.owner_alive().map_err(|error| Error(error.to_string()))? {
             return Err(Error(format!(
                 "Background service at {} (pid {}) is not responding. Stop it with `opencode service stop`, or pass --server.",
                 info.url, info.pid
             )));
         }
         self.announce();
-        handoff::clear(&self.options.file);
-        stop::terminate(info, &self.options.file, self.options.timing.stop)
+        stop::replace(self.transport.clone(), &self.options.file, info, stop::Pty::Clear, self.options.timing.stop)
             .await
             .map_err(|error| Error(error.to_string()))?;
         self.pool.evict(info.pid);
@@ -267,7 +268,7 @@ async fn started_elsewhere(
     let files = discover::scan(&options.state, std::slice::from_ref(&options.file));
     let probes = files.into_iter().map(|file| async move {
         let info = registration::read(&file)?;
-        let service = probe::probe(transport, &info, options.timing.request).await.service?;
+        let service = probe::owner(transport, &info, options.timing.request).await.ok()?.service?;
         Some((service, file))
     });
     let mut answered: Vec<_> = join_all(probes).await.into_iter().flatten().collect();
