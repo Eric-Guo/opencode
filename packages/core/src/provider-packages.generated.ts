@@ -860,6 +860,13 @@ export const GENERATED_PROVIDER_PACKAGES: Readonly<Record<string, GeneratedProvi
     kind: "language",
     auth: "api-key",
   },
+  "@opencode/ai/providers/vipai/images": {
+    load: () => import("@opencode/ai/providers/vipai/images"),
+    provider: "vipai",
+    api: "vipai-images",
+    kind: "image",
+    auth: "api-key",
+  },
   "@opencode/ai/providers/volcengine/videos": {
     load: () => import("@opencode/ai/providers/volcengine/videos"),
     provider: "volcengine",

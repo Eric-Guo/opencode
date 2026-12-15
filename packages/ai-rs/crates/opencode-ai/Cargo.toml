@@ -64,6 +64,7 @@ all-providers = [
   "venice",
   "vercel-ai-gateway",
   "volcengine",
+  "vipai",
   "xai",
   "zai",
   "zai-coding-plan",
@@ -147,6 +148,7 @@ typesafe-ai = ["decision"]
 venice = []
 vercel-ai-gateway = []
 volcengine = ["video"]
+vipai = ["image"]
 xai = []
 zai = []
 zai-coding-plan = ["zai"]
