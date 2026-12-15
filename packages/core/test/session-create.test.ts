@@ -1,4 +1,4 @@
-import { describe, expect } from "bun:test"
+import { afterAll, describe, expect } from "bun:test"
 import { $ } from "bun"
 import fs from "fs/promises"
 import path from "path"
@@ -44,7 +44,7 @@ import { countingSpawner } from "./fixture/spawn"
 import { offlineModels } from "./fixture/models"
 import { promptLocationNode } from "./fixture/prompt-location"
 import { globalProjectNode } from "./lib/project"
-import { tmpdirScoped } from "./fixture/tmpdir"
+import { tmpdir, tmpdirScoped } from "./fixture/tmpdir"
 import { makeDurableObjectStorage } from "./fixture/durable-object-storage"
 import { sqliteLayer } from "@opencode/core/database/sqlite.workerd"
 
@@ -133,7 +133,9 @@ const projectIt = testEffect(
     ],
   ),
 )
-const location = Location.Ref.make({ directory: AbsolutePath.make("/project") })
+const directory = await tmpdir("opencode-session-create-")
+afterAll(() => directory[Symbol.asyncDispose]())
+const location = Location.Ref.make({ directory: AbsolutePath.make(path.join(directory.path, "project")) })
 const id = Session.ID.create()
 
 /** Public session events from a `log` read, without synced markers. */
@@ -175,6 +177,35 @@ function withTmp<A, E, R>(f: (directory: string) => Effect.Effect<A, E, R>) {
 }
 
 describe("Session.create", () => {
+  it.live("creates directories only for their first session and never restores deleted locations", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const sessions = yield* Session.Service
+      const ref = Location.Ref.make({ directory: AbsolutePath.make(path.join(tmp.path, "nested", "project")) })
+      const first = yield* sessions.create({ location: ref })
+      expect((yield* Effect.promise(() => fs.stat(ref.directory))).isDirectory()).toBe(true)
+
+      yield* Effect.promise(() => fs.rm(ref.directory, { recursive: true }))
+      expect(yield* sessions.get(first.id)).toEqual(first)
+      expect(yield* sessions.create({ id: first.id, location: ref })).toEqual(first)
+      yield* Effect.promise(async () => {
+        await expect(fs.stat(ref.directory)).rejects.toMatchObject({ code: "ENOENT" })
+      })
+
+      const second = yield* sessions.create({ location: ref })
+      const child = yield* sessions.create({ parentID: first.id })
+      expect(second.location).toEqual(ref)
+      expect(child.location).toEqual(ref)
+      yield* Effect.promise(async () => {
+        await expect(fs.stat(ref.directory)).rejects.toMatchObject({ code: "ENOENT" })
+      })
+
+      const other = AbsolutePath.make(path.join(tmp.path, "other"))
+      yield* sessions.create({ location: Location.Ref.make({ directory: other }) })
+      expect((yield* Effect.promise(() => fs.stat(other))).isDirectory()).toBe(true)
+    }),
+  )
+
   liveIt.live("preserves the project canonical directory when creating a session in another clone", () =>
     withTmp((directory) =>
       Effect.gen(function* () {
@@ -444,11 +475,11 @@ describe("Session.create", () => {
     }),
   )
 
-  it.effect("stores a trailing-slash directory in the same session list", () =>
+  it.live("stores a trailing-slash directory in the same session list", () =>
     Effect.gen(function* () {
       const session = yield* Session.Service
 
-      const created = yield* session.create({ location: { directory: AbsolutePath.make("/project/") } })
+      const created = yield* session.create({ location: { directory: AbsolutePath.make(`${location.directory}/`) } })
 
       expect(created.location.directory).toBe(location.directory)
       expect((yield* session.list({ directory: location.directory })).data.map((item) => item.id)).toEqual([created.id])
@@ -1324,6 +1355,58 @@ describe("Session.create", () => {
     }),
   )
 
+  it.effect("ignores an agent switch when the selected agent is unchanged", () =>
+    Effect.gen(function* () {
+      const session = yield* Session.Service
+      const agent = Agent.ID.make("build")
+      const created = yield* session.create({ location, agent })
+
+      yield* session.switchAgent({ sessionID: created.id, agent })
+      yield* session.switchAgent({ sessionID: created.id, agent })
+
+      const database = yield* Database.Service
+
+      expect(
+        yield* database.db
+          .select()
+          .from(EventTable)
+          .where(eq(EventTable.aggregate_id, created.id))
+          .all()
+          .pipe(Effect.orDie),
+      ).toHaveLength(1)
+      expect(yield* session.messages({ sessionID: created.id, order: "asc" })).toEqual([])
+      expect(yield* session.get(created.id)).toEqual(created)
+    }),
+  )
+
+  it.effect("records initial agent selection and real switches without repeated selections", () =>
+    Effect.gen(function* () {
+      const session = yield* Session.Service
+      const created = yield* session.create({ location })
+
+      yield* Effect.forEach(["build", "build", "plan", "plan", "build", "build"], (agent) =>
+        session.switchAgent({ sessionID: created.id, agent: Agent.ID.make(agent) }),
+      )
+
+      const database = yield* Database.Service
+
+      expect(
+        yield* database.db
+          .select()
+          .from(EventTable)
+          .where(eq(EventTable.aggregate_id, created.id))
+          .all()
+          .pipe(Effect.orDie),
+      ).toHaveLength(4)
+      expect(yield* session.messages({ sessionID: created.id, order: "asc" })).toMatchObject([
+        { type: "agent-switched", agent: "build" },
+        { type: "agent-switched", agent: "plan", previous: "build" },
+        { type: "agent-switched", agent: "build", previous: "plan" },
+      ])
+      expect(yield* session.get(created.id)).toMatchObject({ agent: "build" })
+    }),
+  )
+
   it.effect("switches the selected model through the durable Session event", () =>
     Effect.gen(function* () {
       const session = yield* Session.Service
@@ -1555,6 +1638,7 @@ describe("SessionTransfer", () => {
       })
       const sessionID = Session.ID.create()
       const sourceMessageID = SessionMessage.ID.create()
+      const assistantMessageID = SessionMessage.ID.create()
       const errorMessageID = SessionMessage.ID.create()
       yield* TestClock.setTime(1_000)
 
@@ -1586,12 +1670,29 @@ describe("SessionTransfer", () => {
               time: { created: DateTime.makeUnsafe(100) },
             },
             {
+              id: assistantMessageID,
+              type: "assistant",
+              agent: Agent.defaultID,
+              model: { id: Model.ID.make("model"), providerID: Provider.ID.make("provider") },
+              content: [
+                {
+                  type: "file",
+                  id: "file_1",
+                  mime: "image/png",
+                  filename: "secret.png",
+                  url: "data:image/png;base64,aW1hZ2U=",
+                  native: { thoughtSignature: "secret" },
+                },
+              ],
+              time: { created: DateTime.makeUnsafe(101), completed: DateTime.makeUnsafe(102) },
+            },
+            {
               id: errorMessageID,
               type: "compaction",
               status: "failed",
               reason: "manual",
               error: { type: "test_error", message: "Original error" },
-              time: { created: DateTime.makeUnsafe(101) },
+              time: { created: DateTime.makeUnsafe(102) },
             },
           ],
         },
@@ -1614,9 +1715,10 @@ describe("SessionTransfer", () => {
       })
       expect(messages).toMatchObject([
         { id: sourceMessageID, ...Expected.user("Imported message") },
+        { id: assistantMessageID, type: "assistant" },
         { id: errorMessageID, type: "compaction", error: { type: "test_error", message: "Original error" } },
       ])
-      expect(yield* Bus.latestSequence(db, sessionID)).toBe(2)
+      expect(yield* Bus.latestSequence(db, sessionID)).toBe(3)
       const exported = yield* transfer.export({ sessionID })
       expect(exported.info.time).toMatchObject({
         busy: DateTime.makeUnsafe(120),
@@ -1633,6 +1735,17 @@ describe("SessionTransfer", () => {
           text: `[redacted:text:${sourceMessageID}]`,
           skills: [{ id: "effect", name: "[redacted:skill-name:0]", text: "[redacted:skill:0]" }],
         },
+        {
+          id: assistantMessageID,
+          content: [
+            {
+              type: "file",
+              filename: "[redacted:assistant-file-name:file_1]",
+              url: "[redacted:assistant-file-url:file_1]",
+              native: { redacted: `file-native:${assistantMessageID}` },
+            },
+          ],
+        },
         { id: errorMessageID, error: { type: "test_error", message: "Original error" } },
       ])
 
@@ -1641,10 +1754,11 @@ describe("SessionTransfer", () => {
 
       expect((yield* session.messages({ sessionID, order: "asc" })).map((message) => message.type)).toEqual([
         "user",
+        "assistant",
         "compaction",
         "user",
       ])
-      expect(yield* Bus.latestSequence(db, sessionID)).toBe(4)
+      expect(yield* Bus.latestSequence(db, sessionID)).toBe(5)
     }),
   )
 
