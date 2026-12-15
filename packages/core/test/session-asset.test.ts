@@ -97,6 +97,7 @@ const it = testEffect(
     ]),
     [
       Bus.node.replace(Bus.configured({ persist: true })),
+      Session.node.replace(Session.configured({ createDirectories: false })),
       Project.node.replace(globalProjectNode),
       LocationServiceMap.node.replace(promptLocationNode),
       SessionExecution.node.replace(SessionExecution.noopLayer),
@@ -264,6 +265,41 @@ describe("SessionAsset", () => {
       yield* insert(session.id, "msg_missed", 105, user(png), "user")
       expect(yield* listed(session)).toHaveLength(2)
       expect(checks.slice(before)).toContain("wrk_queue:/p/clip.mp4")
+    }),
+  )
+
+  it.live("indexes model-generated files both live and on the first list after generation", () =>
+    Effect.gen(function* () {
+      const assets = yield* SessionAsset.Service
+      const bus = yield* Bus.Service
+      const file = SessionMessage.AssistantFile.make({
+        type: "file",
+        id: "image",
+        mime: "image/png",
+        filename: "result.png",
+        url: `data:image/png;base64,${png}`,
+      })
+      for (const live of [true, false]) {
+        const id = live ? "wrk_live" : "wrk_first"
+        const entry = yield* seed(id, reply(""))
+        const assistantMessageID = SessionMessage.ID.make(`msg_${id}`)
+        const assetID = `${assistantMessageID}:generated:0`
+        if (live) expect(yield* listed(entry.session)).toEqual([])
+        const updates = yield* record
+        yield* bus.publish(SessionEvent.File.Generated, { sessionID: entry.session.id, assistantMessageID, file })
+        if (live) yield* updates.wait(`session.asset.added ${assetID}`)
+        const result = yield* assets.list(entry.session)
+        expect(result.data).toMatchObject([
+          {
+            id: assetID,
+            source: "generated",
+            name: "result.png",
+            type: "image",
+            mime: "image/png",
+            bytes: Buffer.from(png, "base64").length,
+          },
+        ])
+      }
     }),
   )
 
