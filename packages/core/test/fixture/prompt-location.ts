@@ -11,6 +11,7 @@ import type { Location } from "@opencode/schema/location"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Effect, Layer } from "effect"
+import { emptyMcpLayer } from "./mcp"
 
 // Plain-prompt unit fixtures use virtual directories.
 export const promptLocationNode = makeGlobalNode({
@@ -21,12 +22,15 @@ export const promptLocationNode = makeGlobalNode({
       const bus = yield* Bus.Service
       return yield* makeLocationServiceMap(
         (_ref: Location.Ref) =>
-          LayerNode.compile(LayerNode.group([PluginHooks.node, Image.node, Skill.node, Plugin.node]), {
-            replacements: [
-              Bus.node.replace(Layer.succeed(Bus.Service, bus)),
-              Plugin.node.replace(Layer.mock(Plugin.Service, { awaitActivation: Effect.void })),
-            ],
-          }) as unknown as Layer.Layer<LocationServices, FileSystem.DirectoryNotFoundError>,
+          Layer.mergeAll(
+            LayerNode.compile(LayerNode.group([PluginHooks.node, Image.node, Skill.node, Plugin.node]), {
+              replacements: [
+                Bus.node.replace(Layer.succeed(Bus.Service, bus)),
+                Plugin.node.replace(Layer.mock(Plugin.Service, { awaitActivation: Effect.void })),
+              ],
+            }),
+            emptyMcpLayer,
+          ) as unknown as Layer.Layer<LocationServices, FileSystem.DirectoryNotFoundError>,
       )
     }),
   ),

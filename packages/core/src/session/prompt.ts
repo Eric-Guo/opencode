@@ -11,7 +11,9 @@ import path from "path"
 import { fileURLToPath } from "url"
 import { Database } from "../database/database.js"
 import { Image } from "../image.js"
+import { Mcp } from "../mcp/index.js"
 import { Mime } from "../mime.js"
+import { PluginDiagnostics } from "../plugin/diagnostics.js"
 import { Plugin } from "../plugin/service.js"
 import { PluginHooks } from "../plugin/hooks.js"
 import { Skill } from "../skill.js"
@@ -36,20 +38,28 @@ export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
   messageID: SessionMessage.ID
   input: Input
 }) {
-  yield* Plugin.awaitActivation
-  const hooks = yield* PluginHooks.Service
-  const event = yield* hooks.trigger("session", "prompt", {
+  const fields = {
     sessionID: request.session.id,
     messageID: request.messageID,
-    prompt: structuredClone({
-      text: request.input.text,
-      files: request.input.files?.slice(),
-      agents: request.input.agents?.slice(),
-      skills: request.input.skills?.slice(),
-    }),
-    metadata: structuredClone(request.input.metadata),
-    delivery: request.input.delivery ?? "steer",
-  })
+    directory: request.session.location.directory,
+    workspaceID: request.session.location.workspaceID,
+  }
+  yield* Plugin.awaitActivation.pipe(PluginDiagnostics.logSlow("wait for plugin activation before prompt", fields))
+  const hooks = yield* PluginHooks.Service
+  const event = yield* hooks
+    .trigger("session", "prompt", {
+      sessionID: request.session.id,
+      messageID: request.messageID,
+      prompt: structuredClone({
+        text: request.input.text,
+        files: request.input.files?.slice(),
+        agents: request.input.agents?.slice(),
+        skills: request.input.skills?.slice(),
+      }),
+      metadata: structuredClone(request.input.metadata),
+      delivery: request.input.delivery ?? "steer",
+    })
+    .pipe(PluginDiagnostics.logSlow("run prompt hooks", fields))
   const prompt = yield* materialize(event.prompt, { stage: true })
   return {
     type: "user",
@@ -121,7 +131,7 @@ const materializeAttachment = Effect.fn("SessionPrompt.materializeAttachment")(f
         mime: undefined,
         declared: input.uri.slice(5, input.uri.indexOf(",")).split(";")[0].trim().toLowerCase(),
       }
-    : { ...(yield* readFileAttachment(input.uri)), base64: undefined }
+    : { ...(yield* readAttachment(input)), base64: undefined }
   if (resolved.bytes.byteLength > MAX_ATTACHMENT_BYTES)
     return yield* new AttachmentError({
       uri: label,
@@ -183,6 +193,46 @@ const readBlobAttachment = Effect.fn("SessionPrompt.readBlobAttachment")(functio
   const blob = yield* SessionBlob.read(db, SessionStored.refHash(uri))
   if (!blob) return yield* new AttachmentError({ uri, message: `Attachment is no longer stored: ${uri}` })
   return blob
+})
+
+const readAttachment = Effect.fn("SessionPrompt.readAttachment")(function* (input: PromptInput.FileAttachment) {
+  const resourceURI = embeddedResourceURI(input.uri)
+  if (resourceURI) {
+    const mcp = yield* Mcp.Service
+    const resource = (yield* mcp.resourceCatalog()).resources.find((item) => item.uri === resourceURI)
+    if (resource) {
+      const content = yield* mcp.readResource({ server: resource.server, uri: resource.uri }).pipe(
+        Effect.mapError(
+          () =>
+            new AttachmentError({
+              uri: input.uri,
+              message: `Unable to read MCP resource: ${resource.server}/${resource.name}`,
+            }),
+        ),
+      )
+      if (!content?.contents.length)
+        return yield* new AttachmentError({
+          uri: input.uri,
+          message: `Unable to read MCP resource: ${resource.server}/${resource.name}`,
+        })
+      if (content.contents.some((item) => item.type === "blob"))
+        return yield* new AttachmentError({
+          uri: input.uri,
+          message: `MCP resource returned unsupported mixed or binary content: ${resource.server}/${resource.name}`,
+        })
+      return {
+        bytes: Buffer.from(content.contents.flatMap((item) => (item.type === "text" ? [item.text] : [])).join("\n")),
+        source: { type: "uri" as const, uri: resource.uri },
+        start: undefined,
+        end: undefined,
+        name: resource.name,
+        // The runner renders text/plain attachments into model-visible text.
+        mime: "text/plain",
+        declared: undefined,
+      }
+    }
+  }
+  return yield* readFileAttachment(input.uri)
 })
 
 const readFileAttachment = Effect.fn("SessionPrompt.readFileAttachment")(function* (uri: string) {
@@ -251,6 +301,16 @@ const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
 // A data URL is the whole file; errors and logs must name the attachment, not echo its bytes.
 function attachmentLabel(input: PromptInput.FileAttachment) {
   return input.name ?? (input.uri.startsWith("data:") ? "inline attachment" : input.uri)
+}
+
+function embeddedResourceURI(uri: string): string | undefined {
+  const url = URL.parse(uri)
+  if (!url || url.protocol === "data:") return undefined
+  if (url.protocol !== "file:") return uri
+  if (/%(?![A-Fa-f0-9]{2})/.test(url.pathname)) return undefined
+  const target = decodeURIComponent(url.pathname)
+  const start = target.search(/[A-Za-z][A-Za-z0-9+.-]*:\/\//)
+  return start === -1 ? undefined : target.slice(start)
 }
 
 function decodeDataURL(uri: string, label: string) {
