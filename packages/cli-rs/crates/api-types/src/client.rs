@@ -787,6 +787,12 @@ pub fn experimental_generate_image(input: &ExperimentalGenerateImageInput) -> Ca
     if let Some(value) = &input.resolution {
         call.field("resolution", value);
     }
+    if let Some(value) = &input.provider_options {
+        call.field("providerOptions", value);
+    }
+    if let Some(value) = &input.mask {
+        call.field("mask", value);
+    }
     call
 }
 
@@ -2546,6 +2552,32 @@ pub fn debug_location_evict(input: &DebugLocationEvictInput) -> Call<()> {
     call
 }
 
+/// `GET /api/experimental/debug/agent/:agentID/tool` (`agent.tools`)
+pub fn experimental_debug_agent_tools(
+    input: &ExperimentalDebugAgentToolsInput,
+) -> Call<ExperimentalDebugAgentToolsOutput> {
+    let mut call = Call::new("GET", String::new(), Reply::Json, 200, &[400, 401, 404]);
+    call.path = format!("/api/experimental/debug/agent/{}/tool", call.param(&input.agent_id));
+    if let Some(value) = &input.location {
+        call.query("location", value);
+    }
+    call
+}
+
+/// `POST /api/experimental/debug/agent/:agentID/tool/:toolID` (`agent.executeTool`)
+pub fn experimental_debug_agent_execute_tool(
+    input: &ExperimentalDebugAgentExecuteToolInput,
+) -> Call<ExperimentalDebugAgentExecuteToolOutput> {
+    let mut call = Call::new("POST", String::new(), Reply::Json, 200, &[400, 401, 403, 404]);
+    call.path =
+        format!("/api/experimental/debug/agent/{}/tool/{}", call.param(&input.agent_id), call.param(&input.tool_id));
+    if let Some(value) = &input.location {
+        call.query("location", value);
+    }
+    call.json(&input.payload);
+    call
+}
+
 /// `POST /api/experimental/nexus/run` (`run`)
 pub fn experimental_nexus_run(input: &ExperimentalNexusRunInput) -> Call<Sse<ExperimentalNexusRunOutput>> {
     let mut call = Call::new("POST", "/api/experimental/nexus/run".to_owned(), Reply::Sse, 200, &[400, 401, 403, 503]);
@@ -3269,6 +3301,8 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
                 n: field(input, "n")?,
                 aspect: field(input, "aspect")?,
                 resolution: field(input, "resolution")?,
+                provider_options: field(input, "providerOptions")?,
+                mask: field(input, "mask")?,
             })
             .cast())
         })()),
@@ -4140,6 +4174,22 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
                 ),
             )
         }
+        "experimental.debug.agent.tools" => Some((|| {
+            Ok(experimental_debug_agent_tools(&ExperimentalDebugAgentToolsInput {
+                agent_id: field(input, "agentID")?,
+                location: field(input, "location")?,
+            })
+            .cast())
+        })()),
+        "experimental.debug.agent.executeTool" => Some((|| {
+            Ok(experimental_debug_agent_execute_tool(&ExperimentalDebugAgentExecuteToolInput {
+                agent_id: field(input, "agentID")?,
+                tool_id: field(input, "toolID")?,
+                location: field(input, "location")?,
+                payload: field(input, "payload")?,
+            })
+            .cast())
+        })()),
         "experimental.nexus.run" => Some((|| {
             Ok(experimental_nexus_run(&ExperimentalNexusRunInput {
                 key: field(input, "key")?,
