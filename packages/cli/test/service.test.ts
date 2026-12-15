@@ -652,8 +652,9 @@ test("the original managed service contender binds when the occupied port is rel
       id: "stale",
       version: OPENCODE_VERSION,
       url: "http://127.0.0.1:1",
-      pid: 2_147_483_647,
+      pid: process.pid,
       password: "stale",
+      provenance: await Effect.runPromise(Service.provenance),
     }),
   )
   const contender = Bun.spawn([process.execPath, path.join(import.meta.dir, "../src/index.ts"), "serve", "--service"], {
@@ -666,6 +667,7 @@ test("the original managed service contender binds when the occupied port is rel
     // The first probe is preflight; the second only happens after start() fails to bind.
     await recognizing.promise
     expect(requests).toEqual(["/api/info", "/api/info"])
+    await fs.rm(registration)
     await listener.stop(true)
 
     // Polling the registration here would hold the stale file open while the contender renames its own over it,
@@ -725,10 +727,11 @@ test("port contender recognizes an incumbent registered during the bind race", a
     registration,
     JSON.stringify({
       id: "stale",
-      version: OPENCODE_VERSION,
+      version: "stale-version",
       url: "http://127.0.0.1:1",
-      pid: 2_147_483_647,
+      pid: process.pid,
       password: "stale",
+      provenance: await Effect.runPromise(Service.provenance),
     }),
   )
   const contender = Bun.spawn([process.execPath, path.join(import.meta.dir, "../src/index.ts"), "serve", "--service"], {
@@ -746,6 +749,7 @@ test("port contender recognizes an incumbent registered during the bind race", a
       url: `http://127.0.0.1:${listener.port}`,
       pid: process.pid,
       password: "incumbent",
+      provenance: await Effect.runPromise(Service.provenance),
     }
     await fs.writeFile(registration, JSON.stringify(info))
 
@@ -783,6 +787,8 @@ test.concurrent("service registration replaces a stale owner with the bound addr
       url: "http://127.0.0.1:4321",
       pid: process.pid,
       password: "secret",
+      provenance: await Effect.runPromise(Service.provenance),
+      windowsStarted: await Effect.runPromise(Service.windowsStarted),
     })
     await Effect.runPromise(cleanup.pipe(Effect.provide(NodeFileSystem.layer)))
     expect(await Bun.file(registration).exists()).toBe(false)
