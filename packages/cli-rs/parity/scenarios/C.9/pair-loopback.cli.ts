@@ -1,11 +1,10 @@
 // `pair` when every URL is a loopback address: no QR code. The expiry rounds to whole minutes.
 import { defineCli } from "../../cli/run"
-import { env, info, masked, register } from "../C.8/fixture"
+import { info } from "../C.8/fixture"
+import { localPair } from "./pair"
 
 export default defineCli({
-  args: [],
-  command: masked(["pair"]),
-  env,
+  ...localPair,
   server: {
     version: false,
     routes: [
@@ -13,5 +12,4 @@ export default defineCli({
       { method: "POST", path: "/api/pair", json: { code: "PAIRCODE42", expires_in: 150 } },
     ],
   },
-  setup: register,
 })
