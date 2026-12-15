@@ -191,6 +191,17 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
             ),
           },
         }),
+        Spec.make("agent", {
+          description: "Show agent configuration details or execute one of its tools",
+          params: {
+            name: Argument.String("name").pipe(Argument.withDescription("Agent ID")),
+            tool: Flag.String("tool").pipe(Flag.withDescription("Tool ID to execute"), Flag.optional),
+            params: Flag.String("params").pipe(
+              Flag.withDescription("Tool params as a JSON object"),
+              Flag.optional,
+            ),
+          },
+        }),
       ],
     }),
     Spec.make("auth", {
