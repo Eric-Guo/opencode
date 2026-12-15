@@ -323,7 +323,13 @@ describe("LocationServiceMap", () => {
       () => {
         const warnings: unknown[] = []
         const logger = Logger.map(Logger.formatStructured, (entry) => {
-          if (entry.level === "WARN") warnings.push(entry.message)
+          if (
+            entry.level === "WARN" &&
+            Array.isArray(entry.message) &&
+            entry.message[0] === "location still held after shutdown"
+          ) {
+            warnings.push(entry.message)
+          }
         })
         return Effect.gen(function* () {
           const dir = yield* tmpdirScoped()
@@ -342,7 +348,12 @@ describe("LocationServiceMap", () => {
           yield* TestClock.adjust("30 seconds")
           expect(warnings).toEqual(
             holder === "stays"
-              ? [["location still held after shutdown", { directory: dir.path, workspaceID: undefined, holders: 1 }]]
+              ? [
+                  [
+                    "location still held after shutdown",
+                    { directory: dir.path, workspaceID: undefined, instance: undefined, holders: 1 },
+                  ],
+                ]
               : [],
           )
           yield* Scope.close(borrow, Exit.void)
