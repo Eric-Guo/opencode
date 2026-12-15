@@ -68,6 +68,7 @@ const GeminiInlineDataPart = Schema.Struct({
     mimeType: Schema.String,
     data: Schema.String,
   }),
+  thought: optionalNull(Schema.Boolean),
   thoughtSignature: optionalNull(Schema.String),
 })
 type GeminiInlineDataPart = Schema.Schema.Type<typeof GeminiInlineDataPart>
@@ -328,7 +329,12 @@ const lowerMessages = Effect.fnUntraced(function* (request: LLMRequest) {
         // Generated images replay as model-role inline data so multi-turn image editing keeps the prior output.
         if (part.type === "media") {
           const lowered = yield* lowerContentPart(part)
-          parts.push({ ...lowered, thoughtSignature: thoughtSignature(part.native, metadataKey) })
+          parts.push({
+            ...lowered,
+            thoughtSignature:
+              thoughtSignature(part.native, metadataKey) ??
+              (part.media.kind === "image" ? SKIP_THOUGHT_SIGNATURE_VALIDATOR : undefined),
+          })
           continue
         }
         if (part.type === "reasoning") {
@@ -682,6 +688,8 @@ const step = (state: ParserState, event: GeminiEvent | NextRequest) => {
     else if (signature !== undefined && "text" in part) textSignature = signature
     // Image-capable Gemini models return generated images as inline data parts; surface them as first-class output.
     if ("inlineData" in part) {
+      if (part.thought) continue
+      endReasoning()
       lifecycle = Lifecycle.start(lifecycle)
       events.push(
         StreamEvent.media({
