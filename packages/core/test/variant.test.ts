@@ -523,7 +523,7 @@ test("spells GitLab Duo variants for gitlab-ai-provider routes", () => {
   expect(resolve(gitlab("duo-workflow-opus-5-5"), [{ type: "effort" }])).toEqual([])
 })
 
-test("spells reasoning variants for every bundled native package", () => {
+test("spells reasoning variants for every bundled language model package", () => {
   const supports: Variant.Support[] = [{ type: "toggle" }, { type: "effort" }, { type: "budget_tokens" }]
   // Image and decision APIs have no reasoning setting, except Gemini's, which has a spelling.
   // `@opencode/ai/providers/opencode` routes across six language APIs via its bundled catalog; Core's OpenCode models
