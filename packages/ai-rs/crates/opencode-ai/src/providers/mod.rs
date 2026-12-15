@@ -427,6 +427,10 @@ pub mod venice;
 pub mod vercel_ai_gateway;
 #[cfg(feature = "volcengine")]
 pub mod volcengine;
+#[cfg(feature = "vipai")]
+pub mod vipai;
+#[cfg(feature = "vipai")]
+pub use vipai::Vipai;
 #[cfg(feature = "xai")]
 pub mod xai;
 #[cfg(feature = "zai")]
