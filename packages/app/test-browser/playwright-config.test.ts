@@ -29,34 +29,18 @@ const modeCases = [
 
 const externalFiles = ["./playwright.config.ts", "./e2e/stability/playwright.config.ts"] as const
 
-// Start all 7 independent child evaluations together so CI pays one startup instead of seven.
-const pending = Promise.all([
-  ...modeCases.map(({ ci, build }) =>
-    evalConfig('import config from "./playwright.config.ts"; console.log(JSON.stringify(config))', {
-      CI: ci,
-      PLAYWRIGHT_BUILD: build,
-      PLAYWRIGHT_BASE_URL: undefined,
-      PLAYWRIGHT_PORT: "4321",
-      PLAYWRIGHT_SERVER_HOST: "127.0.0.2",
-      PLAYWRIGHT_SERVER_PORT: "4322",
-    }),
-  ),
-  ...externalFiles.map((file) =>
-    evalConfig(
-      `import config from ${JSON.stringify(file)}; console.log(JSON.stringify({ ...config, fixtureHost: process.env.PLAYWRIGHT_SERVER_HOST, fixturePort: process.env.PLAYWRIGHT_SERVER_PORT }))`,
-      { CI: "true", PLAYWRIGHT_BASE_URL: "http://127.0.0.1:4444" },
-    ),
-  ),
-  evalConfig('import "./playwright.config.ts"', {
-    CI: "true",
-    PLAYWRIGHT_BASE_URL: "https://e2e.example.com",
-  }),
-])
+// Give each case its own startup budget on CPU-limited runners.
+test.each(modeCases)("Playwright uses $name", async ({ ci, build, built }) => {
+  const result = await evalConfig('import config from "./playwright.config.ts"; console.log(JSON.stringify(config))', {
+    CI: ci,
+    PLAYWRIGHT_BUILD: build,
+    PLAYWRIGHT_BASE_URL: undefined,
+    PLAYWRIGHT_PORT: "4321",
+    PLAYWRIGHT_SERVER_HOST: "127.0.0.2",
+    PLAYWRIGHT_SERVER_PORT: "4322",
+  })
 
-test.each(modeCases.map((entry, index) => ({ ...entry, index })))("Playwright uses $name", async ({ built, index }) => {
-  const result = (await pending)[index]!
-
-  expect(result.exitCode).toBe(0)
+  expect(result.exitCode, result.stderr).toBe(0)
   const config = JSON.parse(result.stdout)
   expect(config.use.baseURL).toBe("http://127.0.0.1:4321")
   expect(config.webServer.url).toBe(config.use.baseURL)
@@ -73,22 +57,25 @@ test.each(modeCases.map((entry, index) => ({ ...entry, index })))("Playwright us
   })
 })
 
-test.each(externalFiles.map((file, index) => [file, modeCases.length + index] as const))(
-  "%s leaves an explicit external app unmanaged",
-  async (_file, index) => {
-    const result = (await pending)[index]!
+test.each(externalFiles)("%s leaves an explicit external app unmanaged", async (file) => {
+  const result = await evalConfig(
+    `import config from ${JSON.stringify(file)}; console.log(JSON.stringify({ ...config, fixtureHost: process.env.PLAYWRIGHT_SERVER_HOST, fixturePort: process.env.PLAYWRIGHT_SERVER_PORT }))`,
+    { CI: "true", PLAYWRIGHT_BASE_URL: "http://127.0.0.1:4444" },
+  )
 
-    expect(result.exitCode).toBe(0)
-    const config = JSON.parse(result.stdout)
-    expect(config.webServer).toBeUndefined()
-    expect(config.use.baseURL).toBe("http://127.0.0.1:4444")
-    expect(config.fixtureHost).toBe("127.0.0.1")
-    expect(config.fixturePort).toBe("4444")
-  },
-)
+  expect(result.exitCode, result.stderr).toBe(0)
+  const config = JSON.parse(result.stdout)
+  expect(config.webServer).toBeUndefined()
+  expect(config.use.baseURL).toBe("http://127.0.0.1:4444")
+  expect(config.fixtureHost).toBe("127.0.0.1")
+  expect(config.fixturePort).toBe("4444")
+})
 
 test("Playwright rejects HTTPS targets unsupported by the API fixtures", async () => {
-  const result = (await pending)[modeCases.length + externalFiles.length]!
+  const result = await evalConfig('import "./playwright.config.ts"', {
+    CI: "true",
+    PLAYWRIGHT_BASE_URL: "https://e2e.example.com",
+  })
 
   expect(result.exitCode).not.toBe(0)
   expect(result.stderr).toContain("E2E fixtures require an http:// app URL")
