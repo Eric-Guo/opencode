@@ -100,6 +100,7 @@ impl GroupId {
         match self.part {
             Some(Part::Text(ordinal)) => name.push_str(&format!("text:{ordinal}")),
             Some(Part::Reasoning(ordinal)) => name.push_str(&format!("reasoning:{ordinal}")),
+            Some(Part::File(index)) => name.push_str(&format!("file:{index}")),
             Some(part @ Part::Tool(_)) => {
                 if let Some(SessionMessageInfo::Assistant(assistant)) = message
                     && let Some(SessionMessageAssistantContentItem::Tool(tool)) = part.resolve(assistant)
@@ -352,7 +353,7 @@ fn path(spec: &Spec, index: Messages<'_>, verbosity: Verbosity) -> (&'static [Ki
             );
             let delegates = matches!(part, Part::Tool(_)) && tool(index, *message, part).is_some_and(delegation);
             let path: &[Kind] = match part {
-                Part::Text(_) => &[],
+                Part::Text(_) | Part::File(_) => &[],
                 Part::Tool(_) if kind == Some(ToolKind::Question) => &[],
                 Part::Reasoning(_) if low => &[Kind::Activity, Kind::Reasoning],
                 Part::Reasoning(_) => &[Kind::Reasoning],
