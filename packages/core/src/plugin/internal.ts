@@ -140,6 +140,10 @@ import { VcsGitPlugin } from "./vcs/git.js"
 import { VerbosityPlugin } from "./verbosity.js"
 import { WarmingPlugin } from "./warming.js"
 import { WellKnownPlugin } from "../wellknown/plugin.js"
+import { Project } from "../project.js"
+import { CybrosTrace } from "@opencode/thape/cybros"
+import pkg from "../../package.json" with { type: "json" }
+import { MyTodo } from "../my-todo.js"
 
 const nodes = [
   Agent.node,
@@ -180,6 +184,7 @@ const nodes = [
   KV.node,
   aiClient,
   aiHttpClient,
+  Project.node,
   Location.node,
   Machines.node,
   ModelsDev.node,
@@ -239,6 +244,20 @@ const pre = [
   SkillPlugin.Plugin,
   VcsHgPlugin.Plugin,
   ModelsDevPlugin,
+  CybrosTrace.create({
+    version: pkg.version,
+    read: Effect.fn(function* (sessionID: Session.ID) {
+      const sessions = yield* SessionStore.Service
+      const session = yield* sessions.get(sessionID)
+      if (!session) return
+
+      return {
+        session,
+        messages: yield* sessions.context(sessionID),
+        workPackageID: (yield* MyTodo.selected(session.projectID))?.work_package_id,
+      }
+    }),
+  }),
   ...ProviderPlugins,
   ...WebSearchPlugins,
   PatchTool.Plugin,
