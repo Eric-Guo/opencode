@@ -221,6 +221,13 @@ impl State {
     /// The catalog arms of `handleEvent`: credentials, then the events that name a location.
     pub(crate) fn on_catalog_event(&mut self, event: &V2Event, effects: &mut Vec<Effect>) {
         match event {
+            V2Event::IntegrationConnectionSwitched(_) => {
+                let catalogs = [Catalog::Integration, Catalog::Model, Catalog::Provider];
+                for location in self.locations.keys().cloned().collect::<Vec<_>>() {
+                    self.refresh_together(&catalogs, catalogs.to_vec(), &location, effects);
+                }
+                return;
+            }
             V2Event::CredentialUpdated(_) => {
                 let locations: Vec<Location> = self.locations.keys().cloned().collect();
                 for location in &locations {

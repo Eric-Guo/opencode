@@ -271,3 +271,58 @@ fn continue_reads_no_first_route_and_ends_home() {
     let read = memory.requests().into_iter().any(|logged| logged.path.contains("ses_missing"));
     assert!(!read, "{:?}", memory.requests().iter().map(|logged| logged.path.clone()).collect::<Vec<_>>());
 }
+
+#[test]
+fn connection_fallback_offers_a_blank_session_once_per_failed_assistant_message() {
+    let app = TestApp::new(100, 30);
+    let memory = Memory::new(routes());
+    let tui = mount(&app, &memory, support::session_route("ses_b"), Args::default());
+    support::wait_for(&app, "Demo Model");
+    let fail = |session: &str, message: &str, seq| {
+        let event = support::event(
+            session,
+            "session.step.failed",
+            seq,
+            json!({
+                "sessionID": session, "assistantMessageID": message,
+                "error": { "type": "api", "message": "Rate limited", "recovery": {
+                    "type": "connection-fallback", "integrationID": "kimi",
+                    "previous": { "type": "credential", "id": "cred_a", "label": "Personal", "method": "key" },
+                    "promoted": { "type": "env", "name": "KIMI_API_KEY" },
+                    "unavailableUntil": 1800000000000_i64,
+                }}
+            }),
+        );
+        opencode_tui::features::events::testing::signal(&tui, event);
+    };
+    fail("ses_b", "msg_one", 1);
+    let text =
+        support::wait_for_all(&app, &["Kimi account switched", "Personal", "KIMI_API_KEY", "stay", "new session"]);
+    let until = opencode_util::time::Zone::Local.at(1800000000000).unwrap().locale_string();
+    assert!(text.split_whitespace().collect::<Vec<_>>().join(" ").contains(&until), "{text}");
+    app.press("return");
+    assert!(app.wait_until(support::WAIT, || !tui.dialogs.is_open()));
+    assert_eq!(*tui.route(), support::session_route("ses_b"));
+    fail("ses_b", "msg_one", 2);
+    fail("ses_other", "msg_two", 3);
+    app.type_text("still here");
+    support::wait_for(&app, "still here");
+    assert!(!tui.dialogs.is_open());
+    fail("ses_b", "msg_cancel", 4);
+    support::wait_for(&app, "Kimi account switched");
+    app.press("right");
+    app.press("escape");
+    assert!(app.wait_until(support::WAIT, || !tui.dialogs.is_open()));
+    assert_eq!(*tui.route(), support::session_route("ses_b"));
+    fail("ses_b", "msg_two", 5);
+    support::wait_for(&app, "Kimi account switched");
+    app.press("right");
+    app.press("return");
+    assert!(app.wait_until(support::WAIT, || *tui.route() == Route::Home && !tui.dialogs.is_open()));
+    support::wait_for(&app, "Demo Model");
+    assert!(
+        memory.requests().iter().all(|request| opencode_parity::app::is_read(&request.method, &request.path)),
+        "{:?}",
+        writes(&memory)
+    );
+}
