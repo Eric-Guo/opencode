@@ -434,8 +434,10 @@ mod tests {
         let all = server([ready(1001), ready(1002), ready(1003)]);
         assert_eq!(found(&all, &paths, Some("oc-x")).await.unwrap(), "oc-x");
         assert_eq!(found(&all, &paths, None).await.unwrap(), "latest");
-        // `dev` shares `service.json`.
+        // Without an eric_dev registration, dev falls back to latest.
         assert_eq!(found(&all, &paths, Some("dev")).await.unwrap(), "latest");
+        register(&paths, "service-eric_dev.json", 1003, 0);
+        assert_eq!(found(&all, &paths, Some("dev")).await.unwrap(), "eric_dev");
     }
 
     #[tokio::test]
