@@ -221,7 +221,7 @@ it.effect("runs a top-level call to a Code Mode tool and says to call it inside 
       .execute({ ...identity, call: { type: "tool-call", id: "call-fails", name: "acme.fails", input: {} } })
       .pipe(Effect.flip)
     expect(failed.message.startsWith(note("fails"))).toBe(true)
-    expect(toSessionError(failed).message).toBe(`${note("fails")}\n\nboom`)
+    expect(toSessionError(failed).message).toBe(`${note("fails")}\n\nCommand failed: boom`)
     expect(failed.metadata).toEqual({ exitCode: 1 })
   }),
 )

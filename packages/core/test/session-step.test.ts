@@ -726,7 +726,12 @@ it.live("reports the cause even when its text also appears in the command", () =
       new Tool.Error({ message: "Unable to execute command: echo denied", error: new Error("denied") }),
     )
     expect(data).toMatchObject({
-      content: [{ type: "tool", state: { status: "error", error: { message: "denied" } } }],
+      content: [
+        {
+          type: "tool",
+          state: { status: "error", error: { message: "Unable to execute command: echo denied: denied" } },
+        },
+      ],
     })
   }),
 )
@@ -920,7 +925,6 @@ for (const finish of ["stop", "content-filter"] as const) {
         expect((message?.data as { cost?: number } | undefined)?.cost).toBeCloseTo(0.01884, 10)
       }),
   )
-
 }
 
 it.effect("returns Outcome.EmptyResponse for a stop response without visible text or tool calls", () =>
