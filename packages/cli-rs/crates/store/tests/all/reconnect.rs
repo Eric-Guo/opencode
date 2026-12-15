@@ -35,7 +35,7 @@ impl Transport for Services {
         let path = request.url.path().to_owned();
         Box::pin(async move {
             let pid = match port {
-                OLD if *self.alive.borrow() => 9,
+                OLD if *self.alive.borrow() => std::process::id(),
                 NEW => match registration::read(&self.registration) {
                     Some(info) if info.url.ends_with(":5000") => info.pid,
                     _ => return Err("connection refused".to_owned()),
@@ -98,16 +98,24 @@ async fn the_event_stream_follows_a_service_that_crashed_and_was_replaced() {
     .unwrap();
     std::fs::create_dir_all(&paths.state).unwrap();
     let file = paths.state.join("service-oc-x.json");
-    std::fs::write(&file, format!(r#"{{"url":"http://127.0.0.1:{OLD}","pid":9,"password":"old"}}"#)).unwrap();
-    // The contender registers the replacement under its own pid.
+    let publish = |port: u16, pid: u32, password: &str| {
+        let info = registration::Registration {
+            id: None,
+            version: None,
+            url: format!("http://127.0.0.1:{port}"),
+            pid,
+            password: Some(password.into()),
+            provenance: registration::provenance(pid).unwrap(),
+            windows_started: None,
+        };
+        std::fs::write(file.with_extension("tmp"), serde_json::to_vec(&info).unwrap()).unwrap();
+        std::fs::rename(file.with_extension("tmp"), &file).unwrap();
+    };
+    publish(OLD, std::process::id(), "old");
+    // Use the real contender's PID and Linux process identity when publishing its endpoint.
     let program = dir.path().join("opencode-ts");
-    write_script(
-        &program,
-        &format!(
-            "#!/bin/sh\nprintf '{{\"url\":\"http://127.0.0.1:{NEW}\",\"pid\":%s,\"password\":\"new\"}}' $$ > {0}.tmp\nmv {0}.tmp {0}\nexec sleep 30\n",
-            file.display()
-        ),
-    );
+    let pid_file = dir.path().join("pid");
+    write_script(&program, &format!("#!/bin/sh\necho $$ > '{}'\nexec sleep 30\n", pid_file.display()));
     let services = Arc::new(Services {
         registration: file.clone(),
         alive: watch::channel(true).0,
@@ -128,9 +136,18 @@ async fn the_event_stream_follows_a_service_that_crashed_and_was_replaced() {
     services.alive.send_replace(false);
     state.wait_for(|state| state.status != Status::Connected).await.unwrap();
     let started = Instant::now();
-    let reconnected =
-        tokio::time::timeout(Duration::from_secs(15), state.wait_for(|state| state.status == Status::Connected)).await;
-    let replacement = registration::read(&file).filter(|info| info.pid != 9);
+    let reconnected = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            if let Some(pid) = std::fs::read_to_string(&pid_file).ok().and_then(|text| text.trim().parse().ok()) {
+                publish(NEW, pid, "new");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        state.wait_for(|state| state.status == Status::Connected).await.unwrap();
+    })
+    .await;
+    let replacement = registration::read(&file).filter(|info| info.pid != std::process::id());
     if let Some(info) = &replacement {
         let _ = std::process::Command::new("kill").arg(info.pid.to_string()).status();
     }

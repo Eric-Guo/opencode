@@ -1,0 +1,124 @@
+import assert from "node:assert/strict"
+import { mkdir, writeFile } from "node:fs/promises"
+import path from "node:path"
+import { OpenCode } from "../../../../client/src/promise/index"
+import { command } from "../../cli/client"
+import { defineCli } from "../../cli/run"
+
+const entry = path.join(import.meta.dir, "identity.ts")
+
+export default defineCli({
+  args: [],
+  command: (side) => ["bun", "--no-env-file", "--no-install", import.meta.path, ...command(side, [], entry)],
+  env: {
+    OPENCODE_TS_BIN: entry,
+    OPENCODE_CHANNEL: "local",
+    OPENCODE_DISABLE_MODELS_FETCH: "1",
+    OPENCODE_CONFIG_PROJECT_DISABLE: "1",
+    OPENCODE_DISABLE_FFF: "1",
+    OPENCODE_FILEWATCHER_DISABLE: "1",
+  },
+  timeout: 90_000,
+  collect: ["home/requests", "home/.local/state/opencode/service-local.json"],
+  validate(record) {
+    if (record.exit !== 0 || record.stdout !== "service identity verified\n")
+      return "SSO or service configuration failed"
+    if (record.files?.["home/requests"] !== "serve POST opencode true\nserve POST opencode false\n")
+      return "wrong SSO requests"
+    if (record.files?.["home/.local/state/opencode/service-local.json"] !== null) return "stale registration"
+  },
+})
+
+if (import.meta.main) {
+  const config = path.join(process.env.HOME!, "bundled config")
+  const password = crypto.randomUUID()
+  await mkdir(config)
+  const run = async (...args: string[]) => {
+    const child = Bun.spawn([...Bun.argv.slice(2), ...args], {
+      env: { ...process.env, OPENCODE_CONFIG_DIR: config, OPENCODE_PASSWORD: password },
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 25_000,
+    })
+    const [out, err, exit] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ])
+    for (const secret of [password, "fixture-member", "fixture-provider-key", "fixture-expired"])
+      assert(!out.includes(secret) && !err.includes(secret), "credential printed by CLI")
+    assert.equal(exit, 0, err)
+    return out.trim()
+  }
+  await Bun.write(
+    path.join(config, "opencode.json"),
+    JSON.stringify({
+      providers: { fixture: { settings: { apiKey: "{env:OPENCODE_API_KEY}" } } },
+    }),
+  )
+  await Bun.write(
+    path.join(config, "agents", "fixture-agent.md"),
+    "---\ndescription: Fixture agent\n---\nAnswer briefly.",
+  )
+  await Bun.write(
+    path.join(config, "skills", "fixture-skill", "SKILL.md"),
+    "---\nname: fixture-skill\ndescription: Fixture skill\n---\nBe brief.",
+  )
+  for (const member of [true, false]) {
+    const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } })
+    const port = listener.port
+    listener.stop()
+    const settings = {
+      port,
+      password,
+      hostname: "127.0.0.1",
+      env: { THAPE_SSO_BEARER_API_KEY: member ? "fixture-member" : "fixture-expired" },
+    }
+    await writeFile(path.join(config, "service-local.json"), JSON.stringify(settings), { mode: 0o600 })
+    try {
+      const url = await run("service", "start")
+      assert.equal(new URL(url).port, String(port))
+      const headers = { authorization: `Basic ${btoa("opencode:" + password)}` }
+      const client = OpenCode.make({ baseUrl: url, headers })
+      const owner = await client.server.info()
+      assert.equal(await run("service", "start"), url)
+      const identity = await client.config.global()
+      if (member) {
+        assert.equal(identity.username, "Fixture Member")
+        assert.equal(identity.clerk_code, "F17")
+        assert.deepEqual(identity.hide_agents, ["fixture-private"])
+        // The CLI waits for plugin startup at this location before reading the agent list.
+        const agents = await run("debug", "agents")
+        const location = { directory: process.cwd() }
+        assert(agents.includes('"id": "fixture-agent"'), "missing bundled agent")
+        const skills = await client.skill.list({ location })
+        assert(
+          skills.data.some((skill) => skill.id === "fixture-skill"),
+          "missing bundled skill",
+        )
+        const entries = await client.config.get({ location })
+        assert(
+          entries.some(
+            (entry) =>
+              entry.type === "document" && entry.info.providers?.fixture?.settings?.apiKey === "fixture-provider-key",
+          ),
+          "SSO provider key missing",
+        )
+        const managed = await run("debug", "config")
+        assert.equal(await run("debug", "config", "--server", url), managed)
+        assert(managed.includes("bundled config"))
+        assert(managed.includes('"apiKey": "***"'))
+      } else {
+        assert.notEqual(identity.username, "Fixture Member")
+        assert.equal(identity.clerk_code, undefined)
+        assert.deepEqual(identity.hide_agents, [])
+      }
+      assert.equal((await client.server.info()).pid, owner.pid)
+      assert.equal((await client.config.global()).username, identity.username)
+    } finally {
+      await run("service", "stop")
+    }
+  }
+  console.log("service identity verified")
+}
