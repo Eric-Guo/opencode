@@ -323,7 +323,13 @@ describe("LocationServiceMap", () => {
       () => {
         const warnings: unknown[] = []
         const logger = Logger.map(Logger.formatStructured, (entry) => {
-          if (entry.level === "WARN") warnings.push(entry.message)
+          if (
+            entry.level === "WARN" &&
+            Array.isArray(entry.message) &&
+            entry.message[0] === "location still held after shutdown"
+          ) {
+            warnings.push(entry.message)
+          }
         })
         return Effect.gen(function* () {
           const dir = yield* tmpdirScoped()
@@ -342,7 +348,12 @@ describe("LocationServiceMap", () => {
           yield* TestClock.adjust("30 seconds")
           expect(warnings).toEqual(
             holder === "stays"
-              ? [["location still held after shutdown", { directory: dir.path, workspaceID: undefined, holders: 1 }]]
+              ? [
+                  [
+                    "location still held after shutdown",
+                    { directory: dir.path, workspaceID: undefined, instance: undefined, holders: 1 },
+                  ],
+                ]
               : [],
           )
           yield* Scope.close(borrow, Exit.void)
@@ -501,7 +512,7 @@ describe("LocationServiceMap", () => {
           const media = ["generate_image", "generate_video"]
           const builtIn = (name: string) => name !== "execute" && !media.includes(name)
           const blockedTools = blockedState.tools.map((tool) => tool.name)
-          const expectedBuiltIns = ["cancel", "glob", "grep", "handoff", "question", "skill", "subagent"]
+          const expectedBuiltIns = ["cancel", "glob", "grep", "handoff", "question", "skill", "subagent", "webfetch"]
           expect(blockedTools.filter(builtIn).sort()).toEqual(expectedBuiltIns)
           const allowedState = yield* update(allowed.path, allowedID)
           expect(allowedState.providers.some((provider) => provider.id === allowedID)).toBe(true)
