@@ -860,7 +860,12 @@ fn lower_messages(request: &Request) -> Result<Vec<Value>> {
                         }
                         AssistantContentPart::Media(m) => {
                             let mut obj = lower_gemini_media("Gemini", &m.media)?;
-                            if let Some(sig) = thought_signature(m.native.as_ref(), metadata_key) {
+                            if let Some(sig) = thought_signature(m.native.as_ref(), metadata_key)
+                                .or_else(|| {
+                                    (m.media.kind() == crate::schema::media::MediaKind::Image)
+                                        .then_some(SKIP_THOUGHT_SIGNATURE_VALIDATOR)
+                                })
+                            {
                                 obj.insert(
                                     "thoughtSignature".into(),
                                     Value::String(sig.to_owned()),
@@ -1505,6 +1510,10 @@ impl ParserState {
                     data,
                     signature,
                 } => {
+                    if part_val.get("thought").and_then(Value::as_bool) == Some(true) {
+                        continue;
+                    }
+                    self.end_reasoning(&mut events);
                     events.push(StreamEvent::Media(MediaEvent {
                         media: MediaAsset::from_base64(data, mime_type),
                         native: signature_metadata(&self.metadata_key, signature),
