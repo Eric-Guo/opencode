@@ -143,8 +143,7 @@ esac
         }
     }
 
-    // PIDs of this sandbox's `serve --service` processes: the environment of the TypeScript service names its home,
-    // and only a `bun` process can be one (`/proc` exists on Linux; elsewhere none are seen).
+    // The TypeScript service respawns via process.execPath, which npm's Bun resolves to bun.exe even on Linux.
     fn serving(&self) -> Vec<u64> {
         let home = format!("HOME={}", self.path("home").display());
         std::fs::read_dir("/proc")
@@ -154,7 +153,7 @@ esac
             .filter_map(|entry| {
                 let pid = entry.file_name().to_str()?.parse::<u64>().ok()?;
                 let comm = std::fs::read_to_string(entry.path().join("comm")).ok()?;
-                (comm.trim_end() == "bun").then_some(pid)
+                matches!(comm.trim_end(), "bun" | "bun.exe").then_some(pid)
             })
             .filter(|pid| {
                 let environ = std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
