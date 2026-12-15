@@ -556,6 +556,13 @@ impl ImageRouteProtocol for OpenAiImagesProtocol {
                 phase: ImageStreamPhase::AwaitingImages,
             },
             MediaMode::Generate => OpenAiImageStreamState::Json {
+                requested: context
+                    .request
+                    .native
+                    .get("outputFormat")
+                    .or_else(|| context.request.native.get("output_format"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
                 text_fut: Box::pin(async move { response.text().await }),
                 phase: ImageStreamPhase::AwaitingImages,
             },
@@ -576,6 +583,7 @@ enum OpenAiImageStreamState {
         phase: ImageStreamPhase,
     },
     Json {
+        requested: Option<String>,
         text_fut: BoxFuture<'static, Result<String>>,
         phase: ImageStreamPhase,
     },
@@ -641,16 +649,18 @@ impl Stream for OpenAiImageStream {
                         }
                     }
                 },
-                OpenAiImageStreamState::Json { text_fut, phase } => {
-                    match text_fut.as_mut().poll(cx) {
-                        Poll::Pending => return Poll::Pending,
-                        Poll::Ready(Err(err)) => {
-                            this.state = OpenAiImageStreamState::Done;
-                            return Poll::Ready(Some(
-                                Err(err.with_http_context(this.http.clone())),
-                            ));
-                        }
-                        Poll::Ready(Ok(text)) => match handle_json_document(phase, &text) {
+                OpenAiImageStreamState::Json {
+                    text_fut,
+                    phase,
+                    requested,
+                } => match text_fut.as_mut().poll(cx) {
+                    Poll::Pending => return Poll::Pending,
+                    Poll::Ready(Err(err)) => {
+                        this.state = OpenAiImageStreamState::Done;
+                        return Poll::Ready(Some(Err(err.with_http_context(this.http.clone()))));
+                    }
+                    Poll::Ready(Ok(text)) => {
+                        match handle_json_document(phase, &text, requested.as_deref()) {
                             Ok(events) => {
                                 this.buffer.extend(events);
                                 let finished =
@@ -675,9 +685,9 @@ impl Stream for OpenAiImageStream {
                                     err.with_http_context(this.http.clone())
                                 )));
                             }
-                        },
+                        }
                     }
-                }
+                },
             }
         }
     }
@@ -759,7 +769,11 @@ fn parse_usage_pair(raw: Option<Value>) -> (Option<NativeUsage>, Option<Map<Stri
     (parsed, raw_map)
 }
 
-fn handle_json_document(phase: &mut ImageStreamPhase, body: &str) -> Result<Vec<ImageEvent>> {
+fn handle_json_document(
+    phase: &mut ImageStreamPhase,
+    body: &str,
+    requested: Option<&str>,
+) -> Result<Vec<ImageEvent>> {
     let decoded: OpenAiImageDocument = serde_json::from_str(body).map_err(|err| {
         ROUTE
             .frame_error(
@@ -776,6 +790,7 @@ fn handle_json_document(phase: &mut ImageStreamPhase, body: &str) -> Result<Vec<
     }
     let format = decoded.output_format.clone();
     let media_type = format.as_deref().map(|f| format!("image/{f}"));
+    let fallback = format!("image/{}", requested.unwrap_or("png"));
     let info = parse_size_info(format.as_deref(), decoded.size.as_deref());
     let mut events = Vec::with_capacity(decoded.data.len());
     for (index, item) in decoded.data.iter().enumerate() {
@@ -784,7 +799,9 @@ fn handle_json_document(phase: &mut ImageStreamPhase, body: &str) -> Result<Vec<
             &format!("{} result {index}", ROUTE.name),
             item.b64_json.as_deref(),
             item.url.as_deref(),
-            media_type.as_deref(),
+            media_type
+                .as_deref()
+                .or_else(|| item.b64_json.is_none().then_some(fallback.as_str())),
             info.clone(),
             None,
         )?;
