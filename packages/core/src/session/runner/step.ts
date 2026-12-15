@@ -5,6 +5,7 @@ import type { Agent } from "@opencode/schema/agent"
 import { Cause, Clock, Context, Data, Deferred, Effect, Exit, Fiber, Option, Stream } from "effect"
 import { SessionError } from "@opencode/schema/session-error"
 import { Bus } from "../../bus.js"
+import { KimiKeyRotation } from "../../integration/kimi-key-rotation.js"
 import { Snapshot } from "../../snapshot.js"
 import { Tool } from "../../tool.js"
 import { ToolOutput } from "../../tool-output.js"
@@ -22,6 +23,7 @@ import { SessionRunnerRetry } from "./retry.js"
 export type Outcome = Data.TaggedEnum<{
   Completed: { readonly needsContinuation: boolean; readonly cache?: { started: number; ttl?: string } }
   Retry: {
+    readonly concurrencyLimited: boolean
     readonly error: SessionError.Error
     readonly decision: SessionRunnerRetry.Decision
     readonly freshAssistant?: boolean
@@ -49,6 +51,7 @@ interface Input {
   readonly prepared: Omit<SessionModelRequest.Prepared, "event">
   /** Set when this attempt runs because an earlier one in the step scheduled a retry. */
   readonly retryAttempt?: number
+  readonly retryWeeklyQuota?: Effect.Effect<boolean>
   readonly retry: (
     cause: AIError,
     error: SessionError.Error,
@@ -77,6 +80,7 @@ export const make = Effect.gen(function* () {
   const llm = yield* AI.Service
   const snapshots = yield* Snapshot.Service
   const toolOutput = yield* ToolOutput.Service
+  const kimi = Option.getOrUndefined(yield* Effect.serviceOption(KimiKeyRotation.Service))
 
   const attempt = Effect.fn("SessionStep.attempt")(function* (input: Input) {
     // The start snapshot only has to exist before local tools run, which cannot happen before Step.Started,
@@ -311,12 +315,33 @@ export const make = Effect.gen(function* () {
           : undefined
         const llmFailure =
           (streamFailure instanceof AIError ? streamFailure : undefined) ?? unknownFinish ?? contentFilterFailure
-        const llmError =
+        const baseLLMError =
           contentFiltered ??
           (llmFailure && !recorded.providerFailed ? toSessionError(llmFailure) : undefined) ??
           // The publisher dies on an invariant violation in provider data, such as a repeated tool call id.
           // Settle the assistant and its tools with that defect before the cause leaves the step.
           (streamDefect !== undefined && recorded.outputStarted ? toSessionError(streamDefect) : undefined)
+        const quota = llmFailure?.reason._tag === "QuotaExceeded" ? llmFailure.reason : undefined
+        const fallback =
+          kimi &&
+          baseLLMError &&
+          quota?.classification === "rolling-window" &&
+          input.model.connection &&
+          KimiKeyRotation.supports(input.model.connection.integrationID) &&
+          input.model.connection.ref.type === "env" &&
+          input.model.connection.fingerprint
+            ? {
+                integrationID: input.model.connection.integrationID,
+                failure: yield* kimi.fail({
+                  connection: input.model.connection.ref,
+                  fingerprint: input.model.connection.fingerprint,
+                }),
+              }
+            : undefined
+        const llmError =
+          baseLLMError && fallback?.failure
+            ? kimiFallbackError(baseLLMError, fallback.failure, fallback.integrationID)
+            : baseLLMError
         const tokens = recorded.finish?.usage
         yield* Effect.annotateCurrentSpan({
           ...(firstOutputAt === undefined ? {} : { "opencode.llm.first_output_ms": firstOutputAt - started }),
@@ -338,6 +363,19 @@ export const make = Effect.gen(function* () {
           !recorded.outputStarted
         )
           return Outcome.RecoverFull()
+
+        const weeklyRetry =
+          baseLLMError &&
+          fallback?.failure?.promoted &&
+          quota?.window === "weekly" &&
+          !recorded.outputStarted &&
+          input.retryWeeklyQuota &&
+          (yield* input.retryWeeklyQuota)
+            ? {
+                ...baseLLMError,
+                message: `${fallback.failure.previous.name} reached its weekly Kimi quota. ${fallback.failure.promoted.name} is now selected.`,
+              }
+            : undefined
         const retry =
           llmFailure &&
           llmError &&
@@ -347,15 +385,22 @@ export const make = Effect.gen(function* () {
             ? yield* restore(
                 input.retry(
                   llmFailure,
-                  llmError,
-                  llmFailure.isRetryable || (recorded.outputStarted && isInterruptedStream(llmFailure)),
+                  weeklyRetry ?? llmError,
+                  weeklyRetry !== undefined ||
+                    llmFailure.isRetryable ||
+                    (recorded.outputStarted && isInterruptedStream(llmFailure)),
                 ),
               )
             : undefined
         if (llmError && retry?.retry && !recorded.outputStarted) {
           // Retry state projects onto the existing assistant, even before it has produced output.
           yield* publisher.startAssistant()
-          return Outcome.Retry({ error: llmError, decision: retry })
+          return Outcome.Retry({
+            error: weeklyRetry ?? llmError,
+            decision: retry,
+            concurrencyLimited:
+              llmFailure?.reason._tag === "RateLimit" && llmFailure.reason.classification === "concurrency",
+          })
         }
         if (llmError) yield* publisher.failAssistant(llmError)
 
@@ -412,7 +457,7 @@ export const make = Effect.gen(function* () {
         }
 
         if (llmError && retry?.retry && tools.interactions.length === 0 && !tools.interrupted)
-          return Outcome.Retry({ error: llmError, decision: retry, freshAssistant: true })
+          return Outcome.Retry({ error: llmError, decision: retry, freshAssistant: true, concurrencyLimited: false })
 
         if (Exit.isFailure(stream)) return yield* Effect.failCause(stream.cause)
         if (tools.interactions.length > 0) {
@@ -464,6 +509,32 @@ const isInterruptedStream = (failure: AIError) => {
   if (failure.reason._tag === "Provider") return failure.reason.problem === "incomplete-stream"
   if (failure.reason._tag === "Network" || failure.reason._tag === "Timeout") return failure.reason.operation === "read"
   return false
+}
+
+function kimiFallbackError(
+  error: SessionError.Error,
+  fallback: KimiKeyRotation.Failure,
+  integrationID: SessionError.ConnectionFallbackRecovery["integrationID"],
+): SessionError.Error {
+  const unavailableUntil = new Date(fallback.unavailableUntil).toISOString()
+  if (fallback.promoted)
+    return {
+      type: error.type,
+      message: `${fallback.previous.name} reached Kimi's rolling usage limit and is unavailable until ${unavailableUntil}. ${fallback.promoted.name} is now selected. Start a blank session to use the promoted account; this failed step was not replayed.`,
+      ...(error.status === undefined ? {} : { status: error.status }),
+      recovery: {
+        type: "connection-fallback",
+        integrationID,
+        previous: fallback.previous,
+        promoted: fallback.promoted,
+        unavailableUntil: fallback.unavailableUntil,
+      },
+    }
+  return {
+    type: error.type,
+    message: `${fallback.previous.name} reached Kimi's rolling usage limit and is unavailable until ${unavailableUntil}. All configured Kimi accounts are cooling down, so no account was switched. The earliest local cooldown ends at ${new Date(fallback.earliestAvailableAt).toISOString()}. Retry this session once an account has quota again.`,
+    ...(error.status === undefined ? {} : { status: error.status }),
+  }
 }
 
 /** Tool.Error settles in each fiber; only interaction errors remain in the typed error channel. */
