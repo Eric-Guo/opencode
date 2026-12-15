@@ -132,14 +132,14 @@ export async function buildCliToResources(dest?: string, stateHome?: string) {
   if (!dest) await rm(cli.os === "win32" ? "resources/opencode-cli" : "resources/opencode-cli.exe", { force: true })
 
   try {
-    const { buildAppArchive } = await import("./app-archive")
+    const { buildTypeScriptAppArchive } = await import("../../cli/script/typescript-app")
     const channel = resolveChannel()
     const archive = join(directory, "app-archive.bin")
 
     const version =
       process.env.OPENCODE_VERSION ?? (await Bun.file(join(import.meta.dirname, "../package.json")).json()).version
 
-    await Bun.write(archive, await buildAppArchive(channel, version))
+    await Bun.write(archive, await buildTypeScriptAppArchive(channel, version))
 
     // Host dependencies are already installed. Cross-builds also need the target binaries.
     const flags =
