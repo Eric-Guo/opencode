@@ -1,7 +1,8 @@
 import { Effect, Schema } from "effect"
 import { Api } from "../api.js"
-import { type ImageModel, ImageResponse, type ImageRequest } from "../image.js"
+import { ImageResponse, type ImageRequest } from "../image.js"
 import { Media } from "../media.js"
+import type { Model } from "../model.js"
 import { MediaProtocol } from "../route/media-protocol.js"
 import { MediaInput } from "./utils/media-input.js"
 import { OpenAIImages } from "./openai-images.js"
@@ -15,7 +16,7 @@ const Options = Schema.Struct({
   mask: Schema.optionalKey(Media.AssetSchema),
 })
 type Options = typeof Options.Type
-type Request = ImageRequest<ImageModel<Options>>
+type Request = ImageRequest<Model<"image", Options>>
 
 // VIPAI's multipart image/image1/... convention differs from OpenAI's image[].
 const fromRequest = Effect.fn("VIPAIImages.fromRequest")(function* (request: Request) {
