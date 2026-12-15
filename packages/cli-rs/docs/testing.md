@@ -273,18 +273,25 @@ sandbox.
 
 ## SigmaAgents Phase 1
 
-Run `bun run parity:phase1` in `packages/cli-rs` for the pairing, failed-service, generated-file and ACP
-scenarios. It builds the native client once, then runs TS/TS, Rust/Rust and TS/Rust. Each CLI case checks
+Run `bun run parity:phase1` in `packages/cli-rs` for the path, config, service, SSO, serve, pairing,
+generated-file and ACP scenarios. It builds the native client once, then runs TS/TS, Rust/Rust and TS/Rust. Each CLI case checks
 both clients independently before comparing them. The file cases check the order, IDs, metadata, bytes
 and paths, including repeated delivery and a file ID reused by a different message.
 
 Reports go to `$TMPDIR/opencode-parity/phase-1/<sides>/` by default. Set `PARITY_REPORT_DIR` to choose
 another root. The GitLab `unit-cli-rs` job retains these reports for seven days, even on a mismatch.
 `cli/<group>/*.raw.json` records original stdout, stderr, exit status, collected files and requests without
-authorization headers. The adjacent JSON file is the normalized comparison. For the six
+authorization headers. The adjacent JSON file is the normalized comparison. For the five
 [open command differences](sigmaagents-phase-1.md#implementation-status), the job requires stable
 controls, prints `OPEN` or `MATCH` per case and stores the cross-client `.diff` at the report root.
 The full `bun run parity:cli` still fails on these differences.
+
+The [SSO case](../parity/scenarios/C.8/service-sso.cli.ts) launches an isolated server with a synthetic member
+and then an expired credential. It checks agent and skill discovery, service reuse and credential redaction.
+The [desktop launch test](../crates/cli/tests/desktop_service.rs) runs separately in the Rust workspace suite.
+Use `OPENCODE_RS_REQUIRE_TS=1 bun run cargo test --locked -p opencode-cli --test desktop_service` to require
+the checkout and Bun. For a packaged comparison, also set `OPENCODE_VERSION`, `OPENCODE_CHANNEL` and
+`OPENCODE_TS_BIN` to the version, channel and executable of the matching TS build.
 
 ## P-WIRE: ACP
 

@@ -4,11 +4,17 @@
 
 ## Implementation status
 
-Steps 1 and 2 are implemented against `eric_dev` at `f0daf842b3c`. The original assessment below describes the pre-fix behavior. Keep the TypeScript server, Electron, its CLI selection, packaging and the Rune desktop unchanged throughout Phase 1.
+Steps 1 and 2 passed all 12 jobs in [GitLab pipeline 48738](https://git.thape.com.cn/ai/opencode/-/pipelines/48738) at `20e1ed7c4b2`. Step 3 adds local verification below. The original assessment after this section describes the pre-fix behavior. The TypeScript server, Electron, its CLI selection, packaging and the Rune desktop remain unchanged.
 
-- Run [the focused comparison](testing.md#sigmaagents-phase-1) from `packages/cli-rs` with `bun run parity:phase1`. All 12 generated-file cases exposed missing output in the old Rust binary. On macOS the new binary passed all 16 CLI cases and all three ACP suites in each client pairing. Linux TS/TS passed with Bun 1.4.4. Linux native comparisons are wired into GitLab CI and still need a runner result.
+- Run [the focused comparison](testing.md#sigmaagents-phase-1) from `packages/cli-rs` with `bun run parity:phase1`. It checks 25 CLI cases and three ACP suites in each client pairing. The full macOS CLI comparison passed **214 of 219** cases. The five open cases are `C.0/completions-{bash,fish,powershell,zsh}` and `C.15/piped-empty` (step 5). The full runner still fails on these differences.
 - Rust `run` handles live files and history, ACP replays supported files with the assistant message ID, and the TUI renders a label with an optional inline preview. See [local write behavior](../parity/deviations/C10-generated-files.md) and [Low verbosity](../parity/deviations/RM-generated-files.md).
-- The full macOS CLI comparison passed **208 of 214** cases. The six open cases are `C.1/debug-paths` (step 3), `C.0/completions-{bash,fish,powershell,zsh}` and `C.15/piped-empty` (step 5). The full runner still fails on these differences.
+
+### Step 3 verification
+
+- [Debug paths](../parity/deviations/C09-db-channel.md) match the fork's DB naming and trimmed config override. The [desktop launch test](../crates/cli/tests/desktop-service.ts) passed on macOS with source, dev preview and packaged 2.5.1 builds. It exercises the existing Electron helpers with isolated homes, real CLI processes, authenticated HTTP and SSE, version handoff, reconnect and shutdown. It does not start Electron.
+- [Service ownership](../parity/deviations/O89-service-stop-pid.md) now covers legacy filename migration, Linux execution domains, PID reuse, Windows creation times and registration changes during stop. The Linux service and local tests ran in a container with Bun 1.4.4. Windows checks are cross-target compilation and Clippy only. Native Windows runtime verification is still needed.
+- [SSO and configuration](../parity/deviations/C08-service-sso.md) use synthetic credentials, real decryption and a local Console fixture. Managed and explicit clients see the same redacted configuration. The TS server retains identity and plugin ownership. [Native logout](../parity/deviations/C42-logout-config-dir.md) revokes one refresh token after a cold version handoff with a custom config directory.
+- Native `serve` accepts `--allow-remote-audio` and `--workspace-sharing` and forwards the original arguments. P-CLI covers invalid inputs, a loopback sharing owner, authenticated audio routing and shutdown. The existing server tests cover remote denial and opt-in with a test recorder. Sharing clients and task management remain step 4.
 
 Use the same checkout's [TypeScript CLI](../../cli/src/index.ts) and [TUI](../../tui/src/app.tsx) as the executable reference. Compare against [opencode-native](../crates/cli/src/commands/mod.rs). Use `eric-backup` at `dd45ddf0dc9` for historical intent. I checked the command definitions against that commit. The sole change there is the wording of `debug agent --params`, but the implementation also changed. Target today's JSON-only parser and experimental endpoints. Other differences include explicit-server tab storage, logout, plugin installation and web serving. Pin both sides to the same revision in future reports.
 
@@ -89,7 +95,7 @@ export OPENCODE_RS_BIN="$PWD/target/debug/opencode-native"
 bun run parity:phase1
 bun run parity:cli
 bun run parity:acp
-OPENCODE_RS_REQUIRE_TS=1 bun run cargo test --locked -p opencode-cli --test service interop_with_a_typescript_service
+OPENCODE_RS_REQUIRE_TS=1 bun run cargo test --locked -p opencode-cli --test service --test desktop_service
 ```
 
 Run the same ACP assertions without the recorder to separate subprocess behavior from transcript capture. The Rust pass still uses the TS backend. The four tests cover an additional directory, stdin EOF, server death and prompt content. The [Rust replay test](../crates/acp/tests/acp/replay.rs) and [TS replay test](../../cli/test/acp/replay.test.ts) cover assistant files separately.

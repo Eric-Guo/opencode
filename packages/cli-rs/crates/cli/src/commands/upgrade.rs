@@ -300,9 +300,10 @@ async fn stop_services(paths: &Paths, server: &Path) -> bool {
     use opencode_service::{discover, stop};
     let files: Vec<_> = discover::scan(&paths.state, &[])
         .into_iter()
-        .filter(|file| {
-            opencode_local::registration::read(file)
-                .is_some_and(|service| discover::process_executable(service.pid).as_deref() == Some(server))
+        .filter_map(|file| {
+            let service = opencode_local::registration::read(&file)?;
+            (service.owner_alive().ok()? && discover::process_executable(service.pid).as_deref() == Some(server))
+                .then_some((file, service))
         })
         .collect();
     if !files.is_empty() {
@@ -310,8 +311,9 @@ async fn stop_services(paths: &Paths, server: &Path) -> bool {
     }
     let transport = std::sync::Arc::new(opencode_api::transport::Reqwest::default());
     let mut stopped = false;
-    for file in files {
-        stopped |= stop::stop(transport.clone(), &file, stop::Pty::Handoff, stop::Poll::default()).await.is_ok();
+    for (file, service) in files {
+        stopped |=
+            stop::replace(transport.clone(), &file, &service, stop::Pty::Handoff, stop::Poll::default()).await.is_ok();
     }
     stopped
 }

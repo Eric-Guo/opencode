@@ -2,7 +2,7 @@ use opencode_api::client::Client;
 use opencode_api::error::Error as ApiError;
 use opencode_api::generated::types::{AgentListInput, ConfigGetInput, DebugHeapDumpInput};
 use opencode_api::transport::{Reqwest, Transport};
-use opencode_local::channel::Channels;
+use opencode_local::channel::{Channels, database_filename};
 use opencode_local::paths::Paths;
 use opencode_service::connect::{self, Env, Options};
 use opencode_service::discover;
@@ -241,19 +241,8 @@ fn paths(args: &PathsArgs) -> error::Result<()> {
 
 fn database(data: &Path) -> String {
     let filename = std::env::var("OPENCODE_DB").unwrap_or_else(|_| {
-        let channel = Channels::from_env().channel;
         let disabled = matches!(std::env::var("OPENCODE_DISABLE_CHANNEL_DB").as_deref(), Ok("1" | "true"));
-        if disabled || matches!(channel.as_str(), "latest" | "dev" | "beta" | "next" | "prod") {
-            return "opencode.db".to_owned();
-        }
-        let safe: String = channel
-            .chars()
-            .map(|c| match c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
-                true => c,
-                false => '-',
-            })
-            .collect();
-        format!("opencode-{safe}.db")
+        database_filename(&Channels::from_env().channel, disabled)
     });
     if filename == ":memory:" {
         return filename;
