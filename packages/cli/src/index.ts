@@ -18,7 +18,9 @@ import { EffectFlock } from "@opencode/util/effect-flock"
 import { Heap } from "./heap"
 import { CpuProfile } from "./cpu-profile"
 import { ShutdownDeadline } from "./shutdown-deadline"
+import { ensureSsoUsername } from "@opencode/thape/sso"
 import { configDirectory } from "./config-directory"
+import { isWorkspaceClient } from "./services/workspace-sharing/selection"
 
 // Keep requests to the local service off any proxy. Bun reads lowercase `no_proxy` alone whenever it is set, so both
 // spellings get the same merged list.
@@ -39,6 +41,19 @@ delete process.env.OSC7577_TOKEN
 // Theme switchers send SIGUSR2 to every `opencode` process to refresh the TUI theme. Its default action would kill
 // the processes that have no theme, such as `serve` and `run`, so always keep a listener.
 process.on("SIGUSR2", () => {})
+
+if (process.argv[2] === "--sigma-desktop-verify" && OPENCODE_CHANNEL === "dev") {
+  const { verifyDesktop } = await import("./sigma-channel")
+  await verifyDesktop().catch(() => process.exit(48))
+  process.exit(0)
+}
+
+// A stray mode variable must never divert ordinary input into an authentication request.
+if (process.env.SIGMA_RUNE_CHANNEL !== undefined || process.argv[2] === "--sigma-rune-verify") {
+  const { sigmaChannel } = await import("./sigma-channel")
+  await sigmaChannel().catch(() => process.exit(48))
+}
+delete process.env.SIGMA_RUNE_AUTH
 
 ensurePluginRuntime()
 
@@ -164,7 +179,15 @@ Effect.gen(function* () {
     local: OPENCODE_LOCAL,
     args: loggedArgs,
   })
-  return yield* Runtime.run(Commands, Handlers, { version: OPENCODE_VERSION })
+  return yield* Runtime.run(Commands, Handlers, {
+    version: OPENCODE_VERSION,
+    before: (node, input) => {
+      // The CLI has parsed command and flags here; prompt text cannot opt out of SSO.
+      return process.env.SIGMA_LITE_ROOT !== undefined || isWorkspaceClient(node, input)
+        ? Effect.void
+        : Effect.promise(() => ensureSsoUsername())
+    },
+  })
 }).pipe(
   Effect.catchCause((cause) =>
     Effect.logError("cli process failed", {
