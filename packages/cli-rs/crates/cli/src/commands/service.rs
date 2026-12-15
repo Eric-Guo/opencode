@@ -39,7 +39,7 @@ pub fn run(_context: &Context, args: &ServiceArgs) -> error::Result<()> {
             print(&(block_on(local.restart())?? + "\n"))
         }
         ServiceCommand::Status => {
-            let found = block_on(local.discover())?;
+            let found = block_on(local.discover())??;
             print(&(found.map_or("stopped".into(), |found| found.service.endpoint.url) + "\n"))
         }
         ServiceCommand::Stop => block_on(local.stop())?,
@@ -95,8 +95,12 @@ impl Local {
     }
 
     /// The ready service this client would use (`Service.discover` without a version).
-    pub async fn discover(&self) -> Option<Found> {
-        discover::discover(self.transport.as_ref(), &self.paths, self.env.channel.as_deref()).await.ok()
+    pub async fn discover(&self) -> error::Result<Option<Found>> {
+        match discover::discover(self.transport.as_ref(), &self.paths, self.env.channel.as_deref()).await {
+            Ok(found) => Ok(Some(found)),
+            Err(missing) if missing.invalid => bail!("{}", missing.reason.unwrap_or_default()),
+            Err(_) => Ok(None),
+        }
     }
 
     /// A ready service, started quietly when none runs (`Service.ensure`).
@@ -112,8 +116,8 @@ impl Local {
         let running = match client {
             Some(client) => client.clone(),
             None => {
-                let Some(info) = registration::read(&self.file()) else { return Ok(()) };
-                let probe = probe::probe(self.transport.as_ref(), &info, probe::REQUEST_TIMEOUT).await;
+                let Some(info) = registration::read_checked(&self.file())? else { return Ok(()) };
+                let probe = probe::owner(self.transport.as_ref(), &info, probe::REQUEST_TIMEOUT).await?;
                 match probe.service.filter(|service| probe::decide(service, None) == Decision::Reuse) {
                     Some(service) => service.endpoint.client(self.transport())?,
                     None => return Ok(()),
@@ -132,11 +136,22 @@ impl Local {
     /// else the client channel's. No explicit daemon shutdown: stopping without a handoff drops the daemon's
     /// owner, which stops it with its processes.
     pub async fn stop(&self) -> error::Result<()> {
-        let file = match discover::discover(self.transport.as_ref(), &self.paths, self.env.channel.as_deref()).await {
-            Ok(found) => found.file,
-            Err(missing) => missing.pending.unwrap_or_else(|| self.file()),
+        let own = self.file();
+        let expected = registration::read_checked(&own)?;
+        let selected = match discover::discover(self.transport.as_ref(), &self.paths, self.env.channel.as_deref()).await
+        {
+            Ok(found) => Some((found.file, Box::new(found.service.registration))),
+            Err(missing) if missing.invalid => bail!("{}", missing.reason.unwrap_or_default()),
+            Err(missing) => missing.pending,
         };
-        stop::stop(self.transport.clone(), &file, Pty::Clear, Poll::default()).await?;
+        // Discovery may have waited on a listener while the selected channel changed hands.
+        if let Some((file, info)) = selected.filter(|(file, _)| *file != own) {
+            stop::replace(self.transport.clone(), &file, &info, Pty::Clear, Poll::default()).await?;
+        } else if let Some(info) = expected {
+            stop::replace(self.transport.clone(), &own, &info, Pty::Clear, Poll::default()).await?;
+        } else if registration::read_checked(&own)?.is_none() {
+            opencode_service::handoff::clear(&own);
+        }
         Ok(())
     }
 
@@ -157,7 +172,7 @@ impl Local {
     }
 
     fn file(&self) -> PathBuf {
-        registration::Files::new(&self.paths, &self.channel).file
+        registration::file(&self.paths, &self.channel)
     }
 }
 
