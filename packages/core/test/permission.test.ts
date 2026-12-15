@@ -285,6 +285,37 @@ describe("Permission.isActionDenied", () => {
 })
 
 describe("Permission", () => {
+  it.effect("requires locally checked web fetch redirects when an unknown destination could be denied", () =>
+    Effect.gen(function* () {
+      yield* setup([{ action: "webfetch", resource: "*", effect: "allow" }])
+      const input = assertion({ action: "webfetch" })
+      const permission = yield* Permission.Service
+      const allowed = () => permission.canDelegateWebFetch(input)
+      expect(yield* allowed()).toBe(true)
+      yield* setRules([{ action: "webfetch", resource: "https://blocked.example/*", effect: "deny" }])
+      expect(yield* allowed()).toBe(false)
+      yield* setRules([])
+      expect(yield* allowed().pipe(Effect.provideService(Permission.Unattended, []))).toBe(false)
+      yield* setPolicies({ action: "tool.use", resource: "shell:*", effect: "deny" })
+      expect(yield* allowed()).toBe(true)
+      yield* setPolicies({ action: "tool.use", resource: "web*:https://blocked.example/*", effect: "deny" })
+      expect(yield* allowed()).toBe(false)
+      yield* setPolicies(
+        { action: "tool.use", resource: "*", effect: "deny" },
+        { action: "tool.use", resource: "webfetch:*", effect: "allow" },
+      )
+      expect(yield* allowed()).toBe(true)
+      const hooks = yield* PluginHooks.Service
+      yield* hooks.register("permission", "evaluate", () => Effect.die("browser hook ran for webfetch"), {
+        action: "browser",
+      })
+      expect(yield* allowed()).toBe(true)
+      yield* permission.assertNotDenied(input)
+      yield* hooks.register("permission", "evaluate", () => Effect.void)
+      expect(yield* allowed()).toBe(false)
+    }),
+  )
+
   it.effect("returns the evaluated effect and only queues prompts", () =>
     Effect.gen(function* () {
       yield* setup([{ action: "read", resource: "*", effect: "allow" }])
