@@ -1430,6 +1430,7 @@ fn edit_session(event: &V2Event) -> Option<&SessionID> {
         V2Event::SessionStepFailed(event) => &event.data.session_id,
         V2Event::SessionTextStarted(event) => &event.data.session_id,
         V2Event::SessionTextEnded(event) => &event.data.session_id,
+        V2Event::SessionFileGenerated(event) => &event.data.session_id,
         V2Event::SessionReasoningStarted(event) => &event.data.session_id,
         V2Event::SessionReasoningEnded(event) => &event.data.session_id,
         V2Event::SessionToolInputStarted(event) => &event.data.session_id,
