@@ -230,6 +230,8 @@ pub mod system_one;
 pub(crate) mod tool_stream;
 #[cfg(feature = "venice")]
 pub mod venice_chat;
+#[cfg(feature = "vipai")]
+pub mod vipai_images;
 #[cfg(feature = "image")]
 pub mod xai_images;
 #[cfg(feature = "xai")]
