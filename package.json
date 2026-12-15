@@ -163,6 +163,7 @@
     "vite@8.2.4>rolldown": "1.2.5"
   },
   "patchedDependencies": {
+    "effect@4.1.0": "patches/effect@4.1.0.patch",
     "psychoscript@0.21.0": "patches/psychoscript@0.21.0.patch",
     "@ai-sdk/openai-compatible@2.0.41": "patches/@ai-sdk%2Fopenai-compatible@2.0.41.patch",
     "@npmcli/agent@4.0.2": "patches/@npmcli%2Fagent@4.0.2.patch",
