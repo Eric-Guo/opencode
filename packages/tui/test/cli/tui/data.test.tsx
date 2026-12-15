@@ -740,14 +740,19 @@ test("restores running manual compaction before applying live deltas", async () 
 
 test("reconnects the event stream and resyncs active data", async () => {
   const events = createEventStream()
+  const reconnect = Promise.withResolvers<void>()
   const requests = { active: 0, event: 0, message: 0, model: 0 }
   let resolveActive!: (response: Response) => void
   let resolveMessages!: (response: Response) => void
   const calls = createFetch((url) => {
     if (url.pathname === "/api/event") {
       requests.event++
+      // Keep the retry pending until the test has observed the reconnecting state.
+      if (requests.event === 2) return reconnect.promise.then(() => events.v2())
       return events.v2()
     }
+    if (url.pathname === "/api/session/session-stale") return json({ data: sessionInfo("session-stale", undefined) })
+    if (url.pathname === "/api/session/session-new") return json({ data: sessionInfo("session-new", undefined) })
     if (url.pathname === "/api/session/active") {
       requests.active++
       if (requests.active === 1) return json({ data: { "session-stale": { type: "running" } } })
@@ -798,7 +803,7 @@ test("reconnects the event stream and resyncs active data", async () => {
 
   const app = await testRender(() => (
     <TestTuiContexts>
-      <ClientProvider api={createApi(calls.fetch)} reconnectDelay={10}>
+      <ClientProvider api={createApi(calls.fetch)} reconnectDelay={0}>
         <ProjectProvider>
           <DataProvider>
             <Probe />
@@ -821,6 +826,7 @@ test("reconnects the event stream and resyncs active data", async () => {
     expect(client.connection.attempt()).toBe(1)
     expect(client.connection.error()).toBe("Event stream disconnected")
 
+    reconnect.resolve()
     await wait(() => requests.active === 2 && client.connection.status() === "connected")
     resolveActive(json({ data: { "session-new": { type: "running" } } }))
     void data.session.message.sync("session-stale")
