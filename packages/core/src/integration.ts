@@ -26,6 +26,7 @@ import { IntegrationConnection } from "./integration/connection.js"
 import { AppProcess } from "@opencode/util/process"
 import { ChildProcess } from "effect/process"
 import { Form } from "./form.js"
+import { KimiKeyRotation } from "./integration/kimi-key-rotation.js"
 
 export const ID = Integration.ID
 export type ID = Integration.ID
@@ -319,6 +320,7 @@ const layer = Layer.effect(
   Effect.gen(function* () {
     const credentials = yield* Credential.Service
     const bus = yield* Bus.Service
+    const kimi = yield* KimiKeyRotation.Service
     const processes = yield* AppProcess.Service
     const scope = yield* Scope.Scope
     const attempts = SynchronizedRef.makeUnsafe(new Map<AttemptID, AttemptEntry>())
@@ -327,6 +329,10 @@ const layer = Layer.effect(
     const statuses = new Map<string, IntegrationConnection.Status>()
     const statusKey = (integrationID: ID, connection: IntegrationConnection.Info) =>
       `${integrationID}:${IntegrationConnection.key(connection)}`
+    const notify = State.changes(
+      (integrations: Info[]) => integrations,
+      () => bus.publish(Integration.Event.Updated, {}).pipe(Effect.asVoid),
+    )
     const state = State.create<Data, Editor>({
       name: "integration",
       initial: () => ({ integrations: new Map<ID, Entry>(), identities: new Set<ID>() }),
@@ -372,13 +378,13 @@ const layer = Layer.effect(
           },
         }
       },
-      notify: State.changes(
-        (data) =>
-          Array.from(data.integrations.values(), (entry) =>
-            project(data, entry, resolveConnections(entry, [], [])),
-          ).toSorted((a, b) => a.name.localeCompare(b.name)),
-        () => bus.publish(Integration.Event.Updated, {}).pipe(Effect.asVoid),
-      ),
+      notify: (data) =>
+        Effect.forEach(data.integrations.values(), (entry) =>
+          resolveConnections(entry, [], []).pipe(Effect.map((connections) => project(data, entry, connections))),
+        ).pipe(
+          Effect.map((integrations) => integrations.toSorted((a, b) => a.name.localeCompare(b.name))),
+          Effect.flatMap(notify),
+        ),
     })
 
     const sorted = new WeakMap<Map<ID, Entry>, Entry[]>()
@@ -424,14 +430,14 @@ const layer = Layer.effect(
     })
 
     // A shared sign-in's credentials come first: whoever uses it signs in through it.
-    const resolveConnections = (
+    const resolveConnections = Effect.fnUntraced(function* (
       entry: Entry | undefined,
       saved: readonly Credential.Info[],
       shared: ReadonlyArray<{
         readonly identity: NonNullable<OAuthImplementation["identity"]>
         readonly saved: readonly Credential.Info[]
       }>,
-    ) => {
+    ) {
       const credential = (item: Credential.Info) => ({
         type: "credential" as const,
         id: item.id,
@@ -453,12 +459,13 @@ const layer = Layer.effect(
         ),
         ...saved.map(credential).toReversed(),
       ]
-      const env = (entry?.methods ?? [])
-        .filter((method) => method.type === "env")
-        .flatMap((method) => method.names.filter((name) => process.env[name]))
-        .map((name) => ({ type: "env" as const, name }))
+      const names = (entry?.methods ?? []).filter((method) => method.type === "env").flatMap((method) => method.names)
+      const env =
+        entry && KimiKeyRotation.supports(entry.ref.id)
+          ? yield* kimi.connections(names)
+          : names.filter((name) => process.env[name]).map((name) => ({ type: "env" as const, name }))
       return [...credentials, ...env]
-    }
+    })
 
     const project = (data: Data, entry: Entry, connections: IntegrationConnection.Info[]): Info => {
       // A shared sign-in's credentials are listed with the identity's name, so none listed means nobody signed in.
@@ -794,27 +801,23 @@ const layer = Layer.effect(
         const entry = state.get().integrations.get(id)
         if (!entry) return undefined
         const saved = yield* savedFor(id, entry)
-        return project(state.get(), entry, resolveConnections(entry, saved.own, saved.shared))
+        return project(state.get(), entry, yield* resolveConnections(entry, saved.own, saved.shared))
       }),
       list: Effect.fn("Integration.list")(function* () {
         const saved = Map.groupBy(yield* credentials.all(), (credential) => credential.integrationID)
-        return sortedEntries().map((entry) =>
-          project(
-            state.get(),
+        return yield* Effect.forEach(sortedEntries(), (entry) =>
+          resolveConnections(
             entry,
-            resolveConnections(
-              entry,
-              saved.get(entry.ref.id) ?? [],
-              sharedSignIns(entry).map((identity) => ({ identity, saved: saved.get(identity.integrationID) ?? [] })),
-            ),
-          ),
+            saved.get(entry.ref.id) ?? [],
+            sharedSignIns(entry).map((identity) => ({ identity, saved: saved.get(identity.integrationID) ?? [] })),
+          ).pipe(Effect.map((connections) => project(state.get(), entry, connections))),
         )
       }),
       connection: {
         active: Effect.fn("Integration.connection.active")(function* (id) {
           const entry = state.get().integrations.get(id)
           const saved = yield* savedFor(id, entry)
-          return resolveConnections(entry, saved.own, saved.shared)[0]
+          return (yield* resolveConnections(entry, saved.own, saved.shared))[0]
         }),
         resolve: Effect.fn("Integration.connection.resolve")(function* (connection) {
           if (connection.type === "env") {
@@ -977,5 +980,5 @@ const answerError = (form: ReadonlyArray<Form.Field> | undefined, answer: Form.A
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Credential.node, Bus.node, AppProcess.node],
+  deps: [Credential.node, Bus.node, AppProcess.node, KimiKeyRotation.node],
 })
