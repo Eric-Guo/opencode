@@ -105,29 +105,33 @@ export const make = Effect.fn("BrowserConnection.make")(function* (
   // deny the browser included. This hook alone refuses such an agent's calls, by the rules from config, the agent's
   // definition and the session itself: a deny refuses the call. An ask rule is not applied in an attached session, as
   // on dev, and no matching rule leaves the call allowed.
-  yield* ctx.permission.hook("evaluate", (event) => {
-    if (event.action !== "browser" || event.effect === "deny") return Effect.void
-    return ctx.session.get({ sessionID: event.sessionID }).pipe(
-      Effect.map((session) => {
-        const denied = denial(rulesFor(session, event.agent), event.resources)
-        if (denied) {
-          event.effect = "deny"
-          event.message = denied
-        }
-      }),
-      // Without the rules, the grant must not decide alone.
-      Effect.catchCause((cause) =>
-        Effect.logWarning("Browser permission evaluation failed", cause).pipe(
-          Effect.andThen(
-            Effect.sync(() => {
-              event.effect = "deny"
-              event.message = "Browser permissions could not be read; no action ran."
-            }),
+  yield* ctx.permission.hook(
+    "evaluate",
+    (event) => {
+      if (event.action !== "browser" || event.effect === "deny") return Effect.void
+      return ctx.session.get({ sessionID: event.sessionID }).pipe(
+        Effect.map((session) => {
+          const denied = denial(rulesFor(session, event.agent), event.resources)
+          if (denied) {
+            event.effect = "deny"
+            event.message = denied
+          }
+        }),
+        // Without the rules, the grant must not decide alone.
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Browser permission evaluation failed", cause).pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                event.effect = "deny"
+                event.message = "Browser permissions could not be read; no action ran."
+              }),
+            ),
           ),
         ),
-      ),
-    )
-  })
+      )
+    },
+    { action: "browser" },
+  )
   // Permission syncs run here. Registered first, so it closes last: after disposal has drained the revokes.
   const work = yield* Scope.make()
   yield* Effect.addFinalizer((exit) => Scope.close(work, exit))
