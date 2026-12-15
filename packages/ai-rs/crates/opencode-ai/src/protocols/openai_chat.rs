@@ -857,6 +857,12 @@ fn lower_messages(
                             }
                             text_parts.push(Value::Object(obj));
                         }
+                        AssistantContentPart::Media(part)
+                            if part.media.kind() == crate::schema::media::MediaKind::Image =>
+                        {
+                            has_text_cache = true;
+                            text_parts.push(lower_media_part(part, hooks)?);
+                        }
                         AssistantContentPart::Reasoning(r) => reasoning_parts.push(r),
                         AssistantContentPart::ToolCall(call) => {
                             pending_tool_calls.insert(call.id.clone());
@@ -869,7 +875,7 @@ fn lower_messages(
                         }
                         _ => {
                             return Err(AiError::invalid_request(
-                                "OpenAI Chat assistant messages only support text, reasoning, and tool-call content for now",
+                                "OpenAI Chat assistant messages support text, images, reasoning, and tool calls",
                             ));
                         }
                     }
@@ -1782,6 +1788,7 @@ impl<'de> Deserialize<'de> for LossyReasoningDetails {
 
 #[derive(Default)]
 struct WireDelta<'a> {
+    images: Vec<Value>,
     content: Option<Cow<'a, str>>,
     refusal: Option<Cow<'a, str>>,
     configured_reasoning: Option<Cow<'a, str>>,
@@ -1817,6 +1824,9 @@ impl<'de, 'c> DeserializeSeed<'de> for WireDeltaSeed<'c> {
                 let mut out = WireDelta::default();
                 while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
                     match key.0.as_ref() {
+                        "images" => {
+                            out.images = map.next_value::<Option<Vec<Value>>>()?.unwrap_or_default()
+                        }
                         "content" => out.content = map.next_value::<LossyStr<'de>>()?.0,
                         "refusal" => out.refusal = map.next_value::<LossyStr<'de>>()?.0,
                         "reasoning_content" => {
@@ -2255,18 +2265,19 @@ impl ParserState {
             let tool_deltas = delta.tool_calls.take().unwrap_or_default();
 
             if self.finish.is_some()
-                && tool_deltas.iter().flatten().any(|tc| {
-                    tc.id.as_deref().is_some_and(|s| !s.is_empty())
-                        || tc.function.as_ref().is_some_and(|f| {
-                            f.name.as_deref().is_some_and(|s| !s.is_empty())
-                                || f.arguments.as_deref().is_some_and(|s| !s.is_empty())
-                        })
-                        || tc
-                            .custom
-                            .as_ref()
-                            .and_then(|c| c.input.as_deref())
-                            .is_some_and(|s| !s.is_empty())
-                })
+                && (!delta.images.is_empty()
+                    || tool_deltas.iter().flatten().any(|tc| {
+                        tc.id.as_deref().is_some_and(|s| !s.is_empty())
+                            || tc.function.as_ref().is_some_and(|f| {
+                                f.name.as_deref().is_some_and(|s| !s.is_empty())
+                                    || f.arguments.as_deref().is_some_and(|s| !s.is_empty())
+                            })
+                            || tc
+                                .custom
+                                .as_ref()
+                                .and_then(|c| c.input.as_deref())
+                                .is_some_and(|s| !s.is_empty())
+                    }))
             {
                 return Err(AiError::invalid_output(
                     ADAPTER,
@@ -2308,6 +2319,7 @@ impl ParserState {
 
             let has_visible_or_tool = delta.content.as_deref().is_some_and(|s| !s.is_empty())
                 || delta.refusal.as_deref().is_some_and(|s| !s.is_empty())
+                || !delta.images.is_empty()
                 || !tool_deltas.is_empty();
 
             if let Some(text) = reasoning_text {
@@ -2370,6 +2382,25 @@ impl ParserState {
             }
 
             // 4. Streaming tool_calls deltas
+            for image in delta.images {
+                let Some(url) = image
+                    .pointer("/image_url/url")
+                    .and_then(Value::as_str)
+                    .filter(|_| image["type"] == "image_url")
+                else {
+                    return Err(AiError::invalid_output(
+                        ADAPTER,
+                        "Invalid image delta",
+                        Some(raw_str.to_owned()),
+                    ));
+                };
+                let media = MediaAsset::parse_data_url(url)
+                    .unwrap_or_else(|| MediaAsset::from_url(url).media_type("image/jpeg"));
+                events.push_back(StreamEvent::Media(crate::schema::events::MediaEvent {
+                    media,
+                    native: None,
+                }));
+            }
             let batch_len = tool_deltas.len();
             for (position, tc) in tool_deltas.into_iter().enumerate() {
                 if let Some(tc) = tc {
@@ -2879,6 +2910,14 @@ mod tests {
             .try_model("gpt-4.1-mini")
             .unwrap();
         ParserState::from_request(&Request::prompt(model, "hi"))
+    }
+
+    #[test]
+    fn emits_generated_chat_images() {
+        let mut state = test_state();
+        let mut events = VecDeque::new();
+        state.step_str_into(r#"{"choices":[{"delta":{"images":[{"type":"image_url","image_url":{"url":"https://example.com/image.jpg"}}]}}]}"#,&mut events).unwrap();
+        assert!(events.iter().any(|e| matches!(e, StreamEvent::Media(_))));
     }
 
     #[test]
