@@ -48,9 +48,16 @@ const decodeLegacy = Schema.decodeUnknownOption(
 )
 const decodeRegistration = Schema.decodeUnknownEffect(Schema.fromJsonString(Service.Info))
 
+// Released channels share one service, port and database, so switching between stable and beta keeps the same sessions.
+// This fork's dev builds are the eric_dev server: they keep the eric_dev registration, port, and database so a CLI
+// built from the branch and one built from dev discover the same server.
+function serviceChannel(channel: string) {
+  return channel === "dev" ? "eric_dev" : channel
+}
+
 export function filename(channel = OPENCODE_CHANNEL) {
-  if (channel === "latest" || channel === "dev" || channel === "beta" || channel === "next") return "service.json"
-  return `service-${channel.replace(/[^a-zA-Z0-9._-]/g, "-")}.json`
+  if (channel === "latest" || channel === "beta" || channel === "next") return "service.json"
+  return `service-${serviceChannel(channel).replace(/[^a-zA-Z0-9._-]/g, "-")}.json`
 }
 
 // Explicit connections to the registered service (including dev:live) share the managed TUI's existing layout.
@@ -77,9 +84,9 @@ export function defaultPort(channel = OPENCODE_CHANNEL, platform = process.platf
 }
 
 function channelPort(channel: string) {
-  if (channel === "latest" || channel === "dev" || channel === "beta" || channel === "next") return 0xc0de
+  if (channel === "latest" || channel === "beta" || channel === "next") return 0xc0de
   if (channel === "local") return 0xc0df
-  return 10_000 + (Number.parseInt(Hash.fast(channel).slice(0, 8), 16) % 50_000)
+  return 10_000 + (Number.parseInt(Hash.fast(serviceChannel(channel)).slice(0, 8), 16) % 50_000)
 }
 
 export function legacyFilename(channel = OPENCODE_CHANNEL) {
@@ -133,13 +140,20 @@ const paths = Effect.gen(function* () {
   const global = yield* Global.Service
   const name = filename()
   const legacy = legacyFilename()
+  const legacyNames = [
+    // The dev channel wrote service-dev.json while it was isolated, before this fork gave it the eric_dev identity.
+    ...(OPENCODE_CHANNEL === "dev" ? ["service-dev.json"] : []),
+    ...(legacy ? [legacy] : []),
+  ]
   const file = path.join(global.state, name)
   return {
     fs,
     file,
-    legacyConfigFile: legacy ? path.join(global.config, legacy) : undefined,
+    legacyConfigFiles: legacyNames.map((legacy) => path.join(global.config, legacy)),
     legacyRegistrationFiles: [
-      ...(legacy ? [path.join(global.state, legacy)] : []),
+      ...legacyNames.map((legacy) => path.join(global.state, legacy)),
+      // Dev used the shared registration before the isolation change; a released registration never passes the
+      // channel's version check, so only a stale dev server moves and gets replaced instead of left running.
       ...(name !== "service.json" && OPENCODE_CHANNEL !== "local" ? [path.join(global.state, "service.json")] : []),
     ],
     configFile: path.join(global.config, name),
@@ -197,8 +211,8 @@ export const assertRemoteAllowed = Effect.fn("cli.service-config.assert-remote-a
 })
 
 export const read = Effect.fn("cli.service-config.read")(function* () {
-  const { fs, configFile, legacyConfigFile } = yield* paths
-  if (legacyConfigFile) yield* migrateConfig(legacyConfigFile, configFile)
+  const { fs, configFile, legacyConfigFiles } = yield* paths
+  yield* Effect.forEach(legacyConfigFiles, (legacy) => migrateConfig(legacy, configFile), { discard: true })
   const text = yield* fs.readFileString(configFile).pipe(
     Effect.catchIf(
       (error) => error.reason._tag === "NotFound",
@@ -355,8 +369,15 @@ export const set = Effect.fn("cli.service-config.set")(function* (key: string, v
         })
       )
         throw new Error("CORS must be a comma-separated list of HTTP(S) origins without paths or trailing slashes")
+      const existing = yield* read()
+      // Desktop startup can reapply the same origins; their order and duplicates do not affect CORS.
+      if (
+        cors.every((origin) => existing.cors?.includes(origin)) &&
+        existing.cors?.every((origin) => cors.includes(origin))
+      )
+        return
       yield* Service.stop(yield* options())
-      yield* write({ ...(yield* read()), cors })
+      yield* write({ ...existing, cors })
       return
     }
   }
@@ -404,8 +425,10 @@ export const unset = Effect.fn("cli.service-config.unset")(function* (key: strin
       return
     }
     case "cors": {
+      const existing = yield* read()
+      if (existing.cors === undefined) return
       yield* Service.stop(yield* options())
-      const { cors: _cors, ...next } = yield* read()
+      const { cors: _cors, ...next } = existing
       yield* write(next)
       return
     }
