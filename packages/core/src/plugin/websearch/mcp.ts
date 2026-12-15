@@ -70,20 +70,19 @@ export const postJson = (
     HttpClientRequest.bodyJsonUnsafe(body),
   )
 
-export const readBody = (response: HttpClientResponse.HttpClientResponse, label: string) =>
-  collectBoundedResponseBody(
-    response,
-    MAX_RESPONSE_BYTES,
-    () => new Error(`${label} response exceeded ${MAX_RESPONSE_BYTES} bytes`),
-  )
+export const readBody = (
+  response: HttpClientResponse.HttpClientResponse,
+  label: string,
+  maximumBytes = MAX_RESPONSE_BYTES,
+) => collectBoundedResponseBody(response, maximumBytes, () => new Error(`${label} response exceeded ${maximumBytes} bytes`))
 
 export const withTimeout =
-  (label: string) =>
+  (label: string, timeoutSeconds = 25) =>
   <A, E, R>(effect: Effect.Effect<A, E, R | Scope.Scope>) =>
     effect.pipe(
       Effect.scoped,
       Effect.timeoutOrElse({
-        duration: Duration.seconds(25),
+        duration: Duration.seconds(timeoutSeconds),
         orElse: () => Effect.fail(new Error(`${label} request timed out`)),
       }),
     )
@@ -95,6 +94,7 @@ export const call = <F extends Schema.Struct.Fields, R extends Schema.Struct.Fie
   schema: { readonly input: Schema.Struct<F>; readonly output: Schema.Struct<R> },
   value: Schema.Struct.Type<F>,
   headers: Record<string, string> = {},
+  limits?: { maximumBytes: number; timeoutSeconds: number },
 ) =>
   Effect.gen(function* () {
     const args = yield* Schema.encodeEffect(schema.input)(value)
@@ -104,7 +104,7 @@ export const call = <F extends Schema.Struct.Fields, R extends Schema.Struct.Fie
       headers,
     )
     const response = yield* HttpClient.withScope(HttpClient.filterStatusOk(http)).execute(request)
-    const body = yield* readBody(response, tool)
+    const body = yield* readBody(response, tool, limits?.maximumBytes)
     const extracted = extractResult(body.toString("utf8"))
     if (!extracted) return undefined
     if ("error" in extracted) return yield* Effect.fail(extracted.error)
@@ -115,4 +115,4 @@ export const call = <F extends Schema.Struct.Fields, R extends Schema.Struct.Fie
           status.content?.flatMap((item) => (item.text ? [item.text] : [])).join("\n") || `${tool} returned an error`,
       })
     return yield* Schema.decodeUnknownEffect(schema.output)(extracted.result)
-  }).pipe(withTimeout(tool))
+  }).pipe(withTimeout(tool, limits?.timeoutSeconds))

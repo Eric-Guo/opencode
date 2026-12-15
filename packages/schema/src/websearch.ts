@@ -18,7 +18,9 @@ export const Input = Schema.Struct({
   query: Schema.String,
   providerID: ID.pipe(optional),
 }).annotate({ identifier: "WebSearch.Input" })
-export type ProviderInput = Pick<Input, "query">
+export interface ProviderInput extends Pick<Input, "query"> {
+  readonly toolCallID?: string
+}
 
 export interface Result extends Schema.Schema.Type<typeof Result> {}
 export const Result = Schema.Struct({
