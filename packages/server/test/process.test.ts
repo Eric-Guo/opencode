@@ -15,14 +15,32 @@ it.live("authenticates API requests behind the frontend transform while allowing
         password: "secret",
         cors: ["http://192.168.1.10:3001", "https://example.com"],
         app: { version: "test-version" },
+        audio: { remoteEnvironmentHint: true },
         database: { path: ":memory:" },
+        models: { fetch: false },
+        config: {
+          content: JSON.stringify({
+            username: "Test User",
+            clerk_code: "123456",
+            agents: {
+              build: {
+                permissions: [{ action: "websearch", resource: "*", effect: "allow" }],
+              },
+            },
+          }),
+        },
       },
       undefined,
       (api) =>
         Effect.gen(function* () {
           const request = yield* HttpServerRequest.HttpServerRequest
           const url = new URL(request.url, "http://localhost")
-          if (url.pathname === "/api" || url.pathname.startsWith("/api/") || url.pathname === "/openapi.json")
+          if (
+            url.pathname === "/api" ||
+            url.pathname.startsWith("/api/") ||
+            url.pathname === "/openapi.json" ||
+            url.pathname === "/global/config"
+          )
             return yield* api
           return HttpServerResponse.raw(fallback, { contentType: "text/plain" })
         }),
@@ -54,6 +72,33 @@ it.live("authenticates API requests behind the frontend transform while allowing
     expect(status.status).toBe(200)
     expect(status.headers.get("access-control-allow-origin")).toBe("http://localhost:3000")
     expect(yield* Effect.promise(() => status.json())).toMatchObject({ version: "test-version" })
+
+    const audioStatus = yield* Effect.promise(() =>
+      fetch(new URL("/api/audio/recording/status", HttpServer.formatAddress(server.address))),
+    )
+    expect(audioStatus.status).toBe(200)
+    expect(yield* Effect.promise(() => audioStatus.json())).toMatchObject({
+      state: "idle",
+      active: false,
+      recordingID: null,
+    })
+
+    const audioStart = yield* Effect.promise(() =>
+      fetch(new URL("/api/audio/recording/start", HttpServer.formatAddress(server.address)), { method: "POST" }),
+    )
+    expect(audioStart.status).toBe(401)
+
+    const loopbackAudioStart = yield* Effect.promise(() =>
+      fetch(new URL("/api/audio/recording/start", HttpServer.formatAddress(server.address)), {
+        method: "POST",
+        headers: { authorization: `Basic ${btoa("opencode:secret")}` },
+      }),
+    )
+    expect(loopbackAudioStart.status).toBe(403)
+    expect(yield* Effect.promise(() => loopbackAudioStart.json())).toMatchObject({
+      _tag: "ForbiddenError",
+      message: "Audio recording is disabled by the remote-environment hint.",
+    })
 
     yield* Effect.forEach(
       ["http://192.168.1.10:3001", "https://example.com", "https://untrusted.example.com"],
@@ -165,6 +210,29 @@ it.live("authenticates API requests behind the frontend transform while allowing
         )
       }),
     )
+
+    const config = yield* Effect.promise(() =>
+      fetch(new URL("/global/config", HttpServer.formatAddress(server.address)), {
+        headers: {
+          authorization: `Basic ${btoa("opencode:secret")}`,
+          origin: "http://localhost:3000",
+        },
+      }),
+    )
+
+    const configBody = yield* Effect.promise(() => config.json())
+    expect({ status: config.status, body: configBody }).toMatchObject({ status: 200 })
+    expect(config.headers.get("access-control-allow-origin")).toBe("http://localhost:3000")
+    expect(configBody).toMatchObject({
+      username: "Test User",
+      clerk_code: "123456",
+      hide_agents: [],
+      agents: {
+        build: {
+          permissions: [{ action: "websearch", resource: "*", effect: "allow" }],
+        },
+      },
+    })
   }),
 )
 
