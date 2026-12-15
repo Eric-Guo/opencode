@@ -191,6 +191,8 @@ pub mod openai_embeddings;
     feature = "zai-coding-plan"
 ))]
 pub(crate) mod openai_freeform;
+#[cfg(feature = "vipai")]
+pub mod vipai_images;
 #[cfg(feature = "image")]
 pub mod openai_images;
 #[cfg(feature = "openai-responses")]
