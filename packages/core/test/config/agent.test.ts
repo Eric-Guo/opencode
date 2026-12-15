@@ -529,6 +529,7 @@ permissions: [{ action: edit, resource: "*", effect: deny }]`,
             await fs.writeFile(
               path.join(tmp.path, "agents", "reviewer.md"),
               `---
+name: 小天
 model: openrouter/openai/gpt-5
 description: Markdown description
 temperature: 0.5
@@ -576,6 +577,7 @@ Use native v2 fields.`,
           )
 
           expect(yield* agents.get(Agent.ID.make("reviewer"))).toMatchObject({
+            name: "小天",
             model: { providerID: "openrouter", id: "openai/gpt-5" },
             system: "Review carefully.",
             description: "Markdown description",
@@ -637,12 +639,13 @@ Mixed fields.`,
             Effect.provide(Config.testLayer([directoryEntry(tmp.path)])),
           )
 
-          const named = yield* agents.get(Agent.ID.make("named"))
-          expect(named).toMatchObject({
+          const reviewer = yield* agents.get(Agent.ID.make("reviewer"))
+          expect(reviewer).toMatchObject({
+            name: "named",
             description: "Named reviewer",
             permissions: [...defaultPermissions, { action: "edit", resource: "*", effect: "deny" }],
           })
-          expect(named?.request.body).toEqual({})
+          expect(reviewer?.request.body).toEqual({})
           const mixed = yield* agents.get(Agent.ID.make("mixed"))
           expect(mixed).toMatchObject({
             permissions: [...defaultPermissions, { action: "edit", resource: "*", effect: "deny" }],

@@ -82,6 +82,7 @@ export const Plugin = define({
           const exists = editor.get(agentID) !== undefined
           editor.update(agentID, (agent) => {
             if (!exists) agent.permissions.push(...permissions)
+            if (item.name !== undefined) agent.name = Agent.Name.make(item.name)
             if (item.model !== undefined)
               agent.model = {
                 id: item.model.model,
@@ -153,14 +154,11 @@ const decode = Effect.fnUntraced(function* (
     yield* Effect.logWarning("agent file skipped", { filepath: file.filepath, reason: "markdown" })
     return
   }
-  const name =
-    typeof markdown.data.name === "string"
-      ? markdown.data.name
-      : path
-          .relative(file.directory, file.filepath)
-          .replaceAll("\\", "/")
-          .replace(/^(agent|agents|mode|modes)\//, "")
-          .replace(/\.md$/, "")
+  const id = path
+    .relative(file.directory, file.filepath)
+    .replaceAll("\\", "/")
+    .replace(/^(agent|agents|mode|modes)\//, "")
+    .replace(/\.md$/, "")
   const body = markdown.content.trim()
   const keys = Object.keys(markdown.data)
   const unsupported = keys.filter((key) => !agentKeys.has(key))
@@ -170,7 +168,7 @@ const decode = Effect.fnUntraced(function* (
   // Native files join a legacy model + variant without sending request/permissions through migration.
   const decoded = legacy
     ? Result.map(
-        decodeLegacyAgent({ name, ...markdown.data, prompt: body }, { errors: "all" }),
+        decodeLegacyAgent({ name: id, ...markdown.data, prompt: body }, { errors: "all" }),
         ConfigMigrateV1.migrateAgent,
       )
     : decodeAgent({ ...ConfigMarkdown.joinLegacyVariant(markdown.data), system: body }, { errors: "all" })
@@ -189,7 +187,7 @@ const decode = Effect.fnUntraced(function* (
   }))
   const agent = permissions ? ConfigAgent.Info.make({ ...decoded.success, permissions }) : decoded.success
   const info = Info.make({
-    agents: { [name]: file.primary ? ConfigAgent.Info.make({ ...agent, mode: "primary" }) : agent },
+    agents: { [id]: file.primary ? ConfigAgent.Info.make({ ...agent, mode: "primary" }) : agent },
   })
   return new Document({ type: "document", path: AbsolutePath.make(file.filepath), info })
 })
