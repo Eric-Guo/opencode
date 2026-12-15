@@ -9,6 +9,7 @@ import {
   type NativeMetadata,
   TextPart,
 } from "@opencode/ai/effect"
+import { Variant } from "../../variant.js"
 import type { Credential } from "@opencode/schema/credential"
 import type { Model } from "@opencode/schema/model"
 import { getFilename } from "@opencode/util/path"
@@ -343,9 +344,11 @@ const assistant = (
 
 const EFFORT_VARIANTS = new Set<string>(ReasoningEfforts)
 
-const variantEffort = (variant: Model.VariantID | undefined, providerID: Model.Ref["providerID"]) => {
+const variantEffort = (model: Model.Ref) => {
+  const variant = model.variant
+
   if (variant === undefined || variant === "default") return { effort: undefined }
-  if (providerID === "openai" && variant === "persistent") return { effort: "disabled" }
+  if (Variant.isPersistent(model)) return { effort: "disabled" }
   return EFFORT_VARIANTS.has(variant) ? { effort: variant } : undefined
 }
 
@@ -354,8 +357,8 @@ const modelSwitched = (message: SessionMessage.ModelSelected, model: Model.Ref):
   if (previous === undefined) return []
   const same = (ref: Model.Ref) => ref.providerID === model.providerID && ref.id === model.id
   if (!same(message.model) || !same(previous)) return []
-  const to = variantEffort(message.model.variant, model.providerID)
-  const from = variantEffort(previous.variant, model.providerID)
+  const to = variantEffort(message.model)
+  const from = variantEffort(previous)
   if (to === undefined || from === undefined) return []
   return [Message.effort({ effort: to.effort, previous: from.effort })]
 }

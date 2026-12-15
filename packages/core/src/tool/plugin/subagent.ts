@@ -7,6 +7,7 @@ import { Effect, Predicate, Schema } from "effect"
 import { Agent } from "../../agent.js"
 import { Config } from "../../config.js"
 import { Job } from "../../job.js"
+import { Variant } from "../../variant.js"
 import { Model } from "../../model.js"
 import { Permission } from "../../permission.js"
 import { Session } from "../../session.js"
@@ -153,7 +154,7 @@ export const Plugin = {
 
               // A subagent is an independent conversation; don't implicitly inherit persistent reasoning.
               const inherited =
-                parent.model?.providerID === "openai" && parent.model.variant === "persistent"
+                parent.model && Variant.isPersistent(parent.model)
                   ? Model.Ref.make({ id: parent.model.id, providerID: parent.model.providerID })
                   : parent.model
               const model = override ?? agent.model ?? inherited
