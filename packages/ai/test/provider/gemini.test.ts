@@ -4,6 +4,7 @@ import * as TestClock from "effect/testing/TestClock"
 import {
   ai,
   AIError,
+  LLM,
   StreamEvent,
   Media,
   Message,
@@ -1492,6 +1493,36 @@ describe("Gemini route", () => {
     }),
   )
 
+  it.effect("preserves thoughtSignature from a final empty text chunk", () =>
+    Effect.gen(function* () {
+      const response = yield* ai.generate(request).pipe(
+        Effect.provide(
+          fixedResponse(
+            sseEvents(
+              { candidates: [{ content: { role: "model", parts: [{ text: "hello" }] } }] },
+              {
+                candidates: [
+                  {
+                    content: { role: "model", parts: [{ text: "", thoughtSignature: "text_sig" }] },
+                    finishReason: "STOP",
+                  },
+                ],
+              },
+            ),
+          ),
+        ),
+      )
+
+      expect(response.message.content).toEqual([
+        {
+          type: "text",
+          text: "hello",
+          native: { google: { thoughtSignature: "text_sig" } },
+        },
+      ])
+    }),
+  )
+
   it.effect("emits streamed tool calls and maps finish reason", () =>
     Effect.gen(function* () {
       const body = sseEvents({
@@ -1646,6 +1677,53 @@ describe("Gemini route", () => {
         )
         expect(response.finish).toEqual({ reason: "tool-calls", raw: undefined })
       }
+    }),
+  )
+
+  it.effect("emits generated inline images as media events", () =>
+    Effect.gen(function* () {
+      const body = sseEvents({
+        candidates: [
+          {
+            content: {
+              role: "model",
+              parts: [
+                { text: "[IMAGE]", thoughtSignature: "final_text" },
+                {
+                  inlineData: { mimeType: "image/png", data: "ignored" },
+                  thought: true,
+                  thoughtSignature: "thought_image",
+                },
+                {
+                  inlineData: { mimeType: "image/png", data: "AAECAw==" },
+                  thoughtSignature: "final_image",
+                },
+              ],
+            },
+            finishReason: "STOP",
+          },
+        ],
+      })
+      const response = yield* generateResponse(request).pipe(Effect.provide(fixedResponse(body)))
+
+      expect(response.events.find((event) => event.type === "media")).toEqual({
+        type: "media",
+        media: Media.base64("AAECAw==", "image/png"),
+        native: { google: { thoughtSignature: "final_image" } },
+      })
+      expect(response.events.filter((event) => event.type === "media")).toHaveLength(1)
+      expect(response.message.content).toEqual([
+        {
+          type: "text",
+          text: "[IMAGE]",
+          native: { google: { thoughtSignature: "final_text" } },
+        },
+        {
+          type: "media",
+          media: Media.base64("AAECAw==", "image/png"),
+          native: { google: { thoughtSignature: "final_image" } },
+        },
+      ])
     }),
   )
 
@@ -1960,6 +2038,69 @@ describe("Gemini route", () => {
     }),
   )
 
+  it.effect("replays generated assistant images for conversational editing", () =>
+    Effect.gen(function* () {
+      const prepared = yield* compileRequest(
+        LLM.request({
+          id: "req_media",
+          model,
+          messages: [
+            Message.assistant([
+              {
+                type: "text",
+                text: "Here is the dinosaur.",
+                native: { google: { thoughtSignature: "text-signature" } },
+              },
+              {
+                type: "media",
+                media: Media.fromDataUrl("data:image/png;base64,AAECAw=="),
+                native: { google: { thoughtSignature: "image-signature" } },
+              },
+            ]),
+            Message.user("Make it a T-Rex."),
+          ],
+        }),
+      )
+
+      expect(prepared.body.contents).toEqual([
+        {
+          role: "model",
+          parts: [
+            { text: "Here is the dinosaur.", thoughtSignature: "text-signature" },
+            {
+              inlineData: { mimeType: "image/png", data: "AAECAw==" },
+              thoughtSignature: "image-signature",
+            },
+          ],
+        },
+        { role: "user", parts: [{ text: "Make it a T-Rex." }] },
+      ])
+    }),
+  )
+
+  it.effect("replays legacy generated images with Gemini's signature validator bypass", () =>
+    Effect.gen(function* () {
+      const prepared = yield* compileRequest(
+        LLM.request({
+          id: "req_legacy_media",
+          model,
+          messages: [Message.assistant({ type: "media", media: Media.base64("AAECAw==", "image/png") })],
+        }),
+      )
+
+      expect(prepared.body.contents).toEqual([
+        {
+          role: "model",
+          parts: [
+            {
+              inlineData: { mimeType: "image/png", data: "AAECAw==" },
+              thoughtSignature: "skip_thought_signature_validator",
+            },
+          ],
+        },
+      ])
+    }),
+  )
   it.effect("replays generated assistant media as model inline data", () =>
     Effect.gen(function* () {
       const prepared = yield* compileRequest(
