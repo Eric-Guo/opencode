@@ -2,7 +2,13 @@
 
 **Assessment on 16 December 2026** · `eric_dev` at `61029a273a9` · [GitLab pipeline 48732](https://git.thape.com.cn/ai/opencode/-/pipelines/48732) passed all 12 jobs.
 
-**Recommendation — keep the TypeScript server and start with a failing generated-file test.** Rust currently reports success even when it silently drops the only file a model returned. Fix that before expanding the command surface. Keep Electron, its CLI selection, packaging and the Rune desktop unchanged throughout Phase 1.
+## Implementation status
+
+Steps 1 and 2 are implemented against `eric_dev` at `f0daf842b3c`. The original assessment below describes the pre-fix behavior. Keep the TypeScript server, Electron, its CLI selection, packaging and the Rune desktop unchanged throughout Phase 1.
+
+- Run [the focused comparison](testing.md#sigmaagents-phase-1) from `packages/cli-rs` with `bun run parity:phase1`. All 12 generated-file cases exposed missing output in the old Rust binary. On macOS the new binary passed all 16 CLI cases and all three ACP suites in each client pairing. Linux TS/TS passed with Bun 1.4.4. Linux native comparisons are wired into GitLab CI and still need a runner result.
+- Rust `run` handles live files and history, ACP replays supported files with the assistant message ID, and the TUI renders a label with an optional inline preview. See [local write behavior](../parity/deviations/C10-generated-files.md) and [Low verbosity](../parity/deviations/RM-generated-files.md).
+- The full macOS CLI comparison passed **208 of 214** cases. The six open cases are `C.1/debug-paths` (step 3), `C.0/completions-{bash,fish,powershell,zsh}` and `C.15/piped-empty` (step 5). The full runner still fails on these differences.
 
 Use the same checkout's [TypeScript CLI](../../cli/src/index.ts) and [TUI](../../tui/src/app.tsx) as the executable reference. Compare against [opencode-native](../crates/cli/src/commands/mod.rs). Use `eric-backup` at `dd45ddf0dc9` for historical intent. I checked the command definitions against that commit. The sole change there is the wording of `debug agent --params`, but the implementation also changed. Target today's JSON-only parser and experimental endpoints. Other differences include explicit-server tab storage, logout, plugin installation and web serving. Pin both sides to the same revision in future reports.
 
@@ -17,7 +23,7 @@ Local tests used macOS arm64, Bun 1.4.5, the Rust debug binary, isolated homes a
 | Assistant file in `run` | **8 of 8 differed**. All 16 invocations exited 0. | Each pair made matching normalized requests and had matching stderr. Only TS emitted the file. |
 | [Real service interoperability](../crates/cli/tests/service.rs) | Passed | TS start → Rust stop, Rust start/restart → TS status, Rust port change → TS read and stop. Limited to the local channel on macOS. |
 | Configuration and delegation | Passed for the shared subset | Both honored an isolated `OPENCODE_CONFIG_DIR` for config discovery and CORS set/get/unset. A stub selected by `OPENCODE_TS_BIN` received `serve --service` and `serve --stdio --port 0` verbatim and its exit 42 propagated. Neither new serve flag reached it. |
-| ACP subprocess tests | 4 of 4 passed on each side directly | The standard [P-WIRE recorder](../parity/acp/record.sh) timed out on TS. A temporary socket-based recorder with the same comparison logic matched additional directories and lifecycle. In 2 of 4 prompt-content comparisons, the title update and first text chunk arrived in reverse order. Three TS/TS controls matched. Keep this open. |
+| ACP subprocess tests | 4 of 4 passed on each side directly | The original P-WIRE recorder timed out on TS. A temporary socket-based recorder with the same comparison logic matched additional directories and lifecycle. In 2 of 4 prompt-content comparisons, the title update and first text chunk arrived in reverse order. Three TS/TS controls matched. |
 
 The ten P-CLI failures break down as follows. These counts are independent of the ten help differences.
 
@@ -73,19 +79,20 @@ Each row is a reviewable change or a sequence of small changes. Keep the TS refe
 - **CI.** Run Rust fmt, Clippy, locked workspace tests with `OPENCODE_RS_REQUIRE_TS=1`, drift checks, CLI and ACP comparisons, then targeted P-APP, P-PTY, P-TUI and plugin machine scenarios. Run `bun run check` at the root and require the existing GitLab pipeline to stay green. Compare exit status, stdout, stderr, ordered writes, reads, event order, saved files and process cleanup. Never normalize away missing operations or changed message identity. Use synthetic credentials and disposable data.
 - **Decision point.** Functional parity permits explicitly tested TS delegation. Report fully native coverage separately. A standalone Rust backend would require a separate migration decision covering server, database, tools, providers and plugin execution. Keep the current desktop entry point until an explicit cutover decision.
 
-## Reproduce the baseline
+## Reproduce the comparisons
 
-From `packages/cli-rs`, with workspace dependencies installed, run the following commands individually. The CLI and ACP comparison suites currently have the open findings above. These commands assume a Unix shell.
+From `packages/cli-rs` with workspace dependencies installed, run the following commands individually in a Unix shell. The focused check reports open command differences by name. The full CLI comparison returns a failure while those differences remain.
 
 ```sh
 bun run cargo build --locked -p opencode-cli --bins
 export OPENCODE_RS_BIN="$PWD/target/debug/opencode-native"
+bun run parity:phase1
 bun run parity:cli
 bun run parity:acp
 OPENCODE_RS_REQUIRE_TS=1 bun run cargo test --locked -p opencode-cli --test service interop_with_a_typescript_service
 ```
 
-Run the same ACP assertions without the recorder to separate subprocess behavior from transcript capture. The Rust pass still uses the TS backend. The four tests cover an additional directory, stdin EOF, server death and prompt content. They do not cover assistant-file replay.
+Run the same ACP assertions without the recorder to separate subprocess behavior from transcript capture. The Rust pass still uses the TS backend. The four tests cover an additional directory, stdin EOF, server death and prompt content. The [Rust replay test](../crates/acp/tests/acp/replay.rs) and [TS replay test](../../cli/test/acp/replay.test.ts) cover assistant files separately.
 
 ```sh
 (
