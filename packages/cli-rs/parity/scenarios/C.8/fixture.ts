@@ -5,6 +5,7 @@
 // does not exist, so it can never start a real service.
 import { mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
+import { provenance } from "../../../../client/src/service-provenance"
 import { command, type Side } from "../../cli/client"
 import { defineCli } from "../../cli/run"
 import type { Route } from "../../lib/fake-server"
@@ -23,7 +24,14 @@ export async function register(root: string, server: string | undefined, passwor
   await mkdir(path.join(root, "home/.local/state/opencode"), { recursive: true })
   await writeFile(
     path.join(root, "home/.local/state/opencode/service-local.json"),
-    JSON.stringify({ id: "fake", version: "local", url: server, pid: process.pid, password }),
+    JSON.stringify({
+      id: "fake",
+      version: "local",
+      url: server,
+      pid: process.pid,
+      password,
+      provenance: await provenance(),
+    }),
     { mode: 0o600 },
   )
 }
@@ -68,16 +76,6 @@ export function quote(arg: string) {
 // One command, without the `--server` flag P-CLI otherwise appends: these commands find the service themselves.
 export function only(args: string[]) {
   return (side: Side) => command(side, args)
-}
-
-// `only`, with the port numbers on stderr masked: `pair`'s SSH hint names the fake server's port, which differs
-// between the sides.
-export function masked(args: string[]) {
-  return (side: Side) => [
-    "sh",
-    "-c",
-    `${command(side, args).map(quote).join(" ")} 2>"$TMPDIR/stderr"; code=$?; sed -E 's/\\b[0-9]{4,5}\\b/<port>/g' "$TMPDIR/stderr" >&2; exit $code`,
-  ]
 }
 
 // An OpenTunnel identity in the sandbox's XDG data directory, as the SDK stores it once the certificate is ready.
