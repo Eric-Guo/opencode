@@ -1,17 +1,16 @@
 import fs from "node:fs/promises"
 import path from "node:path"
 import { $ } from "bun"
-import { expect, test } from "bun:test"
-import { Effect, Scope } from "effect"
+import { expect } from "bun:test"
+import { Effect } from "effect"
 import { tmpdir } from "../../core/test/fixture/tmpdir"
+import { it } from "../../core/test/lib/effect"
 import { startServer } from "./fixture/server"
 import { OpenCode } from "@opencode/client"
 import { initRepo } from "../../core/test/fixture/git"
 
-const live = <A, E>(name: string, body: () => Effect.Effect<A, E, Scope.Scope>, timeout?: number) =>
-  test.concurrent(name, () => Effect.runPromise(Effect.scoped(body())), timeout)
-
-live("list and refresh read saved inventory even when its checkout is missing, without booting a location", () =>
+// Each case starts a server and runs Git subprocesses. Keep them serial on CPU-limited runners.
+it.live("list and refresh read saved inventory even when its checkout is missing, without booting a location", () =>
   Effect.gen(function* () {
     const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-worktree-list-")))
     const directory = path.join(tmp.path, "repo")
@@ -44,7 +43,7 @@ live("list and refresh read saved inventory even when its checkout is missing, w
   }),
 )
 
-live("refresh discovers both clones while list alone never discovers external worktrees", () =>
+it.live("refresh discovers both clones while list alone never discovers external worktrees", () =>
   Effect.gen(function* () {
     const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-worktree-clones-")))
     const first = path.join(tmp.path, "first")
@@ -88,7 +87,7 @@ live("refresh discovers both clones while list alone never discovers external wo
   }),
 )
 
-live("remove loads canonical strategies and enforces project ownership", () =>
+it.live("remove loads canonical strategies and enforces project ownership", () =>
   Effect.gen(function* () {
     const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-worktree-remove-")))
     const directory = path.join(tmp.path, "repo")
@@ -119,7 +118,7 @@ live("remove loads canonical strategies and enforces project ownership", () =>
   }),
 )
 
-live(
+it.live(
   "uses project configuration independently of default location headers",
   () =>
     Effect.gen(function* () {
@@ -155,7 +154,7 @@ live(
   30_000,
 )
 
-live(
+it.live(
   "uses canonical plugins for shared clones and recorded strategy removal",
   () =>
     Effect.gen(function* () {
@@ -237,7 +236,7 @@ live(
   30_000,
 )
 
-live(
+it.live(
   "canonical plugin setup can create using registrations made so far",
   () =>
     Effect.gen(function* () {
