@@ -163,6 +163,10 @@ export interface Interface {
   readonly assert: (input: AssertInput) => Effect.Effect<void, Error | SessionErrors.NotFoundError>
   /** Fails only when the rules deny the request; never asks the user. */
   readonly assertNotDenied: (input: AssertInput) => Effect.Effect<void, BlockedError | SessionErrors.NotFoundError>
+  /** Whether webfetch can delegate redirects to a provider that never exposes the intermediate URLs. */
+  readonly canDelegateWebFetch: (
+    input: Pick<AssertInput, "sessionID" | "agent">,
+  ) => Effect.Effect<boolean, SessionErrors.NotFoundError>
   /** True only when the rules already allow the request; never asks the user. */
   readonly allows: (input: AssertInput) => Effect.Effect<boolean, SessionErrors.NotFoundError>
   readonly reply: (input: ReplyInput) => Effect.Effect<void, NotFoundError>
@@ -384,6 +388,26 @@ const layer = Layer.effect(
       return yield* blocked(input, result)
     })
 
+    const canDelegateWebFetch: Interface["canDelegateWebFetch"] = Effect.fn("Permission.canDelegateWebFetch")(
+      function* (input) {
+        const rules = yield* configured(input.sessionID, input.agent)
+        if (PermissionPolicy.hasDeny(rules, "webfetch") || (yield* hooks.has("permission", "evaluate", "webfetch")))
+          return false
+
+        const statements = ManagedPolicy.statements(yield* config.entries())
+        if (ManagedPolicy.webFetchNeedsRedirectChecks(statements, "tool.use")) return false
+
+        // In unattended runs an ask at an unseen redirect target can become a deny.
+        const unattended = yield* Unattended
+        if (unattended === undefined) return true
+        if (ManagedPolicy.webFetchNeedsRedirectChecks(statements, "experimental.tool.auto")) return false
+        if (!PermissionPolicy.reachableEffects(rules, "webfetch").has("ask")) return true
+
+        const automatic = PermissionPolicy.reachableEffects(PermissionPolicy.fromRules(unattended), "webfetch")
+        return automatic.size === 1 && automatic.has("allow")
+      },
+    )
+
     const allows = Effect.fn("Permission.allows")(function* (input: AssertInput) {
       if (closed) return false
       return (yield* evaluateInput(input)).effect === "allow"
@@ -473,7 +497,19 @@ const layer = Layer.effect(
       Effect.forkScoped({ startImmediately: true }),
     )
 
-    return Service.of({ ask, assert, assertNotDenied, allows, reply, get, forSession, list, nested, close })
+    return Service.of({
+      ask,
+      assert,
+      assertNotDenied,
+      canDelegateWebFetch,
+      allows,
+      reply,
+      get,
+      forSession,
+      list,
+      nested,
+      close,
+    })
   }),
 )
 
