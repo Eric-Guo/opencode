@@ -51,9 +51,11 @@
   `→ Launched 3 agents` or `→ Script: 50 agents, 40 llm` line (`grouping.rs`).
 
 The P-APP recordings of the composer and a subagent allow this deviation's cells: `E.13b/*`, `P.1/composer-top` and
-`E.7b/notices`. With the popup open, every cell can differ, since it dims the screen. `E.13b/composer` and
-`E.13b/scripts` also allow their requests to differ: the first `ctrl+d` arms rather than stops, and the popup lists the
-children of working sessions (their metadata only). `E.13b/shell-cut` and `E.13b/shell-pages` open the picker with a
+`E.7b/notices`. With the popup open, every cell can differ, since it dims the screen. In `E.13b/composer`, Up returns to the
+first child before `ctrl+a` because Rust keeps the selected row across filter changes. Closing shell output also
+closes the Rust popup, so the recording dismisses the TypeScript drawer before reopening Shell in both clients.
+`E.13b/scripts` allows requests to differ because the first `ctrl+d` arms the stop and the popup lists the children
+of working sessions (their metadata only). `E.13b/shell-cut` and `E.13b/shell-pages` open the picker with a
 click on the footer's `1 shell`, which opens Shell in both clients, so the shell output dialog still compares. The
 popup's keys are tested in `crates/tui/tests/all/composer.rs`.
 
