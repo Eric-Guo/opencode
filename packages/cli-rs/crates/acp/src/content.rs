@@ -113,19 +113,20 @@ fn part_to_chunk(part: &ReplayPart) -> Option<Value> {
         }
         ReplayPart::Prompt(part) => part,
     };
-    let (url, filename, mime) = match part {
+    match part {
         PromptPart::Text { text, synthetic, ignored } => {
             if text.is_empty() {
                 return None;
             }
             let audience = if *synthetic { Some("assistant") } else { ignored.then_some("user") };
             let annotations = audience.map(|audience| json!({ "audience": [audience] }));
-            return Some(
-                json!({ "content": json_object! { "type": "text", "text": text, "annotations"?: annotations } }),
-            );
+            Some(json!({ "content": json_object! { "type": "text", "text": text, "annotations"?: annotations } }))
         }
-        PromptPart::File { url, filename, mime } => (url, filename.as_deref(), mime),
-    };
+        PromptPart::File { url, filename, mime } => file_chunk(url, filename.as_deref(), mime),
+    }
+}
+
+pub(crate) fn file_chunk(url: &str, filename: Option<&str>, mime: &str) -> Option<Value> {
     if url.starts_with("file://") {
         return Some(json!({
             "content": {
