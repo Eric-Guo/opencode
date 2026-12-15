@@ -1,4 +1,4 @@
-import type { AnyNode, ModuleDeclaration, Pattern, Program, Statement } from "acorn"
+import type { AnyNode, CallExpression, ModuleDeclaration, Pattern, Program, Statement } from "acorn"
 import { Result } from "effect"
 import type { Diagnostic } from "./codemode.js"
 import { diagnostic } from "./diagnostic.js"
@@ -9,7 +9,7 @@ import { formatLocation, moduleName, parseProgram } from "psychoscript/effect"
  * dynamic bracket access (`tools[name]`), or aliasing/passing `tools` rather than calling `tools.<path>(...)` directly.
  */
 export function scanTools(code: string): Result.Result<ReadonlyArray<string>, Diagnostic> {
-  if (code.trim().length === 0) return Result.fail({ kind: "ParseError", message: "Code cannot be empty." })
+  if (code.trim().length === 0) return Result.fail(diagnostic({ kind: "ParseError", message: "Code cannot be empty." }))
   const parsed = parseProgram(code, { typescript: true })
   if (!parsed.ok) return Result.fail(diagnostic(parsed.error))
   return scanProgram(parsed.program, []).pipe(Result.map((scanned) => scanned.tools))
@@ -27,11 +27,12 @@ interface GlobalUse {
   readonly resultMembers: Iterable<string | undefined>
 }
 
-/** Scans a parsed program's static tool calls, references to the given globals, and literal module loads. */
+/** Scans a parsed program's static tool calls, references to the given globals, and literal module loads. The visitor sees each tool call site. */
 export function scanProgram(
   program: Program,
   globals: ReadonlyArray<string>,
   forwardingMembers: ReadonlyArray<string> = [],
+  onToolCall?: (path: string, call: CallExpression) => void,
 ): Result.Result<ProgramScan, Diagnostic> {
   const tools = new Set<string>()
   const referenced = new Map<string, GlobalUse[]>()
@@ -74,6 +75,7 @@ export function scanProgram(
         const chain = readStaticToolCall(node, ancestors)
         if (!chain.ok) return fail(chain.node, chain.reason)
         tools.add(chain.path)
+        onToolCall?.(chain.path, chain.call)
         return undefined
       }
 
@@ -219,7 +221,7 @@ function readStaticToolCall(
   root: AnyNode,
   ancestors: ReadonlyArray<AnyNode>,
 ):
-  | { readonly ok: true; readonly path: string }
+  | { readonly ok: true; readonly path: string; readonly call: CallExpression }
   | { readonly ok: false; readonly node: AnyNode; readonly reason: string } {
   const segments: Array<string> = []
   let current = root
@@ -255,7 +257,7 @@ function readStaticToolCall(
       reason: "Automation code must call tools directly as tools.<name>(...), not alias or pass the tools object.",
     }
   }
-  return { ok: true, path: segments.join(".") }
+  return { ok: true, path: segments.join("."), call: callParent }
 }
 
 function enterNodeScope(node: AnyNode): Set<string> | undefined {
