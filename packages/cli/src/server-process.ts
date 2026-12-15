@@ -9,7 +9,7 @@ import { AppProcess } from "@opencode/util/process"
 import { randomBytes, randomUUID } from "node:crypto"
 import { mkdir, open, readFile, rm, stat, utimes } from "node:fs/promises"
 import path from "node:path"
-import { Effect, Option, Redacted, Schema } from "effect"
+import { Effect, FiberHandle, FileSystem, Option, Redacted, Schedule, Schema, Semaphore } from "effect"
 import { PersistentPty } from "@opencode/schema/persistent-pty"
 import { HttpServer } from "effect/http"
 import { NetAddress } from "effect/net"
@@ -20,15 +20,18 @@ import { RetainedImage } from "./services/retained-image"
 import { ServiceRegistration } from "./services/service-registration"
 import { RemoteTunnel } from "./services/remote-tunnel"
 import { WebUi } from "./services/web-ui"
-import { databasePath } from "./database-path"
+import { claimHistory, databasePath } from "./database-path"
+import { configDirectory } from "./config-directory"
 
 export type Mode = "default" | "service" | "stdio"
 
 export type Options = {
   readonly mode: Mode
+  readonly workspaceSharing?: string
   readonly hostname?: string
   readonly port?: number
   readonly cors?: readonly string[]
+  readonly allowRemoteAudio?: boolean
 }
 
 // The process effect lives until server shutdown; tracing it would parent every request to one process-lifetime trace.
@@ -36,11 +39,7 @@ export const run = Effect.fnUntraced(function* (options: Options) {
   return yield* processEffect(options).pipe(
     Effect.provide(
       LayerNode.compile(LayerNode.group([Global.node, AppProcess.node]), {
-        replacements: [
-          Global.node.replace(
-            Global.layerWith(process.env.OPENCODE_CONFIG_DIR ? { config: process.env.OPENCODE_CONFIG_DIR } : {}),
-          ),
-        ],
+        replacements: [Global.node.replace(Global.layerWith({ config: configDirectory() }))],
       }),
     ),
     Effect.provide(NodeServices.layer),
@@ -69,46 +68,89 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
   return yield* Effect.scoped(
     Effect.gen(function* () {
       const foreground = options.mode === "default"
+      const sharing =
+        options.workspaceSharing !== undefined
+          ? yield* Effect.gen(function* () {
+              const { FileSharing } = yield* Effect.promise(() => import("./services/workspace-sharing/owner"))
+              return yield* Effect.acquireRelease(
+                Effect.tryPromise(() => FileSharing.acquire(options.workspaceSharing!, process.cwd())),
+                (lease) => Effect.promise(() => lease.release()),
+              )
+            })
+          : undefined
       const registrationFile = options.mode === "service" ? yield* ServiceConfig.registrationFile() : undefined
       const config = options.mode === "service" ? yield* ServiceConfig.read() : {}
       const hostname = options.hostname ?? config.hostname ?? "127.0.0.1"
-      const port = options.port ?? config.port ?? (options.mode === "service" ? ServiceConfig.defaultPort() : undefined)
+      const port =
+        options.port ??
+        config.port ??
+        (sharing ? 0 : options.mode === "service" ? ServiceConfig.defaultPort() : undefined)
+      const managed = process.env.SIGMA_LITE_ROOT
       const findIncumbent =
-        registrationFile !== undefined && port !== undefined
+        managed === undefined && registrationFile !== undefined && port !== undefined
           ? Service.incumbent({ file: registrationFile, url: serviceURL(hostname, port) })
           : undefined
       if (findIncumbent !== undefined && (yield* findIncumbent) !== undefined) return
       // Older Desktop builds launch the service without its saved environment. This covers variables read at runtime;
       // startup-only ones such as NODE_EXTRA_CA_CERTS must already be in the spawn environment.
+      if (managed !== undefined && config.env)
+        return yield* Effect.fail(new Error("Managed desktop cannot load saved environment overrides"))
       Object.assign(process.env, ServiceConfig.processEnv(config.env))
       // Keep a package-manager or curl install replaceable while the service runs; Desktop updates its own copy.
       if (options.mode === "service" && process.platform === "win32" && RetainedImage.installed(global.home))
         yield* RetainedImage.retain(global.cache, "service")
       const { start } = yield* Effect.promise(() => import("@opencode/server/process"))
       const environmentPassword = yield* Env.password
-      // Keep the lease credential out of the environment inherited by tools.
-      if (options.mode === "stdio") {
+      // Keep credentials out of the environment inherited by tools.
+      if (options.mode === "stdio" || managed !== undefined) {
         delete process.env.OPENCODE_PASSWORD
         delete process.env.OPENCODE_SERVER_PASSWORD
       }
       const password =
         options.mode === "service"
-          ? config.password || randomBytes(32).toString("base64url")
+          ? (!managed && config.password) || randomBytes(32).toString("base64url")
           : environmentPassword
             ? Redacted.value(environmentPassword)
             : randomBytes(32).toString("base64url")
       if (!password) return yield* Effect.fail(new Error("Missing server password"))
       const instanceID = randomUUID()
-      const transform = yield* WebUi.handler()
-      const remote = { urls: [] as ReadonlyArray<string> }
-      const dbPath = databasePath(global.data)
+      const grant = yield* Effect.gen(function* () {
+        if (managed === undefined) return
+        if (
+          !managed ||
+          options.mode !== "service" ||
+          hostname !== "127.0.0.1" ||
+          !config.port ||
+          port !== config.port ||
+          OPENCODE_CHANNEL !== "dev"
+        )
+          return yield* Effect.fail(new Error("Managed desktop requires a private loopback service"))
+        const { desktopGrant } = yield* Effect.promise(() => import("@opencode/server/desktop-grant"))
+        const grant = yield* Effect.acquireRelease(
+          Effect.tryPromise(() => desktopGrant(managed, instanceID)),
+          (grant) => Effect.sync(grant.dispose),
+        )
+        const access = ServiceConfig.desktopAccess(
+          config,
+          grant.enrollment,
+          environmentPassword && Redacted.value(environmentPassword),
+        )
+        return { ...grant, access, clientPassword: access.password }
+      })
+      const database = grant?.database ?? databasePath(global.data)
+      const transform = grant ? undefined : yield* WebUi.handler()
+      const remote = {
+        urls: [] as ReadonlyArray<string>,
+        change: (_method: "GET" | "PUT" | "DELETE"): Effect.Effect<boolean, unknown> =>
+          Effect.fail(new Error("Service is starting")),
+      }
       const launch = Effect.gen(function* () {
         // Ephemeral `--stdio` servers (ACP and `--standalone`) and a second local server sharing the same DB
         // must not bind P2P and evict the primary server's relay login.
-        let p2p = options.mode !== "stdio"
+        let p2p = !grant && options.mode !== "stdio"
         let p2pLease: { readonly release: () => Promise<void> } | undefined
-        if (p2p && dbPath !== ":memory:") {
-          const lease = yield* Effect.tryPromise(() => tryAcquireP2pLock(dbPath)).pipe(
+        if (p2p && database !== ":memory:") {
+          const lease = yield* Effect.tryPromise(() => tryAcquireP2pLock(database)).pipe(
             Effect.catch((cause) =>
               Effect.logWarning("failed to acquire P2P owner lock; skipping P2P bind", { cause }).pipe(
                 Effect.as(undefined),
@@ -136,84 +178,96 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
             hostname,
             port,
             cors: options.cors ?? config.cors,
-            password,
+            audio: { allowRemote: options.allowRemoteAudio },
+            password: grant?.password ?? password,
             p2p,
             pty: { handoff },
             simulation: truthy(process.env.OPENCODE_SIMULATE),
-            database: {
-              path: dbPath,
+            database: { path: database },
+            models: {
+              url: process.env.OPENCODE_MODELS_URL,
+              file: process.env.OPENCODE_MODELS_PATH,
+              fetch: !truthy(process.env.OPENCODE_DISABLE_MODELS_FETCH),
             },
-          models: {
-            url: process.env.OPENCODE_MODELS_URL,
-            file: process.env.OPENCODE_MODELS_PATH,
-            fetch: !truthy(process.env.OPENCODE_DISABLE_MODELS_FETCH),
-          },
-          config: {
-            directory: process.env.OPENCODE_CONFIG_DIR,
-            project: !truthy(
-              process.env.OPENCODE_CONFIG_PROJECT_DISABLE ?? process.env.OPENCODE_DISABLE_PROJECT_CONFIG,
-            ),
-            // Config reads .claude only for skills; CLAUDE.md is gated under instructions.
-            claude: !(
-              truthy(process.env.OPENCODE_DISABLE_CLAUDE_CODE) ||
-              truthy(process.env.OPENCODE_DISABLE_CLAUDE_CODE_SKILLS)
-            ),
-            file: process.env.OPENCODE_CONFIG,
-            content: process.env.OPENCODE_CONFIG_CONTENT,
-          },
-          instructions: {
-            claude: !(
-              truthy(process.env.OPENCODE_DISABLE_CLAUDE_CODE) ||
-              truthy(process.env.OPENCODE_DISABLE_CLAUDE_CODE_PROMPT)
-            ),
-          },
-          windows: {
-            gitbash: process.env.OPENCODE_GIT_BASH_PATH,
-          },
-          fs: {
-            filewatcher: !truthy(
-              process.env.OPENCODE_FILEWATCHER_DISABLE ??
-                process.env.OPENCODE_DISABLE_FILEWATCHER ??
-                process.env.OPENCODE_EXPERIMENTAL_DISABLE_FILEWATCHER,
-            ),
-            fff:
-              process.env.OPENCODE_DISABLE_FFF === undefined
-                ? process.platform !== "win32"
-                : !truthy(process.env.OPENCODE_DISABLE_FFF),
-          },
-        },
-        registrationFile === undefined
-          ? undefined
-          : {
-              onListen: (address, shutdown) =>
-                Effect.gen(function* () {
-                  if (!config.password) yield* ServiceConfig.password(password)
-                  const registrationInterval = process.env.OPENCODE_TEST_HOME
-                    ? Number(process.env.OPENCODE_SERVICE_REGISTRATION_INTERVAL_MS)
-                    : Number.NaN
-                  return yield* ServiceRegistration.register({
-                    address,
-                    password,
-                    id: instanceID,
-                    file: registrationFile,
-                    shutdown,
-                    checkInterval:
-                      Number.isFinite(registrationInterval) && registrationInterval > 0
-                        ? registrationInterval
-                        : undefined,
-                  })
-                }),
+            config: {
+              directory: configDirectory(),
+              user: Global.Path.config,
+              defaults: process.env.OPENCODE_CONFIG_DEFAULTS_DIR,
+              project: !truthy(
+                process.env.OPENCODE_CONFIG_PROJECT_DISABLE ?? process.env.OPENCODE_DISABLE_PROJECT_CONFIG,
+              ),
+              // Config reads .claude only for skills; CLAUDE.md is gated under instructions.
+              claude: !(
+                truthy(process.env.OPENCODE_DISABLE_CLAUDE_CODE) ||
+                truthy(process.env.OPENCODE_DISABLE_CLAUDE_CODE_SKILLS)
+              ),
+              file: process.env.OPENCODE_CONFIG,
+              content: process.env.OPENCODE_CONFIG_CONTENT,
             },
+            instructions: {
+              claude: !(
+                truthy(process.env.OPENCODE_DISABLE_CLAUDE_CODE) ||
+                truthy(process.env.OPENCODE_DISABLE_CLAUDE_CODE_PROMPT)
+              ),
+            },
+            windows: {
+              gitbash: process.env.OPENCODE_GIT_BASH_PATH,
+            },
+            fs: {
+              filewatcher: !truthy(
+                process.env.OPENCODE_FILEWATCHER_DISABLE ??
+                  process.env.OPENCODE_DISABLE_FILEWATCHER ??
+                  process.env.OPENCODE_EXPERIMENTAL_DISABLE_FILEWATCHER,
+              ),
+              fff:
+                process.env.OPENCODE_DISABLE_FFF === undefined
+                  ? process.platform !== "win32"
+                  : !truthy(process.env.OPENCODE_DISABLE_FFF),
+            },
+          },
+          registrationFile === undefined
+            ? undefined
+            : {
+                grant: grant && { ...grant, remote: (method) => remote.change(method) },
+                onListen: (address, shutdown) =>
+                  Effect.gen(function* () {
+                    const registrationInterval = process.env.OPENCODE_TEST_HOME
+                      ? Number(process.env.OPENCODE_SERVICE_REGISTRATION_INTERVAL_MS)
+                      : Number.NaN
+                    if (grant) yield* grant.access.save
+                    const cleanup = yield* ServiceRegistration.register({
+                      address,
+                      password: grant ? undefined : password,
+                      id: instanceID,
+                      file: registrationFile,
+                      shutdown,
+                      grant,
+                      checkInterval:
+                        Number.isFinite(registrationInterval) && registrationInterval > 0
+                          ? registrationInterval
+                          : undefined,
+                    })
+                    if (!grant && !config.password) yield* ServiceConfig.password(password)
+                    return cleanup
+                  }),
+              },
           transform,
           () => remote.urls,
         ).pipe(Effect.onError(() => releaseLease))
         if (p2pLease) yield* Effect.addFinalizer(() => releaseLease)
         return started
       })
-      const server = yield* launch.pipe(
-        Effect.catch((error) => {
-          if (findIncumbent === undefined || !addressInUse(error)) return Effect.fail(error)
-          return Effect.gen(function* () {
+      const server = yield* claimHistory(database).pipe(
+        Effect.andThen(launch),
+        Effect.catch((error) =>
+          Effect.gen(function* () {
+            if (!grant && registrationFile !== undefined && error instanceof Error && error.name === "ProcessOwnerBusy") {
+              if (!(yield* recognizeIncumbent(registrationFile))) return yield* Effect.fail(error)
+
+              return
+            }
+
+            if (findIncumbent === undefined || !addressInUse(error)) return yield* Effect.fail(error)
             const bindTimeout = process.env.OPENCODE_TEST_HOME
               ? Number(process.env.OPENCODE_SERVICE_BIND_TIMEOUT_MS)
               : Number.NaN
@@ -224,7 +278,13 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
               yield* Effect.sleep("100 millis")
               if (Date.now() >= deadline) break
               // Failed binds close their scope; a successful bind may take longer than this window to boot.
-              const server = yield* launch.pipe(Effect.catchIf(addressInUse, () => Effect.void))
+              // Another startup contender can briefly hold the database lease between failed binds.
+              const server = yield* launch.pipe(
+                Effect.catchIf(
+                  (error) => addressInUse(error) || (error instanceof Error && error.name === "ProcessOwnerBusy"),
+                  () => Effect.void,
+                ),
+              )
               if (server !== undefined) return server
             }
             const owner = port === undefined ? undefined : yield* PortOwner.describe(port, hostname)
@@ -240,33 +300,80 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
                 { cause: error },
               ),
             )
-          })
-        }),
+          }),
+        ),
       )
       if (server === undefined) return
-      if (registrationFile !== undefined && config.remote !== undefined && NetAddress.isInetAddress(server.address)) {
+      if (registrationFile !== undefined && (grant || config.remote) && NetAddress.isInetAddress(server.address)) {
         const bound = NetAddress.formatIp(server.address.address)
         // A wildcard bind also listens on loopback, which is all the tunnel needs to reach.
         const target =
           bound === "0.0.0.0" || bound === "::"
             ? `127.0.0.1:${server.address.port}`
             : NetAddress.formatInet(server.address)
-        const denied = yield* server.remoteAccessDenied
-        yield* denied !== undefined
-          ? Effect.logError(`${denied}; not starting the remote access tunnel`)
-          : Effect.forkScoped(
-              RemoteTunnel.run({
-                route: config.remote.route,
-                target,
-                onURL: (url) => {
-                  remote.urls = url === undefined ? [] : [url]
-                },
-              }),
-            )
+        const tunnel = yield* FiberHandle.make()
+        const open = (route: string) => {
+          const connection = RemoteTunnel.run({
+            route,
+            target,
+            onURL: (url) => {
+              remote.urls = url === undefined ? [] : [url]
+            },
+          })
+          if (!grant) return FiberHandle.run(tunnel, connection)
+          if (!grant.remoteValid()) return Effect.void
+          const expired = Effect.callback<void>((resume) => {
+            const cancel = grant.watchTunnel(() => resume(Effect.void))
+            if (cancel) return Effect.sync(cancel)
+          })
+          return FiberHandle.run(tunnel, Effect.raceFirst(expired, connection))
+        }
+        const saved = grant ? grant.access.remote : config.remote
+        if (saved) {
+          const denied = yield* server.remoteAccessDenied
+          yield* denied !== undefined
+            ? Effect.logError(`${denied}; not starting the remote access tunnel`)
+            : open(saved.route)
+        }
+        if (grant) {
+          // Desktop owns the running service. Change its tunnel without replacing the database owner.
+          const lock = yield* Semaphore.make(1)
+          const context = yield* Effect.context<FileSystem.FileSystem | Global.Service>()
+          remote.change = (method) =>
+            Effect.gen(function* () {
+              if (method === "GET")
+                return Option.isSome(yield* FiberHandle.get(tunnel)) && !!(yield* ServiceConfig.read()).remote
+              if (method === "DELETE") {
+                yield* FiberHandle.clear(tunnel)
+                yield* ServiceConfig.disableRemote()
+                return false
+              }
+              const denied = yield* server.remoteAccessDenied
+              if (denied) return yield* Effect.fail(new Error(denied))
+              yield* RemoteTunnel.ensure()
+              if (!(yield* Effect.promise(grant.verifyRemote)) || (yield* server.remoteAccessDenied))
+                return yield* Effect.fail(new Error("Desktop remote access unavailable"))
+              const route = yield* ServiceConfig.remote()
+              yield* FiberHandle.clear(tunnel)
+              yield* open(route)
+              return true
+            }).pipe(lock.withPermits(1), Effect.provide(context))
+        }
       }
       const url = HttpServer.formatAddress(server.address)
       console.log(options.mode === "stdio" ? JSON.stringify({ url }) : `server listening on ${url}`)
-      if (foreground && !environmentPassword) console.log(`server password ${password}`)
+      if (foreground && !environmentPassword && !sharing) console.log(`server password ${password}`)
+      if (sharing) {
+        const { FileSharing } = yield* Effect.promise(() => import("./services/workspace-sharing/owner"))
+        const { cliAdapter } = yield* Effect.promise(() => import("./services/workspace-sharing/executor"))
+        yield* Effect.acquireRelease(
+          Effect.tryPromise(() =>
+            FileSharing.start(sharing, cliAdapter({ url, auth: { type: "basic", username: "opencode", password } })),
+          ),
+          (worker) => Effect.promise(() => worker.stop()),
+        )
+        console.log(`workspace sharing ready at ${sharing.root}`)
+      }
       return yield* options.mode === "service"
         ? server.shutdown
         : options.mode === "stdio"
@@ -344,8 +451,17 @@ async function tryAcquireP2pLock(
   return undefined
 }
 
+const recognizeIncumbent = Effect.fnUntraced(function* (file: string) {
+  const found = yield* Service.incumbent({ file }).pipe(
+    Effect.filterOrFail((value) => value !== undefined),
+    Effect.retry(Schedule.spaced("100 millis")),
+    Effect.timeoutOption("15 seconds"),
+  )
+  return Option.isSome(found)
+})
+
 function serviceURL(hostname: string, port: number) {
-  return `http://${hostname.includes(":") ? `[${hostname}]` : hostname}:${port}`
+  return ServiceRegistration.localURL(hostname, port)
 }
 
 function truthy(value?: string) {

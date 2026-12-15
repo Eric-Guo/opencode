@@ -1,13 +1,16 @@
 import { NodeFileSystem } from "@effect/platform-node"
 import { validateRoutes } from "@opentunnel/client/effect"
 import { Service, type Info } from "@opencode/client/effect/service"
+import { ensure } from "@opencode/client/service"
 import { Global } from "@opencode/util/global"
 import { OPENCODE_VERSION } from "../src/version"
 import { expect, test } from "bun:test"
 import { Clock, Deferred, Duration, Effect, FileSystem, Queue, Schedule, Schema } from "effect"
 import { NetAddress } from "effect/net"
 import { TestClock } from "effect/testing"
+import { existsSync, watch } from "node:fs"
 import fs from "node:fs/promises"
+import { observeEnrollment, superviseGrant } from "@opencode/server/desktop-grant"
 import net from "node:net"
 import os from "node:os"
 import path from "node:path"
@@ -24,7 +27,7 @@ const it = testEffect(NodeFileSystem.layer)
 
 test("managed service ports are stable per installation channel", () => {
   expect(ServiceConfig.defaultPort("latest", "linux")).toBe(0xc0de)
-  expect(ServiceConfig.defaultPort("dev", "linux")).toBe(0xc0de)
+  expect(ServiceConfig.defaultPort("dev", "linux")).toBe(ServiceConfig.defaultPort("eric_dev", "linux"))
   expect(ServiceConfig.defaultPort("beta", "linux")).toBe(0xc0de)
   expect(ServiceConfig.defaultPort("next", "linux")).toBe(0xc0de)
   expect(ServiceConfig.defaultPort("local", "linux")).toBe(0xc0df)
@@ -35,7 +38,7 @@ test("managed service ports are stable per installation channel", () => {
 
 test("managed service ports on Windows stay below the ranges Windows and WSL reserve", () => {
   expect(ServiceConfig.defaultPort("latest", "win32")).toBe(0x70de)
-  expect(ServiceConfig.defaultPort("dev", "win32")).toBe(0x70de)
+  expect(ServiceConfig.defaultPort("dev", "win32")).toBe(ServiceConfig.defaultPort("eric_dev", "win32"))
   expect(ServiceConfig.defaultPort("local", "win32")).toBe(0x70df)
   const ports = Array.from({ length: 200 }, (_, index) => ({
     windows: ServiceConfig.defaultPort(`preview-${index}`, "win32"),
@@ -180,8 +183,15 @@ test("local channel stores service config with the local service filename", asyn
         Effect.provide(NodeFileSystem.layer),
       ),
     )
+    await Effect.runPromise(
+      ServiceConfig.set("cors", "https://cybros.example").pipe(
+        Effect.provide(Global.layerWith({ config: path.join(root, "config"), state: path.join(root, "state") })),
+        Effect.provide(NodeFileSystem.layer),
+      ),
+    )
     expect(await Bun.file(path.join(root, "config", "service-local.json")).json()).toEqual({
       hostname: "127.0.0.2",
+      cors: ["https://cybros.example"],
     })
     expect(await Bun.file(path.join(root, "config", "service.json")).exists()).toBe(false)
   } finally {
@@ -344,9 +354,56 @@ test("port owner is unknown for a free port", async () => {
   ).toBeUndefined()
 })
 
-test("service filenames share release channels and identify preview channels", () => {
+test.each([false, true])(
+  "unchanged CORS configuration keeps the managed service running (configured: %s)",
+  async (configured) => {
+    const service = await startManagedService("opencode-service-cors-", {
+      cors: configured ? ["https://first.example", "https://second.example"] : undefined,
+    })
+    const layer = Global.layerWith({
+      config: path.join(service.root, "config", "opencode"),
+      state: path.join(service.root, "state", "opencode"),
+    })
+    const config = Bun.file(path.join(service.root, "config", "opencode", "service-local.json"))
+    // Registration is published before startup persists the password to the config.
+    await Effect.runPromise(
+      Service.discover({ file: service.registration }).pipe(
+        Effect.repeat({ until: (endpoint) => endpoint !== undefined, schedule: Schedule.spaced("50 millis") }),
+        Effect.timeout("20 seconds"),
+        Effect.provide(NodeFileSystem.layer),
+      ),
+    )
+    const before = await config.text()
+    try {
+      await Effect.runPromise(
+        (configured
+          ? ServiceConfig.set("cors", " https://second.example,https://first.example,https://second.example ")
+          : ServiceConfig.unset("cors")
+        ).pipe(Effect.provide(layer), Effect.provide(NodeFileSystem.layer)),
+      )
+      expect(service.owner.exitCode).toBe(null)
+      expect(await Bun.file(service.registration).json()).toEqual(service.info)
+      expect(await config.text()).toBe(before)
+
+      await Effect.runPromise(
+        (configured ? ServiceConfig.unset("cors") : ServiceConfig.set("cors", "https://changed.example")).pipe(
+          Effect.provide(layer),
+          Effect.provide(NodeFileSystem.layer),
+        ),
+      )
+      expect(await waitForExit(service.owner)).toBe(true)
+      expect((await config.json()).cors).toEqual(configured ? undefined : ["https://changed.example"])
+    } finally {
+      await stopManagedService(service)
+    }
+  },
+  30_000,
+)
+
+test("service filenames share release channels, alias dev to eric_dev, and identify preview channels", () => {
   expect(ServiceConfig.filename("latest")).toBe("service.json")
-  expect(ServiceConfig.filename("dev")).toBe("service.json")
+  expect(ServiceConfig.filename("dev")).toBe("service-eric_dev.json")
+  expect(ServiceConfig.filename("eric_dev")).toBe("service-eric_dev.json")
   expect(ServiceConfig.filename("beta")).toBe("service.json")
   expect(ServiceConfig.filename("next")).toBe("service.json")
   expect(ServiceConfig.filename("local")).toBe("service-local.json")
@@ -419,9 +476,150 @@ test("preview registration migration never moves stable discovery", async () => 
   }
 })
 
-it.effect("deleting a managed service registration stops its owner", () =>
+it.effect("only successful ownership checks notify the managed grant at the configured cadence", () =>
+  Effect.gen(function* () {
+    const intervals: number[] = []
+    const service = yield* registered({ onRegistrationCheck: (interval) => intervals.push(interval) }, "7 seconds")
+    expect(intervals).toEqual([7000])
+    yield* TestClock.adjust("7 seconds")
+    yield* service.next
+    expect(intervals).toEqual([7000, 7000])
+    yield* service.fileSystem.remove(service.file)
+    yield* service.stops
+    expect(intervals).toEqual([7000, 7000])
+  }),
+)
+
+const observed = Effect.fnUntraced(function* (interval = 5000) {
+  const fileSystem = yield* FileSystem.FileSystem
+  const root = yield* fileSystem.makeTempDirectoryScoped()
+  const marker = path.join(root, "enrolled-login")
+  yield* fileSystem.writeFileString(marker, "")
+  const verified = { status: "verified" as const, subject: "fixture", hidden: [] }
+  const state = { time: 0, reads: 0, calls: 0 }
+  const grant = superviseGrant(
+    Date.now(),
+    "instance",
+    "scope",
+    verified,
+    () => {
+      state.reads++
+      return existsSync(marker)
+    },
+    () => {
+      throw new Error("Unexpected credential withdrawal")
+    },
+    async () => {
+      state.calls++
+      return verified
+    },
+  )
+  // Observe an empty sibling so only explicitly delivered events reach the real listener.
+  const silent = yield* fileSystem.makeTempDirectoryScoped()
+  yield* Effect.addFinalizer(() => Effect.sync(grant.dispose))
+  const watcher = watch(silent)
+  const owner = observeEnrollment(root, "login", grant, {
+    open: () => watcher,
+    now: () => state.time,
+  })
+  const service = yield* registered(owner, interval)
+  const tick = (time: number) =>
+    Effect.gen(function* () {
+      state.time = time
+      yield* TestClock.adjust(interval)
+      yield* service.next
+    })
+  return { root, marker, state, owner, watcher, service, tick }
+})
+
+it.effect("managed registration checks enrollment a minute from the actual check, independent of events", () =>
+  Effect.gen(function* () {
+    const { state, watcher, tick } = yield* observed(7000)
+    const before = state.reads
+    for (let time = 7000; time <= 56000; time += 7000) yield* tick(time)
+    watcher.emit("change", "change", "unrelated")
+    watcher.emit("change", "change", "stop-idle")
+    yield* tick(59999)
+    expect(state.reads).toBe(before)
+    watcher.emit("change", "rename", null)
+    expect(state.reads).toBe(before + 1)
+    yield* tick(63000)
+    yield* tick(63000)
+    expect(state.reads).toBe(before + 2)
+    for (let time = 70000; time <= 119000; time += 7000) yield* tick(time)
+    yield* tick(122999)
+    expect(state.reads).toBe(before + 2)
+    yield* tick(123000)
+    expect(state.reads).toBe(before + 3)
+    yield* tick(310000)
+    yield* tick(310000)
+    yield* tick(369999)
+    expect(state.reads).toBe(before + 4)
+    yield* tick(370000)
+    expect(state.reads).toBe(before + 5)
+    expect(state.calls).toBe(0)
+  }),
+)
+
+for (const attached of [true, false]) {
+  it.effect(`managed registration catches missed withdrawal while ${attached ? "attached" : "retained"}`, () =>
+    Effect.gen(function* () {
+      const { state, owner, marker, root, watcher, service, tick } = yield* observed()
+      const open = yield* Effect.promise(owner.renew)
+      if (open.status !== "verified") throw new Error("Attach failed")
+      const presence = owner.present(open.attachment, open.generation)!
+      expect(owner.confirm(open.attachment, open.generation, presence.attempt)).toBe(true)
+      if (!attached) presence.release()
+      const original = yield* service.fileSystem.readFileString(service.file)
+      const before = state.reads
+      yield* tick(59999)
+      expect(state.reads).toBe(before)
+      yield* tick(60000)
+      expect(state.reads).toBe(before + 1)
+      yield* service.fileSystem.remove(marker)
+      const successor = path.join(root, "enrolled-successor")
+      yield* service.fileSystem.writeFileString(successor, "")
+      yield* tick(119999)
+      expect(owner.signal.aborted).toBe(false)
+      yield* tick(120000)
+      expect(owner.signal.aborted).toBe(true)
+      watcher.emit("change", "rename", null)
+      yield* tick(180000)
+      expect(state.reads).toBe(before + 2)
+      expect(state.calls).toBe(1)
+      expect(yield* service.fileSystem.readFileString(successor)).toBe("")
+      expect(yield* service.fileSystem.readFileString(service.file)).toBe(original)
+    }),
+  )
+}
+
+it.effect("managed enrollment events abort immediately and disposal makes later checks inert", () =>
+  Effect.gen(function* () {
+    const { owner, watcher, service, marker, state, tick } = yield* observed()
+    yield* service.fileSystem.remove(marker)
+    watcher.emit("change", "rename", "CLEANUP-LOGIN")
+    expect(owner.signal.aborted).toBe(true)
+    const before = state.reads
+    owner.dispose()
+    yield* tick(60000)
+    expect(state.reads).toBe(before)
+    expect(state.calls).toBe(0)
+  }),
+)
+
+it.effect("an ordinary registration still verifies ownership without a grant", () =>
   Effect.gen(function* () {
     const service = yield* registered()
+    yield* TestClock.adjust("5 seconds")
+    yield* service.next
+    yield* service.fileSystem.remove(service.file)
+    yield* service.stops
+  }),
+)
+
+it.effect("deleting a managed service registration stops its owner", () =>
+  Effect.gen(function* () {
+    const { service } = yield* observed()
     yield* service.fileSystem.remove(service.file)
     yield* service.stops
     yield* service.cleanup
@@ -431,7 +629,7 @@ it.effect("deleting a managed service registration stops its owner", () =>
 
 it.effect("corrupting a managed service registration stops its owner", () =>
   Effect.gen(function* () {
-    const service = yield* registered()
+    const { service } = yield* observed()
     yield* service.fileSystem.writeFileString(service.file, "not-json")
     yield* service.stops
     yield* service.cleanup
@@ -441,7 +639,7 @@ it.effect("corrupting a managed service registration stops its owner", () =>
 
 it.effect("replacing a managed service registration stops its owner and preserves the foreign owner", () =>
   Effect.gen(function* () {
-    const service = yield* registered()
+    const { service } = yield* observed()
     const foreign = JSON.stringify({ id: "foreign-owner", url: "http://127.0.0.1:4322", pid: process.pid })
     yield* service.fileSystem.writeFileString(service.file, foreign)
     yield* service.stops
@@ -452,7 +650,7 @@ it.effect("replacing a managed service registration stops its owner and preserve
 
 // Real process: a server whose boot failed must still be watching its registration.
 test.concurrent("deleting a failed service registration stops its owner", async () => {
-  const service = await startManagedService("opencode-service-failed-delete-", true)
+  const service = await startManagedService("opencode-service-failed-delete-", { failBoot: true })
   try {
     await waitForFailed(service.info)
     await fs.rm(service.registration)
@@ -526,7 +724,7 @@ test.concurrent("concurrent service processes elect one server", async () => {
 
 test.concurrent("a policy that turns off remote access refuses it before the CLI changes anything", async () => {
   const content = JSON.stringify({ policies: [{ action: "experimental.server.pair", resource: "*", effect: "deny" }] })
-  const service = await startManagedService("opencode-service-remote-policy-", false, content)
+  const service = await startManagedService("opencode-service-remote-policy-", { content })
   try {
     for (const args of [
       ["pair", "--remote", "--yes"],
@@ -573,6 +771,16 @@ test.concurrent("configured managed service port overrides the channel default",
     const info = await waitForInfo(registration)
     expect(new URL(info.url).port).toBe(String(port))
     expect(info.password).not.toBe("")
+
+    // Registration is published before startup persists the password to the config.
+    await Effect.runPromise(
+      Service.discover({ file: registration }).pipe(
+        Effect.repeat({ until: (endpoint) => endpoint !== undefined, schedule: Schedule.spaced("50 millis") }),
+        Effect.timeout("20 seconds"),
+        Effect.provide(NodeFileSystem.layer),
+      ),
+    )
+
     expect((await Bun.file(config).json()).password).toBe(info.password)
     await Effect.runPromise(Service.stop({ file: registration }).pipe(Effect.provide(NodeFileSystem.layer)))
     await owner.exited
@@ -652,8 +860,9 @@ test("the original managed service contender binds when the occupied port is rel
       id: "stale",
       version: OPENCODE_VERSION,
       url: "http://127.0.0.1:1",
-      pid: 2_147_483_647,
+      pid: process.pid,
       password: "stale",
+      provenance: await Effect.runPromise(Service.provenance),
     }),
   )
   const contender = Bun.spawn([process.execPath, path.join(import.meta.dir, "../src/index.ts"), "serve", "--service"], {
@@ -666,6 +875,8 @@ test("the original managed service contender binds when the occupied port is rel
     // The first probe is preflight; the second only happens after start() fails to bind.
     await recognizing.promise
     expect(requests).toEqual(["/api/info", "/api/info"])
+    // Retire the probe fixture before the contender publishes its own registration.
+    await fs.rm(registration)
     await listener.stop(true)
 
     // Polling the registration here would hold the stale file open while the contender renames its own over it,
@@ -725,10 +936,11 @@ test("port contender recognizes an incumbent registered during the bind race", a
     registration,
     JSON.stringify({
       id: "stale",
-      version: OPENCODE_VERSION,
+      version: "stale-version",
       url: "http://127.0.0.1:1",
-      pid: 2_147_483_647,
+      pid: process.pid,
       password: "stale",
+      provenance: await Effect.runPromise(Service.provenance),
     }),
   )
   const contender = Bun.spawn([process.execPath, path.join(import.meta.dir, "../src/index.ts"), "serve", "--service"], {
@@ -746,6 +958,7 @@ test("port contender recognizes an incumbent registered during the bind race", a
       url: `http://127.0.0.1:${listener.port}`,
       pid: process.pid,
       password: "incumbent",
+      provenance: await Effect.runPromise(Service.provenance),
     }
     await fs.writeFile(registration, JSON.stringify(info))
 
@@ -759,18 +972,24 @@ test("port contender recognizes an incumbent registered during the bind race", a
   }
 }, 45_000)
 
-test.concurrent("service registration replaces a stale owner with the bound address", async () => {
+test.concurrent.each([
+  ["127.0.0.1", "http://127.0.0.1:4321"],
+  ["0.0.0.0", "http://127.0.0.1:4321"],
+  ["::", "http://[::1]:4321"],
+  ["192.0.2.1", "http://192.0.2.1:4321"],
+])("service registration replaces a stale owner with a connectable address: %s", async (hostname, url) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "opencode-service-stale-"))
   const registration = path.join(root, "state", "opencode", "service-local.json")
+  const provenance = await Effect.runPromise(Service.provenance)
   await fs.mkdir(path.dirname(registration), { recursive: true })
   await fs.writeFile(
     registration,
-    JSON.stringify({ id: "dead", version: "dead", url: "http://127.0.0.1:4321", pid: 2_147_483_647 }),
+    JSON.stringify({ id: "dead", version: "dead", url: "http://127.0.0.1:4321", pid: 2_147_483_647, provenance }),
   )
   try {
     const cleanup = await Effect.runPromise(
       ServiceRegistration.register({
-        address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 4321),
+        address: NetAddress.inetAddressFromIpStringUnsafe(hostname, 4321),
         password: "secret",
         id: "owner",
         file: registration,
@@ -780,9 +999,10 @@ test.concurrent("service registration replaces a stale owner with the bound addr
     expect(await Bun.file(registration).json()).toEqual({
       id: "owner",
       version: OPENCODE_VERSION,
-      url: "http://127.0.0.1:4321",
+      url,
       pid: process.pid,
       password: "secret",
+      provenance,
     })
     await Effect.runPromise(cleanup.pipe(Effect.provide(NodeFileSystem.layer)))
     expect(await Bun.file(registration).exists()).toBe(false)
@@ -790,6 +1010,48 @@ test.concurrent("service registration replaces a stale owner with the bound addr
     await fs.rm(root, { recursive: true, force: true })
   }
 })
+
+test.concurrent("wildcard managed services are discoverable and reused by port contenders", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "opencode-service-wildcard-"))
+  const registration = path.join(root, "state", "opencode", "service-local.json")
+  const env = isolatedEnv(root)
+  const command = [
+    process.execPath,
+    path.join(import.meta.dir, "../src/index.ts"),
+    "serve",
+    "--service",
+    "--hostname",
+    "0.0.0.0",
+  ]
+  const owner = Bun.spawn([...command, "--port", "0"], { env, stderr: "pipe", stdout: "ignore" })
+  try {
+    const info = await waitForInfo(registration)
+    expect(new URL(info.url).hostname).toBe("127.0.0.1")
+    expect((await ensure({ file: registration, command: [] })).url).toBe(info.url)
+    expect(
+      (await Effect.runPromise(Service.discover({ file: registration }).pipe(Effect.provide(NodeFileSystem.layer))))
+        ?.url,
+    ).toBe(info.url)
+    const contender = Bun.spawn([...command, "--port", new URL(info.url).port], {
+      env,
+      stderr: "pipe",
+      stdout: "ignore",
+    })
+    try {
+      expect(await waitForExit(contender)).toBe(true)
+      expect(contender.exitCode).toBe(0)
+      expect(await Bun.file(registration).json()).toEqual(info)
+      expect(owner.exitCode).toBe(null)
+    } finally {
+      contender.kill("SIGTERM")
+      await contender.exited
+    }
+  } finally {
+    owner.kill("SIGTERM")
+    await owner.exited
+    await fs.rm(root, { recursive: true, force: true })
+  }
+}, 30_000)
 
 test.concurrent("a failed service stays registered and owns the selected port until stopped", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "opencode-service-failed-"))
@@ -890,7 +1152,10 @@ async function availablePort() {
  * A registration watched in-process. The watch runs on a clock that reports each sleep it starts, which it does once a
  * check has read the file for real, so `stops` moves the test clock to the next check only when the watch waits for it.
  */
-const registered = Effect.fnUntraced(function* () {
+const registered = Effect.fnUntraced(function* (
+  grant?: { onRegistrationCheck: (interval: number) => void },
+  checkInterval?: Duration.Input,
+) {
   const fileSystem = yield* FileSystem.FileSystem
   const file = path.join(yield* fileSystem.makeTempDirectoryScoped(), "service-local.json")
   const stopped = yield* Deferred.make<void>()
@@ -904,6 +1169,8 @@ const registered = Effect.fnUntraced(function* () {
     address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 4321),
     password: "secret",
     id: "owner",
+    grant,
+    checkInterval,
     file,
     shutdown: Deferred.succeed(stopped, undefined).pipe(Effect.asVoid),
   }).pipe(Effect.provideService(Clock.Clock, watched))
@@ -911,9 +1178,9 @@ const registered = Effect.fnUntraced(function* () {
   yield* Queue.take(sleeps)
   const stops = Effect.raceFirst(
     Deferred.await(stopped),
-    TestClock.adjust("5 seconds").pipe(Effect.andThen(Queue.take(sleeps)), Effect.forever),
+    TestClock.adjust(checkInterval ?? "5 seconds").pipe(Effect.andThen(Queue.take(sleeps)), Effect.forever),
   )
-  return { fileSystem, file, stops, cleanup }
+  return { fileSystem, file, stops, cleanup, next: Queue.take(sleeps) }
 })
 
 function serviceEnv(root: string, content = "{}") {
@@ -922,7 +1189,7 @@ function serviceEnv(root: string, content = "{}") {
     BUN_RUNTIME_TRANSPILER_CACHE_PATH: transpilerCache,
     HOME: root,
     OPENCODE_CONFIG_CONTENT: content,
-    OPENCODE_CONFIG_DIR: undefined,
+    OPENCODE_CONFIG_DIR: path.join(root, "config", "opencode"),
     OPENCODE_DB: path.join(root, "opencode.db"),
     OPENCODE_DISABLE_FILEWATCHER: "true",
     OPENCODE_DISABLE_MODELS_FETCH: "true",
@@ -935,15 +1202,24 @@ function serviceEnv(root: string, content = "{}") {
   }
 }
 
-async function startManagedService(prefix: string, failBoot = false, content = "{}") {
+async function startManagedService(
+  prefix: string,
+  options: { failBoot?: boolean; content?: string; cors?: string[] } = {},
+) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), prefix))
   const port = await availablePort()
   const registration = path.join(root, "state", "opencode", "service-local.json")
   await fs.mkdir(path.join(root, "config", "opencode"), { recursive: true })
-  if (failBoot) await fs.mkdir(path.join(root, "database"))
-  await fs.writeFile(path.join(root, "config", "opencode", "service-local.json"), JSON.stringify({ port }))
+  if (options.failBoot) await fs.mkdir(path.join(root, "database"))
+  await fs.writeFile(
+    path.join(root, "config", "opencode", "service-local.json"),
+    JSON.stringify({ port, cors: options.cors }),
+  )
   const owner = Bun.spawn([process.execPath, path.join(import.meta.dir, "../src/index.ts"), "serve", "--service"], {
-    env: failBoot ? { ...serviceEnv(root), OPENCODE_DB: path.join(root, "database") } : serviceEnv(root, content),
+    env: {
+      ...serviceEnv(root, options.content),
+      ...(options.failBoot && { OPENCODE_DB: path.join(root, "database") }),
+    },
     stderr: "pipe",
     stdout: "ignore",
   })

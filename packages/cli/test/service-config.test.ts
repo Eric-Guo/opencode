@@ -1,11 +1,11 @@
 import { NodeServices } from "@effect/platform-node"
+import { Service } from "@opencode/client/effect/service"
 import { Global } from "@opencode/util/global"
 import { expect, test } from "bun:test"
-import { Effect, FileSystem } from "effect"
+import { Effect, FileSystem, Schedule } from "effect"
 import fs from "node:fs/promises"
 import path from "node:path"
 import { ServiceConfig } from "../src/services/service-config"
-import { OPENCODE_VERSION } from "../src/version"
 import { it } from "../../core/test/lib/effect"
 import { isolatedEnv } from "./fixture/environment"
 import { tmpdir } from "./fixture/tmpdir"
@@ -24,6 +24,38 @@ it.live("keeps the managed service's tab layout and separates remote base paths"
       expect(yield* ServiceConfig.storageKey("https://example.com/second", "dev")).not.toBe(first)
       expect(yield* ServiceConfig.storageKey("http://127.0.0.1:5000", "dev")).toBeDefined()
     }).pipe(Effect.provideService(Global.Service, Global.make({ state })))
+  }).pipe(Effect.provide(NodeServices.layer)),
+)
+
+it.live("desktop API passwords survive restart, preserve the port and rotate on a new login", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const config = yield* fs.makeTempDirectoryScoped({ prefix: "desktop-service-" })
+    const file = path.join(config, ServiceConfig.filename())
+    yield* fs.writeFileString(file, JSON.stringify({ port: 4096 }))
+    yield* Effect.gen(function* () {
+      const start = Effect.fnUntraced(function* (login: string) {
+        const access = ServiceConfig.desktopAccess(yield* ServiceConfig.read(), login)
+        yield* access.save
+        return access.password
+      })
+      const first = yield* start("login-one")
+      expect(first.length).toBeGreaterThan(30)
+      expect(yield* ServiceConfig.read()).toMatchObject({ port: 4096, password: first })
+      const route = yield* ServiceConfig.remote()
+      expect(yield* start("login-one")).toBe(first)
+      expect((yield* ServiceConfig.read()).remote?.route).toBe(route)
+      expect(yield* start("login-two")).not.toBe(first)
+      expect(JSON.parse(yield* ServiceConfig.get())).toEqual({ port: 4096 })
+      yield* fs.writeFileString(file, JSON.stringify({ port: 4096, password: "configured" }))
+      expect(yield* start("login-three")).toBe("configured")
+      const initial = ServiceConfig.desktopAccess({ port: 4096 }, "initial", "from-env")
+      yield* initial.save
+      expect(yield* start("initial")).toBe("from-env")
+      const saved = yield* ServiceConfig.read()
+      expect(ServiceConfig.desktopAccess(saved, "initial", "changed-env").password).toBe("from-env")
+      expect(ServiceConfig.desktopAccess(saved, "new", "from-env").password).not.toBe("from-env")
+    }).pipe(Effect.provideService(Global.Service, Global.make({ config })))
   }).pipe(Effect.provide(NodeServices.layer)),
 )
 
@@ -105,12 +137,15 @@ test("CLI refuses to overwrite an invalid service.json on serve --service while 
   await fs.mkdir(path.dirname(registration), { recursive: true })
   await fs.writeFile(file, raw)
 
-  const cli = async (...args: string[]) => {
-    const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "../src/index.ts"), ...args], {
+  const spawn = (...args: string[]) =>
+    Bun.spawn([process.execPath, path.join(import.meta.dir, "../src/index.ts"), ...args], {
       env: isolatedEnv(root.path),
       stdout: "pipe",
       stderr: "pipe",
     })
+
+  const cli = async (...args: string[]) => {
+    const child = spawn(...args)
     const [stdout, stderr, exitCode] = await Promise.all([
       new Response(child.stdout).text(),
       new Response(child.stderr).text(),
@@ -126,19 +161,22 @@ test("CLI refuses to overwrite an invalid service.json on serve --service while 
   expect(await Bun.file(file).text()).toBe(raw)
   expect(await Bun.file(registration).exists()).toBe(false)
 
-  using server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: () => Response.json({ version: OPENCODE_VERSION, pid: 2_147_483_647, urls: [] }),
-  })
-  const url = server.url.origin
-  await fs.writeFile(
-    registration,
-    JSON.stringify({ id: "running", version: OPENCODE_VERSION, url, pid: 2_147_483_647 }),
+  await fs.rm(file)
+  await using owner = spawn("serve", "--service", "--port", "0")
+  const endpoint = await Effect.runPromise(
+    Service.discover({ file: registration }).pipe(
+      Effect.filterOrFail((found) => found !== undefined),
+      Effect.retry(Schedule.spaced("50 millis")),
+      Effect.timeout("20 seconds"),
+      Effect.provide(NodeServices.layer),
+    ),
   )
+  await fs.writeFile(file, raw)
 
-  expect(await cli("service", "status")).toEqual({ stdout: url, stderr: "", exitCode: 0 })
+  expect(await cli("service", "status")).toEqual({ stdout: endpoint.url, stderr: "", exitCode: 0 })
   expect(await cli("service", "stop")).toEqual({ stdout: "", stderr: "", exitCode: 0 })
-  expect(await Bun.file(registration).exists()).toBe(false)
+  await owner.exited
+  // Windows terminates the owner before its registration cleanup can run.
+  if (process.platform !== "win32") expect(await Bun.file(registration).exists()).toBe(false)
   expect(await Bun.file(file).text()).toBe(raw)
 })
