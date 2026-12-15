@@ -4,10 +4,10 @@ Electron runs alongside the Rune workspace in `packages/desktop`. Run `bun run d
 
 The customized build needs the 7777, desktop-tab and nexus-runtime submodules. Keep plm-meeting and nexus-ui as local checkouts under packages, and opencode-thape in resources/thape-config. Run `bun install` at the repository root after preparing these checkouts.
 
-The packaged development app bundles the TypeScript CLI with Node. Its channel is `eric_dev`, so it uses `service-eric_dev.json` and `opencode-eric_dev.db`. To check the same service from the native Rust client after building both, run this from the repository root.
+The packaged development app bundles the TypeScript CLI with Node on the `dev` channel. It keeps the `dev` feature defaults and shares `service-eric_dev.json` and `opencode-eric_dev.db` with the `eric_dev` branch. To check the same service from the native Rust client after building both, run this from the repository root.
 
 ```bash
-OPENCODE_CHANNEL=eric_dev OPENCODE_TS_BIN="$PWD/packages/desktop-electron/resources/opencode-cli" \
+OPENCODE_CHANNEL=dev OPENCODE_TS_BIN="$PWD/packages/desktop-electron/resources/opencode-cli" \
   packages/cli-rs/target/debug/opencode-native service status
 ```
 

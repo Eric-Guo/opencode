@@ -150,8 +150,8 @@ export async function buildCliToResources(dest?: string, stateHome?: string) {
     await $`bun ${join(import.meta.dirname, "../../cli/script/build-node.ts")} --outdir=${directory} ${flags}`.env({
       ...process.env,
       OPENCODE_APP_ARCHIVE: archive,
-      // The desktop client discovers this CLI through service-eric_dev.json.
-      OPENCODE_CHANNEL: channel === "dev" ? "eric_dev" : channel,
+      // ServiceConfig already maps dev to service-eric_dev.json. Keep the CLI's dev feature defaults.
+      OPENCODE_CHANNEL: channel,
       OPENCODE_VERSION: process.env.OPENCODE_VERSION,
       OPENCODE_TARGET: cli.target,
     })
