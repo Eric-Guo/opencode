@@ -6,7 +6,7 @@ import { CodeMode, Namespace, Tool } from "@opencode/codemode"
 import type {
   Content,
   Context as ToolContext,
-  Error,
+  Durable as DurableExecute,
   Info,
   Metadata,
   Namespace as ToolNamespace,
@@ -14,14 +14,7 @@ import type {
 } from "@opencode/schema/tool"
 import { Identifier } from "@opencode/schema/identifier"
 import { TextBoundary } from "@opencode/util/text-boundary"
-import {
-  CallID,
-  durable as durableExecute,
-  type Durable as DurableExecute,
-  durablePhases,
-  Error as ToolError,
-  isIdempotent,
-} from "@opencode/schema/tool"
+import { CallID, durable, durablePhases, Error, isIdempotent } from "@opencode/schema/tool"
 import { Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Option, Ref, Schema, Scope, Semaphore } from "effect"
 import type { SessionSchema } from "../session/schema.js"
 import { toSessionError } from "../session/to-session-error.js"
@@ -47,6 +40,7 @@ import { CodeModePath } from "./path.js"
 import type { Database } from "../database/database.js"
 import { CodeModeRepl } from "./repl.js"
 import { CodeModeSnapshots } from "./snapshots.js"
+import { repairPatchAdditions } from "./patch.js"
 
 const ExecuteFile = Schema.Struct({
   data: Schema.String,
@@ -165,12 +159,13 @@ export const plain: Mode = { full: false, agents: false }
 /** The program `code` runs, its input blocks taken out and the rest compiled, or why it can't start. */
 export function prepare(
   code: string,
+  hasPatch = false,
 ):
   | { readonly ok: true; readonly script: CodeMode.Script; readonly inputs: Record<string, string> | undefined }
   | { readonly ok: false; readonly error: CodeMode.Diagnostic } {
   const blocks = CodeModeInputBlocks.parse(code)
   if (!blocks.ok) return blocks
-  const compiled = CodeMode.compile(blocks.code)
+  const compiled = CodeMode.compile(hasPatch ? repairPatchAdditions(blocks.code) : blocks.code)
   if (!compiled.ok) return { ok: false, error: CodeModeInputBlocks.explain(blocks, compiled.error) }
   return { ok: true, script: compiled.value, inputs: blocks.inputs }
 }
@@ -244,17 +239,20 @@ const description = (full: boolean, repl: boolean, wait: boolean) =>
     repl
       ? "Persistent REPL: top-level variables, functions and classes persist across calls (redeclarable, no `globalThis` needed).\nReturned values and logs enter conversation context; variables stay in the REPL. Keep intermediate results in variables, process them programmatically, and return only what you need for the next decision. Inspect stored results in subsequent calls instead of repeating work."
       : "Each call is a fresh program; nothing carries over from earlier calls.",
+    'For multiline shell commands or patches, join quoted lines with "\\n". Avoid template literals around text containing backticks or "${...}".',
     full
       ? "`fetch` does HTTP; `Bun.file`, `Bun.write` and `Bun.Glob` replace Node's `fs`. No imports or timers (no `setTimeout` or sleep). All other external access is via `tools`."
       : "`fetch` does HTTP. No imports, direct filesystem access or timers (no `setTimeout` or sleep). All other external access is via `tools`.",
-    'Inside `execute`, call only tools listed in the Code Mode catalog instructions or returned by `search`, via `tools` with their exact paths and signatures; ignore tools shown outside that catalog, which this runtime lacks. Don\'t infer or normalize names; keep bracket notation like `tools.<namespace>["tool-name"](input)`.',
+    'Call only tools listed in the Code Mode catalog or returned by `search`. Use their exact paths and signatures, including bracket notation like `tools.<namespace>["tool-name"](input)`.',
     "Prefer an explicit `return`; if omitted, the final top-level expression becomes the result.",
     "Await every call whose completion matters; pending calls are interrupted when the script ends. Do as much as you can in one script: independent calls together with `Promise.allSettled`, dependent steps in order.",
     ...(full
       ? [
+          "Scripts that exceed the timeout (default 2 minutes) keep running in the background. `background: true` starts them there.",
           wait
-            ? "If a script is still running after its timeout (2 minutes by default), it moves to the background and keeps going; `background: true` starts it there. Until it finishes, do other work, or call the top-level `wait` tool when you have nothing else to do to block and get its result. Don't poll, sleep, or run it again."
-            : "If a script is still running after its timeout (2 minutes by default), it moves to the background and keeps going; `background: true` starts it there. You will be notified when it finishes. Don't poll, sleep, or run it again.",
+            ? "Do other work while the script runs. When you have nothing else to do, call the top-level `wait` tool for the result."
+            : "You will be notified when it finishes.",
+          "Avoid polling, sleeping, or rerunning the script.",
           // Only described with full Code Mode, where scripts can call write, edit and shell.
           "Put multi-line text in an input block and read it as `inputs.<name>`; nothing in it needs escaping. Pick a tag absent from the text and close with a line of just that tag, not a comment; for a trailing newline, leave an empty line before it.",
           "// @input: readme <<'END'",
@@ -372,7 +370,7 @@ type RunData = typeof RunData.Type
 const RUN_STATE_FORMAT = "run-state/1"
 
 const lost = (runID: string) =>
-  new ToolError({
+  new Error({
     message: `Script ${runID} was lost: its saved state is gone or can't be resumed by this OpenCode build.`,
   })
 
@@ -1024,11 +1022,11 @@ export const create = (options: {
         })
 
   // Start runs the program in this process; wait settles it, or resumes it from its snapshot in a fresh process.
-  const phases: DurableExecute<CodeMode.Input, typeof ExecuteOutput, RunData> = durableExecute({
+  const phases: DurableExecute<CodeMode.Input, typeof ExecuteOutput, RunData> = durable({
     start: ({ code }: CodeMode.Input, context) =>
       Effect.gen(function* () {
         if (options.mode.full && options.handoff?.active() === true)
-          return yield* new ToolError({ message: ServerHandoff.REFUSED })
+          return yield* new Error({ message: ServerHandoff.REFUSED })
         // Inside a Code Mode job the run is the job, so a handoff's snapshot is found again by its ID. Another
         // blocking job (a subagent, say) still gets a fresh run ID.
         const runID = (yield* CodeModeJobRun.RunID) ?? `cmr_${Identifier.ascending()}`
@@ -1048,14 +1046,14 @@ export const create = (options: {
               modeKey: CodeModeRepl.modeKey(options.mode.agents),
               location,
               subagent: options.mode.subagent,
-              code: blocks.code,
+              code: options.inventory.tools.has("patch") ? repairPatchAdditions(blocks.code) : blocks.code,
               bindings: bindings(context.sessionID, blocks.inputs),
               onParseError: (error) => CodeModeInputBlocks.explain(blocks, error),
             }),
           )
           return { runID }
         }
-        const program = prepare(code)
+        const program = prepare(code, options.inventory.tools.has("patch"))
         if (!program.ok) return { runID, failed: formatResult({ ok: false, error: program.error, toolCalls: [] }, []) }
         yield* launch(
           runID,
