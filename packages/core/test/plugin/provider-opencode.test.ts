@@ -34,7 +34,7 @@ import { Session } from "@opencode/core/session"
 import { Skill } from "@opencode/core/skill"
 import { WebSearch } from "@opencode/core/websearch"
 import { withEnv } from "../fixture/env"
-import { drain } from "../lib/clock"
+import { advance, drain } from "../lib/clock"
 import { eventually } from "../lib/eventually"
 import { testEffect } from "../lib/effect"
 import { PluginTestLayer } from "./fixture"
@@ -2193,7 +2193,7 @@ describe("OpencodePlugin", () => {
 
         // Once the lists' retries run out, startup still applies the config's policies, just without the lists.
         const started = yield* addPlugin().pipe(inProcess(server), Effect.forkChild({ startImmediately: true }))
-        yield* TestClock.adjust("10 seconds")
+        yield* advance(() => started.pollUnsafe() !== undefined)
         yield* Fiber.join(started)
         expect(yield* consolePolicies(config)).toEqual([sudo])
         expect(yield* instructions).toEqual([])
