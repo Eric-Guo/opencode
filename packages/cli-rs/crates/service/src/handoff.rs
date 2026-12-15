@@ -180,6 +180,8 @@ mod tests {
             url: "http://127.0.0.1:4096".to_owned(),
             pid,
             password: Some("private".to_owned()),
+            provenance: None,
+            windows_started: None,
         }
     }
 

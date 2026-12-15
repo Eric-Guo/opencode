@@ -64,7 +64,20 @@ pub fn filename(channel: &str) -> String {
     if shared(channel) {
         return "service.json".to_string();
     }
-    let safe: String = service_channel(channel)
+    format!("service-{}.json", safe(service_channel(channel)))
+}
+
+/// The TS server's databasePath uses the fork's shared database for the release channels and dev.
+/// This name is only for diagnostics. The server owns the database.
+pub fn database_filename(channel: &str, disabled: bool) -> String {
+    if disabled || shared(channel) || matches!(channel, "dev" | "prod") {
+        return "opencode-eric_dev.db".to_owned();
+    }
+    format!("opencode-{}.db", safe(channel))
+}
+
+fn safe(channel: &str) -> String {
+    channel
         .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
@@ -73,8 +86,7 @@ pub fn filename(channel: &str) -> String {
                 "-".repeat(c.len_utf16())
             }
         })
-        .collect();
-    format!("service-{safe}.json")
+        .collect()
 }
 
 /// The file name earlier builds used for the channel, `service-<sha1(channel)>.json`; none for
@@ -154,5 +166,15 @@ mod tests {
             Channels { channel: "oc-x".into(), storage: "dev".into() }
         );
         assert_eq!(filename("a b/ü😀"), "service-a-b----.json");
+    }
+
+    #[test]
+    fn database_names_follow_the_server_channel() {
+        for channel in ["latest", "beta", "next", "prod", "dev", "eric_dev"] {
+            assert_eq!(database_filename(channel, false), "opencode-eric_dev.db");
+        }
+        assert_eq!(database_filename("local", false), "opencode-local.db");
+        assert_eq!(database_filename("local", true), "opencode-eric_dev.db");
+        assert_eq!(database_filename("preview/😀", false), "opencode-preview---.db");
     }
 }

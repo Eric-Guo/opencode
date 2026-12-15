@@ -101,8 +101,20 @@ pub fn decide(service: &LocalService, required: Requirement<'_>) -> Decision {
     }
 }
 
-/// A missing response or a PID or version inconsistent with the registration counts as no service.
-pub async fn probe(transport: &dyn Transport, registration: &Registration, timeout: Duration) -> Probe {
+/// Verify the owner before sending any credentials to its loopback address.
+pub async fn owner(
+    transport: &dyn Transport,
+    registration: &Registration,
+    timeout: Duration,
+) -> std::io::Result<Probe> {
+    if !registration.owner_alive()? {
+        return Ok(Probe { service: None, timed_out: false });
+    }
+    Ok(probe(transport, registration, timeout).await)
+}
+
+/// HTTP only, after the caller has verified ownership.
+pub(crate) async fn probe(transport: &dyn Transport, registration: &Registration, timeout: Duration) -> Probe {
     let endpoint = Endpoint::new(&registration.url, registration.password.clone());
     match tokio::time::timeout(timeout, answer(transport, &endpoint)).await {
         Err(_) => Probe { service: None, timed_out: true },
@@ -112,9 +124,24 @@ pub async fn probe(transport: &dyn Transport, registration: &Registration, timeo
     }
 }
 
-struct Answer {
-    status: u16,
-    info: Option<(String, u32)>,
+enum Answer {
+    Refused,
+    Incompatible,
+    Info { status: u16, version: String, pid: u32 },
+}
+
+/// The legacy Windows owner is stale on refusal or PID mismatch. Other failures do not prove ownership.
+#[cfg(any(windows, test))]
+pub(crate) async fn legacy_windows_owner(transport: &dyn Transport, info: &Registration) -> std::io::Result<bool> {
+    let endpoint = Endpoint::new(&info.url, info.password.clone());
+    match tokio::time::timeout(REQUEST_TIMEOUT, answer(transport, &endpoint)).await {
+        Ok(Some(Answer::Refused)) => Ok(false),
+        Ok(Some(Answer::Info { pid, .. })) if pid != info.pid => Ok(false),
+        Ok(Some(Answer::Info { version, .. })) if info.version.as_ref().is_none_or(|expected| expected == &version) => {
+            Ok(true)
+        }
+        _ => Err(std::io::Error::other("Cannot verify the owner of the Windows background service")),
+    }
 }
 
 async fn answer(transport: &dyn Transport, endpoint: &Endpoint) -> Option<Answer> {
@@ -122,19 +149,29 @@ async fn answer(transport: &dyn Transport, endpoint: &Endpoint) -> Option<Answer
     let url = opencode_api::js::join_url(&opencode_api::js::parse_url(&endpoint.url).ok()?, "/api/info").ok()?;
     let headers =
         endpoint.auth.iter().map(|auth| ("authorization".to_owned(), format!("Basic {}", auth.token()))).collect();
-    let response = transport.send(Request { method: "GET", url, headers, body: None }).await.ok()?;
+    let response = match transport.send(Request { method: "GET", url, headers, body: None }).await {
+        Ok(response) => response,
+        Err(error) if error.to_ascii_lowercase().contains("connection refused") || error.contains("os error 10061") => {
+            return Some(Answer::Refused);
+        }
+        Err(_) => return None,
+    };
     let status = response.status;
     if status == 404 {
-        return Some(Answer { status, info: None });
+        return Some(Answer::Incompatible);
     }
     // A body that is not JSON rejects the TypeScript fetch, which counts as no answer.
     let body: serde_json::Value = serde_json::from_slice(&response.bytes().await.ok()?).ok()?;
-    Some(Answer { status, info: Some(decode_info(&body)?) })
+    let (version, pid) = decode_info(&body)?;
+    Some(Answer::Info { status, version, pid })
 }
 
 fn classify(registration: &Registration, endpoint: Endpoint, answer: Answer) -> Option<LocalService> {
     // A missing health endpoint identifies protocol incompatibility, not an older version.
-    let Some((version, pid)) = answer.info else {
+    if matches!(answer, Answer::Refused) {
+        return None;
+    }
+    let Answer::Info { version, pid, status } = answer else {
         return Some(LocalService {
             registration: registration.clone(),
             endpoint,
@@ -149,7 +186,7 @@ fn classify(registration: &Registration, endpoint: Endpoint, answer: Answer) -> 
     if registration.version.as_ref().is_some_and(|registered| *registered != version) {
         return None;
     }
-    let state = match answer.status {
+    let state = match status {
         200..=299 => State::Ready,
         500 => State::Failed,
         _ => State::Waiting,
@@ -178,6 +215,8 @@ mod tests {
                 url: "http://127.0.0.1:4096".to_owned(),
                 pid: 4242,
                 password: None,
+                provenance: None,
+                windows_started: None,
             },
             endpoint: Endpoint::new("http://127.0.0.1:4096", None),
             version: version.map(str::to_owned),
@@ -219,12 +258,58 @@ mod tests {
             url: "http://127.0.0.1:4096/prefix".to_owned(),
             pid: 7,
             password: Some("secret".to_owned()),
+            provenance: None,
+            windows_started: None,
         }
     }
 
     async fn probed(reply: Reply, version: Option<&str>) -> Probe {
         let server = Server::default().reply("http://127.0.0.1:4096/api/info", reply);
         probe(&server, &registration(version), REQUEST_TIMEOUT).await
+    }
+
+    #[tokio::test]
+    async fn a_dead_owner_is_never_probed_even_if_the_listener_claims_its_pid() {
+        let server = Server::default().reply("http://127.0.0.1:4096/api/info", Reply::health(200));
+        let mut info = crate::testing::registered(4096, "private");
+        info.pid = u32::MAX - 2;
+        let result = owner(&server, &info, REQUEST_TIMEOUT).await.unwrap();
+        assert!(result.service.is_none() && !result.timed_out);
+        assert!(server.requests().is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn linux_requires_an_exact_start_time_in_the_same_execution_domain() {
+        let server = Server::default().reply("http://127.0.0.1:4096/api/info", Reply::health(200));
+        let mut info = crate::testing::registered(4096, "private");
+        let mut provenance = info.provenance.take().unwrap();
+        assert!(owner(&server, &info, REQUEST_TIMEOUT).await.unwrap_err().to_string().contains("Legacy"));
+        provenance.started = "1.5".into();
+        info.provenance = Some(provenance.clone());
+        assert!(
+            owner(&server, &info, REQUEST_TIMEOUT)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("Invalid service process identity")
+        );
+        provenance.started = "0".into();
+        info.provenance = Some(provenance);
+        assert!(owner(&server, &info, REQUEST_TIMEOUT).await.unwrap().service.is_none());
+        assert!(server.requests().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_legacy_windows_owner_needs_a_matching_health_response() {
+        let url = "http://127.0.0.1:4096/api/info";
+        let info = registration(Some("1.0.0"));
+        let verify = async |reply| legacy_windows_owner(&Server::default().reply(url, reply), &info).await;
+        assert!(verify(Reply::json(200, r#"{"version":"1.0.0","pid":7}"#)).await.unwrap());
+        assert!(!verify(Reply::json(200, r#"{"version":"1.0.0","pid":8}"#)).await.unwrap());
+        assert!(!verify(Reply::Refused).await.unwrap());
+        assert!(verify(Reply::json(200, r#"{"version":"2.0.0","pid":7}"#)).await.is_err());
+        assert!(verify(Reply::json(404, "")).await.is_err());
     }
 
     #[tokio::test]

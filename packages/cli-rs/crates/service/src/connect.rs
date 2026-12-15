@@ -199,7 +199,7 @@ pub async fn resolve(
     .await
     {
         Ok(found) => found,
-        Err(_) if options.standalone_fallback => return start_standalone(env).await,
+        Err(missing) if options.standalone_fallback && !missing.invalid => return start_standalone(env).await,
         Err(missing) => {
             ensure_missing(transport.clone(), paths, env, &config, own.clone(), options.on_start, missing).await?
         }
@@ -294,7 +294,7 @@ async fn ensure_missing(
     {
         return Err(Error::new(reason));
     }
-    run_ensure(transport, paths, env, config, missing.pending.unwrap_or(file), None, on_start).await
+    run_ensure(transport, paths, env, config, missing.pending.map_or(file, |(path, _)| path), None, on_start).await
 }
 
 // The version of the resolved binary when the service is older than it, and so is restarted on it. The client's own
@@ -431,7 +431,6 @@ mod tests {
 
     const URL: &str = "http://127.0.0.1:4096";
     const INFO: &str = "http://127.0.0.1:4096/api/info";
-    const HEALTH: &str = r#"{"version":"2.0.0","pid":9,"urls":[],"paths":{"tmp":"/tmp"}}"#;
 
     async fn run(server: Server, env: Env, options: Options) -> (Result<Connection, Error>, Arc<Server>) {
         let dir = opencode_util::temp::tempdir().unwrap();
@@ -449,7 +448,7 @@ mod tests {
     async fn server_flag_connects_with_the_password_and_warns_on_a_mismatch() {
         let env = Env::from_vars(|name| (name == "OPENCODE_SERVER_PASSWORD").then(|| "pw".to_owned()));
         let replacing = Options { replace: true, ..options(Some(URL)) };
-        let (result, server) = run(Server::default().reply(INFO, Reply::json(200, HEALTH)), env, replacing).await;
+        let (result, server) = run(Server::default().reply(INFO, Reply::health(200)), env, replacing).await;
         let connection = result.unwrap();
         assert_eq!(connection.version, "2.0.0");
         assert_eq!(connection.source, Source::Server);
@@ -502,20 +501,63 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn foreign_registration_blocks_discovery_reconnect_and_stop_before_any_http_or_replacement() {
+        let dir = opencode_util::temp::tempdir().unwrap();
+        let paths = paths(dir.path());
+        let file = paths.state.join("service-oc-x.json");
+        let mut info = crate::testing::registered(4096, "private");
+        info.provenance = Some(registration::Provenance {
+            platform: "linux".into(),
+            host: Some("foreign".into()),
+            boot: "another boot".into(),
+            pid_namespace: "pid:[1]".into(),
+            net_namespace: "net:[2]".into(),
+            started: "10".into(),
+        });
+        let raw = serde_json::to_vec(&info).unwrap();
+        std::fs::write(&file, &raw).unwrap();
+        // An otherwise healthy alternate registration must not mask the selected channel's invalid owner.
+        std::fs::write(
+            paths.state.join("service.json"),
+            serde_json::to_vec(&crate::testing::registered(4096, "p")).unwrap(),
+        )
+        .unwrap();
+        let server = Arc::new(Server::default().reply(INFO, Reply::health(200)));
+        let env = Env { channel: Some("oc-x".into()), ..missing_ts() };
+        let blocked = "different execution domain or namespace";
+        let mut options = options(None);
+        options.standalone_fallback = true;
+        assert!(message(resolve(server.clone(), &paths, &env, &options).await).contains(blocked));
+        assert!(reconnect(server.clone(), &paths, &env).await.unwrap_err().message.contains(blocked));
+        let sidecar = crate::handoff::sidecar(&file);
+        std::fs::write(&sidecar, "keep").unwrap();
+        let stop =
+            crate::stop::stop(server.clone(), &file, crate::stop::Pty::Clear, crate::stop::Poll::default()).await;
+        assert!(stop.unwrap_err().to_string().contains(blocked));
+        assert!(server.requests().is_empty());
+        assert_eq!(std::fs::read(file).unwrap(), raw);
+        assert_eq!(std::fs::read_to_string(sidecar).unwrap(), "keep");
+    }
+
+    #[tokio::test]
     async fn a_registered_service_is_used_without_flags() {
         let dir = opencode_util::temp::tempdir().unwrap();
         let paths = paths(dir.path());
         std::fs::write(
             paths.state.join("service-oc-x.json"),
-            r#"{"url":"http://127.0.0.1:4096","pid":9,"version":"2.0.0","password":"p"}"#,
+            serde_json::to_vec(&crate::testing::registered(4096, "p")).unwrap(),
         )
         .unwrap();
-        let server: Arc<dyn Transport> = Arc::new(Server::default().reply(INFO, Reply::json(200, HEALTH)));
+        let server: Arc<dyn Transport> = Arc::new(Server::default().reply(INFO, Reply::health(200)));
         let connection = resolve(server.clone(), &paths, &Env::default(), &options(None)).await.unwrap();
         assert_eq!(connection.version, "2.0.0");
         assert_eq!(
             connection.source,
-            Source::Service { channel: "oc-x".to_owned(), file: paths.state.join("service-oc-x.json"), pid: 9 }
+            Source::Service {
+                channel: "oc-x".to_owned(),
+                file: paths.state.join("service-oc-x.json"),
+                pid: std::process::id()
+            }
         );
         assert_eq!(connection.warning, None);
         let endpoint = Endpoint::new(URL, None);
@@ -585,7 +627,7 @@ mod tests {
     // A registration of another channel whose service answers `replies` in order. The TS binary is
     // missing, so starting a service fails with "Failed to start server".
     async fn other_channel(replies: Vec<Reply>) -> Result<Connection, Error> {
-        registered(9, replies).await.0
+        registered(std::process::id(), replies).await.0
     }
 
     // `other_channel` for the process `pid`; also whether the registration is still there afterwards.
@@ -593,22 +635,24 @@ mod tests {
         let dir = opencode_util::temp::tempdir().unwrap();
         let paths = paths(dir.path());
         let file = paths.state.join("service-oc-x.json");
-        std::fs::write(&file, format!(r#"{{"url":"http://127.0.0.1:4097","pid":{pid},"password":"p"}}"#)).unwrap();
+        let mut info = crate::testing::registered(4097, "p");
+        info.pid = pid;
+        std::fs::write(&file, serde_json::to_vec(&info).unwrap()).unwrap();
         let server: Arc<dyn Transport> = Arc::new(Server::default().replies(OTHER, replies));
         (resolve(server, &paths, &missing_ts(), &options(None)).await, file.exists())
     }
 
     #[tokio::test]
     async fn a_starting_service_of_another_channel_is_waited_for() {
-        let starting = Reply::json(503, HEALTH);
-        let connection = other_channel(vec![starting.clone(), starting, Reply::json(200, HEALTH)]).await.unwrap();
+        let starting = Reply::health(503);
+        let connection = other_channel(vec![starting.clone(), starting, Reply::health(200)]).await.unwrap();
         assert_eq!(connection.endpoint.url, "http://127.0.0.1:4097");
         assert!(matches!(connection.source, Source::Service { channel, .. } if channel == "oc-x"));
     }
 
     #[tokio::test]
     async fn a_failed_or_incompatible_service_of_another_channel_is_reported() {
-        assert_eq!(message(other_channel(vec![Reply::json(500, HEALTH)]).await), "Background service failed to start");
+        assert_eq!(message(other_channel(vec![Reply::health(500)]).await), "Background service failed to start");
         assert!(
             message(other_channel(vec![Reply::json(404, "")]).await)
                 .starts_with("Background service uses an incompatible health protocol.")
@@ -629,9 +673,7 @@ mod tests {
         assert!(kept);
     }
 
-    // A killed service leaves its registration. On Windows a closed localhost port is refused only after about 2 s,
-    // so its probes time out as a hung service's do. Its pid no longer runs, so the registration is stale: as TS does,
-    // it is removed and a service started.
+    // A killed service leaves its registration. Only the publishing server may remove it under its lease.
     #[tokio::test(start_paused = true)]
     async fn an_unresponsive_registration_whose_process_is_gone_is_replaced() {
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
@@ -643,7 +685,7 @@ mod tests {
         let (result, kept) = registered(child.id(), vec![Reply::Hang]).await;
         let text = message(result);
         assert!(text.starts_with("Failed to start server: /nonexistent/opencode-ts: "), "{text}");
-        assert!(!kept);
+        assert!(kept);
     }
 
     #[tokio::test]
@@ -664,7 +706,7 @@ mod tests {
         let raw = r#"{"port":"4096"}"#;
         std::fs::write(&file, raw).unwrap();
 
-        let server: Arc<dyn Transport> = Arc::new(Server::default().reply(INFO, Reply::json(200, HEALTH)));
+        let server: Arc<dyn Transport> = Arc::new(Server::default().reply(INFO, Reply::health(200)));
         let err = resolve(server.clone(), &paths, &missing_ts(), &options(None)).await.unwrap_err();
         assert_eq!(err.tag, Some(service_config::INVALID_ERROR_TAG));
         assert!(err.message.contains(&format!("Invalid service config at {}", file.display())), "{}", err.message);

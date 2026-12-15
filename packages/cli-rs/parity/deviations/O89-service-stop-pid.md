@@ -1,17 +1,21 @@
-# O89: `service stop` checks the registered process before signalling it
+# O89: checking the registered service owner
 
-**TypeScript.** `Service.stop` reads the registration and `terminate` sends SIGTERM, then SIGKILL, to its `pid`
-after only comparing the file with a second read of the same file (`packages/client/src/effect/service.ts:129-197`).
-A registration left behind by a crash or reboot names a pid that another process may own now, and `service stop`,
-`restart`, or a config edit that stops the service signals that process.
+Both clients check [process identity](../../../client/src/service-provenance.ts) before using a registration.
+The server holding the publication lease removes its registration. A client that finds an exited owner leaves
+the file for the server to replace. A changed registration during discovery or terminal handoff cancels the
+original stop request.
 
-**Rust.** `stop::stop` signals a live registered pid only when it is the registered process. On Linux a process
-that started no later than the registration file was last written (one second of slack for `/proc` clock ticks)
-passes without a request; that start time comes from the wall clock, so a clock stepped forward after the service
-started can put it after the file's. Otherwise, as on other platforms or when `/proc` cannot be read, the URL must
-answer `/api/info` with the registered pid, or accept the connection and not answer in time (a hung service). A
-process that fails both fails the command with "Process N is not the OpenCode server registered in FILE, so it was
-not stopped. Remove that file if the server is gone." and leaves the file. A dead pid is handled as before: the stale
-file is removed. `ensure` still stops only a process it started itself, which it holds a handle to.
+- On Linux the host, boot, PID namespace, network namespace and process start ticks must match. A zombie
+  counts as stopped. A missing execution domain on a legacy record requires stopping the old service in its
+  original environment. Rust pins the process with a PID file descriptor before checking its start ticks
+  again and delivering signals. If the kernel cannot provide that descriptor, stop returns an error.
+- On Windows Rust can check creation time directly during discovery. TS avoids starting PowerShell on each
+  probe. Both require a matching listener before stopping a legacy owner without a recorded creation time.
+  Rust verifies the start time and terminates through the same open process handle.
+- On other Unix platforms Rust adds a listener check before stopping a live PID. A missing health endpoint
+  (HTTP 404) or mismatched PID fails this check. A timeout still permits stopping an unresponsive service.
+  These registrations have no process start time.
 
-**Reason.** Defects the TS client shares are fixed in Rust and recorded as deviations.
+After repeated timeouts, Rust's automatic startup leaves a live service started by another client running
+and suggests an explicit stop or `--server`. This keeps an automatic reconnect from killing a slow owner.
+See [stop](../../crates/service/src/stop.rs) and [lifecycle tests](../../crates/service/tests/lifecycle.rs).
