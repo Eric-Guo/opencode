@@ -4,6 +4,7 @@ import {
   CompactionPart,
   CompactionCheckpointResponse,
   HttpContext,
+  Media,
   StreamEvent,
   type LLMRequest,
   Message,
@@ -7640,6 +7641,22 @@ describe("SessionRunnerLLM", () => {
       yield* s.runPrompt("Try a new response")
       expect(s.requests).toHaveLength(6)
       expect(yield* syntheticCount).toBe(expectedNudges(3))
+    })
+  }
+
+  for (const event of [
+    StreamEvent.file({ mediaType: "image/png", data: new TextEncoder().encode("image") }),
+    StreamEvent.media({ media: Media.base64("aW1hZ2U=", "image/png") }),
+  ]) {
+    scenario(`stops after generating only a ${event.type} response`, function* (s) {
+      yield* s.llm.push(TestLLM.stop(event), TestLLM.text("Unexpected continuation", "unexpected"))
+      yield* s.runPrompt("Generate an image")
+
+      expect(s.requests).toHaveLength(1)
+      expect(yield* s.context).toMatchObject([
+        { type: "user" },
+        Expected.assistant({ finish: "stop" }, [{ type: "file", mime: "image/png", url: "data:image/png;base64,aW1hZ2U=" }]),
+      ])
     })
   }
 

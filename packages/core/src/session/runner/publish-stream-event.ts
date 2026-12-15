@@ -134,6 +134,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
   let providerFailed = false
   let outputStarted = false
   let hasText = false
+  let nextFile = 0
   let stepFailure: SessionError.Error | undefined
   let stepSettlement: StepRecord["finish"]
 
@@ -499,6 +500,27 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
       case "reasoning-end":
         yield* reasoning.end(event.id, native(event.native), event.text)
         return
+      case "file":
+      case "media": {
+        outputStarted = true
+        const mime = event.type === "media" ? event.media.mediaType : event.mediaType
+        const messageID = yield* startAssistant()
+        const index = nextFile++
+        const id = `generated-${messageID}-${index}`
+        yield* bus.publish(SessionEvent.File.Generated, {
+          sessionID: input.sessionID,
+          assistantMessageID: messageID,
+          file: {
+            type: "file",
+            id,
+            mime,
+            filename: `${id}.${fileExtension(mime)}`,
+            url: fileDataUrl(event),
+            native: native(event.native),
+          },
+        })
+        return
+      }
       case "tool-input-start":
         outputStarted = true
         yield* startToolInput(event)
@@ -649,7 +671,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
     /** Immutable snapshot of everything recorded for this step so far. */
     record: (): StepRecord => ({
       outputStarted,
-      hasVisibleOutput: hasText || tools.size > 0,
+      hasVisibleOutput: hasText || nextFile > 0 || tools.size > 0,
       providerFailed,
       failure: stepFailure,
       finish: stepSettlement,
@@ -675,4 +697,25 @@ function inputFailure(input: InputExcerpt | undefined, reason: InputFailureReaso
     ...failure,
     message: `${failure.message}\n\nInput excerpt (first ${input.text.length} of ${input.length} characters):\n${input.text}${truncated}`,
   }
+}
+
+function fileDataUrl(event: Extract<StreamEvent, { type: "file" | "media" }>) {
+  if (event.type === "media") {
+    const inline = event.media.inline()
+    if (inline) return inline.dataUrl
+    if (event.media.source.type === "url") return event.media.source.url
+    throw new Error("Cannot persist a provider media reference without file content")
+  }
+  if (typeof event.data === "string") {
+    if (event.data.startsWith("data:")) return event.data
+    return `data:${event.mediaType};base64,${event.data}`
+  }
+  return `data:${event.mediaType};base64,${Buffer.from(event.data).toString("base64")}`
+}
+
+function fileExtension(mediaType: string) {
+  const subtype = mediaType.split(";")[0]?.split("/")[1]?.toLowerCase()
+  if (subtype === "jpeg") return "jpg"
+  if (subtype === "svg+xml") return "svg"
+  return subtype?.replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "bin"
 }
