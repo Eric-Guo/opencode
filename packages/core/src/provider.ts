@@ -44,6 +44,7 @@ export const builtinPackages: ReadonlySet<string> = ProviderPackages.all
 
 /** What a provider package path exports: `model(modelID, settings)`. */
 export interface Package {
+  readonly languageModel?: (modelID: string, settings: Readonly<Record<string, unknown>>) => LanguageModel
   readonly model: (
     modelID: string,
     settings: Readonly<Record<string, unknown>>,
@@ -429,6 +430,12 @@ const importPackage = Effect.fn("Provider.importPackage")(function* (
     return yield* new LoadError({
       package: specifier,
       cause: new Error(`Provider package ${specifier} does not export model(modelID, settings)`),
+    })
+  }
+  if ("languageModel" in module && module.languageModel !== undefined && typeof module.languageModel !== "function") {
+    return yield* new LoadError({
+      package: specifier,
+      cause: new Error(`Provider package ${specifier} exports an invalid languageModel(modelID, settings)`),
     })
   }
   return module as Package

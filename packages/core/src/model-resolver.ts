@@ -260,7 +260,7 @@ const resolveCatalogModel = Effect.fn("ModelResolver.resolveCatalogModel")(funct
   }
   const { resolved, configured, module, settings } = yield* loadCatalogPackage(model, credential, dependencies)
   const built = yield* Effect.try({
-    try: () => module.model(resolved.modelID ?? resolved.id, settings),
+    try: () => (module.languageModel ?? module.model)(resolved.modelID ?? resolved.id, settings),
     catch: (cause) => constructionError(resolved, cause),
   })
   if (!isPackageModel(built))
