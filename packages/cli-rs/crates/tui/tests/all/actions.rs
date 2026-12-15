@@ -587,6 +587,37 @@ fn take_export_in(directory: &std::path::Path, extension: &str, session: &str) -
 }
 
 #[test]
+fn generated_files_in_markdown_link_urls_and_omit_inline_data_even_with_tools_hidden() {
+    let files = json!([
+        { "type": "file", "id": "audio", "mime": "audio/wav", "url": "data:audio/wav;base64,QUJD" },
+        { "type": "file", "id": "report", "mime": "application/pdf", "filename": "report.pdf", "url": "https://example.com/report" },
+        { "type": "file", "id": "chart", "mime": "image/svg+xml", "filename": "chart.svg", "url": "file:///tmp/chart.svg" },
+    ]);
+    let messages = vec![assistant("msg_01", 1_772_539_201_000, files)];
+    let kit = Kit::new(session("ses_export_files", json!({})), messages, vec![]);
+    kit.wait_for("Generated file: chart.svg");
+    for tools in [true, false] {
+        kit.leader("x");
+        kit.wait_for("Export session");
+        if !tools {
+            for _ in 0..3 {
+                kit.app.press("down");
+            }
+            kit.app.press("space");
+            kit.wait_for("‹ exclude ›");
+        }
+        kit.app.press("return");
+        kit.wait_for("Session exported");
+        let markdown = take_export(".md", "ses_export_files").expect("the Markdown export");
+        assert_eq!(
+            markdown.split_once("## Assistant\n\n").unwrap().1,
+            "Generated file: audio/wav\n\n[report.pdf](https://example.com/report)\n\n[chart.svg](file:///tmp/chart.svg)\n"
+        );
+        kit.app.press("return");
+    }
+}
+
+#[test]
 fn export_saves_markdown_or_sanitized_json_and_shows_the_path() {
     let kit = Kit::new(session("ses_export_md", json!({})), turns(), vec![]);
     kit.wait_for("Fixed it.");

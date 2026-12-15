@@ -988,6 +988,34 @@ fn jobs_tab_lists_mixed_rows_and_updates_progress() {
 }
 
 #[test]
+fn quiet_keeps_a_file_only_reply_above_the_clickable_jobs_line() {
+    let reply = json!({
+        "id": "msg_file", "type": "assistant", "agent": "build",
+        "model": { "providerID": "provider", "id": "model" },
+        "time": { "created": 1, "completed": 2 }, "finish": "stop",
+        "content": [{ "type": "file", "id": "report", "mime": "application/pdf",
+                      "filename": "report.pdf", "url": "https://example.com/report" }],
+    });
+    let cancel = "/api/experimental/job/image_1/cancel";
+    let (harness, _) = mount_mixed_jobs(vec![
+        MemoryRoute::json("GET", "/api/session/ses_a/message", 200, &json!({ "data": [reply], "cursor": {} })),
+        MemoryRoute::body("POST", cancel, 204, None, ""),
+    ]);
+    opencode_tui::dialogs::settings::update(&harness.tui, |draft| {
+        opencode_tui::dialogs::settings::set_path(draft, &["session", "verbosity"], json!("low"));
+    });
+    support::wait_for_all(&harness.app, &["Generated file: report.pdf", "3 jobs running"]);
+    let (x, y) = harness.at("3 jobs running").unwrap();
+    assert!(harness.at("report.pdf").unwrap().1 < y);
+    harness.app.click(x, y);
+    support::wait_for_all(&harness.app, &["Script Reindex", "Video  clip.mp4", "Image  hero"]);
+    harness.app.press("down");
+    harness.app.press("down");
+    harness.app.press("ctrl+d");
+    assert!(harness.wait(|h| h.requests("POST", cancel).len() == 1), "{}", harness.app.text());
+}
+
+#[test]
 fn ctrl_d_cancels_a_media_job_on_first_press() {
     let (harness, _) =
         mount_mixed_jobs(vec![MemoryRoute::body("POST", "/api/experimental/job/video_1/cancel", 204, None, "")]);
