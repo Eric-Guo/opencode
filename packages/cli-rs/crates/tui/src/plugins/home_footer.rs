@@ -62,8 +62,10 @@ fn setup(setup: &mut abi::Setup) -> Result<(), String> {
         row.push(Node::slot(slot::HOME_FOOTER_STATUS));
         row.push(Node::column(Vec::new()).layout(Layout::default().grow()));
         if width >= 64 {
-            let version = Node::text([Span::new(info.version)]).fg("text.muted");
-            row.push(Node::column(vec![version]).layout(Layout::default().shrink(false)));
+            let label =
+                std::env::var("THAPE_SSO_USER_NAME").ok().filter(|name| !name.is_empty()).unwrap_or(info.version);
+            let identity = Node::text([Span::new(label)]).fg("text.muted");
+            row.push(Node::column(vec![identity]).layout(Layout::default().shrink(false)));
         }
         let full = Layout::default().width(Width::Percent(100.0)).shrink(false);
         let top = if height < 16 { 0 } else { 1 };

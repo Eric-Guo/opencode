@@ -15,6 +15,7 @@
  },
  "routes": [],
  "steps": [
+  {"checkpoint":"ready","until":"Ask anything","masks":[{"x":26,"y":14,"width":90,"height":1,"reason":"the placeholder example: random in TS and Rust"}],"fixture":"P.8/select-search/ready"},
   {"type":"/find"},
   {"checkpoint":"slash","until":"Find a turn","deviation":[{"file":"X03-automations-dialog","cells":70},{"file":"F03-btw-description","cells":79}],"fixture":"P.8/select-search/slash"},
   {"keys":["enter"]},
