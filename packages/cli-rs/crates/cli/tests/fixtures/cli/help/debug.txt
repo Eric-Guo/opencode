@@ -17,3 +17,4 @@
   [36mconfig[0m       List configuration sources
   [36mheap-dump[0m    Write a heap snapshot of the running server and print its path
   [36mpaths[0m        Show global paths (data, config, cache, state)
+  [36magent[0m        Show agent configuration details or execute one of its tools

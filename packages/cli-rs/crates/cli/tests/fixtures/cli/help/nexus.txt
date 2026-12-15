@@ -1,0 +1,39 @@
+[1mDESCRIPTION[0m
+  Manage the Nexus agent and local runner
+
+[1mUSAGE[0m
+  [36mopencode nexus [flags] [<action>] [<prompt | conversation | URL>] [<arguments...>][0m
+
+[1mARGUMENTS[0m
+  [32maction[0m [2mchoice[0m            [2m (optional)[0m
+  [32mprompt | conversation | URL[0m [2mstring[0m [2m (optional)[0m
+  [32marguments...[0m [2mstring[0m      [2m (optional)[0m
+
+[1mFLAGS[0m
+  [32m--raw[0m                     Print web-fetch output as rendered bytes
+  [32m--api-key-stdin[0m           
+  [32m--runner[0m [2mstring[0m           
+  [32m--agent[0m [2mstring[0m            
+  [32m--instructions[0m [2mstring[0m     
+  [32m--attach[0m [2mstring[0m           
+  [32m--mode[0m [2mchoice[0m             (choices: bypass, ask, rules)
+  [32m--code-mode[0m               
+  [32m--until[0m [2mstring[0m            
+  [32m--attempts[0m [2minteger[0m        
+  [32m--timeout[0m [2minteger[0m         
+  [32m--print[0m, [32m-p[0m               
+  [32m--output-format[0m [2mchoice[0m    (choices: text, json, stream-json)
+  [32m--json[0m [2mstring[0m             
+  [32m--after[0m [2mstring[0m            
+  [32m--url[0m [2mstring[0m              
+  [32m--model[0m [2mstring[0m            
+  [32m--workspace[0m [2mstring[0m        
+  [32m--directory[0m [2mstring[0m        
+
+[1mGLOBAL FLAGS[0m
+  [32m--help[0m, [32m-h[0m                                                          Show help information
+  [32m--version[0m, [32m-v[0m                                                       Show version information
+  [32m--wizard[0m                                                            Start wizard mode for a command
+  [32m--completions[0m [2m<bash|zsh|fish|powershell|sh|pwsh>[0m                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)
+  [32m--log-level[0m [2m<all|trace|debug|info|warn|warning|error|fatal|none>[0m    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)
+  [32m--print-logs[0m                                                        Print logs to stderr (server logs require --standalone)

@@ -2,6 +2,34 @@ mod output;
 mod parse;
 mod tree;
 
+// C00-typescript-extensions: keep the recordings complete and compare the shared CLI surface.
+fn typescript_only(path: &str) -> (&'static [&'static str], &'static [&'static str]) {
+    match path {
+        "opencode" => (&["nexus", "task"], &[]),
+        "opencode debug" => (&["agent"], &[]),
+        "opencode run" => (&[], &["workspace-sharing", "request-id", "detach", "message-id"]),
+        "opencode serve" => (&[], &["workspace-sharing", "allow-remote-audio"]),
+        "opencode session list" => (&[], &["workspace-sharing"]),
+        _ => (&[], &[]),
+    }
+}
+
+pub(crate) fn shared_commands() -> serde_json::Value {
+    fn visit(path: &str, node: &mut serde_json::Value) {
+        let (commands, flags) = typescript_only(path);
+        node["flags"].as_array_mut().unwrap().retain(|flag| !flags.contains(&flag["name"].as_str().unwrap()));
+        let children = node["commands"].as_array_mut().unwrap();
+        children.retain(|child| !commands.contains(&child["name"].as_str().unwrap()));
+        for child in children {
+            visit(&format!("{path} {}", child["name"].as_str().unwrap()), child);
+        }
+    }
+    let mut fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../../tests/fixtures/commands.json")).unwrap();
+    visit("opencode", &mut fixture["root"]);
+    fixture
+}
+
 #[test]
 fn service_set_keeps_the_value_out_of_the_logged_arguments() {
     let cases: [(&[&str], &[&str]); 4] = [
