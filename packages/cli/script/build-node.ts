@@ -12,6 +12,7 @@ import pkg from "../package.json"
 import { collectNodeAssets, copyNodeAssets, hashNodeAssets, seaAssetMap } from "./node-assets"
 import { appArchiveAsset, mainConfig } from "../vite.node.config"
 import { nodeExecArgv, nodeTarget, type NodeTarget } from "../src/node/target"
+import { ssoKey } from "./sso-key"
 import { buildAppArchive } from "./app-assets"
 import { verifyArtifact } from "./verify-artifact"
 import { NativeArch } from "../../../script/native-arch"
@@ -32,6 +33,7 @@ const single = process.argv.includes("--single")
 const skipInstall = process.argv.includes("--skip-install")
 const skipWebUi = process.argv.includes("--skip-web-ui")
 const appArchiveOnly = process.argv.includes("--app-archive-only")
+const sigmaKey = appArchiveOnly ? undefined : ssoKey()
 const highlights = Script.preview ? undefined : embed(process.env.OPENCODE_RELEASE_NOTES)
 const requestedArchive = process.env.OPENCODE_APP_ARCHIVE
 const archivePath = requestedArchive ? path.resolve(dir, requestedArchive) : undefined
@@ -99,6 +101,8 @@ for (const target of targets) {
   const assetHash = await hashNodeAssets(assets)
   const input = {
     version: Script.version,
+    sigmaKey,
+    branch: Script.branch,
     channel: Script.channel,
     highlights,
     modelsSnapshot,
