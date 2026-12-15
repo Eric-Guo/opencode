@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { Agent } from "@opencode/core/agent"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
+import { Config } from "@opencode/core/config"
 import { FileMutation } from "@opencode/core/file-mutation"
 import { FileWrite } from "@opencode/core/file-write"
 import { Flag } from "@opencode/core/flag"
@@ -14,7 +15,6 @@ import { Model } from "@opencode/core/model"
 import { AgentPlugin } from "@opencode/core/plugin/agent"
 import { Provider } from "@opencode/core/provider"
 import { ReferenceInstructions } from "@opencode/core/reference/instructions"
-import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionContext } from "@opencode/core/session/context"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
@@ -25,8 +25,10 @@ import { EditTool } from "@opencode/core/tool/plugin/edit"
 import { PatchTool } from "@opencode/core/tool/plugin/patch"
 import { WriteTool } from "@opencode/core/tool/plugin/write"
 import { WebSearch } from "@opencode/core/websearch"
+import { Document } from "@opencode/schema/config"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Effect, Layer, Schema } from "effect"
+import { tempLocationLayer } from "./fixture/location"
 import { testEffect } from "./lib/effect"
 import { readInitial } from "./lib/instructions"
 import { codeModeListings, registerToolPlugin, toolIdentity } from "./lib/tool"
@@ -44,21 +46,22 @@ const makeModel = (
 })
 
 const policy = (model: Model.Info | undefined, websearch = true, fullCodeMode = true) => {
-  const result = modelTools({ model, websearch, fullCodeMode })
+  const result = modelTools({ model, websearch, webfetch: "direct", fullCodeMode })
   return { direct: [...result.direct].sort(), hidden: [...result.hidden].sort() }
 }
 
 describe("modelTools", () => {
   test("offers handoff only in a /btw side thread", () => {
-    expect(modelTools({ websearch: true, fullCodeMode: false }).hidden.has("handoff")).toBe(true)
-    expect(modelTools({ websearch: true, fullCodeMode: false, side: true }).hidden.has("handoff")).toBe(false)
+    const input = { websearch: true, webfetch: "direct", fullCodeMode: false } as const
+    expect(modelTools(input).hidden.has("handoff")).toBe(true)
+    expect(modelTools({ ...input, side: true }).hidden.has("handoff")).toBe(false)
   })
 
   test("gives GPT-5+ patch and leaves file tools, shell, and websearch in Code Mode when fullCodeMode is on", () => {
     for (const model of [makeModel("openai", "gpt-5"), makeModel("azure", "dep", { modelID: Model.ID.make("gpt-6") })])
       expect(policy(model)).toEqual({
         direct: [],
-        hidden: ["edit", "glob", "grep", "handoff", "write"],
+        hidden: ["edit", "glob", "grep", "handoff", "webfetch", "write"],
       })
   })
 
@@ -70,7 +73,7 @@ describe("modelTools", () => {
     ])
       expect(policy(model)).toEqual({
         direct: [],
-        hidden: ["glob", "grep", "handoff", "patch"],
+        hidden: ["glob", "grep", "handoff", "patch", "webfetch"],
       })
   })
 
@@ -84,7 +87,7 @@ describe("modelTools", () => {
     ])
       expect(policy(model)).toEqual({
         direct: [],
-        hidden: ["glob", "grep", "handoff", "patch"],
+        hidden: ["glob", "grep", "handoff", "patch", "webfetch"],
       })
   })
 
@@ -103,21 +106,23 @@ describe("modelTools", () => {
   test("handles absent models when fullCodeMode is on, hiding websearch when unavailable", () => {
     expect(policy(undefined, true, true)).toEqual({
       direct: [],
-      hidden: ["glob", "grep", "handoff"],
+      hidden: ["glob", "grep", "handoff", "webfetch"],
     })
     expect(policy(undefined, false, true)).toEqual({
       direct: [],
-      hidden: ["glob", "grep", "handoff", "websearch"],
+      hidden: ["glob", "grep", "handoff", "webfetch", "websearch"],
     })
   })
 })
 
 const emptyInstructions = () => Effect.succeed(Instructions.empty)
+const configLayer = Config.testLayer()
 const makeContextLayer = (overrides: string | undefined) =>
   Layer.mergeAll(
     PluginTestLayer,
     AppNodeBuilder.build(LayerNode.group([SessionContext.node, FileMutation.node, FileWrite.node, Formatter.node]), [
-      Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") })),
+      Config.node.replace(configLayer),
+      Location.node.replace(tempLocationLayer),
       Mcp.node.replace(
         Layer.mock(Mcp.Service, {
           awaitStartup: () => Effect.void,
@@ -138,6 +143,7 @@ const makeContextLayer = (overrides: string | undefined) =>
       SkillInstructions.node.replace(Layer.mock(SkillInstructions.Service, { load: emptyInstructions })),
       ReferenceInstructions.node.replace(Layer.mock(ReferenceInstructions.Service, { load: emptyInstructions })),
     ]),
+    configLayer,
   ).pipe(Layer.provide(Layer.succeed(Flag.Overrides, overrides)))
 
 const setupContext = Effect.gen(function* () {
@@ -147,6 +153,7 @@ const setupContext = Effect.gen(function* () {
   const registry = yield* Tool.Service
   const websearch = yield* WebSearch.Service
   const sessions = yield* Session.Service
+  const location = yield* Location.Service
   const context = yield* SessionContext.Service
 
   yield* Effect.all([
@@ -179,7 +186,7 @@ const setupContext = Effect.gen(function* () {
     editor.add({ id: WebSearch.ID.make("exa"), name: "Exa", execute: () => Effect.succeed([]) }),
   )
   yield* registry.transform((editor) => {
-    for (const name of ["read", "glob", "grep", "websearch", "shell"]) {
+    for (const name of ["read", "glob", "grep", "webfetch", "websearch", "shell"]) {
       const variant = name === "read" || name === "shell"
       editor.add({
         name,
@@ -207,7 +214,7 @@ const setupContext = Effect.gen(function* () {
   const select = (providerID: string, id: string, permissions?: Session.Info["permissions"]) =>
     sessions
       .create({
-        location: Location.Ref.make({ directory: AbsolutePath.make("/project") }),
+        location: Location.Ref.make({ directory: location.directory }),
         model: Model.Ref.make({ providerID: Provider.ID.make(providerID), id: Model.ID.make(id) }),
         ...(permissions ? { permissions } : {}),
       })
@@ -223,9 +230,10 @@ const selectExplore = Effect.gen(function* () {
   const { context } = yield* setupContext
   const agents = yield* Agent.Service
   const sessions = yield* Session.Service
+  const location = yield* Location.Service
   yield* AgentPlugin.Plugin.effect(host({ agent: agentHost(agents) }))
   const session = yield* sessions.create({
-    location: Location.Ref.make({ directory: AbsolutePath.make("/project") }),
+    location: Location.Ref.make({ directory: location.directory }),
     agent: Agent.ID.make("explore"),
     model: Model.Ref.make({ providerID: Provider.ID.make("anthropic"), id: Model.ID.make("claude-sonnet-4-5") }),
   })
@@ -236,11 +244,29 @@ const defaultIt = testEffect(makeContextLayer(undefined))
 const codeModeIt = testEffect(makeContextLayer("full_codemode"))
 
 describe("SessionContext.select model tool policy", () => {
+  codeModeIt.effect("offers webfetch in Full Code Mode when the location selects a hosted provider", () =>
+    Effect.gen(function* () {
+      const { select } = yield* setupContext
+      const config = yield* Config.Test
+      const document = Schema.decodeUnknownSync(Document)
+
+      for (const provider of ["kimi", "exa", "direct"]) {
+        yield* config.setEntries([
+          document({ type: "document", info: { experimental: { webfetch: { provider } } } }),
+          document({ type: "document", info: { experimental: { machines: true } } }),
+        ])
+        const tools = names(yield* select("openai", "gpt-5"))
+        expect(tools.includes("webfetch")).toBe(provider !== "direct")
+        expect(tools).toContain("execute")
+      }
+    }),
+  )
+
   offIt.effect("keeps built-in tools direct when full_codemode is off", () =>
     Effect.gen(function* () {
       const { select } = yield* setupContext
       const gpt = yield* select("openai", "gpt-5")
-      expect(names(gpt).join(",")).toBe("glob,grep,patch,read,shell,websearch,execute")
+      expect(names(gpt).join(",")).toBe("glob,grep,patch,read,shell,webfetch,websearch,execute")
       expect(gpt.tools.definitions.find((tool) => tool.name === "read")?.description).toBe("Direct read")
       expect(paths(gpt)).toEqual(["alpha.search", "opencode.session_move"])
     }),
@@ -282,12 +308,12 @@ describe("SessionContext.select model tool policy", () => {
         const directInstructions = (yield* readInitial(gptDirect.instructions)).text
         expect(directInstructions).toContain("Alpha docs")
         expect(directInstructions).not.toContain("through `execute`")
-        // Without `execute`, the search tools stay direct.
-        for (const name of ["glob", "grep"]) expect(names(gptDirect)).toContain(name)
+        // Without `execute`, the search and fetch tools stay direct.
+        for (const name of ["glob", "grep", "webfetch"]) expect(names(gptDirect)).toContain(name)
         const deepseekDirect = yield* select("deepseek", "deepseek-reasoner", [
           { action: "execute", resource: "*", effect: "deny" },
         ])
-        for (const name of ["glob", "grep"]) expect(names(deepseekDirect)).toContain(name)
+        for (const name of ["glob", "grep", "webfetch"]) expect(names(deepseekDirect)).toContain(name)
 
         const claude = yield* select("anthropic", "claude-sonnet-4-5")
         expect(names(claude)).toEqual(["execute"])
@@ -341,7 +367,7 @@ describe("SessionContext.select model tool policy", () => {
       expect(names(gpt)).toEqual(["execute"])
 
       const deepseek = yield* select("deepseek", "deepseek-reasoner")
-      expect(names(deepseek).join(",")).toBe("edit,glob,grep,read,shell,websearch,write,execute")
+      expect(names(deepseek).join(",")).toBe("edit,glob,grep,read,shell,webfetch,websearch,write,execute")
       expect(deepseek.tools.definitions.find((tool) => tool.name === "read")?.description).toBe("Direct read")
       expect((yield* readInitial(deepseek.instructions)).text).toContain("Use the edit tool")
     }),
@@ -349,7 +375,7 @@ describe("SessionContext.select model tool policy", () => {
   offIt.effect("keeps the explore agent's tools direct with execute when full_codemode is off", () =>
     Effect.gen(function* () {
       const selected = yield* selectExplore
-      expect(names(selected).join(",")).toBe("glob,grep,read,shell,websearch,execute")
+      expect(names(selected).join(",")).toBe("glob,grep,read,shell,webfetch,websearch,execute")
       expect(paths(selected)).toEqual([])
     }),
   )

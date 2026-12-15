@@ -1,7 +1,7 @@
 import { Model } from "../model.js"
 import { Provider } from "../provider.js"
+import type { ConfigWebFetch } from "@opencode/schema/config/webfetch"
 
-const fullCodeModeHidden = ["glob", "grep"] as const
 // Built-ins that always register Code Mode metadata; requests without full Code Mode keep them direct.
 const fullCodeModeDirect = ["edit", "patch", "read", "shell", "websearch", "write"]
 
@@ -13,6 +13,7 @@ export interface ModelTools {
 export function modelTools(input: {
   readonly model?: Model.Info
   readonly websearch: boolean
+  readonly webfetch: ConfigWebFetch.Provider
   readonly fullCodeMode: boolean
   /** A /btw side thread, the only place handoff works. */
   readonly side?: boolean
@@ -20,8 +21,12 @@ export function modelTools(input: {
   const hidden = new Set<string>()
   if (!input.side) hidden.add("handoff")
   if (!input.websearch) hidden.add("websearch")
-  // Code Mode programs search through shell, so these tools only add noise.
-  if (input.fullCodeMode) for (const name of fullCodeModeHidden) hidden.add(name)
+  if (input.fullCodeMode) {
+    hidden.add("glob")
+    hidden.add("grep")
+    // Raw fetch() covers direct HTTP. Hosted providers offer page extraction as a separate tool.
+    if (input.webfetch === "direct") hidden.add("webfetch")
+  }
 
   // GPT-5+ edits with patch; every other model edits with edit and write.
   if (input.model) {
