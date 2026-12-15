@@ -13,6 +13,7 @@ import { CodeModeRepl } from "../codemode/repl.js"
 import { CodeModeTool } from "../codemode/tool.js"
 import { BlobStore } from "../blob-store.js"
 import { Config } from "../config.js"
+import { ConfigWebFetch } from "../config/webfetch.js"
 import { Database } from "../database/database.js"
 import { Environment } from "../environment/index.js"
 import { FileAccess } from "../file-access.js"
@@ -231,7 +232,12 @@ const layer = Layer.effect(
         agents: codeModeAgents,
         ...(full && replFlag ? { repl: true, ...(session.parentID !== undefined ? { subagent: true } : {}) } : {}),
       }
-      const available = modelTools({ model: policyModel, websearch: hasWebSearch, fullCodeMode: mode.full })
+      const available = modelTools({
+        model: policyModel,
+        websearch: hasWebSearch,
+        webfetch: ConfigWebFetch.selected(yield* config.entries()),
+        fullCodeMode: mode.full,
+      })
       const delegate =
         !Permission.Policy.isActionDenied(policy, "subagent") &&
         (yield* SubagentDepth.reached(session, store, config)) === undefined
