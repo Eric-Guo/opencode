@@ -13,6 +13,7 @@ import { collectNodeAssets, copyNodeAssets, hashNodeAssets, seaAssetMap } from "
 import { appArchiveAsset, mainConfig, nodePrelude } from "../vite.node.config"
 import { nodeExecArgv, nodeTarget, type NodeTarget } from "../src/node/target"
 import { collectFiles } from "./files"
+import { resolveRipgrep } from "./ripgrep"
 import { ssoKey } from "./sso-key"
 import { buildAppArchive } from "./app-assets"
 import { verifyArtifact } from "./verify-artifact"
@@ -100,7 +101,8 @@ async function assertTextImportsInlined(root: string) {
 
 for (const target of targets) {
   console.log(`building cli-node-${targetName(target)}`)
-  const assets = await collectNodeAssets(target)
+  const ripgrep = await resolveRipgrep({ os: target.platform, arch: target.arch })
+  const assets = await collectNodeAssets(target, ripgrep?.path)
   await rm("dist-node", { recursive: true, force: true })
   const input = {
     version: Script.version,
