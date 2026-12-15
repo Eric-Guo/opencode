@@ -87,7 +87,10 @@ const models = Layer.mock(SessionRunnerModel.Service)({
     selections.push(session.model)
     return Effect.succeed(
       SessionRunnerModel.resolved(session.model?.id === "title-small" ? smallModel : model, {
-        capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
+        capabilities:
+          session.model?.id !== "title-small" && selectedPrimary
+            ? selectedPrimary.capabilities
+            : { tools: true, input: ["text", "image"], output: ["text"] },
         cost,
         limit: { context: 200_000, output: 32_000 },
         variant: session.model?.variant,
@@ -107,6 +110,7 @@ const it = testEffect(
       SessionProjector.node,
       SessionStore.node,
       Agent.node,
+      Location.node,
       PluginHooks.node,
       SessionTitle.node,
     ]),
@@ -279,6 +283,40 @@ for (const timing of ["start", "end"] as const)
     }),
   )
 
+it.effect("resolves saved project variables in the title agent system", () =>
+  Effect.gen(function* () {
+    yield* enableTitleAgent
+    const sessionID = Session.ID.make("ses_title_project")
+    yield* insertSession(sessionID)
+    yield* prompt(sessionID, "Summarize this project")
+
+    const agents = yield* Agent.Service
+    const database = yield* Database.Service
+    const location = yield* Location.Service
+    yield* agents.transform((editor) => {
+      editor.update(Agent.ID.make("title"), (agent) => {
+        agent.system = "Title for {project:project_name} ({project:project_id})"
+      })
+    })
+    yield* database.db
+      .insert(ProjectTable)
+      .values({
+        id: location.project.id,
+        worktree: location.project.directory,
+        sandboxes: [],
+        project_id: 42,
+        project_name: "Selected project",
+      })
+      .run()
+      .pipe(Effect.orDie)
+
+    const title = yield* SessionTitle.Service
+    yield* title.generate(sessionID)
+
+    expect(requests[0]?.system.map((part) => part.text)).toEqual(["Title for Selected project (42)"])
+  }),
+)
+
 it.effect("runs title hooks instead of context hooks", () =>
   Effect.gen(function* () {
     yield* enableTitleAgent
@@ -352,6 +390,28 @@ it.effect("uses a small model from the primary provider", () =>
     expect((yield* store.get(sessionID))?.title).toBe("Generated Title")
   }),
 )
+
+for (const fallback of [false, true]) {
+  it.effect(`does not generate an image for a session title${fallback ? " when the small model fails" : ""}`, () =>
+    Effect.gen(function* () {
+      selectedPrimary = Model.Info.make({
+        ...Model.Info.default(Provider.ID.make("test"), Model.ID.make("title-model")),
+        capabilities: { tools: false, input: ["text", "image"], output: ["image"] },
+      })
+      selectedSmall = fallback ? small : undefined
+      titleStream = () => Stream.fail(providerRejected({ message: "Small model unavailable" }))
+      yield* enableTitleAgent
+      const sessionID = Session.ID.make(`ses_title_image_${fallback}`)
+      yield* insertSession(sessionID)
+      yield* prompt(sessionID, "Draw a koi pond")
+
+      const title = yield* SessionTitle.Service
+      yield* title.generate(sessionID)
+
+      expect(requests.map((request) => String(request.model.id))).toEqual(fallback ? ["title-small"] : [])
+    }),
+  )
+}
 
 it.effect("falls back to the primary model when the small model fails", () =>
   Effect.gen(function* () {
