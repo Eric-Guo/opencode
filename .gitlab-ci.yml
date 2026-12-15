@@ -174,7 +174,9 @@ unit:
     - runuser -u pwuser -- node .gitlab/install-electron.mjs
     # Both SDK shards start embedded servers. Keep them out of contention with CLI subprocesses.
     - runuser -u pwuser -- bun turbo test --filter=@opencode/sdk
-    - runuser -u pwuser -- bun turbo test --concurrency=2 --filter='!@opencode/sdk'
+    # The extension build tests launch several Bun scripts in sequence and can exceed 5s under load.
+    - runuser -u pwuser -- bun turbo test --filter=@opencode/desktop-tab -- --timeout=30000
+    - runuser -u pwuser -- bun turbo test --concurrency=2 --filter='!@opencode/sdk' --filter='!@opencode/desktop-tab'
 
 unit-cli-rs:
   extends: .test
