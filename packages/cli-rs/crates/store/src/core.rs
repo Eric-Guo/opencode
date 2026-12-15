@@ -511,6 +511,7 @@ impl State {
             V2Event::SessionToolProgress(event) => self.on_tool_progress(&event.data),
             V2Event::SessionToolSuccess(event) => self.on_tool_success(event),
             V2Event::SessionToolFailed(event) => self.on_tool_failed(event),
+            V2Event::SessionFileGenerated(event) => self.on_file_generated(&event.data),
             V2Event::SessionReasoningStarted(event) => self.on_reasoning_started(event),
             V2Event::SessionReasoningEnded(event) => self.on_reasoning_ended(event),
             V2Event::SessionRetryScheduled(event) => self.on_retry_scheduled(&event.data),
