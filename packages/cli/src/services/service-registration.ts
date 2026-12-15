@@ -28,15 +28,12 @@ export const register = Effect.fnUntraced(function* (options: {
     url: HttpServer.formatAddress(options.address),
     pid: process.pid,
     password: options.password,
+    provenance: yield* Service.provenance,
+    windowsStarted: yield* Service.windowsStarted,
   }
   const encoded = yield* encodeInfo(info)
   const current = fs.readFileString(options.file).pipe(Effect.flatMap(decodeInfo))
-  const owns = (found: Info) =>
-    found.id === info.id &&
-    found.version === info.version &&
-    found.url === info.url &&
-    found.pid === info.pid &&
-    found.password === info.password
+  const owns = (found: Info) => Service.same(found, info) && found.password === info.password
   yield* fs
     .writeFileString(temp, encoded, { mode: 0o600 })
     .pipe(
