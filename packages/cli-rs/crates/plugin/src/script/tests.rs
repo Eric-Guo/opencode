@@ -477,7 +477,9 @@ node = { type: "box", row: false, children: rows }"#
         None
     );
 
-    // 20-level shared DAG and 1M shared sparse array are refused quickly by the crossing's parts.
+    // Allow the 1,000 outer entries, but hit the crossing limit well before the CPU guard
+    // even in debug builds on slower runners (128 nodes × 16 parts + 16 slack).
+    let restore = crate::limits::set(crate::limits::Limits { nodes: 128, ..crate::limits::Limits::default() });
     for (name, build) in [
         (
             "dag",
@@ -494,8 +496,9 @@ node = { type: "box", children: Array.from({ length: 1000 }, () => inner) }"#,
         let (failed, used) = render_built(build);
         let failed = failed.unwrap_or_else(|| panic!("{name} must be refused"));
         assert!(used < Duration::from_millis(500), "{name} took {used:?}");
-        assert!(failed.contains("it has more than"), "{name}: {failed}");
+        assert!(failed.contains("it has more than 2064 parts"), "{name}: {failed}");
     }
+    drop(restore);
 
     // Sparse array counted before filling gaps vs exact 15-item sequence under nodes = 1 (16 parts).
     let restore = crate::limits::set(crate::limits::Limits { nodes: 1, ..crate::limits::Limits::default() });
@@ -1859,7 +1862,24 @@ fn every_operation_is_one_request_in_script_rust_and_the_generated_client() {
             (sdk, script) => panic!("{name}: Rust {sdk:?}, Script {script:?}"),
         }
     }
-    assert_eq!(refused.len(), 8, "refused: {refused:?}");
+    // Plugin fetch cannot carry custom headers, byte bodies or event streams.
+    refused.sort_unstable();
+    assert_eq!(
+        refused,
+        [
+            "audio.transcriptions",
+            "event.subscribe",
+            "experimental.blob.create",
+            "experimental.browser.tunnel.token",
+            "experimental.file.write",
+            "experimental.mcp.client.token",
+            "experimental.nexus.manage",
+            "experimental.nexus.run",
+            "experimental.persistentPty.connectToken",
+            "experimental.session.log",
+            "pty.connect.token",
+        ]
+    );
 
     let expected_ns: std::collections::BTreeSet<String> =
         client::names().filter_map(|n| n.split('.').next().map(str::to_owned)).collect();

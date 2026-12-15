@@ -283,9 +283,12 @@ fn a_measure_counts_no_free_of_what_came_before_it() {
         let barrier = &barrier;
         scope.spawn(move || {
             barrier.wait();
+            barrier.wait();
             drop(before);
             barrier.wait();
         });
+        // The first wait can allocate the barrier's synchronization primitives on macOS.
+        barrier.wait();
         let measure = measure();
         barrier.wait();
         barrier.wait();

@@ -189,10 +189,10 @@ To add a scenario:
 ## P-CLI and P-PTY: one command
 
 Both runners start the TypeScript CLI from source and `opencode-native` with the same arguments, each in a fresh
-home with its own XDG roots and `TMPDIR`, without the caller's `OPENCODE_*` variables, and against its own fake
-server: `--server <url>` is appended, or replaces a `$SERVER` argument. Neither touches the user's service. Records
-go to `$TMPDIR/opencode-parity/{cli,pty}/<name>.<n>-<side>.json`. P-CLI compares the exit code, stdout, stderr and
-requests:
+home with its own XDG roots and `TMPDIR`, without the caller's `OPENCODE_*` variables. For a case with a fake
+server, the runner replaces `$SERVER` with its URL or adds `--server <url>` before the first `--` (at the end
+if there is no `--`). Records go to `$TMPDIR/opencode-parity/{cli,pty}/<name>.<n>-<side>.json`.
+P-CLI compares the exit code, stdout, stderr and requests.
 
 ```ts
 // parity/scenarios/C.1/models.cli.ts
@@ -271,11 +271,52 @@ coordinates from the `.txt` files of a TypeScript run (row and column from 0). A
 failure the runner prints both sides' stderr, the model calls, the requests and the last screen, and keeps the
 sandbox.
 
+## SigmaAgents Phase 1
+
+Run `bun run parity:phase1` in `packages/cli-rs` for the path, config, service, SSO, serve, pairing,
+generated-file, message ID, debug agent, completions, empty piped wizard, workspace, Nexus and ACP scenarios.
+It builds the native client once, then runs CLI and ACP comparisons for TS/TS, Rust/Rust and TS/Rust. Each CLI case checks
+both clients independently before comparing them. The file cases check the order, IDs, metadata, bytes
+and paths, including repeated delivery and a file ID reused by a different message.
+
+The [workspace tests](../parity/cli/workspace.test.ts) then run both CLIs against the same loopback TS owner
+and a local model endpoint. Core waits for subagent work to finish before reporting completion.
+They use a private temporary directory and synthetic credentials. Explicit-server runs disable TS delegation
+to exercise native prompt admission. The suite also tests owner restart and unknown outcomes with a controlled
+executor. The JUnit report is `workspace.xml` at the report root.
+
+The [Nexus tests](../parity/cli/nexus.test.ts) run both clients against isolated service fixtures for
+[all 19 actions](sigmaagents-phase-1.md#step-5-verification). The job writes `nexus.xml` and the raw
+records under `nexus/` at the report root. To rerun the focused suites and the interactive wizard
+comparisons after building, use
+
+```sh
+export OPENCODE_RS_BIN="$PWD/target/debug/opencode-native"
+bun test ./parity/cli/workspace.test.ts
+bun test ./parity/cli/nexus.test.ts
+bun run parity:pty parity/scenarios/C.15/*.pty.ts
+```
+
+Reports go to `$TMPDIR/opencode-parity/phase-1/<sides>/` by default. Set `PARITY_REPORT_DIR` to choose
+another root. The GitLab `unit-cli-rs` job retains these reports for seven days, even on a mismatch.
+`cli/<group>/*.raw.json` records original stdout, stderr, exit status, collected files and requests without
+authorization headers. The adjacent JSON file is the normalized comparison. The four shell completion scripts and
+the wizard with empty piped input must match in all three pairings.
+
+The [SSO case](../parity/scenarios/C.8/service-sso.cli.ts) launches an isolated server with a synthetic member
+and then an expired credential. It checks agent and skill discovery, service reuse and credential redaction.
+The [desktop launch test](../crates/cli/tests/desktop_service.rs) runs separately in the Rust workspace suite.
+Use `OPENCODE_RS_REQUIRE_TS=1 bun run cargo test --locked -p opencode-cli --test desktop_service` to require
+the checkout and Bun. For a packaged comparison, also set `OPENCODE_VERSION`, `OPENCODE_CHANNEL` and
+`OPENCODE_TS_BIN` to the version, channel and executable of the matching TS build.
+
 ## P-WIRE: ACP
 
-`bun run parity:acp` runs each ACP subprocess suite of `packages/cli/test/acp` once per agent through
-`parity/acp/record.sh`, which records the JSON-RPC traffic. It fails when a test fails on either side or the
-normalized transcripts differ. Transcripts are kept in `$TMPDIR/opencode-parity/acp/<suite>-<side>/`.
+`bun run parity:acp` runs each ACP subprocess suite of `packages/cli/test/acp` once per agent.
+The test fixture records JSON-RPC on the child's actual stdin and stdout. A failed test, empty recording
+or difference in normalized transcripts fails the comparison. Transcripts are kept in
+`$TMPDIR/opencode-parity/acp/<suite>-<side>/`. Use `--sides ts,ts` or `--sides rs,rs` for independent
+control runs. Each process has its own `in.ndjson` and `out.ndjson` in launch order.
 
 ## The plugin state machine
 

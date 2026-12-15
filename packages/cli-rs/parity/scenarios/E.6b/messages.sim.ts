@@ -17,11 +17,22 @@ export default defineSim({
   model: [
     { items: [{ type: "textDelta", text: "Reading the parser." }] },
     { items: [{ type: "textDelta", text: "## Objective\n- Fix the **parser**." }] },
-    { items: [{ type: "raw", chunk: { error: { message: "Request too large" } } }], finish: false },
+    // An overflow triggers another compaction. Use a terminal rejection so the next reply belongs to the next prompt.
+    {
+      items: [
+        {
+          type: "raw",
+          chunk: {
+            error: { type: "invalid_request_error", code: "invalid_prompt", message: "Unsupported input format" },
+          },
+        },
+      ],
+      finish: false,
+    },
     { items: [{ type: "textDelta", text: "Rewrote the lexer." }] },
   ],
   steps: [
-    ...started("/work "),
+    ...started("Reading the parser."),
     { until: "Simulated Model" },
     { type: "/compact" },
     { until: "/compact" },
@@ -31,7 +42,7 @@ export default defineSim({
     { type: "Try again" },
     { until: "Try again" },
     { enter: true },
-    { checkpoint: "failed", until: "Request too large", masks: [duration] },
+    { checkpoint: "failed", until: "Error: Unsupported input format", masks: [duration] },
     { type: "Rewrite the lexer" },
     { until: "Rewrite the lexer" },
     { enter: true },
