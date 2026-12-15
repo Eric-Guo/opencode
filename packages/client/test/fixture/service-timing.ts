@@ -1,5 +1,8 @@
 import { type EnsureTiming, withEnsureTiming } from "../../src/service-timing"
 
+// The deadline includes launching two Bun processes and reaping the failed one on a shared runner.
+export const stallDeadline = 2_000
+
 const timing: Partial<EnsureTiming> = {
   pollInterval: 20,
   requestTimeout: 100,

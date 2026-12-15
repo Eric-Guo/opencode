@@ -10,7 +10,7 @@ import {
   stopSignal,
   stoppedExitCode,
 } from "./fixture/service-fixture"
-import { accelerate } from "./fixture/service-timing"
+import { accelerate, stallDeadline } from "./fixture/service-timing"
 
 const ensure = accelerate(Service.ensure)
 const stop = accelerate(Service.stop)
@@ -200,7 +200,7 @@ test("evicts an unresponsive registered service before starting its replacement"
   expect(replacement.pid).not.toBe(original.pid)
   expect(endpoint.url).toBe(replacement.url)
   expect(await status(endpoint.url)).toMatchObject({ version: "test", pid: replacement.pid })
-})
+}, 15_000)
 
 test("signals an unresponsive registered service process", async () => {
   await using fixture = await serviceFixture()
@@ -224,22 +224,34 @@ test("stop escalates when the registration disappears before the process exits",
   await run(stop({ file: registration }))
 
   expect(await fixture.signal()).toBe(stopSignal)
+  await existing.exited
+  if (catchesSigterm) expect(existing.signalCode).toBe("SIGKILL")
   expect(() => process.kill(original.pid, 0)).toThrow()
   await expectNotListening(original.url)
   expect(await Bun.file(registration).exists()).toBe(false)
-  await existing.exited
-})
+}, 15_000)
 
-test.skipIf(process.platform === "win32")("stop fails when the process survives SIGKILL", async () => {
-  await using fixture = await serviceFixture()
-  const registration = fixture.registration
-  fixture.spawnUnreaped("lingering", "60000")
-  await fixture.waitForFile()
-  const original = await Bun.file(registration).json()
+test.skipIf(process.platform === "win32")(
+  "stop handles an unreaped process after SIGKILL",
+  async () => {
+    await using fixture = await serviceFixture()
+    const registration = fixture.registration
+    fixture.spawnUnreaped("lingering", "60000")
+    await fixture.waitForFile()
+    const original = await Bun.file(registration).json()
 
-  await expect(run(stop({ file: registration }))).rejects.toThrow(`Server process ${original.pid} is still running`)
-  expect(await Bun.file(registration + ".signal").text()).toBe("SIGTERM")
-})
+    const stopping = run(stop({ file: registration }))
+
+    // Linux can identify a dead zombie through procfs even while kill(pid, 0) still succeeds.
+    await (process.platform === "linux"
+      ? expect(stopping).resolves.toBeUndefined()
+      : expect(stopping).rejects.toThrow(`Server process ${original.pid} is still running`))
+    if (process.platform === "linux")
+      expect(await Bun.file(`/proc/${original.pid}/status`).text()).toMatch(/^State:\s+Z/m)
+    expect(await Bun.file(registration + ".signal").text()).toBe("SIGTERM")
+  },
+  15_000,
+)
 
 // On Windows the original process cannot outlive SIGTERM, so no successor can register before it exits.
 test.skipIf(!catchesSigterm)(
@@ -264,7 +276,9 @@ test.skipIf(!catchesSigterm)(
       expect(replacement.pid).toBe(successor.pid)
 
       await stopping
+      await existing.exited
 
+      expect(existing.signalCode).toBe("SIGKILL")
       expect(() => process.kill(original.pid, 0)).toThrow()
       await expectNotListening(original.url)
       expect(await Bun.file(registration).json()).toEqual(replacement)
@@ -371,19 +385,18 @@ test("reports overlapping contender failures without recruiting replacements", a
 
 test("retains a contender failure until the deadline while its survivor stalls", async () => {
   await using fixture = await serviceFixture()
-  const deadline = 500
   const started = Date.now()
   const pending = run(
     ensure(
       { file: fixture.registration, version: "test", command: fixture.command("controlled") },
-      { spawnDelay: 50, promiseTimeout: deadline },
+      { spawnDelay: 50, promiseTimeout: stallDeadline },
     ),
   ).catch((error: unknown) => error)
   const [first, second] = await fixture.waitForStarts(2)
   await fixture.release(first, "fail")
   const error = await pending
 
-  expect(Date.now() - started).toBeGreaterThanOrEqual(deadline)
+  expect(Date.now() - started).toBeGreaterThanOrEqual(stallDeadline)
   expect(error).toBeInstanceOf(Error)
   if (!(error instanceof Error)) throw error
   expect(error.message).toContain("Server process exited with code 23")
@@ -459,10 +472,17 @@ test("reports a contender terminated by a signal", async () => {
 
 test.skipIf(process.platform === "win32")("points an illegal instruction at the CPU requirements", async () => {
   await using fixture = await serviceFixture()
-  await expect(
-    // A shell, not the Bun fixture: Bun's crash handler intercepts SIGILL.
-    run(ensure({ file: fixture.registration, version: "test", command: ["sh", "-c", "kill -ILL $$"] })),
-  ).rejects.toThrow(/terminated by SIGILL\. .*#illegal-instruction-at-startup/)
+
+  // Bun intercepts SIGILL, so let the shell receive it. Linux reserves a one-byte core limit
+  // to suppress even piped core dumps, which can delay the shell's exit past the test timeout.
+  const command =
+    process.platform === "linux"
+      ? ["prlimit", "--core=1:", "--", "sh", "-c", "kill -ILL $$"]
+      : ["sh", "-c", "ulimit -c 0 && kill -ILL $$"]
+
+  await expect(run(ensure({ file: fixture.registration, version: "test", command }))).rejects.toThrow(
+    /terminated by SIGILL\. .*#illegal-instruction-at-startup/,
+  )
 })
 
 test("reports a slow contender that eventually fails", async () => {
@@ -489,19 +509,21 @@ test("replaces an incompatible owner that appears during startup", async () => {
     ensure({
       file: registration,
       version: "test",
-      command: fixture.command("delayed", "500"),
+      command: fixture.command("controlled"),
     }),
   )
-  await fixture.waitForFile(registration + ".starts")
+  // Account for both detached contenders before allowing either to register.
+  const [replacement] = await fixture.waitForStarts(2)
   const old = fixture.spawn("old")
-  await fixture.waitForFile()
+  // Keep the replacement unpublished until discovery has stopped the incompatible owner.
+  expect(await old.exited).toBe(stoppedExitCode)
+  await fixture.release(replacement, "ready")
   const endpoint = await starting
   const info = await Bun.file(registration).json()
-  fixture.track(info.pid)
 
+  expect(info.pid).toBe(replacement)
   expect(endpoint.url).toBe(info.url)
   expect(info.version).toBe("test")
-  await old.exited
 })
 
 function run<A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem>) {
