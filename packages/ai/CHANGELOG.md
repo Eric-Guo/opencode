@@ -10,6 +10,9 @@ The last published release is `2.5.1`. Breaking changes since `2.5.1` are marked
 
 ### Added
 
+- Kimi quota errors distinguish weekly and five-hour limits from concurrent request throttling.
+- Chat Completions supports image deltas and assistant image replay. Gemini image requests support style and mask guidance.
+
 - VIPAI image generation and editing support GPT Image and Gemini models.
 
 - **Bedrock Converse:** user messages and tool results now accept inline audio and `s3://` audio URLs.

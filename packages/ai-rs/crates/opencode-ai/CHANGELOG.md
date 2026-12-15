@@ -8,6 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Kimi quota errors distinguish weekly and five-hour limits from concurrent request throttling.
+- Chat Completions supports image deltas and assistant image replay. Gemini image requests support style and mask guidance.
+
 - VIPAI image generation and editing support GPT Image and Gemini models.
 
 - **Bedrock Converse:** user messages and tool results now accept inline audio and `s3://` audio URLs.
