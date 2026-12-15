@@ -398,6 +398,10 @@ import type {
   DebugLocationListOutput,
   DebugLocationEvictInput,
   DebugLocationEvictOutput,
+  ExperimentalDebugAgentToolsInput,
+  ExperimentalDebugAgentToolsOutput,
+  ExperimentalDebugAgentExecuteToolInput,
+  ExperimentalDebugAgentExecuteToolOutput,
   ExperimentalNexusRunInput,
   ExperimentalNexusRunOutput,
   ExperimentalNexusExtensionsOutput,
@@ -949,6 +953,8 @@ export function make(options: ClientOptions) {
                 n: input["n"],
                 aspect: input["aspect"],
                 resolution: input["resolution"],
+                providerOptions: input["providerOptions"],
+                mask: input["mask"],
               },
               successStatus: 200,
               declaredStatuses: [400, 401, 404, 422, 502, 503],
@@ -2031,6 +2037,35 @@ export function make(options: ClientOptions) {
             },
             requestOptions,
           ),
+      },
+      debug: {
+        agent: {
+          tools: (input: ExperimentalDebugAgentToolsInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalDebugAgentToolsOutput>(
+              {
+                method: "GET",
+                path: `/api/experimental/debug/agent/${encodeURIComponent(input.agentID)}/tool`,
+                query: { location: input["location"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 404],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          executeTool: (input: ExperimentalDebugAgentExecuteToolInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalDebugAgentExecuteToolOutput>(
+              {
+                method: "POST",
+                path: `/api/experimental/debug/agent/${encodeURIComponent(input.agentID)}/tool/${encodeURIComponent(input.toolID)}`,
+                query: { location: input["location"] },
+                body: input["payload"],
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403, 404],
+                empty: false,
+              },
+              requestOptions,
+            ),
+        },
       },
       nexus: {
         run: (
