@@ -136,6 +136,11 @@ import { VcsGitPlugin } from "./vcs/git.js"
 import { VerbosityPlugin } from "./verbosity.js"
 import { WarmingPlugin } from "./warming.js"
 import { WellKnownPlugin } from "../wellknown/plugin.js"
+import { Project } from "../project.js"
+import { CybrosTrace } from "@opencode/thape/cybros"
+import pkg from "../../package.json" with { type: "json" }
+import { MyTodo } from "../my-todo.js"
+import { SessionStore } from "../session/store.js"
 
 const nodes = [
   Agent.node,
@@ -174,6 +179,7 @@ const nodes = [
   Job.node,
   KV.node,
   aiClient,
+  Project.node,
   Location.node,
   Machines.node,
   ModelsDev.node,
@@ -192,6 +198,7 @@ const nodes = [
   SessionInstructions.node,
   SessionSearch.node,
   SessionSearchBuild.node,
+  SessionStore.node,
   SubagentJob.node,
   SharedCache.node,
   Shell.node,
@@ -231,6 +238,20 @@ const pre = [
   SkillPlugin.Plugin,
   VcsHgPlugin.Plugin,
   ModelsDevPlugin,
+  CybrosTrace.create({
+    version: pkg.version,
+    read: Effect.fn(function* (sessionID: Session.ID) {
+      const sessions = yield* SessionStore.Service
+      const session = yield* sessions.get(sessionID)
+      if (!session) return
+
+      return {
+        session,
+        messages: yield* sessions.context(sessionID),
+        workPackageID: (yield* MyTodo.selected(session.projectID))?.work_package_id,
+      }
+    }),
+  }),
   ...ProviderPlugins,
   ...WebSearchPlugins,
   PatchTool.Plugin,
