@@ -42,6 +42,18 @@ pub(crate) fn is_gemini_content_filtered(reason: &str) -> bool {
 /// Typed provider-native `generationConfig` options for Google Images.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GoogleImageOptions {
+    /// Visual mask guidance for editing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mask: Option<MediaAsset>,
+    /// Style guidance appended to the prompt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
+    /// Size alias or aspect ratio.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<String>,
+    /// Fallback when the request has no resolution.
+    #[serde(rename = "defaultResolution", skip_serializing_if = "Option::is_none")]
+    pub default_resolution: Option<String>,
     /// Best-effort deterministic sampling seed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seed: Option<i64>,
@@ -107,8 +119,13 @@ fn build_generation_config(request: &ImageRequest) -> Map<String, Value> {
             Value::String(aspect.as_str().to_owned()),
         );
     }
-    if let Some(res) = &request.resolution {
-        let upper = res.as_str().to_ascii_uppercase();
+    if let Some(res) = request.resolution.as_ref().map(|r| r.as_str()).or_else(|| {
+        request
+            .native
+            .get("defaultResolution")
+            .and_then(Value::as_str)
+    }) {
+        let upper = res.to_ascii_uppercase();
         let image_size = if upper == "0.5K" {
             "512".to_owned()
         } else {
@@ -137,7 +154,10 @@ fn build_generation_config(request: &ImageRequest) -> Map<String, Value> {
 
     let mut rest = Map::new();
     for (k, v) in &request.native {
-        if matches!(k.as_str(), "thinkingLevel" | "includeThoughts") {
+        if matches!(
+            k.as_str(),
+            "thinkingLevel" | "includeThoughts" | "mask" | "style" | "size" | "defaultResolution"
+        ) {
             continue;
         }
         if !v.is_null() {
@@ -174,9 +194,51 @@ impl ImageRouteProtocol for GoogleImagesProtocol {
             ));
         }
         let mut parts = Vec::with_capacity(1 + request.images.len());
-        parts.push(json!({ "text": request.prompt }));
+        let mut request = request.clone();
+        if let Some(size) = request.native.get("size").and_then(Value::as_str) {
+            if request.aspect.is_some() || request.resolution.is_some() {
+                return Err(crate::error::AiError::invalid_request(
+                    "Use size or aspect/resolution, not both",
+                ));
+            }
+            let aspect = match size {
+                "square" => "1:1".into(),
+                "portrait" => "9:16".into(),
+                s => s.replace('x', ":"),
+            };
+            if !aspect
+                .split_once(':')
+                .is_some_and(|(a, b)| a.parse::<f64>().is_ok() && b.parse::<f64>().is_ok())
+            {
+                return Err(crate::error::AiError::invalid_request(
+                    "Google image size must be a ratio or pixel dimensions",
+                ));
+            }
+            request.aspect = Some(aspect.into());
+        }
+        let prompt = request
+            .native
+            .get("style")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map_or_else(
+                || request.prompt.clone(),
+                |style| format!("{}\n\nStyle: {style}", request.prompt),
+            );
+        parts.push(json!({ "text": prompt }));
         for image in &request.images {
             parts.push(gemini_media_part(image)?);
+        }
+        if let Some(mask) = request.native.get("mask") {
+            if request.images.is_empty() {
+                return Err(crate::error::AiError::invalid_request(
+                    "A mask requires an input image",
+                ));
+            }
+            let asset = serde_json::from_value(mask.clone())
+                .map_err(|e| crate::error::AiError::invalid_request(e.to_string()))?;
+            parts.push(json!({"text":"Mask (visual guidance):"}));
+            parts.push(gemini_media_part(&asset)?);
         }
         let mut body = Map::new();
         body.insert(
@@ -185,7 +247,7 @@ impl ImageRouteProtocol for GoogleImagesProtocol {
         );
         body.insert(
             "generationConfig".into(),
-            Value::Object(build_generation_config(request)),
+            Value::Object(build_generation_config(&request)),
         );
         if let Some(overlay) = request.http.body_object()? {
             deep_merge_json(&mut body, overlay.clone());
