@@ -143,10 +143,17 @@ mod tests {
         let dir = opencode_util::temp::tempdir().unwrap();
         let selected = dir.path().join(std::ffi::OsStr::from_bytes(b"sample-\xff"));
         let other = dir.path().join("sample-\u{fffd}");
-        for (directory, text) in [(&selected, "selected"), (&other, "other")] {
-            std::fs::create_dir(directory).unwrap();
-            std::fs::write(directory.join("notes.txt"), text).unwrap();
+        std::fs::create_dir(&other).unwrap();
+        std::fs::write(other.join("notes.txt"), "other").unwrap();
+        let created = std::fs::create_dir(&selected);
+        if created.as_ref().is_err_and(|error| error.raw_os_error() == Some(libc::EILSEQ)) {
+            // APFS rejects the name. The original bytes must still resolve without reading the lossy path.
+            assert_eq!(resolve(Flavor::NATIVE, &selected, "notes.txt"), selected.join("notes.txt"));
+            assert_eq!(prepare("notes.txt", &selected), Err("File not found: notes.txt".into()));
+            return;
         }
+        created.unwrap();
+        std::fs::write(selected.join("notes.txt"), "selected").unwrap();
         let expected = Prepared::Text("<file name=\"notes.txt\">\nselected\n</file>".into());
         assert_eq!(prepare("notes.txt", &selected), Ok(expected));
     }
