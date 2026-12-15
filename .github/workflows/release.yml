@@ -209,7 +209,7 @@ jobs:
       - name: Set up Bun
         uses: ./.github/actions/setup-bun
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
           cache: "false"
       - name: Stage Windows helpers
         run: bun packages/cli/script/stage-windows-helpers.ts --outdir="$RUNNER_TEMP/windows-helpers"
@@ -277,7 +277,7 @@ jobs:
       - name: Set up Bun
         uses: ./.github/actions/setup-bun
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
           cache: "false"
       - &download-models-catalog
         name: Download models catalog
@@ -295,7 +295,7 @@ jobs:
         working-directory: packages/cli
         run: bun run build && rm -rf dist/.bun
         env:
-          BUN_COMPILE_RELEASE: bun-v1.4.4
+          BUN_COMPILE_RELEASE: bun-v1.4.5
           OPENCODE_MODELS_SNAPSHOT: ${{ github.workspace }}/.cache/models-catalog/api.json
           OPENCODE_SIGNED_HELPERS_DIR: ${{ runner.temp }}/in/sign-windows-helpers
           OPENCODE_WEB_DIR: ${{ runner.temp }}/in/build-web
