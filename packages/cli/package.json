@@ -13,7 +13,8 @@
   ],
   "exports": {
     "./vite-host": "./dev/host.js",
-    "./server-process": "./src/server-process.ts"
+    "./server-process": "./src/server-process.ts",
+    "./tui": "./src/tui.ts"
   },
   "scripts": {
     "build": "bun run script/build.ts",
