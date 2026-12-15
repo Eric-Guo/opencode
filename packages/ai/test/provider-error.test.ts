@@ -704,6 +704,109 @@ describe("provider error classification", () => {
     ).toEqual(["QuotaExceeded", "Provider", "InvalidRequest"])
   })
 
+  test("classifies Kimi's exact five-hour response as a rolling-window quota", () => {
+    expect(
+      classifyProviderFailure({
+        message: "You've reached your usage limit for this period. Your quota will be refreshed in the next period.",
+        status: 429,
+      }),
+    ).toMatchObject({ _tag: "QuotaExceeded", classification: "rolling-window" })
+
+    expect(
+      classifyProviderFailure({
+        message:
+          "You've reached your usage limit for this period. Your quota will be refreshed in the next period. Contact support.",
+        status: 429,
+      }),
+    ).not.toHaveProperty("classification", "rolling-window")
+
+    const ordinary = [
+      ["You've reached your usage limit for this billing cycle. Your quota will be refreshed in the next cycle.", 403],
+      ["You've reached kimi monthly usage limit for this billing cycle.", 429],
+      ["The engine is currently overloaded, please try again later", 429],
+      ["We're receiving too many requests at the moment. Please wait a moment and try again.", 429],
+      ["The API Key appears to be invalid or may have expired.", 401],
+      ["Your current subscription does not have access to kimi-for-coding-highspeed.", 401],
+      ["Access terminated.", 403],
+    ] as const
+
+    expect(
+      ordinary.map(([message, status]) => {
+        const reason = classifyProviderFailure({ message, status })
+        return "classification" in reason ? reason.classification : undefined
+      }),
+    ).toEqual(ordinary.map(() => undefined))
+  })
+
+  test.each([403, 429, undefined])(
+    "classifies Kimi's concurrent-request response with status %s as a temporary rate limit",
+    (status) => {
+      const message =
+        "You've reached your concurrent request limit. Please wait for your ongoing requests to finish and try again."
+      const http = { url: "https://api.kimi.com/coding/v1/messages", status: status ?? 403, headers: {} }
+      const rateLimit = { remaining: { requests: "0" } }
+      const reason = classifyProviderFailure({ message, status, http, retryAfterMs: 5_000, rateLimit })
+      expect(reason).toMatchObject({
+        _tag: "RateLimit",
+        classification: "concurrency",
+        message,
+        http,
+        retryAfterMs: 5_000,
+        rateLimit,
+      })
+      expect(reason).not.toHaveProperty("classification", "rolling-window")
+
+      const rawBody = `  ${message.replaceAll("'", "’").toUpperCase()}\n`
+      expect(classifyProviderFailure({ message: "Request failed", rawBody, status })).toMatchObject({
+        _tag: "RateLimit",
+        classification: "concurrency",
+        message: "Request failed",
+        body: rawBody,
+      })
+    },
+  )
+
+  test.each(
+    [403, 429, undefined].flatMap((status) =>
+      [
+        [
+          "You've reached your 5-hour usage limit. Your quota will reset when the current 5-hour window ends. To continue now, purchase extra usage or upgrade your plan: https://www.kimi.com/membership/subscription?tab=quota",
+          "5-hour",
+        ],
+        [
+          "You've reached your weekly (7-day) usage limit. Your quota will reset when the current 7-day window ends. To continue now, purchase extra usage or upgrade your plan: https://www.kimi.com/membership/subscription?tab=quota",
+          "weekly",
+        ],
+        [
+          "You've reached your 5-hour usage limit. Your quota will reset when the current 5-hour window ends. To continue now, purchase extra usage or upgrade your plan: https://www.kimi.com/settings/subscription?tab=quota",
+          "5-hour",
+        ],
+        [
+          "You've reached your weekly (7-day) usage limit. Your quota will reset when the current 7-day window ends. To continue now, purchase extra usage or upgrade your plan: https://www.kimi.com/settings/subscription?tab=quota",
+          "weekly",
+        ],
+      ].map(([message, window]) => [status, message, window] as const),
+    ),
+  )("classifies Kimi's rolling quota response with status %s as rotation-triggering: %s", (status, message, window) => {
+    expect(classifyProviderFailure({ message, status })).toMatchObject({
+      _tag: "QuotaExceeded",
+      classification: "rolling-window",
+      window,
+      message,
+    })
+    expect(
+      classifyProviderFailure({
+        message: "Request failed",
+        rawBody: `  ${message.replaceAll("'", "’").toUpperCase()}\n`,
+        status,
+      }),
+    ).toMatchObject({ _tag: "QuotaExceeded", classification: "rolling-window", window, message: "Request failed" })
+    expect(classifyProviderFailure({ message: `${message} Contact support.`, status })).not.toHaveProperty(
+      "classification",
+      "rolling-window",
+    )
+  })
+
   test("leaves unrecognized failures unclassified for the retry default", () => {
     expect(classifyProviderFailure({ message: '{"error":{"message":"no_kv_space"}}' })._tag).toBe("Provider")
     expect(classifyProviderFailure({ message: '{"type":"error","error":{"code":123}}' })._tag).toBe("Provider")
