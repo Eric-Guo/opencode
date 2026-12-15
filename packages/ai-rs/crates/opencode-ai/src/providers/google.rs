@@ -84,7 +84,10 @@ impl Google {
             .api(google_interactions::api());
         #[cfg(feature = "image")]
         let builder = builder
-            .api(crate::protocols::google_images::api())
+            .api(
+                crate::protocols::google_images::api()
+                    .with(|opts| opts.base_url = std::env::var("GOOGLE_IMAGE_BASE_URL").ok()),
+            )
             .api(crate::protocols::google_interactions_images::api());
         #[cfg(feature = "video")]
         let builder = builder.api(crate::protocols::google_interactions_video::api());

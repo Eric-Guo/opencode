@@ -44,6 +44,9 @@ Covers changes since `2.5.1` (including changes first released in `2.6.0`–`2.6
 - **Bundled non-chat catalogs and OpenCode media APIs:** `openai` and `opencode` (alongside `anthropic`) now bundle models.dev entries for all seven SDK model kinds (`chat`, `image`, `video`, `speech`, `transcription`, `embedding`, `decision`; non-chat entries are `{}` for API routing and IDs), provider accessor autocomplete is narrowed to each kind's bundled model IDs, and `opencode()` registers `openrouter-images`, `minimax-openai-images`, `meta-video`, and `openrouter-video`.
 - **Anthropic Messages and Bedrock Converse:** added `"titles"` and `"updates"` to the `thinking.display` type and attached the `thinking-display-titles-2026-12-01` beta only when `thinking.display` is `"titles"`.
 - **Decisions:** Azure OpenAI and Google Vertex AI now expose `decision()` and dedicated `/decisions` package entrypoints.
+- Kimi quota errors distinguish weekly and five-hour limits from concurrent request throttling.
+- Chat Completions supports image deltas and assistant image replay. Gemini image requests support style and mask guidance.
+
 - VIPAI image generation and editing support GPT Image and Gemini models.
 
 - **Meta video:** Muse Video 2 (`muse-video-2.0`) generates video through `{ api: "meta-video" }` on `meta()` or `@opencode/ai/providers/meta/videos`. `start` and image references go to `reference_images`, video and audio references to `reference_videos` and `reference_audios`, `aspect` to `ratio`, and other `native` keys such as `previous_video` pass through. The result's `/videos/{id}/content` URL downloads with the API key, and a host's reported `usage.cost`, such as OpenCode's inference, becomes the cost.
