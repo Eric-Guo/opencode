@@ -45,17 +45,15 @@ the unpacked app on Windows, and AppImage/deb/rpm on Linux. The release workflow
 bun run build && bun run pack
 ```
 
-The desktop build first runs every project/script pair in the selected extension's `desktop-extension.json`
-`builds` map, in order, on every invocation. For `desktop-tab`, this rebuilds 7777 and plm-meeting together through
-`plm-meeting`'s `build:shared` before preparing the embedded server sidecar and compiling Electron. Missing or stale
-shared output needs no separate build command. A failed renderer build stops the desktop build. With no extension
-selected, or `OPENCODE_DESKTOP_EXTENSION=none`, the base desktop skips these extension builds.
+Desktop Tab's `rendererConfig` adds the rail, 7777, PLM Meeting and Nexus UI to the Electron renderer build.
+Vite compiles their source entries together and shares chunks and assets. Development also prepares the
+combined renderer for local tabs that have no development server. No separate agent build is required.
 
 With the extension exported in your shell, the Windows x64 build steps remain:
 
 ```bash
 export OPENCODE_DESKTOP_EXTENSION="<repo-root>/packages/desktop-tab"
-cd "<repo-root>/packages/desktop"
+cd "<repo-root>/packages/desktop-electron"
 OPENCODE_TARGET=windows-x64 bun run build && \
 OPENCODE_TARGET=windows-x64 bun run pack
 ```
@@ -63,7 +61,7 @@ OPENCODE_TARGET=windows-x64 bun run pack
 See [Adding another Sigma agent](../desktop-tab/README.md#adding-another-sigma-agent) for shared build registration,
 tab configuration, and release checks. Keep new bundled agent assets in the common `assets/` directory.
 
-See [EXTENSIONS.md](./EXTENSIONS.md) for the optional desktop extension API and the separate `packages/desktop-tab` checkout's [README](../desktop-tab/README.md) for renderer prerequisites. To build and package the SigmaAgents tab shell for macOS, run these commands from `packages/desktop`, keeping the extension setting on both commands:
+See [EXTENSIONS.md](./EXTENSIONS.md) for the optional desktop extension API and the separate `packages/desktop-tab` checkout's [README](../desktop-tab/README.md) for renderer prerequisites. To build and package the SigmaAgents tab shell for macOS, run these commands from `packages/desktop-electron`, keeping the extension setting on both commands:
 
 ```bash
 OPENCODE_DESKTOP_EXTENSION=../desktop-tab bun run build
