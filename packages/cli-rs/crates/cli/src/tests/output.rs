@@ -44,49 +44,25 @@ fn typescript_view(help: &str) -> String {
     help.split_inclusive('\n').filter(|line| !own.iter().any(|own| strip(line).starts_with(own.as_str()))).collect()
 }
 
-// Remove TypeScript-only rows and the extra padding from the wider --workspace-sharing flag.
+// Only Nexus and debug agent are still missing. Compare all flags, arguments and column spacing.
 fn shared_help(path: &str, help: &str) -> String {
-    let (commands, flags) = super::typescript_only(path);
-    let mut result = String::new();
-    for section in help.split_inclusive("\n\n") {
-        let Some((title, body)) = section.split_once('\n') else {
-            result.push_str(section);
-            continue;
-        };
-        let excluded = match strip(title).as_ref() {
-            "SUBCOMMANDS" if !commands.is_empty() => commands,
-            "FLAGS" if !flags.is_empty() => flags,
-            _ => {
-                result.push_str(section);
-                continue;
+    let excluded = super::typescript_only(path);
+    let mut subcommands = false;
+    help.split_inclusive('\n')
+        .filter(|line| {
+            let plain = strip(line);
+            if !plain.starts_with(' ') {
+                subcommands = plain.trim_end() == "SUBCOMMANDS";
             }
-        };
-        result.push_str(title);
-        result.push('\n');
-        let rows: Vec<_> = body
-            .split_inclusive('\n')
-            .filter(|line| {
-                let plain = strip(line);
-                let name = plain.split_whitespace().next().unwrap_or_default();
-                !excluded.contains(&name.trim_start_matches("--"))
-            })
-            .collect();
-        // Effect separates each label from its description with at least four spaces.
-        let width = |line: &str| strip(line).trim_start().split("    ").next().unwrap().chars().count();
-        let full = body.lines().map(width).max().unwrap_or_default();
-        let shared = rows.iter().map(|line| width(line)).max().unwrap_or_default();
-        let padding = " ".repeat(full - shared + 4);
-        for row in rows {
-            result.push_str(&row.replacen(&padding, "    ", 1));
-        }
-    }
-    result
+            !subcommands || !excluded.contains(&plain.split_whitespace().next().unwrap_or_default())
+        })
+        .collect()
 }
 
 #[test]
 fn help_matches_the_typescript_cli() {
     let paths = every_command();
-    assert_eq!(paths.len(), 54);
+    assert_eq!(paths.len(), 55);
     for path in paths {
         let name = parse::command_path(&path, PROGRAM).join(" ");
         // The writer joins the names below the root with "." (`auth.export.txt`); the root is `opencode.txt`.

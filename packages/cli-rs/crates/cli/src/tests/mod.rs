@@ -3,20 +3,17 @@ mod parse;
 mod tree;
 
 // C00-typescript-extensions: keep the recordings complete and compare the shared CLI surface.
-fn typescript_only(path: &str) -> (&'static [&'static str], &'static [&'static str]) {
+fn typescript_only(path: &str) -> &'static [&'static str] {
     match path {
-        "opencode" => (&["nexus", "task"], &[]),
-        "opencode debug" => (&["agent"], &[]),
-        "opencode run" => (&[], &["workspace-sharing", "request-id", "detach", "message-id"]),
-        "opencode session list" => (&[], &["workspace-sharing"]),
-        _ => (&[], &[]),
+        "opencode" => &["nexus"],
+        "opencode debug" => &["agent"],
+        _ => &[],
     }
 }
 
 pub(crate) fn shared_commands() -> serde_json::Value {
     fn visit(path: &str, node: &mut serde_json::Value) {
-        let (commands, flags) = typescript_only(path);
-        node["flags"].as_array_mut().unwrap().retain(|flag| !flags.contains(&flag["name"].as_str().unwrap()));
+        let commands = typescript_only(path);
         let children = node["commands"].as_array_mut().unwrap();
         children.retain(|child| !commands.contains(&child["name"].as_str().unwrap()));
         for child in children {
