@@ -331,7 +331,7 @@ mod tests {
     // The wizard reads Effect's param metadata from the table; the TypeScript dump has the real values.
     #[test]
     fn params_match_the_typescript_metadata() {
-        let fixture = crate::tests::shared_commands();
+        let fixture = crate::tests::commands_fixture();
         let mut checked = 0;
         walk(&fixture["root"], &crate::args::ROOT, &mut checked);
         assert!(checked > 60, "checked {checked} params");
