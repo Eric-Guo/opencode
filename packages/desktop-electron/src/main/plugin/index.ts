@@ -11,8 +11,7 @@ const LEVELS = { debug: "Debug", info: "Info", warn: "Warn", error: "Error" } as
 import { DesktopCli } from "../service/desktop-cli"
 import { DesktopStorage } from "../storage"
 import type { PluginHost } from "./host"
-import { BackgroundService } from "../service/background-service"
-import { DesktopProxy } from "../network"
+import { extensionServices } from "../extension-services"
 import extension from "#desktop-main-extension"
 import { createDriver, loadedHost } from "./machine"
 
@@ -37,8 +36,7 @@ export const layer = Layer.effect(
     const shutdown = yield* Shutdown.Service
     const lifecycle = yield* ApplicationLifecycle.Service
     const desktopCli = yield* DesktopCli.Service
-    const background = yield* BackgroundService.Service
-    const proxy = yield* DesktopProxy.Service
+    const host = yield* extensionServices
     const context = yield* Effect.context()
     const runFork = Effect.runForkWith(context)
     const runPromise = Effect.runPromiseWith(context)
@@ -52,14 +50,7 @@ export const layer = Layer.effect(
 
         return () =>
           module.createHost({
-            entries: extension.plugins?.({
-              connection: () => runPromise(background.connection),
-              proxy: {
-                get: async () => proxy.get(),
-                set: async (input) => proxy.set(input),
-                restart: lifecycle.relaunch,
-              },
-            }),
+            entries: extension.plugins?.(host),
             db: storage.db,
             state: storage.state,
             cli: {
