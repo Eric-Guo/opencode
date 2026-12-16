@@ -10,6 +10,8 @@ export { createRefs } from "./refs"
 
 export { StoredBrowser } from "./restore"
 
+export { PaneCloseReason } from "./ipc"
+
 export { createDesktopPane as createBrowserPane }
 
 // The native Nexus host owns its tabs and storage and browses in an isolated partition.
