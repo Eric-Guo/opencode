@@ -38,7 +38,7 @@ Other packages keep their benchmarks next to their code:
 
 | File                                     | Cases                                                                                                                                        | Decides                            |
 | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| `packages/desktop/perf/startup.bench.ts` | launch to Home · to a restored tab · with the service stopped · first launch · dev start to Home                                             | `launch.ready`, from process spawn |
+| `packages/desktop-electron/perf/startup.bench.ts` | launch to Home · to a restored tab · with the service stopped · first launch · dev start to Home                                             | `launch.ready`, from process spawn |
 | `packages/core/perf/location.bench.ts`   | load a location, cached and dropped · keep a location graph · keep a models.dev plugin instance                                              | `cpu.work`, `js.heap.retained`     |
 | `packages/core/perf/snapshot.bench.ts`   | capture (nothing changed, a file edited or added, 100 edited) · list and diff 100 changed files · restore 100 files · agent step loop · pack | `run.duration`, with `count.git`   |
 | `packages/core/perf/session.bench.ts`    | an agent session of 15 steps, snapshots on and off                                                                                           | `run.duration`                     |
@@ -65,9 +65,9 @@ strobe bench packages/app/perf/review.bench.ts --base origin/dev --head . --para
 # Is the method sound on this machine? The same build on both sides must come out "same".
 strobe bench packages/app/perf/timeline.bench.ts --aa --head .
 
-# Two installed desktop channels, or the desktop's launch (packages/desktop/README.md).
+# Two installed desktop channels, or the desktop's launch (packages/desktop-electron/README.md).
 strobe bench packages/app/perf/desktop.bench.ts --base app:opencode --head app:opencode-beta
-strobe bench packages/desktop/perf/startup.bench.ts --target desktop --base app:opencode --head app:opencode-beta
+strobe bench packages/desktop-electron/perf/startup.bench.ts --target desktop --base app:opencode --head app:opencode-beta
 
 # Core and UI code, in a Bun process. The snapshot fixtures are generated once (a minute or two).
 bun packages/core/perf/snapshot.ts medium opencode
