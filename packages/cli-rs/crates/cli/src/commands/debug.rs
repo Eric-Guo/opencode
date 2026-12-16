@@ -1,6 +1,9 @@
 use opencode_api::client::Client;
 use opencode_api::error::Error as ApiError;
-use opencode_api::generated::types::{AgentListInput, ConfigGetInput, DebugHeapDumpInput};
+use opencode_api::generated::types::{
+    AgentID, AgentListInput, AgentToolParams, ConfigGetInput, DebugHeapDumpInput,
+    ExperimentalDebugAgentExecuteToolInput, ExperimentalDebugAgentToolsInput,
+};
 use opencode_api::transport::{Reqwest, Transport};
 use opencode_local::channel::{Channels, database_filename};
 use opencode_local::paths::Paths;
@@ -22,11 +25,54 @@ use crate::output::{Exit, print};
 pub fn run(context: &Context, args: &DebugArgs) -> error::Result<()> {
     match &args.command {
         None => crate::help::print(&["debug"]),
+        Some(DebugCommand::Agent { name, tool, params }) => block_on(agent(name, tool.as_deref(), params.as_deref()))?,
         Some(DebugCommand::Agents) => agents(context),
         Some(DebugCommand::Config) => config(context),
         Some(DebugCommand::HeapDump(args)) => heap_dump(context, args),
         Some(DebugCommand::Paths(args)) => paths(args),
     }
+}
+
+async fn agent(name: &str, tool: Option<&str>, params: Option<&str>) -> error::Result<()> {
+    // Like Service.discover / Service.ensure, this command always uses the managed service.
+    let transport = Arc::new(Reqwest::default());
+    let found = connect::reconnect(transport.clone(), &Paths::from_env()?, &Env::from_env()).await?;
+    let client = found.service.endpoint.client(transport)?;
+    let location = Some(here()?);
+    super::client::wait_for_plugins(&client, location.clone()).await;
+    let response =
+        client.json::<Value>(Client::agent_list_call(&AgentListInput { location: location.clone() })?).await?;
+    let agents = super::models::data(&response);
+    let agent = agents
+        .iter()
+        .find(|item| item["id"] == name)
+        .or_else(|| agents.iter().find(|item| item["name"] == name))
+        .ok_or_else(|| err!("Agent {name} not found"))?;
+    let agent_id = AgentID(agent["id"].as_str().ok_or_else(|| err!("Missing agent ID"))?.to_owned());
+    let tools = client
+        .experimental_debug_agent_tools(&ExperimentalDebugAgentToolsInput {
+            agent_id: agent_id.clone(),
+            location: location.clone(),
+        })
+        .await?
+        .data;
+    let Some(tool) = tool.filter(|id| !id.is_empty()) else {
+        let mut details = agent.clone();
+        details["tools"] = serde_json::to_value(tools)?;
+        return print(&pretty(&details)?);
+    };
+    match tools.get(tool) {
+        None => bail!("Tool {tool} not found for agent {name}"),
+        Some(false) => bail!("Tool {tool} is disabled for agent {name}"),
+        Some(true) => {}
+    }
+    let payload = match params.map(str::trim) {
+        None | Some("") => AgentToolParams::new(),
+        Some(raw) => serde_json::from_str(raw).map_err(|_| err!("Tool params must be a JSON object."))?,
+    };
+    let input = ExperimentalDebugAgentExecuteToolInput { agent_id, tool_id: tool.to_owned(), location, payload };
+    let result = client.json::<Value>(Client::experimental_debug_agent_execute_tool_call(&input)?).await?;
+    print(&pretty(&serde_json::json!({ "tool": tool, "input": input.payload, "result": result["data"] }))?)
 }
 
 fn agents(context: &Context) -> error::Result<()> {
