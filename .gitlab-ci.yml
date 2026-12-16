@@ -184,6 +184,8 @@ unit:
 
 unit-cli-rs:
   extends: .test
+  # A cold Rust build and workspace tests can leave too little of the default hour for the parity suites.
+  timeout: 5400 seconds
   variables:
     OPENCODE_RS_REQUIRE_TS: "1"
     # Limit contention between timing-sensitive TUI and file watcher tests.
