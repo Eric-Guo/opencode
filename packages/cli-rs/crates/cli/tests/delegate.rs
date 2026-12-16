@@ -65,6 +65,15 @@ fn every_delegated_command_gets_the_arguments_as_typed() {
         &["task", "status", "one", "--workspace-sharing=/shared files"],
         &["task", "--workspace-sharing", "/shared files", "result", "one"],
         &["task", "cancel", "one", "--workspace-sharing", "/shared files"],
+        &["nexus", "pair", "--url", "https://nexus.test", "--api-key-stdin", "--model", "test/model"],
+        &["nexus", "settings", "--json", r#"{"default_model":"test/model"}"#],
+        &["nexus", "configure", "--json", r#"{"id":"test","enabled":true}"#],
+        &["nexus", "manage", "--json", r#"{"action":"workspace.list"}"#],
+        &["nexus", "run", "--attach", "a b", "--attach=c", "--no-code-mode", "-p", "--", "hello"],
+        &["nexus", "acp", "--mode", "rules", "--runner", "remote", "--model", "test/model"],
+        &["nexus", "jobs", "conversation", "history", "job-1", "--output-format=json"],
+        &["nexus", "persona", "set", "-"],
+        &["nexus", "web-fetch", "https://nexus.test/page", "--raw"],
         &["--log-level", "debug", "plugin", "list", "--builtin"],
         &["plugin", "add", "@scope/pkg@1"],
         &["plugin", "check", "pkg", "--server", "http://127.0.0.1:1"],
@@ -179,6 +188,16 @@ fn usage_errors_and_bare_plugin_never_start_the_binary() {
     let (output, _) = fake.run(&["serve", "--workspace-sharing"], "", 0);
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stderr).contains("--workspace-sharing"));
+    for args in [
+        &["nexus", "unknown"][..],
+        &["nexus", "acp", "--mode", "unknown"],
+        &["nexus", "run", "--output-format", "unknown"],
+        &["nexus", "run", "--timeout", "none"],
+        &["debug", "agent"],
+    ] {
+        let (output, _) = fake.run(args, "", 0);
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+    }
     for args in [&["task", "missing", "one"][..], &["task", "status"], &["run", "--message-id"]] {
         let (output, _) = fake.run(args, "", 0);
         assert_eq!(output.status.code(), Some(1), "{args:?}");

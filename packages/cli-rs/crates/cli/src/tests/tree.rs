@@ -4,7 +4,7 @@ use crate::args::{Arg, BUILTINS, Count, Default, Flag, Kind, ROOT, Spec};
 
 #[test]
 fn table_matches_the_typescript_cli() {
-    let fixture = super::shared_commands();
+    let fixture = super::commands_fixture();
     let builtins: Vec<Value> = BUILTINS.iter().chain(ROOT.globals).map(flag).collect();
     let mut diffs = Vec::new();
     compare("builtins", &fixture["builtins"], &Value::from(builtins), &mut diffs);
