@@ -11,6 +11,11 @@
 - The script discovers the server with `opencode service status`, injects its private local credential from `opencode service get password`, and uses the `dev` TUI storage channel so tabs and other client-local state match the installed client.
 - Prefer `dev:live` over plain `bun run dev` for this workflow. An implicit managed-service connection may replace the live server when the worktree client version differs; explicit `--server` warns and continues without replacing it.
 
+## Desktop (Electron)
+
+- The Electron host lives in `packages/desktop-electron` and retains the package name `@opencode/desktop`. Read its `AGENTS.md` and `EXTENSIONS.md` for native and extension work.
+- Run `bun run dev:desktop-electron` from the repository root for the base Electron app or `bun dev` from the `packages/desktop-tab` submodule for SigmaAgents.
+
 ## Desktop (OpenCode Rune)
 
 - `packages/desktop` is a self-contained Rust/Rune Cargo workspace (native desktop app, WebGPU browser app, Windows installer, and shared Rune crates) with its own `Cargo.toml`, `Cargo.lock`, `AGENTS.md`, `ARCHITECTURE.md`, and `scripts/guardrails.sh` / `scripts/guardrails.ps1`.
