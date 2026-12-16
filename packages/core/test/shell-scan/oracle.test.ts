@@ -7,13 +7,15 @@ import { ShellParse } from "../../src/shell/parse.js"
 import { ShellScan } from "../../src/shell/scan.js"
 
 const shellCandidates = ["/bin/bash", "/opt/homebrew/bin/bash", "/usr/local/bin/bash", "bash", "zsh", "dash"]
-const shells = [
-  ...new Set(
-    shellCandidates
-      .map((item) => (item.startsWith("/") ? (fs.existsSync(item) ? item : undefined) : Bun.which(item)))
-      .filter((item): item is string => Boolean(item)),
-  ),
-]
+const seenShells = new Set<string>()
+const shells = shellCandidates.flatMap((candidate) => {
+  const executable = Bun.which(candidate)
+  if (!executable) return []
+  const realPath = fs.realpathSync(executable)
+  if (seenShells.has(realPath)) return []
+  seenShells.add(realPath)
+  return [executable]
+})
 // Fixtures target specific shells and versions (bash 3.2 and 5.3, zsh, dash). Set SHELL_ORACLE_STRICT=1 on a
 // machine with all of them to also verify that every fixture still executes somewhere.
 const strict = process.env.SHELL_ORACLE_STRICT === "1"
@@ -42,7 +44,7 @@ function marker(index: number) {
 }
 
 // Runs every source in its own subshell of one real shell process and returns each fixture's logged lines.
-async function observeAll(executable: string, index: number, bin: string, sources: readonly string[]) {
+async function observeAll(executable: string, batchID: string, sources: readonly string[]) {
   const script = [
     ...sources.flatMap((source, i) => {
       // Zsh only runs zshexit for a process exit. Other fixtures must not see extra trace/debug commands.
@@ -58,13 +60,13 @@ async function observeAll(executable: string, index: number, bin: string, source
     }),
     `printf '%s\\n' '${marker(sources.length)}' >> "$SCAN_PROBE_LOG"`,
   ].join("\n")
-  const log = path.join(state.tmp, `log-${index}`)
-  const scriptPath = path.join(state.tmp, `batch-${index}.sh`)
+  const log = path.join(state.tmp, `log-${batchID}`)
+  const scriptPath = path.join(state.tmp, `batch-${batchID}.sh`)
   fs.writeFileSync(log, "")
   fs.writeFileSync(scriptPath, script)
   const child = Bun.spawn([executable, ...shellFlags(executable), scriptPath], {
     cwd: state.root,
-    env: { PATH: `${bin}:/usr/bin:/bin`, HOME: state.root, LC_ALL: "C", SCAN_PROBE_LOG: log },
+    env: { PATH: `${path.join(state.root, "bin")}:/usr/bin:/bin`, HOME: state.root, LC_ALL: "C", SCAN_PROBE_LOG: log },
     stdin: "ignore",
     stdout: "ignore",
     stderr: "pipe",
@@ -72,7 +74,9 @@ async function observeAll(executable: string, index: number, bin: string, source
   })
   const [exitCode, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()])
   if (exitCode !== 0)
-    throw new Error(`Shell oracle batch failed for ${executable}: ${child.signalCode ?? exitCode}\n${stderr}`)
+    throw new Error(
+      `Shell oracle batch ${batchID} failed for ${executable}: ${child.signalCode ?? exitCode}\n${stderr}`,
+    )
 
   const lines = fs.readFileSync(log, "utf8").split("\n")
   let cursor = 0
@@ -760,8 +764,9 @@ const wrappers: Array<[name: string, wrap: (inner: string) => string]> = [
 
 const directoryTemplates = ["cd >/dev/null TARGET", "cd 2>/dev/null TARGET", "cd $'TARGET'", 'cd "TARGET"']
 
-beforeAll(async () => {
+beforeAll(() => {
   if (process.platform === "win32") return
+  observations.clear()
   state.tmp = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-shell-oracle-"))
   state.root = path.join(state.tmp, "work")
   const bin = path.join(state.root, "bin")
@@ -783,29 +788,18 @@ beforeAll(async () => {
   fs.writeFileSync(path.join(state.root, "a="), "")
   // Keep the working directory identical to individual runs; per-shell batch files live beside it in state.tmp.
   fs.writeFileSync(path.join(state.root, "log"), "")
+})
 
-  const observedSources = [
-    ...new Set([
-      ...fixtures,
-      ...nestedFixtures,
-      ...wrappers.flatMap(([, wrap]) => nestedFixtures.map((source) => wrap(source))),
-      ...directoryTemplates.map((template) => `${template.replace("TARGET", state.target)}\npwd >> "$SCAN_PROBE_LOG"`),
-    ]),
-  ]
+async function observeBatch(batch: string, sources: readonly string[]) {
+  const uniqueSources = [...new Set(sources)]
   const results = await Promise.allSettled(
-    shells.map(async (executable, index) => {
-      const batch = await observeAll(executable, index, bin, observedSources)
-      return observedSources.map((source, i) => [`${executable}\0${source}`, batch[i]] as const)
-    }),
+    shells.map((executable, index) => observeAll(executable, `${batch}-${index}`, uniqueSources)),
   )
-  const failure = results.find((result) => result.status === "rejected")
-  if (failure) throw failure.reason
-  observations.clear()
-  for (const result of results) {
-    if (result.status !== "fulfilled") continue
-    for (const entry of result.value) observations.set(entry[0], entry[1])
-  }
-}, 30_000)
+  results.forEach((result, index) => {
+    if (result.status === "rejected") throw result.reason
+    uniqueSources.forEach((source, i) => observations.set(`${shells[index]}\0${source}`, result.value[i]))
+  })
+}
 
 function observe(executable: string, source: string) {
   const invocations = observations.get(`${executable}\0${source}`)
@@ -818,19 +812,47 @@ describe.skipIf(process.platform === "win32")("real-shell soundness oracle", () 
     expect(shells.some((item) => item.endsWith("/bash"))).toBe(true)
   })
 
-  test.each([...fixtures, ...nestedFixtures])("reports or rejects real-shell execution: %j", (source) => {
-    expectProbesReported(source)
-  })
-
-  test.each(wrappers.flatMap(([name, wrap]) => nestedFixtures.map((source) => [name, source, wrap(source)])))(
-    "reports or rejects in %s: %j",
-    (_, __, source) => {
-      expectProbesReported(source)
-    },
-  )
+  const cases = [
+    ...[...fixtures, ...nestedFixtures].map((source) => ({
+      name: `reports or rejects real-shell execution: ${JSON.stringify(source)}`,
+      source,
+    })),
+    ...wrappers.flatMap(([name, wrap]) =>
+      nestedFixtures.map((source) => ({
+        name: `reports or rejects in ${name}: ${JSON.stringify(source)}`,
+        source: wrap(source),
+      })),
+    ),
+  ]
+  // Each fixture forks a shell. Bound the work under any one hook deadline on busy runners.
+  const batchSize = 64
+  for (let start = 0; start < cases.length; start += batchSize) {
+    const batch = cases.slice(start, start + batchSize)
+    const range = `${start + 1}-${start + batch.length}`
+    describe(`fixtures ${range}`, () => {
+      beforeAll(
+        () =>
+          observeBatch(
+            range,
+            batch.map((item) => item.source),
+          ),
+        30_000,
+      )
+      for (const item of batch) test(item.name, () => expectProbesReported(item.source))
+    })
+  }
 })
 
 describe.skipIf(process.platform === "win32")("real-shell directory oracle", () => {
+  beforeAll(
+    () =>
+      observeBatch(
+        "directories",
+        directoryTemplates.map((template) => `${template.replace("TARGET", state.target)}\npwd >> "$SCAN_PROBE_LOG"`),
+      ),
+    30_000,
+  )
+
   test.each(directoryTemplates)("reports the directory a real shell changes to: %s", async (template) => {
     const source = template.replace("TARGET", state.target)
     const targets = [state.target, fs.realpathSync(state.target)]
