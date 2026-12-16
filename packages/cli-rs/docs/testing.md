@@ -274,7 +274,8 @@ sandbox.
 ## SigmaAgents Phase 1
 
 Run `bun run parity:phase1` in `packages/cli-rs` for the path, config, service, SSO, serve, pairing,
-generated-file, message ID, workspace and ACP scenarios. It builds the native client once, then runs TS/TS, Rust/Rust and TS/Rust. Each CLI case checks
+generated-file, message ID, debug agent, completions, empty piped wizard, workspace, Nexus and ACP scenarios.
+It builds the native client once, then runs CLI and ACP comparisons for TS/TS, Rust/Rust and TS/Rust. Each CLI case checks
 both clients independently before comparing them. The file cases check the order, IDs, metadata, bytes
 and paths, including repeated delivery and a file ID reused by a different message.
 
@@ -282,19 +283,25 @@ The [workspace tests](../parity/cli/workspace.test.ts) then run both CLIs agains
 and a local model endpoint with `OPENCODE_FLAGS=-subagent_join` and `OPENCODE_FLAGS=subagent_join`.
 They use a private temporary directory and synthetic credentials. Explicit-server runs disable TS delegation
 to exercise native prompt admission. The suite also tests owner restart and unknown outcomes with a controlled
-executor. The JUnit report is `workspace.xml` at the report root. To rerun just these tests after building, use
+executor. The JUnit report is `workspace.xml` at the report root.
+
+The [Nexus tests](../parity/cli/nexus.test.ts) run both clients against isolated service fixtures for
+[all 19 actions](sigmaagents-phase-1.md#step-5-verification). The job writes `nexus.xml` and the raw
+records under `nexus/` at the report root. To rerun the focused suites and the interactive wizard
+comparisons after building, use
 
 ```sh
-OPENCODE_RS_BIN="$PWD/target/debug/opencode-native" bun test ./parity/cli/workspace.test.ts
+export OPENCODE_RS_BIN="$PWD/target/debug/opencode-native"
+bun test ./parity/cli/workspace.test.ts
+bun test ./parity/cli/nexus.test.ts
+bun run parity:pty parity/scenarios/C.15/*.pty.ts
 ```
 
 Reports go to `$TMPDIR/opencode-parity/phase-1/<sides>/` by default. Set `PARITY_REPORT_DIR` to choose
 another root. The GitLab `unit-cli-rs` job retains these reports for seven days, even on a mismatch.
 `cli/<group>/*.raw.json` records original stdout, stderr, exit status, collected files and requests without
-authorization headers. The adjacent JSON file is the normalized comparison. For the five
-[open command differences](sigmaagents-phase-1.md#implementation-status), the job requires stable
-controls, prints `OPEN` or `MATCH` per case and stores the cross-client `.diff` at the report root.
-The full `bun run parity:cli` still fails on these differences.
+authorization headers. The adjacent JSON file is the normalized comparison. The four shell completion scripts and
+the wizard with empty piped input must match in all three pairings.
 
 The [SSO case](../parity/scenarios/C.8/service-sso.cli.ts) launches an isolated server with a synthetic member
 and then an expired credential. It checks agent and skill discovery, service reuse and credential redaction.
