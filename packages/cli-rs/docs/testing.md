@@ -189,10 +189,10 @@ To add a scenario:
 ## P-CLI and P-PTY: one command
 
 Both runners start the TypeScript CLI from source and `opencode-native` with the same arguments, each in a fresh
-home with its own XDG roots and `TMPDIR`, without the caller's `OPENCODE_*` variables, and against its own fake
-server: `--server <url>` is appended, or replaces a `$SERVER` argument. Neither touches the user's service. Records
-go to `$TMPDIR/opencode-parity/{cli,pty}/<name>.<n>-<side>.json`. P-CLI compares the exit code, stdout, stderr and
-requests:
+home with its own XDG roots and `TMPDIR`, without the caller's `OPENCODE_*` variables. For a case with a fake
+server, the runner replaces `$SERVER` with its URL or adds `--server <url>` before the first `--` (at the end
+if there is no `--`). Records go to `$TMPDIR/opencode-parity/{cli,pty}/<name>.<n>-<side>.json`.
+P-CLI compares the exit code, stdout, stderr and requests.
 
 ```ts
 // parity/scenarios/C.1/models.cli.ts
@@ -274,9 +274,19 @@ sandbox.
 ## SigmaAgents Phase 1
 
 Run `bun run parity:phase1` in `packages/cli-rs` for the path, config, service, SSO, serve, pairing,
-generated-file and ACP scenarios. It builds the native client once, then runs TS/TS, Rust/Rust and TS/Rust. Each CLI case checks
+generated-file, message ID, workspace and ACP scenarios. It builds the native client once, then runs TS/TS, Rust/Rust and TS/Rust. Each CLI case checks
 both clients independently before comparing them. The file cases check the order, IDs, metadata, bytes
 and paths, including repeated delivery and a file ID reused by a different message.
+
+The [workspace tests](../parity/cli/workspace.test.ts) then run both CLIs against the same loopback TS owner
+and a local model endpoint. Core waits for subagent work to finish before reporting completion.
+They use a private temporary directory and synthetic credentials. Explicit-server runs disable TS delegation
+to exercise native prompt admission. The suite also tests owner restart and unknown outcomes with a controlled
+executor. The JUnit report is `workspace.xml` at the report root. To rerun just these tests after building, use
+
+```sh
+OPENCODE_RS_BIN="$PWD/target/debug/opencode-native" bun test ./parity/cli/workspace.test.ts
+```
 
 Reports go to `$TMPDIR/opencode-parity/phase-1/<sides>/` by default. Set `PARITY_REPORT_DIR` to choose
 another root. The GitLab `unit-cli-rs` job retains these reports for seven days, even on a mismatch.
