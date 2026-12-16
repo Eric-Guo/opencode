@@ -44,25 +44,10 @@ fn typescript_view(help: &str) -> String {
     help.split_inclusive('\n').filter(|line| !own.iter().any(|own| strip(line).starts_with(own.as_str()))).collect()
 }
 
-// Only Nexus and debug agent are still missing. Compare all flags, arguments and column spacing.
-fn shared_help(path: &str, help: &str) -> String {
-    let excluded = super::typescript_only(path);
-    let mut subcommands = false;
-    help.split_inclusive('\n')
-        .filter(|line| {
-            let plain = strip(line);
-            if !plain.starts_with(' ') {
-                subcommands = plain.trim_end() == "SUBCOMMANDS";
-            }
-            !subcommands || !excluded.contains(&plain.split_whitespace().next().unwrap_or_default())
-        })
-        .collect()
-}
-
 #[test]
 fn help_matches_the_typescript_cli() {
     let paths = every_command();
-    assert_eq!(paths.len(), 55);
+    assert_eq!(paths.len(), 57);
     for path in paths {
         let name = parse::command_path(&path, PROGRAM).join(" ");
         // The writer joins the names below the root with "." (`auth.export.txt`); the root is `opencode.txt`.
@@ -72,7 +57,6 @@ fn help_matches_the_typescript_cli() {
             path[1..].iter().map(|spec| spec.name).collect::<Vec<_>>().join(".")
         };
         let expected = std::fs::read_to_string(fixtures().join(format!("help/{file}.txt"))).unwrap();
-        let expected = shared_help(&name, &expected);
         let actual = typescript_view(&format!("{}\n", help::render(&path, PROGRAM, true)));
         assert!(actual == expected, "{name} --help:\n{}", lines_diff(&expected, &actual));
         let plain = typescript_view(&format!("{}\n", help::render(&path, PROGRAM, false)));
@@ -139,8 +123,8 @@ fn usage_errors_match_the_typescript_cli() {
         let env = |name: &str| record["env"][name].as_str().map(String::from);
         let stdout = typescript_view(&format!("{}\n", help::render(&path, PROGRAM, help::can_color(env, false))));
         let stderr = help::error_output(&errors, help::can_color(env, false), help::bun_colors(env, false));
-        let expected = shared_help(&parse::command_path(&path, PROGRAM).join(" "), record["stdout"].as_str().unwrap());
-        assert!(stdout == expected, "{args:?} stdout:\n{}", lines_diff(&expected, &stdout));
+        let expected = record["stdout"].as_str().unwrap();
+        assert!(stdout == expected, "{args:?} stdout:\n{}", lines_diff(expected, &stdout));
         assert!(
             stderr == record["stderr"],
             "{args:?} stderr:\n{}",
