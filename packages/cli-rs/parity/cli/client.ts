@@ -91,11 +91,12 @@ export async function sandbox(env: Record<string, string> = {}): Promise<Sandbox
   }
 }
 
-// `$SERVER` in the arguments becomes the fake server's URL; without it, `--server <url>` goes last.
+// Keep the fixture URL before the option terminator so it never becomes prompt text.
 export function withServer(args: string[], url: string | undefined) {
   if (url === undefined) return args
   if (args.includes("$SERVER")) return args.map((arg) => (arg === "$SERVER" ? url : arg))
-  return [...args, "--server", url]
+  const end = args.indexOf("--")
+  return args.toSpliced(end === -1 ? args.length : end, 0, "--server", url)
 }
 
 export type Context = { server?: string; root: string }
