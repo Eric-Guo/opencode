@@ -324,3 +324,15 @@ fn wizard_values_check_like_their_param() {
     );
     assert!(check(&["api"], "operation | method path", &["a", "b"]).is_ok());
 }
+
+#[test]
+fn only_parsed_workspace_options_select_the_shared_client() {
+    let args = command!(
+        &["run", "--no-detach", "--message-id=msg_step_4", "--", "--workspace-sharing", "--request-id", "--detach"],
+        Command::Run(args) => args
+    );
+    assert_eq!(args.message_id.as_deref(), Some("msg_step_4"));
+    assert_eq!(args.message, ["--workspace-sharing", "--request-id", "--detach"]);
+    assert!(matches!(parse(&["run", "--workspace-sharing", ""]).unwrap().cli.command, Some(Command::Workspace)));
+    assert!(matches!(parse(&["session", "list"]).unwrap().cli.command, Some(Command::Session(_))));
+}
