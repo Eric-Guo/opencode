@@ -149,6 +149,7 @@ async fn execute(
     prompt::run(prompt::Input {
         client: client.clone(),
         session_id: session.clone(),
+        message_id: args.message_id.clone().filter(|id| !id.is_empty()).unwrap_or_else(opencode_api::id::message),
         directory: target.location.directory.0.clone(),
         message,
         files,
