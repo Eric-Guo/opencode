@@ -48,7 +48,8 @@ export default defineConfig({
         command,
         url: baseURL,
         reuseExistingServer: !built,
-        timeout: 120_000,
+        // The production server builds the entire app before it starts listening.
+        timeout: built ? 300_000 : 120_000,
         env: {
           VITE_OPENCODE_TEST_FIXTURES: "1",
           VITE_OPENCODE_SERVER_HOST: serverHost,
