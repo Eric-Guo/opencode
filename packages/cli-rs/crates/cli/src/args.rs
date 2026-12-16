@@ -287,6 +287,8 @@ pub const BUILTINS: &[Flag] = &[
 const AUTO: Param = Param::Flag(boolean("auto", "Auto-approve permissions that are not explicitly denied"));
 const YOLO: Param = Param::Flag(boolean("yolo", "").hidden());
 const DANGEROUSLY: Param = Param::Flag(boolean("dangerously-skip-permissions", "").hidden());
+const WORKSPACE_SHARING: Param =
+    Param::Flag(string("workspace-sharing", "Use the private shared-filesystem owner at this absolute directory"));
 const CONTINUE: Param = Param::Flag(boolean("continue", "Continue the last session").alias(&["c"]));
 const SESSION: Param = Param::Flag(string("session", SESSION_TEXT).alias(&["s"]));
 const PROMPT: Param = Param::Flag(string("prompt", "Prompt to use").alias(&["p"]));
@@ -448,6 +450,10 @@ pub static ROOT: Spec = Spec::new("opencode", "OpenCode command line interface")
             Param::Flag(boolean("demo", "").hidden()),
         ]),
         Spec::new("run", "Run OpenCode with a message").globals(SERVER_FLAGS).params(&[
+            WORKSPACE_SHARING,
+            Param::Flag(string("request-id", "Stable workspace task ID for retrying the same request")),
+            Param::Flag(boolean("detach", "Return after workspace task admission")),
+            Param::Flag(string("message-id", "").hidden()),
             Param::Arg(variadic("message", "Message to send", 0, None)),
             CONTINUE,
             SESSION,
@@ -473,6 +479,7 @@ pub static ROOT: Spec = Spec::new("opencode", "OpenCode command line interface")
         ]),
         Spec::new("session", "Manage sessions").globals(SERVER_FLAGS).commands(&[
             Spec::new("list", "List top-level sessions in the current project, newest first").params(&[
+                WORKSPACE_SHARING,
                 Param::Flag(
                     int("max-count", "Limit to N most recent sessions (default: 100)")
                         .alias(&["n"])
@@ -540,11 +547,13 @@ pub static ROOT: Spec = Spec::new("opencode", "OpenCode command line interface")
                 "Accept exposing the server to the internet when --remote enables remote access for the first time (required without an interactive terminal)",
             ).alias(&["y"])),
         ]),
+        Spec::new("task", "Inspect or cancel a workspace-sharing task").params(&[
+            WORKSPACE_SHARING,
+            Param::Arg(Arg { kind: Kind::Choice(&["status", "result", "cancel"]), ..arg("operation", "") }),
+            Param::Arg(arg("taskID", "")),
+        ]),
         Spec::new("serve", "Start the v2 API and web server").params(&[
-            Param::Flag(string(
-                "workspace-sharing",
-                "Use the private shared-filesystem owner at this absolute directory",
-            )),
+            WORKSPACE_SHARING,
             Param::Flag(string("hostname", "")),
             Param::Flag(int("port", "").check(Check::Between(0, 65_535))),
             Param::Flag(
@@ -684,6 +693,7 @@ pub enum Command {
     Reload,
     Machine(MachineArgs),
     Pair(PairArgs),
+    Workspace,
     Serve(ServeArgs),
 }
 
@@ -865,6 +875,7 @@ impl MiniArgs {
 
 #[derive(Debug)]
 pub struct RunArgs {
+    pub message_id: Option<String>,
     pub message: Vec<String>,
     pub continue_: bool,
     pub session: Option<String>,
@@ -1137,7 +1148,15 @@ fn command(path: &[&str], v: &mut Values) -> Option<Command> {
                 prompt: v.string("prompt"),
             })
         }
+        // Keep the private filesystem protocol and its validation in the TS client. Select it
+        // from parsed flags so a literal "--workspace-sharing" after "--" stays prompt text.
+        ["task"] => Command::Workspace,
+        ["session", "list"] if v.string("workspace-sharing").is_some() => Command::Workspace,
+        ["run"] if v.string("workspace-sharing").is_some() || v.string("request-id").is_some() || v.flag("detach") => {
+            Command::Workspace
+        }
         ["run"] => Command::Run(RunArgs {
+            message_id: v.string("message-id"),
             message: v.list("message"),
             continue_: v.flag("continue"),
             session: v.string("session"),
