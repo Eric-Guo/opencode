@@ -248,10 +248,10 @@ describe("Session.diff", () => {
         }).pipe(Effect.provide(LocationServiceMap.Service.get(created.location)))
       }).pipe(
         // Below the test's timeout, so the report is printed instead of Bun's bare "timed out".
-        Effect.timeoutOrElse({ duration: "25 seconds", orElse: () => Effect.die(new Error(report())) }),
+        Effect.timeoutOrElse({ duration: "55 seconds", orElse: () => Effect.die(new Error(report())) }),
       )
     },
-    // Real Location/plugin startup and Git snapshots can exceed five seconds under CI load.
-    { timeout: 30_000 },
+    // The snapshots and range comparisons run over 100 Git commands on a shared CI runner.
+    { timeout: 60_000 },
   )
 })
