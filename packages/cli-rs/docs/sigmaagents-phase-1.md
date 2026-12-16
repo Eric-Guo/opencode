@@ -4,9 +4,9 @@
 
 ## Implementation status
 
-Steps 1–3 passed all 12 jobs in [GitLab pipeline 48762](https://git.thape.com.cn/ai/opencode/-/pipelines/48762) at `26e2043169d`. Step 4 was verified locally on macOS against the TypeScript clients in that checkout. The TypeScript server, Electron, its CLI selection, packaging and the Rune desktop remain unchanged.
+Steps 1–4 passed all 12 jobs in [GitLab pipeline 48767](https://git.thape.com.cn/ai/opencode/-/pipelines/48767) at `754fe1be8ce`. Step 5 uses that green baseline and the same checkout’s TypeScript clients. The TypeScript server, Electron, its CLI selection, packaging and the Rune desktop remain unchanged. Step 6 acceptance is still open.
 
-- Run [the focused comparison](testing.md#sigmaagents-phase-1) from `packages/cli-rs` with `bun run parity:phase1`. It checks 30 CLI cases and three ACP suites in each client pairing, then tests both clients against one workspace owner. The full macOS CLI comparison passed **220 of 225** cases. The five open cases are `C.0/completions-{bash,fish,powershell,zsh}` and `C.15/piped-empty` (step 5). The full runner still fails on these differences.
+- Run [the focused comparison](testing.md#sigmaagents-phase-1) from `packages/cli-rs` with `bun run parity:phase1`. It checks 43 CLI cases and three ACP suites in each client pairing, then tests shared workspace ownership and Nexus actions. All four shell completions and the empty-input wizard now have to match.
 - Rust `run` handles live files and history, ACP replays supported files with the assistant message ID, and the TUI renders a label with an optional inline preview. See [local write behavior](../parity/deviations/C10-generated-files.md) and [Low verbosity](../parity/deviations/RM-generated-files.md).
 
 ### Step 3 verification
@@ -25,9 +25,31 @@ Steps 1–3 passed all 12 jobs in [GitLab pipeline 48762](https://git.thape.com.
 - [Workspace tests](../parity/cli/workspace.test.ts) use a shared owner with unconditional subagent joining. A detached task survives client exit. Retrying before and after completion yields one task, one session and one model call. Both clients agree on output, session listings and cancellation (exit 130). Changed payloads conflict at the request file or, after its removal, at the durable task (`task_id_conflict`). An indeterminate result prevents automatic resubmission.
 - A separate shared task calls `tools.opencode.session.prompt` to reach the ordinary run's session. Replaying it preserves one delivery and the sender's `sessionOrigin` metadata. The sender makes two model calls and the recipient makes one.
 
+### Step 5 verification
+
+The [57 upstream commits reviewed since Step 4](https://github.com/anomalyco/opencode/compare/b28cbddde4d9a6078b0fde460e7f1f674411d215...d6b5b7194dede8b237117b592298e79907c914fc) include transcription timing, streaming, TUI telemetry and desktop changes. They left CLI dispatch and the generated Rust endpoint methods unchanged. The fork's `debug agent` and `nexus` remain the reference for this step.
+
+- The full macOS CLI comparison passed **233 of 233** cases. All nine interactive wizard comparisons passed.
+- The native [debug agent handler](../crates/cli/src/commands/debug.rs) discovers the managed service and waits for plugins on the client. [Eight CLI cases](../parity/scenarios/C.1/agent.ts) check a cold plugin list, ID-before-name selection, tool availability, JSON object parameters and the exact request body. A successful execution makes one tool call. Refusals make none. On a cold directory the service can still load tools after the first plugin appears. Both clients printed the exact tool map returned at the time of the request and agreed after loading finished.
+- The command table, wizard prompts, help and usage errors now compare all 57 reference paths, including the root. The last C00 exclusions are gone. Wizard tests cover the new agent choice, the Nexus action list and the workspace-sharing prompt before the session limit.
+- The [30 Nexus comparisons](../parity/cli/nexus.test.ts) disable the TS executable for native cases. Delegated cases run the matching TS client from source. The suite uses temporary service registrations, loopback endpoints and synthetic credentials. [C40](../parity/deviations/C40-handler-errors.md) documents the difference in error presentation.
+- Both CLIs also used one running OpenCode service connected to a local Nexus server. The default command and eight read-only actions (`status`, `account`, `extensions`, `runners`, `settings`, `schedules`, `memory`, `mcp`) returned identical stdout, stderr and exit status. The delegated `manage` workspace listing and ACP initialization also matched. The service stayed ready with the same PID. The [managed runtime](../../nexus-runtime/src/runtime.ts) owns pairing and credentials, so Rust calls the OpenCode API instead of opening another connection directly to Nexus.
+
+| Nexus action or option | Implementation | What the comparison checks |
+| --- | --- | --- |
+| Default, `status`, `account`, `runners`, `extensions` | [Rust](../crates/cli/src/commands/nexus.rs) | Correct endpoint, JSON output and member denial |
+| `schedules`, `memory`, `mcp` | Rust | Catalog kind and pagination cursor |
+| `settings` | Rust for reads, [TypeScript](../../cli/src/commands/handlers/nexus.ts) for `--json` | Read and update payloads |
+| `pair` | Rust for ordinary pairing, TypeScript for `--api-key-stdin` | Absolute directory, import payload, URL and code |
+| `login`, `logout`, `disconnect` | Rust | Login URL, silent logout and disconnect response |
+| `configure`, `manage` | TypeScript | Extension patch and schema-validated management command |
+| `jobs`, `persona`, `web-fetch` | TypeScript | Positional arguments, stdin, raw local response and status |
+| `run` | TypeScript | Text, JSON, live event order, attachment upload, SIGINT and SIGTERM |
+| `acp` | TypeScript | Stdio initialization and missing member credentials without a second login |
+
 ## Original assessment
 
-The measurements and gap analysis below describe the checkout before steps 1–4.
+The measurements and gap analysis below describe the checkout before steps 1–5.
 
 Use the same checkout's [TypeScript CLI](../../cli/src/index.ts) and [TUI](../../tui/src/app.tsx) as the executable reference. Compare against [opencode-native](../crates/cli/src/commands/mod.rs). Use `eric-backup` at `dd45ddf0dc9` for historical intent. I checked the command definitions against that commit. The sole change there is the wording of `debug agent --params`, but the implementation also changed. Target today's JSON-only parser and experimental endpoints. Other differences include explicit-server tab storage, logout, plugin installation and web serving. Pin both sides to the same revision in future reports.
 
@@ -48,7 +70,7 @@ The ten P-CLI failures break down as follows. These counts are independent of th
 
 | Cases | Finding | Next action |
 | --- | --- | --- |
-| C.0 completions for Bash, Fish, PowerShell and Zsh, C.15 piped-empty (5) | The fork commands and options are absent. The debug wizard omits `agent`. | Implement the command tree, wizard and completions together. Remove the corresponding [C00 exclusions](../crates/cli/src/tests/mod.rs) as each path lands. |
+| C.0 completions for Bash, Fish, PowerShell and Zsh, C.15 piped-empty (5) | The fork commands and options are absent. The debug wizard omits `agent`. | Implement the command tree, wizard and completions together. Remove the corresponding exclusions as each path lands. |
 | C.1 debug-paths (1) | With `OPENCODE_DISABLE_CHANNEL_DB=1`, TS reports `opencode-eric_dev.db`, Rust reports `opencode.db`. Explicit `OPENCODE_DB=test.db`, `:memory:` and matched local channels agree. | Correct [Rust diagnostics](../crates/cli/src/commands/debug.rs) and the stale [C09 explanation](../parity/deviations/C09-db-channel.md). [The TS server](../../cli/src/server-process.ts) selects the real database via [databasePath](../../cli/src/database-path.ts). No database move is indicated. |
 | C.13 service-start and service-restart (2) | TS entered the TUI and timed out with exit 143. Rust used the failing backend fixture and returned 1. The fixture supplies a failing executable on PATH, while TS source starts itself. | Supply equivalent failed starts to both sides. Check the restart, registration cleanup and child exit independently. The successful cross-client lifecycle test covers a different path. |
 | C.9 pair and pair-loopback (2) | Only the ephemeral local SSH port differed. Both comparisons passed after normalizing those two exact port positions. | Replace the [shell mask](../parity/scenarios/C.8/fixture.ts) with a portable, field-specific matcher. Check that the same port appears in the command and hint before normalization. |
@@ -100,7 +122,7 @@ Each row is a reviewable change or a sequence of small changes. Keep the TS refe
 
 ## Reproduce the comparisons
 
-From `packages/cli-rs` with workspace dependencies installed, run the following commands individually in a Unix shell. The focused check reports open command differences by name. The full CLI comparison returns a failure while those differences remain.
+From `packages/cli-rs` with workspace dependencies installed, run the following commands individually in a Unix shell. The focused and full CLI comparisons both fail on differences in shell completions or empty piped input.
 
 ```sh
 bun run cargo build --locked -p opencode-cli --bins
