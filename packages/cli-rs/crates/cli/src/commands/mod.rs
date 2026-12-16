@@ -8,6 +8,7 @@ pub mod machine;
 pub mod mcp;
 pub mod mini;
 pub mod models;
+pub mod nexus;
 pub mod pair;
 pub mod plugin;
 pub mod reload;
@@ -51,6 +52,7 @@ pub fn run(context: &Context, cli: &Cli) -> error::Result<()> {
         Command::Service(args) => service::run(context, args),
         Command::Reload => reload::run(context),
         Command::Machine(args) => machine::run(context, args),
+        Command::Nexus(args) => nexus::run(context, args),
         Command::Pair(args) => pair::run(context, args),
         Command::Workspace => {
             crate::telemetry::flush();
