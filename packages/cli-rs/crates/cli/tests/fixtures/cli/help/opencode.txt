@@ -41,4 +41,6 @@
   [36mservice[0m            Manage the background server
   [36mreload[0m             Reload configuration
   [36mlink[0m               Link a device or manage linked devices
+  [36mnexus[0m              Manage the Nexus agent and local runner
+  [36mtask[0m               Inspect or cancel a workspace-sharing task
   [36mserve[0m              Start the v2 API and web server

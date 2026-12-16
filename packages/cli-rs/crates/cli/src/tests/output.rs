@@ -47,7 +47,7 @@ fn typescript_view(help: &str) -> String {
 #[test]
 fn help_matches_the_typescript_cli() {
     let paths = every_command();
-    assert_eq!(paths.len(), 52);
+    assert_eq!(paths.len(), 55);
     for path in paths {
         let name = parse::command_path(&path, PROGRAM).join(" ");
         // The writer joins the names below the root with "." (`auth.export.txt`); the root is `opencode.txt`.
@@ -140,11 +140,8 @@ fn usage_errors_match_the_typescript_cli() {
         let env = |name: &str| record["env"][name].as_str().map(String::from);
         let stdout = typescript_view(&format!("{}\n", help::render(&path, PROGRAM, help::can_color(env, false))));
         let stderr = help::error_output(&errors, help::can_color(env, false), help::bun_colors(env, false));
-        assert!(
-            stdout == record["stdout"],
-            "{args:?} stdout:\n{}",
-            lines_diff(record["stdout"].as_str().unwrap(), &stdout)
-        );
+        let expected = record["stdout"].as_str().unwrap();
+        assert!(stdout == expected, "{args:?} stdout:\n{}", lines_diff(expected, &stdout));
         assert!(
             stderr == record["stderr"],
             "{args:?} stderr:\n{}",

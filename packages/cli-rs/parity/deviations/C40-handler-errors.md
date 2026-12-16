@@ -32,3 +32,9 @@ max count of 0) escapes in TS as `~effect/cli/CliError/InvalidValue: Invalid val
 Expected: Schema validation failed: Expected a value greater than or equal to 1` with a stack trace, exit 1.
 Rust prints the same message after `Error: `, without the stack trace, exit 1. P-PTY compares the screens
 before the error and the exit code (`C.15/invalid`).
+
+For `debug agent` validation failures, P-CLI checks the first stderr line and exit code. TS also prints
+a JavaScript stack. On a member denial, `nexus account` exits 1 and Rust prints
+`Error: ForbiddenError: <message>`. TS wraps the same cause in
+`UnknownError: An error occurred in Effect.tryPromise` with a stack. The [Nexus tests](../cli/nexus.test.ts)
+check the cause, exit code, empty stdout and a single account read with no writes on both clients.

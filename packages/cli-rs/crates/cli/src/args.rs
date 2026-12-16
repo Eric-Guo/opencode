@@ -326,6 +326,27 @@ const LINK: &[Param] = &[
     ),
 ];
 const KEY: &str = "Service setting or env";
+const NEXUS_ACTIONS: &[&str] = &[
+    "status",
+    "pair",
+    "disconnect",
+    "runners",
+    "login",
+    "account",
+    "acp",
+    "manage",
+    "logout",
+    "schedules",
+    "jobs",
+    "persona",
+    "web-fetch",
+    "memory",
+    "mcp",
+    "extensions",
+    "configure",
+    "settings",
+    "run",
+];
 
 pub static ROOT: Spec = Spec::new("opencode", "OpenCode command line interface")
     .globals(&[PRINT_LOGS])
@@ -377,6 +398,11 @@ pub static ROOT: Spec = Spec::new("opencode", "OpenCode command line interface")
                 kind: Kind::Choice(PathName::CHOICES),
                 ..optional("name", "Print only one path: db, home, data, config, cache, state, tmp, bin, log, repos")
             })]),
+            Spec::new("agent", "Show agent configuration details or execute one of its tools").params(&[
+                Param::Arg(arg("name", "Agent ID")),
+                Param::Flag(string("tool", "Tool ID to execute")),
+                Param::Flag(string("params", "Tool params as a JSON object")),
+            ]),
         ]),
         Spec::new("auth", "Manage integrations and credentials").globals(SERVER_FLAGS).commands(&[
             Spec::new("list", "List integrations and credentials").params(&[FORMAT]),
@@ -535,6 +561,30 @@ pub static ROOT: Spec = Spec::new("opencode", "OpenCode command line interface")
                 Param::Flag(boolean("yes", "Skip the confirmation prompt").alias(&["y"])),
             ]),
         ]),
+        Spec::new("nexus", "Manage the Nexus agent and local runner").params(&[
+            Param::Arg(Arg { kind: Kind::Choice(NEXUS_ACTIONS), ..optional("action", "") }),
+            Param::Arg(optional("prompt | conversation | URL", "")),
+            Param::Arg(variadic("arguments", "", 0, None)),
+            Param::Flag(boolean("raw", "Print web-fetch output as rendered bytes")),
+            Param::Flag(boolean("api-key-stdin", "")),
+            Param::Flag(string("runner", "")),
+            Param::Flag(string("agent", "")),
+            Param::Flag(string("instructions", "")),
+            Param::Flag(string("attach", "").count(AT_MOST_100)),
+            Param::Flag(choice("mode", "", &["bypass", "ask", "rules"])),
+            Param::Flag(boolean("code-mode", "").count(Count::Optional)),
+            Param::Flag(string("until", "")),
+            Param::Flag(int("attempts", "")),
+            Param::Flag(int("timeout", "")),
+            Param::Flag(boolean("print", "").alias(&["p"])),
+            Param::Flag(choice("output-format", "", &["text", "json", "stream-json"]).count(Count::Default(Default::Text("text")))),
+            Param::Flag(string("json", "")),
+            Param::Flag(string("after", "")),
+            Param::Flag(string("url", "")),
+            Param::Flag(string("model", "")),
+            Param::Flag(string("workspace", "")),
+            Param::Flag(string("directory", "")),
+        ]),
         Spec::new("pair", "Link a device (deprecated alias for link)").hidden().globals(SERVER_FLAGS).params(LINK),
         Spec::new("task", "Inspect or cancel a workspace-sharing task").params(&[
             WORKSPACE_SHARING,
@@ -681,6 +731,7 @@ pub enum Command {
     Service(ServiceArgs),
     Reload,
     Link(LinkCommand),
+    Nexus(NexusCommand),
     Workspace,
     Serve(ServeArgs),
 }
@@ -716,10 +767,27 @@ pub struct DebugArgs {
 
 #[derive(Debug)]
 pub enum DebugCommand {
+    Agent { name: String, tool: Option<String>, params: Option<String> },
     Agents,
     Config,
     HeapDump(HeapDumpArgs),
     Paths(PathsArgs),
+}
+
+#[derive(Debug)]
+pub enum NexusCommand {
+    Status,
+    Account,
+    Runners,
+    Catalog { kind: opencode_api::generated::ExperimentalNexusCatalogInputKind, after: Option<String> },
+    Extensions,
+    Settings,
+    Pair { url: Option<String>, model: Option<String>, workspace: String, directory: Option<String> },
+    Disconnect,
+    Login,
+    Logout,
+    UnexpectedArguments,
+    Delegate,
 }
 
 #[derive(Debug)]
@@ -1040,6 +1108,11 @@ fn command(path: &[&str], v: &mut Values) -> Option<Command> {
         ["debug", rest @ ..] => Command::Debug(DebugArgs {
             command: match rest {
                 [] => None,
+                ["agent"] => Some(DebugCommand::Agent {
+                    name: v.text("name"),
+                    tool: v.string("tool"),
+                    params: v.string("params"),
+                }),
                 ["agents"] => Some(DebugCommand::Agents),
                 ["config"] => Some(DebugCommand::Config),
                 ["heap-dump"] => Some(DebugCommand::HeapDump(HeapDumpArgs { directory: v.string("directory") })),
@@ -1179,6 +1252,7 @@ fn command(path: &[&str], v: &mut Values) -> Option<Command> {
             ["list"] => LinkCommand::List,
             _ => LinkCommand::Remove(DeviceRemoveArgs { id: v.text("id"), yes: v.flag("yes") }),
         }),
+        ["nexus"] => Command::Nexus(nexus(v)),
         ["pair"] => Command::Link(LinkCommand::Pair(link(v))),
         _ => Command::Serve(ServeArgs),
     })
@@ -1190,6 +1264,41 @@ fn link(values: &mut Values) -> PairArgs {
         url: values.string("url"),
         remote: values.flag("remote"),
         yes: values.flag("yes"),
+    }
+}
+
+fn nexus(values: &mut Values) -> NexusCommand {
+    use opencode_api::generated::ExperimentalNexusCatalogInputKind;
+    let action = values.string("action");
+    let action = action.as_deref().unwrap_or("status");
+    if !matches!(action, "jobs" | "persona") && !values.list("arguments").is_empty() {
+        return NexusCommand::UnexpectedArguments;
+    }
+    match action {
+        "status" => NexusCommand::Status,
+        "account" => NexusCommand::Account,
+        "runners" => NexusCommand::Runners,
+        "schedules" | "memory" | "mcp" => NexusCommand::Catalog {
+            kind: match action {
+                "schedules" => ExperimentalNexusCatalogInputKind::Schedules,
+                "memory" => ExperimentalNexusCatalogInputKind::Memory,
+                _ => ExperimentalNexusCatalogInputKind::Mcp,
+            },
+            after: values.string("after"),
+        },
+        "extensions" => NexusCommand::Extensions,
+        "settings" if values.string("json").is_none() => NexusCommand::Settings,
+        "pair" if !values.flag("api-key-stdin") => NexusCommand::Pair {
+            url: values.string("url"),
+            model: values.string("model"),
+            workspace: values.string("workspace").unwrap_or_default(),
+            directory: values.string("directory"),
+        },
+        "disconnect" => NexusCommand::Disconnect,
+        "login" => NexusCommand::Login,
+        "logout" => NexusCommand::Logout,
+        // The TypeScript runtime owns editor protocols, streaming, secret import and command schemas.
+        _ => NexusCommand::Delegate,
     }
 }
 

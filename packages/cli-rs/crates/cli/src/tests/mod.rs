@@ -2,6 +2,10 @@ mod output;
 mod parse;
 mod tree;
 
+pub(crate) fn commands_fixture() -> serde_json::Value {
+    serde_json::from_str(include_str!("../../tests/fixtures/commands.json")).unwrap()
+}
+
 #[test]
 fn service_set_keeps_the_value_out_of_the_logged_arguments() {
     let cases: [(&[&str], &[&str]); 4] = [

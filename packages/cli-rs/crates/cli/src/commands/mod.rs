@@ -8,6 +8,7 @@ pub mod device;
 pub mod mcp;
 pub mod mini;
 pub mod models;
+pub mod nexus;
 pub mod pair;
 pub mod plugin;
 pub mod reload;
@@ -52,6 +53,7 @@ pub fn run(context: &Context, cli: &Cli) -> error::Result<()> {
         Command::Service(args) => service::run(context, args),
         Command::Reload => reload::run(context),
         Command::Link(command) => device::run(context, command),
+        Command::Nexus(args) => nexus::run(context, args),
         Command::Workspace => {
             crate::telemetry::flush();
             Err(opencode_service::delegate::forward().into())

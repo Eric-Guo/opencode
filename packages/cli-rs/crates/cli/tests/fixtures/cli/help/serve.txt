@@ -5,11 +5,13 @@
   [36mopencode serve [flags][0m
 
 [1mFLAGS[0m
-  [32m--hostname[0m [2mstring[0m    
-  [32m--port[0m [2minteger[0m       
-  [32m--cors[0m [2mstring[0m        Additional allowed CORS origin (repeat for multiple origins)
-  [32m--service[0m            
-  [32m--stdio[0m              
+  [32m--workspace-sharing[0m [2mstring[0m    Use the private shared-filesystem owner at this absolute directory
+  [32m--hostname[0m [2mstring[0m             
+  [32m--port[0m [2minteger[0m                
+  [32m--cors[0m [2mstring[0m                 Additional allowed CORS origin (repeat for multiple origins)
+  [32m--allow-remote-audio[0m          Allow authenticated non-loopback clients to control server-host audio recording
+  [32m--service[0m                     
+  [32m--stdio[0m                       
 
 [1mGLOBAL FLAGS[0m
   [32m--help[0m, [32m-h[0m                                                          Show help information
