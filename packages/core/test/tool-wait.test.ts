@@ -138,12 +138,8 @@ describe("WaitTool", () => {
       expect(waitOffered(flags)).toBe(false)
 
       const jobs = yield* Job.Service
-      const sessions = yield* Session.Service
       const { execute } = yield* joinEnv.run
-      const session = yield* sessions.create({
-        title: "wait-join-test",
-        location: { directory: AbsolutePath.make("/project") },
-      })
+      const session = yield* createSession("wait-join-test")
       const gate = yield* Deferred.make<void>()
       const job = yield* execute(
         ctxFor(session.id),
@@ -513,10 +509,7 @@ describe("WaitTool", () => {
       const jobs = yield* Job.Service
       const sessions = yield* Session.Service
       const inbox = yield* SessionInbox.Service
-      const session = yield* sessions.create({
-        title: "wait-automation",
-        location: { directory: AbsolutePath.make("/project") },
-      })
+      const session = yield* createSession("wait-automation")
       yield* jobs.start({
         id: "cm_pending",
         type: "codemode",
