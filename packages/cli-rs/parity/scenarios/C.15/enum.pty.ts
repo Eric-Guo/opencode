@@ -7,7 +7,8 @@ export default definePty({
   args: ["session", "list", "--wizard"],
   server: { routes: [location, list(sessions)] },
   steps: [
-    first("(--max-count)?", "max-count"),
+    first("(--workspace-sharing)?", "sharing"),
+    press("n", "max-count", "(--max-count)?"),
     press("y", "max-count-empty", "(--max-count) ›"),
     press("x2", "max-count-typed"),
     press(enter, "format", "Set Output format (--format)?"),

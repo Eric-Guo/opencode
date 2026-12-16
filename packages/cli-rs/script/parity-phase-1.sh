@@ -12,6 +12,10 @@ for sides in ts,ts rs,rs ts,rs; do
   export PARITY_REPORT_DIR="$reports/$sides"
   echo "Comparing $sides in $PARITY_REPORT_DIR"
   bun run parity:cli --sides "$sides" \
+    parity/scenarios/C.0/completions-bash.cli.ts parity/scenarios/C.0/completions-fish.cli.ts \
+    parity/scenarios/C.0/completions-powershell.cli.ts parity/scenarios/C.0/completions-zsh.cli.ts \
+    parity/scenarios/C.15/piped-empty.cli.ts parity/scenarios/C.1/debug-agent.cli.ts \
+    parity/scenarios/C.1/debug-agent-*.cli.ts \
     parity/scenarios/C.1/debug-paths*.cli.ts parity/scenarios/C.1/debug-config.cli.ts \
     parity/scenarios/C.8/service-sso.cli.ts \
     parity/scenarios/D.1/serve-*.cli.ts parity/scenarios/D.1/workspace-errors.cli.ts \
@@ -25,25 +29,6 @@ done
 mkdir -p "$reports"
 bun test ./parity/cli/workspace.test.ts --reporter=junit --reporter-outfile="$reports/workspace.xml" || result=1
 
-# Step 5 still differs. Gate repeatability and keep the cross-client diff
-# for each named case. The full parity:cli run continues to fail on every difference.
-set -- parity/scenarios/C.0/completions-bash.cli.ts parity/scenarios/C.0/completions-fish.cli.ts \
-  parity/scenarios/C.0/completions-powershell.cli.ts parity/scenarios/C.0/completions-zsh.cli.ts \
-  parity/scenarios/C.15/piped-empty.cli.ts
-for sides in ts,ts rs,rs; do
-  export PARITY_REPORT_DIR="$reports/$sides"
-  echo "Checking open scenarios on $sides"
-  bun run parity:cli --sides "$sides" "$@" || result=1
-done
-for file in "$@"; do
-  name=${file#parity/scenarios/}
-  name=${name%.cli.ts}
-  if diff -u "$reports/ts,ts/cli/$name.0-ts.json" "$reports/rs,rs/cli/$name.0-rs.json" > "$reports/${name#*/}.diff"; then
-    echo "MATCH $name"
-  elif [ "$?" -eq 1 ]; then
-    echo "OPEN $name"
-  else
-    result=1
-  fi
-done
+# Compare native and delegated Nexus actions against isolated registered services.
+PARITY_REPORT_DIR="$reports" bun test ./parity/cli/nexus.test.ts --reporter=junit --reporter-outfile="$reports/nexus.xml" || result=1
 exit "$result"
