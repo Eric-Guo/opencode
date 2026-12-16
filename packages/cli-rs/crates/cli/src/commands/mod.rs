@@ -52,6 +52,10 @@ pub fn run(context: &Context, cli: &Cli) -> error::Result<()> {
         Command::Reload => reload::run(context),
         Command::Machine(args) => machine::run(context, args),
         Command::Pair(args) => pair::run(context, args),
+        Command::Workspace => {
+            crate::telemetry::flush();
+            Err(opencode_service::delegate::forward().into())
+        }
         Command::Serve(args) => serve::run(context, args),
     }
 }

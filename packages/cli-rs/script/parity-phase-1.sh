@@ -14,11 +14,16 @@ for sides in ts,ts rs,rs ts,rs; do
   bun run parity:cli --sides "$sides" \
     parity/scenarios/C.1/debug-paths*.cli.ts parity/scenarios/C.1/debug-config.cli.ts \
     parity/scenarios/C.8/service-sso.cli.ts \
-    parity/scenarios/D.1/serve-*.cli.ts \
+    parity/scenarios/D.1/serve-*.cli.ts parity/scenarios/D.1/workspace-errors.cli.ts \
+    parity/scenarios/C.10/message-id*.cli.ts \
     parity/scenarios/C.9/pair.cli.ts parity/scenarios/C.9/pair-loopback.cli.ts \
     parity/scenarios/C.13/service-*.cli.ts parity/scenarios/C.10/generated-*.cli.ts || result=1
   bun run parity:acp --sides "$sides" || result=1
 done
+
+# Shared task IDs and outputs must be compared under a single owner, outside P-CLI's per-client sandboxes.
+mkdir -p "$reports"
+bun test ./parity/cli/workspace.test.ts --reporter=junit --reporter-outfile="$reports/workspace.xml" || result=1
 
 # Step 5 still differs. Gate repeatability and keep the cross-client diff
 # for each named case. The full parity:cli run continues to fail on every difference.
