@@ -35,6 +35,7 @@ const PERMISSION_REJECTED_FEEDBACK: &str = "This non-interactive run cannot ask 
 pub struct Input {
     pub client: Client,
     pub session_id: String,
+    pub message_id: String,
     /// The target location's directory.
     pub directory: String,
     pub message: String,
@@ -86,7 +87,6 @@ struct Settled {
 
 struct Run {
     input: Input,
-    message_id: String,
     phase: Cell<Phase>,
     promoted: Cell<bool>,
     admission: watch::Sender<Admission>,
@@ -113,6 +113,10 @@ pub async fn run(input: Input) -> Result<(), String> {
     if !matches!(events.next().await, Some(Ok(_))) {
         return Err("Event stream disconnected before prompt admission".into());
     }
+    // SessionMessage.ID.make checks the prefix before admitting anything to the inbox.
+    if !input.message_id.starts_with("msg_") {
+        return Err("Schema validation failed".into());
+    }
     let stream: Events = Box::pin(events.filter_map(|event| std::future::ready(parse(event))));
     let session_id = input.session_id.clone();
     let render = Renderer {
@@ -127,7 +131,6 @@ pub async fn run(input: Input) -> Result<(), String> {
     };
     let run = Rc::new(Run {
         input,
-        message_id: opencode_api::id::message(),
         phase: Cell::new(Phase::Running),
         promoted: Cell::new(false),
         admission: watch::channel(Admission::NotSent).0,
@@ -312,7 +315,7 @@ impl Run {
             .collect();
         let input = SessionPromptInput {
             session_id: SessionID(self.input.session_id.clone()),
-            id: Some(Some(SessionMessageID(self.message_id.clone()))),
+            id: Some(Some(SessionMessageID(self.input.message_id.clone()))),
             text,
             files: Some(files),
             delivery: Some(Some(SessionInboxDelivery::Steer)),
@@ -336,7 +339,7 @@ impl Run {
         if !self.promoted.get() {
             let input = SessionInboxCancelInput {
                 session_id: session.clone(),
-                inbox_id: SessionMessageID(self.message_id.clone()),
+                inbox_id: SessionMessageID(self.input.message_id.clone()),
             };
             let _ = client.session_inbox_cancel(&input).await;
         }
@@ -428,7 +431,7 @@ impl Run {
             if session != self.input.session_id {
                 continue;
             }
-            if kind == "session.inbox.delivered" && text(&data["inboxID"]) == self.message_id {
+            if kind == "session.inbox.delivered" && text(&data["inboxID"]) == self.input.message_id {
                 self.promoted.set(true);
             }
             if let Some(terminal) = terminal {
@@ -690,7 +693,7 @@ impl Run {
                 .await
                 .map_err(|error| error.error_message())?;
             for message in array(&page["data"]) {
-                if text(&message["id"]) == self.message_id {
+                if text(&message["id"]) == self.input.message_id {
                     messages.reverse();
                     return Ok((true, messages));
                 }
@@ -1304,6 +1307,7 @@ mod tests {
             input: Input {
                 client,
                 session_id: session_id.clone(),
+                message_id: "msg_1".into(),
                 directory: "/project".into(),
                 message: String::new(),
                 files: Vec::new(),
@@ -1316,7 +1320,6 @@ mod tests {
                 signal,
                 exit: Rc::new(Cell::new(0)),
             },
-            message_id: "msg_1".into(),
             phase: Cell::new(Phase::Running),
             promoted: Cell::new(false),
             admission: watch::channel(Admission::NotSent).0,
@@ -1382,6 +1385,7 @@ mod tests {
             input: Input {
                 client,
                 session_id: session_id.to_owned(),
+                message_id: message_id.to_owned(),
                 directory: "/project".into(),
                 message: String::new(),
                 files: Vec::new(),
@@ -1394,7 +1398,6 @@ mod tests {
                 signal,
                 exit: Rc::new(Cell::new(0)),
             },
-            message_id: message_id.to_owned(),
             phase: Cell::new(Phase::Running),
             promoted: Cell::new(false),
             admission: watch::channel(admission).0,
