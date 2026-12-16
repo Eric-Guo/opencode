@@ -711,12 +711,15 @@ fn export_saves_markdown_or_sanitized_json_and_shows_the_path() {
     kit.app.press("space");
     kit.wait_for("‹ temp ›");
     kit.app.press("return");
+    // Long temporary paths wrap across rows. Keep the transcript out of the joined dialog text.
+    kit.only_dialog();
     let screen = kit.wait_for("Session exported");
     let temp = opencode_local::paths::temp();
     assert!(take_export(".md", "ses_export_tmp").is_none());
     let markdown = take_export_in(&temp, ".md", "ses_export_tmp").expect("the export in the temporary directory");
     assert!(markdown.starts_with("# Fix the parser\n"), "{markdown}");
-    assert!(screen.contains(&format!("Saved to {}", temp.join("session-").display())), "{screen}");
+    let dialog: String = screen.lines().map(str::trim).collect();
+    assert!(dialog.contains(&format!("Saved to {}", temp.join("session-").display())), "{screen}");
 }
 
 /// The fixtures are the `new-designs` dialogs, the only design the Rust TUI draws.
