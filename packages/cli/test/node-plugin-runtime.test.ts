@@ -7,6 +7,7 @@ import { nodeTarget } from "../src/node/target"
 import { isolatedEnv } from "./fixture/environment"
 import { tmpdir } from "./fixture/tmpdir"
 
+// Bundling and minifying hundreds of Effect and Zod entrypoints can exceed 30s on shared CI runners.
 test("Node plugins share the host Effect and Zod modules across public entrypoints", async () => {
   await using temporary = await tmpdir()
   const plugin = path.join(temporary.path, "plugin")
@@ -78,7 +79,7 @@ assert.equal(await host.Effect.runPromise(plugin.Schema.decodeUnknownEffect(host
   const error = await new Response(child.stderr).text()
 
   expect(await child.exited, error).toBe(0)
-})
+}, 90_000)
 
 test("relocated Node CLI chunks evaluate optional modules only when requested", async () => {
   await using temporary = await tmpdir()
