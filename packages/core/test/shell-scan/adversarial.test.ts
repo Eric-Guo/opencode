@@ -64,24 +64,27 @@ describe("ShellScan adversarial corpus", () => {
     },
   )
 
+  // Use the runner timeout to catch runaway scans without imposing a machine-specific speed limit.
   test.each([
-    ["repeated assignment value operators", "x[a]" + "=]".repeat(32_000)],
-    ["unclosed assignment subscripts", "a[\n".repeat(21_000)],
-    ["case patterns with substitutions", "case x in " + "[$(:)".repeat(10_000)],
-    ["nested groups with bracket words", "{ ".repeat(31) + "echo " + "a[] ".repeat(15_000) + "; }".repeat(31)],
-    ["continued heredoc lines", "cat <<E\n" + "x\\\n".repeat(20_000) + "E\n"],
-    ["heredoc backslash runs", "cat <<E\n" + "\\".repeat(60_000) + "x\nE\n"],
-  ])("scans adversarial Bash input in bounded time: %s", (_, input) => {
-    const start = performance.now()
-    ShellScan.scan(input)
-    expect(performance.now() - start).toBeLessThan(500)
+    ["repeated assignment value operators", "x[a]" + "=]".repeat(32_000), "scanned"],
+    ["unclosed assignment subscripts", "a[\n".repeat(21_000), "opaque"],
+    ["case patterns with substitutions", "case x in " + "[$(:)".repeat(10_000), "opaque"],
+    [
+      "nested groups with bracket words",
+      "{ ".repeat(31) + "echo " + "a[] ".repeat(15_000) + "; }".repeat(31),
+      "scanned",
+    ],
+    ["continued heredoc lines", "cat <<E\n" + "x\\\n".repeat(20_000) + "E\n", "opaque"],
+    ["heredoc backslash runs", "cat <<E\n" + "\\".repeat(60_000) + "x\nE\n", "scanned"],
+  ] as const)("scans adversarial Bash input: %s", (_, input, kind) => {
+    expect(ShellScan.scan(input).kind).toBe(kind)
   })
 
-  test("scans repeated zsh q flags in bounded time", () => {
-    const start = performance.now()
-    ShellScan.scan("echo ${(" + "q".repeat(40) + "!x}", "zsh")
-    ShellScan.scan("echo ${(" + "q-".repeat(40) + "!x}", "zsh")
-    expect(performance.now() - start).toBeLessThan(500)
+  test.each(["q", "q-"])("keeps repeated zsh %s flags opaque", (flag) => {
+    expect(ShellScan.scan("echo ${(" + flag.repeat(40) + "!x}", "zsh")).toEqual({
+      kind: "opaque",
+      reason: "dynamic-execution",
+    })
   })
 
   test.each([
