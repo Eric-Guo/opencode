@@ -2347,6 +2347,7 @@ async function twoServers(
 }
 
 test("loads a tab's transcript while the pointer rests on it, and not when it passes over", async ({ page }) => {
+  await page.clock.install()
   const requested: string[] = []
   page.on("request", (request) => {
     const id = new URL(request.url()).pathname.match(/^\/api\/session\/([^/]+)\/message$/)?.[1]
@@ -2373,11 +2374,11 @@ test("loads a tab's transcript while the pointer rests on it, and not when it pa
   const message = (id: string) => page.locator(`[data-timeline-virtual-content] [data-message-id="msg_${id}"]`)
   await expect(message(a.id)).toBeVisible()
 
-  // Raw moves keep the pass well under the dwell, which hover() actionability checks can exceed on slow runners.
-  const [passed, rest] = await Promise.all([tab(c.id).boundingBox(), tab(a.id).boundingBox()])
-
-  await page.mouse.move(passed!.x + passed!.width / 2, passed!.y + passed!.height / 2)
-  await page.mouse.move(rest!.x + rest!.width / 2, rest!.y + rest!.height / 2)
+  // Keep the pass shorter than the prefetch dwell even when the runner stalls between pointer events.
+  await holdClock(page)
+  await tab(c.id).hover()
+  await tab(a.id).hover()
+  await page.clock.resume()
   await tab(b.id).hover()
   await expect.poll(() => requested.includes(b.id)).toBe(true)
   // A dwell started by the pass would have fired before the one on the rested tab.
