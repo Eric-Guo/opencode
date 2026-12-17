@@ -206,7 +206,15 @@ const toolCall = (tool: SessionMessage.AssistantTool, native: NativeMetadata | u
 
 const completedResult = (content: SessionMessage.ToolStateCompleted["content"], jsonResult: boolean) => {
   const single = content.length === 1 ? content[0] : undefined
-  if (single?.type !== "text") return { type: "content" as const, value: content }
+  if (single?.type !== "text") {
+    // Keep the HTML attachment in session history for the UI. Chat models reject it as inline media.
+    const value = content.map((part) =>
+      part.type === "file" && Mime.essence(part.mime) === "text/html"
+        ? { type: "text" as const, text: `Attached file: ${part.name ?? "document"} (text/html)` }
+        : part,
+    )
+    return { type: "content" as const, value }
+  }
   if (jsonResult) {
     const parsed = decodeToolInput(single.text)
     if (Option.isSome(parsed)) return { type: "json" as const, value: parsed.value }
