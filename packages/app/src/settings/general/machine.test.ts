@@ -27,6 +27,26 @@ const loaded: Event[] = [
 ]
 
 describe("optimistic setting machine", () => {
+  test("a refresh supersedes a stale read and waits for queued writes to settle", () => {
+    const fresh = replay([{ type: "source.synced", source: "server-a" }, { type: "refresh.requested" }])
+    expect(fresh.effects).toEqual([{ type: "load", attempt: 2, source: "server-a" }])
+    expect(replay([loaded[1]], fresh.state).state).toBe(fresh.state)
+
+    const saving = replay([
+      ...loaded,
+      { type: "write.requested", value: "bash" },
+      { type: "write.requested", value: "fish" },
+      { type: "refresh.requested" },
+    ])
+
+    expect(saving.effects).toEqual([])
+    const next = replay([{ type: "write.succeeded", attempt: 2 }], saving.state)
+    expect(next.effects).toEqual([{ type: "write", attempt: 3, source: "server-a", value: "fish", timeoutMs: 15_000 }])
+    const saved = replay([{ type: "write.succeeded", attempt: 3 }], next.state)
+    expect(saved.effects).toEqual([{ type: "load", attempt: 4, source: "server-a" }])
+    expect(selectSettingValue(saved.state)).toBe("fish")
+  })
+
   test("a failed first write does not roll back over the newer choice, which goes next", () => {
     const queued = replay([
       ...loaded,
