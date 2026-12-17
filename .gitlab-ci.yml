@@ -182,15 +182,16 @@ unit:
     - runuser -u pwuser -- bun turbo test --filter=@opencode/desktop-tab -- --timeout=30000
     - runuser -u pwuser -- bun turbo test --concurrency=2 --filter='!@opencode/sdk' --filter='!@opencode/desktop-tab'
 
-unit-cli-rs:
+.unit-rs:
   extends: .test
-  # A cold Rust build and workspace tests can leave too little of the default hour for the parity suites.
+  # Leave room for a cold Rust build and the parity suites on the Shanghai runner.
   timeout: 5400 seconds
   variables:
     OPENCODE_RS_REQUIRE_TS: "1"
     # Limit contention between timing-sensitive TUI and file watcher tests.
     RUST_TEST_THREADS: "2"
-  script:
+  before_script:
+    - !reference [.ci, before_script]
     # Plugin approval files must not be writable by other users, even on runners with umask 0000.
     - umask 022
     - !reference [.rust, script]
@@ -198,13 +199,23 @@ unit-cli-rs:
     - bun run --cwd packages/cli build --single --skip-install --skip-web-ui --skip-ripgrep
     - export PATH="$CI_PROJECT_DIR/packages/cli/dist/cli-linux-$(node -p process.arch)/bin:$PATH"
     - cd packages/cli-rs
-    - bun run cargo test --locked --workspace --no-fail-fast
+
+unit-cli-rs:
+  extends: .unit-rs
+  script:
+    - bun run cargo test --locked --workspace --exclude opencode-tui --exclude opencode-tui-ui --no-fail-fast
     - PARITY_REPORT_DIR="$CI_PROJECT_DIR/reports/cli-rs" bun run parity:phase1
   artifacts:
     when: always
     expire_in: 7 days
     paths:
       - reports/cli-rs/
+
+unit-tui-rs:
+  extends: .unit-rs
+  script:
+    - bun run cargo test --locked -p opencode-tui -p opencode-tui-ui --no-fail-fast
+    - bun run parity:machines
 
 packages:
   extends: .test
