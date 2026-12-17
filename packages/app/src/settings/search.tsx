@@ -289,6 +289,7 @@ export function createSettingsSearchCatalog() {
       mobile: mobile(),
       classicQuestions: !settings.general.questionComposer(),
       modelRoles: settings.general.modelRoles(),
+      transcription: surface.transcription()?.available(),
       envSecrets: envSecrets(),
       translate: language.t,
       plugins: surface.plugins.items(),

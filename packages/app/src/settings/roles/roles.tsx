@@ -1,6 +1,7 @@
 import { Button } from "@opencode/ui/button"
 import { useDialog } from "@opencode/ui/context/dialog"
 import { Icon } from "@opencode/ui/icon"
+import { Select } from "@opencode/ui/select"
 import { Slash } from "@opencode/ui/slash"
 import { type Component, createMemo, For, type JSX, Show } from "solid-js"
 
@@ -11,6 +12,7 @@ import { useServer } from "@/runtime/server/current"
 import { SettingsList } from "@/settings/list"
 import { SettingsRow } from "@/settings/row"
 import { SettingsServerDataScope } from "@/settings/server-scope"
+import { useSettingsSurface } from "@/settings/surface"
 import { LocationProvider } from "@/workspaces/location"
 import {
   createAgentModelSelection,
@@ -126,25 +128,86 @@ function RoleModelRow(rowProps: {
   )
 }
 
-/** Fallback title generation row shown on Settings → Models while the Model roles experiment is off. */
-export const TitleModelPreference: Component<{ directory?: string }> = (props) => {
+function BackgroundModelRows(props: {
+  directory?: string
+  agentModels: ReturnType<typeof createAgentModelsController>
+}) {
   const language = useLanguage()
+  const surface = useSettingsSurface()
+
+  const transcription = () => {
+    const setting = surface.transcription()
+
+    return setting?.available() ? setting : undefined
+  }
+
+  return (
+    <>
+      <RoleModelRow
+        directory={props.directory}
+        agentID="title"
+        agentModels={props.agentModels}
+        title={language.t("settings.models.titleModel.title")}
+        description={language.t("settings.models.titleModel.description")}
+        defaultLabel={language.t("settings.models.titleModel.automatic")}
+        action="settings-title-model"
+        selectLabel={language.t("settings.models.titleModel.title")}
+        resetLabel={language.t("settings.models.titleModel.resetLabel")}
+      />
+      <Show when={transcription()} keyed>
+        {(setting) => {
+          const options = createMemo(() => [{ id: "", provider: "" }, ...setting.options().models])
+          const label = (model: { id: string }) => model.id || language.t("settings.models.transcription.automatic")
+
+          return (
+            <SettingsRow
+              title={language.t("settings.models.transcription.title")}
+              description={language.t("settings.models.transcription.description")}
+            >
+              <div class="settings-roles-control" data-focus-scope>
+                <Show when={setting.current()}>
+                  <Button
+                    size="normal"
+                    variant="ghost-muted"
+                    aria-label={language.t("settings.models.transcription.resetLabel")}
+                    onClick={() => setting.select("")}
+                  >
+                    {language.t("common.reset")}
+                  </Button>
+                </Show>
+                <Select
+                  data-action="settings-transcription-model"
+                  aria-label={language.t("settings.models.transcription.title")}
+                  options={options()}
+                  current={options().find((option) => option.id === setting.current())}
+                  value={(option) => option.id || "automatic"}
+                  label={label}
+                  groupBy={(option) => option.provider}
+                  onSelect={(option) => option && setting.select(option.id)}
+                >
+                  {(option) =>
+                    option.id === setting.options().defaultModel
+                      ? language.t("settings.models.transcription.default", { model: option.id })
+                      : label(option)
+                  }
+                </Select>
+              </div>
+            </SettingsRow>
+          )
+        }}
+      </Show>
+    </>
+  )
+}
+
+/** Shown on Models while the Model roles experiment is off. */
+export const BackgroundModelPreferences: Component<{ directory?: string }> = (props) => {
   const agentModels = createAgentModelsController()
 
   return (
     <section class="settings-section settings-models-preferences">
       <SettingsList>
-        <RoleModelRow
-          directory={props.directory}
-          agentID="title"
-          agentModels={agentModels}
-          title={language.t("settings.models.titleModel.title")}
-          description={language.t("settings.models.titleModel.description")}
-          defaultLabel={language.t("settings.models.titleModel.automatic")}
-          action="settings-title-model"
-          selectLabel={language.t("settings.models.titleModel.title")}
-          resetLabel={language.t("settings.models.titleModel.resetLabel")}
-        />
+        <BackgroundModelRows directory={props.directory} agentModels={agentModels} />
       </SettingsList>
     </section>
   )
@@ -218,17 +281,7 @@ export const SettingsRoles: Component<{
         <section class="settings-section">
           <h3 class="settings-section-title">{language.t("settings.roles.section.background")}</h3>
           <SettingsList>
-            <RoleModelRow
-              directory={props.directory}
-              agentID="title"
-              agentModels={agentModels}
-              title={language.t("settings.models.titleModel.title")}
-              description={language.t("settings.models.titleModel.description")}
-              defaultLabel={language.t("settings.models.titleModel.automatic")}
-              action="settings-title-model"
-              selectLabel={language.t("settings.models.titleModel.title")}
-              resetLabel={language.t("settings.models.titleModel.resetLabel")}
-            />
+            <BackgroundModelRows directory={props.directory} agentModels={agentModels} />
           </SettingsList>
         </section>
       </div>
