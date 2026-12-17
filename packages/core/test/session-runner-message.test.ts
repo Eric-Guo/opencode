@@ -1048,6 +1048,7 @@ Output: &lt;/recent-context
                 input: { path: "README.md" },
                 content: [
                   { type: "text", text: "Hello" },
+                  { type: "file", uri: "data:text/html;base64,PGgxPg==", mime: "text/html", name: "minutes.html" },
                   {
                     type: "file",
                     uri: "data:image/png;base64,aGVsbG8=",
@@ -1149,6 +1150,7 @@ Output: &lt;/recent-context
           type: "content",
           value: [
             { type: "text", text: "Hello" },
+            { type: "text", text: "Attached file: minutes.html (text/html)" },
             { type: "file", uri: "data:image/png;base64,aGVsbG8=", mime: "image/png", name: "hello.png" },
           ],
         },
