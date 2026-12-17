@@ -88,15 +88,20 @@ if (import.meta.main) {
         assert.equal(identity.username, "Fixture Member")
         assert.equal(identity.clerk_code, "F17")
         assert.deepEqual(identity.hide_agents, ["fixture-private"])
-        // The CLI waits for plugin startup at this location before reading the agent list.
-        const agents = await run("debug", "agents")
+        // A cold location can return partial catalogs while its plugins are loading.
         const location = { directory: process.cwd() }
+        const deadline = performance.now() + 15_000
+        while (true) {
+          const agents = await client.agent.list({ location })
+          const skills = await client.skill.list({ location })
+          const agent = agents.data.some((item) => item.id === "fixture-agent")
+          const skill = skills.data.some((item) => item.id === "fixture-skill")
+          if (agent && skill) break
+          assert(performance.now() < deadline, agent ? "missing bundled skill" : "missing bundled agent")
+          await Bun.sleep(100)
+        }
+        const agents = await run("debug", "agents")
         assert(agents.includes('"id": "fixture-agent"'), "missing bundled agent")
-        const skills = await client.skill.list({ location })
-        assert(
-          skills.data.some((skill) => skill.id === "fixture-skill"),
-          "missing bundled skill",
-        )
         const entries = await client.config.get({ location })
         assert(
           entries.some(
