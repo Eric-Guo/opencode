@@ -32,7 +32,7 @@ import {
   type ModelsRevealEvent,
 } from "./machine"
 import { createModelPaint, modelPaintKey } from "@/providers/models/paint"
-import { TitleModelPreference } from "@/settings/roles/roles"
+import { BackgroundModelPreferences } from "@/settings/roles/roles"
 
 import "@/settings/settings.css"
 
@@ -45,7 +45,7 @@ export const ModelProvidersSchema = Schema.Struct({
 export const SettingsModels: Component<{
   active?: boolean
   directory?: string
-  showTitleModel?: boolean
+  showBackgroundModels?: boolean
   /** A provider to reveal, picked on the Providers page. */
   provider?: string
   /** The reveal of `provider` ended: it was shown, gave up, or the user moved on. */
@@ -233,8 +233,8 @@ export const SettingsModels: Component<{
         class="settings-tab-body settings-models"
         data-model-paint={paint.painting() ? "painting" : ""}
       >
-        <Show when={props.showTitleModel}>
-          <TitleModelPreference directory={props.directory} />
+        <Show when={props.showBackgroundModels}>
+          <BackgroundModelPreferences directory={props.directory} />
         </Show>
         <Show
           when={!list.grouped.loading}

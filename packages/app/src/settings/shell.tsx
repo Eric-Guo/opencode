@@ -362,7 +362,7 @@ function RootSettings() {
               <SettingsModels
                 active={surface.view().tab === "models"}
                 directory={activeDirectory()}
-                showTitleModel={!settings.general.modelRoles()}
+                showBackgroundModels={!settings.general.modelRoles()}
                 provider={state.modelProvider}
                 headerAction={<SettingsServerSwitcher />}
                 onConsumeTarget={() => setState("modelProvider", undefined)}
