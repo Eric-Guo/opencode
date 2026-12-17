@@ -2,15 +2,14 @@ import { expect } from "bun:test"
 import fs from "node:fs/promises"
 import { createServer } from "node:http"
 import path from "node:path"
-import { Agent } from "@opencode/schema/agent"
-import { Integration } from "@opencode/schema/integration"
 import { ServerInfo } from "@opencode/protocol/groups/server"
-import { Effect, Schedule, Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { Session } from "@opencode/schema/session"
 import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { CallbackBindRetryDelay } from "@opencode/core/plugin/provider/openai"
 import { ServerFetch } from "../src/fetch"
+import { pluginsLoaded } from "./fixture/routes"
 
 const options = {
   app: { version: "test-version" },
@@ -138,8 +137,6 @@ it.live("manages a session whose directory was deleted", () =>
   }),
 )
 
-type Handler = (request: Request) => Promise<Response>
-
 function occupy(port: number, cancel = false) {
   return Effect.gen(function* () {
     const requests: string[] = []
@@ -180,39 +177,20 @@ function occupy(port: number, cancel = false) {
   })
 }
 
-// A server without its own config directory reads the developer's global config, whose remote MCP servers would
-// reach the network.
-const isolated = Effect.gen(function* () {
-  const config = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-openai-oauth-")))
-  return yield* ServerFetch.make({ ...options, config: { ...options.config, directory: config.path } }).pipe(
-    Effect.provideService(CallbackBindRetryDelay, 0),
-  )
-})
-
-const connectOpenAI = (handler: Handler) =>
+const connectOpenAI = () =>
   Effect.gen(function* () {
-    // Catalog endpoints no longer wait for plugin initialization.
-    yield* Effect.gen(function* () {
-      const response = yield* Effect.promise(() => handler(new Request("http://opencode.local/api/integration")))
-      expect(response.status).toBe(200)
-      const body = Schema.decodeUnknownSync(Schema.Struct({ data: Schema.Array(Integration.Info) }))(
-        yield* Effect.promise(() => response.json()),
-      )
-      return body.data.some(
-        (integration) =>
-          integration.id === "openai" &&
-          integration.methods.some((method) => method.type === "oauth" && method.id === "chatgpt-browser"),
-      )
-    }).pipe(
-      Effect.filterOrFail((ready) => ready),
-      Effect.retry(Schedule.spaced("10 millis")),
-      Effect.timeout("2 seconds"),
-    )
+    // An isolated config keeps the developer's remote MCP servers out of the fixture.
+    const config = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-openai-oauth-")))
+    const { handler, context } = yield* ServerFetch.makeWithContext({
+      ...options,
+      config: { ...options.config, directory: config.path },
+    }).pipe(Effect.provideService(CallbackBindRetryDelay, 0))
+    yield* pluginsLoaded(context, config.path)
     return yield* Effect.promise(() =>
       handler(
         new Request("http://opencode.local/api/integration/openai/connect/oauth", {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { "content-type": "application/json", "x-opencode-directory": encodeURIComponent(config.path) },
           body: JSON.stringify({ methodID: "chatgpt-browser" }),
         }),
       ),
@@ -459,8 +437,7 @@ it.live("returns 404 when a previously readable file is deleted", () =>
 it.live("cancels a stale OpenAI OAuth callback server before falling back", () =>
   Effect.gen(function* () {
     const requests = yield* occupy(1455, true)
-    const handler = yield* isolated
-    const response = yield* connectOpenAI(handler)
+    const response = yield* connectOpenAI()
 
     expect(response.status).toBe(200)
     expect(requests).toContain("/cancel")
@@ -472,8 +449,7 @@ it.live("cancels a stale OpenAI OAuth callback server before falling back", () =
 it.live("falls back to port 1457 when OpenAI OAuth port 1455 remains busy", () =>
   Effect.gen(function* () {
     const requests = yield* occupy(1455)
-    const handler = yield* isolated
-    const response = yield* connectOpenAI(handler)
+    const response = yield* connectOpenAI()
 
     expect(response.status).toBe(200)
     expect(requests).toContain("/cancel")
@@ -486,8 +462,7 @@ it.live("explains how to recover when both OpenAI OAuth callback ports are busy"
   Effect.gen(function* () {
     yield* occupy(1455)
     yield* occupy(1457)
-    const handler = yield* isolated
-    const response = yield* connectOpenAI(handler)
+    const response = yield* connectOpenAI()
 
     expect(response.status).toBe(400)
     expect(yield* Effect.promise(() => response.json())).toEqual({
@@ -549,7 +524,7 @@ it.live("serves the session view operation and missing-session error", () =>
 it.live("routes pending requests through the Session's instance", () =>
   Effect.gen(function* () {
     const config = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-pending-read-")))
-    const handler = yield* ServerFetch.make({
+    const { handler, context } = yield* ServerFetch.makeWithContext({
       ...options,
       config: {
         directory: config.path,
@@ -645,22 +620,7 @@ it.live("routes pending requests through the Session's instance", () =>
     expect(yield* Effect.promise(() => globalForms.json())).toMatchObject({ data: [{ title: "Global form" }] })
 
     // Agent permission policy is installed by plugin activation.
-    yield* Effect.gen(function* () {
-      const response = yield* Effect.promise(() => handler(new Request("http://opencode.local/api/agent")))
-      expect(response.status).toBe(200)
-      const body = Schema.decodeUnknownSync(Schema.Struct({ data: Schema.Array(Agent.Info) }))(
-        yield* Effect.promise(() => response.json()),
-      )
-      return body.data.some(
-        (agent) =>
-          agent.id === "build" &&
-          agent.permissions.some((rule) => rule.action === "shell" && rule.resource === "*" && rule.effect === "ask"),
-      )
-    }).pipe(
-      Effect.filterOrFail((ready) => ready),
-      Effect.retry(Schedule.spaced("10 millis")),
-      Effect.timeout("2 seconds"),
-    )
+    yield* pluginsLoaded(context, process.cwd())
     const createdPermission = yield* Effect.promise(() =>
       handler(
         new Request(`http://opencode.local/api/session/${created.data.id}/permission`, {
