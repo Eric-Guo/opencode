@@ -95,6 +95,7 @@ export function createOptimisticSetting<T, M, S>(options: {
   return {
     value: () => selectSettingValue(state()),
     meta: () => selectSettingMeta(state()),
+    refresh: () => dispatch({ type: "refresh.requested" }),
     select: (value: T) => dispatch({ type: "write.requested", value }),
   }
 }

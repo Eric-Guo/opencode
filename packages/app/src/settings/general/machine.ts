@@ -31,13 +31,14 @@ export type OptimisticSettingState<T, M, S> =
       readonly confirmed: T
       readonly active: T
       readonly queued: { readonly value: T } | undefined
-      /** An earlier write in this run timed out and may still land, so the source is read again when the run ends. */
+      /** A refresh or timeout requires reading the source again when the queue settles. */
       readonly reread: boolean
     }
 
 export type OptimisticSettingEvent<T, M, S> =
   /** `undefined` while no source can take the setting. */
   | { readonly type: "source.synced"; readonly source: S | undefined }
+  | { readonly type: "refresh.requested" }
   | { readonly type: "load.succeeded"; readonly attempt: number; readonly value: T; readonly meta: M }
   | { readonly type: "load.failed"; readonly attempt: number }
   | { readonly type: "write.requested"; readonly value: T }
@@ -66,6 +67,15 @@ export function transitionOptimisticSetting<T, M, S>(
   event: OptimisticSettingEvent<T, M, S>,
 ): OptimisticSettingTransition<T, M, S> {
   if (event.type === "source.synced") return synced(state, event.source)
+
+  if (event.type === "refresh.requested") {
+    if (state.status === "disabled") return { state, effects: [] }
+
+    // A plugin update or reconnect must not discard a queued choice.
+    if (state.status === "writing") return { state: state.reread ? state : { ...state, reread: true }, effects: [] }
+
+    return reload(state)
+  }
 
   if (event.type === "write.requested") return requested(state, event.value)
 
@@ -185,7 +195,7 @@ function failed<T, M, S>(state: Writing<T, M, S>, failure: SettingWriteFailure):
   return settled(state, state.confirmed, reread, state.queued ? [] : [{ type: "notify.error", failure }])
 }
 
-// Back to idle on `value`, reading the source again when a timed-out write may still land and show what it kept.
+// Return to idle on `value` before any deferred refresh.
 function settled<T, M, S>(
   state: Writing<T, M, S>,
   value: T,
@@ -202,10 +212,18 @@ function settled<T, M, S>(
   }
 
   if (!reread) return { state: idle, effects }
+
+  return reload(idle, effects)
+}
+
+function reload<T, M, S>(
+  state: Extract<OptimisticSettingState<T, M, S>, { status: "idle" }>,
+  effects: OptimisticSettingEffect<T, S>[] = [],
+): OptimisticSettingTransition<T, M, S> {
   const attempt = state.issued + 1
 
   return {
-    state: { ...idle, issued: attempt, load: { attempt, metaOnly: false } },
+    state: { ...state, issued: attempt, load: { attempt, metaOnly: false } },
     effects: [...effects, { type: "load", attempt, source: state.source }],
   }
 }
