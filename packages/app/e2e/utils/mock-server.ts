@@ -190,6 +190,7 @@ export interface MockServerConfig {
   // Runs on DELETE .../connect/oauth/:attemptID, which closes an OAuth attempt the dialog left.
   onIntegrationOAuthCancel?: (attemptID: string) => void
   plugins?: Resolvable<unknown[]>
+  transcription?: { model: string | null; inactive?: boolean; failWrite?: boolean }
   skills?: Resolvable<unknown[]>
   // Replaces the `/api/worktree` inventory, which defaults to the directory plus project sandboxes.
   worktrees?: Resolvable<unknown[]>
@@ -1006,7 +1007,21 @@ function mockHandlers(
             }
           }),
         skill: () => Effect.sync(() => ({ location: location(config), data: resolve(config.skills ?? []) })),
-        plugin: () => Effect.sync(() => ({ location: location(config), data: resolve(config.plugins ?? []) })),
+        plugin: () =>
+          Effect.sync(() => {
+            const data = resolve(config.plugins ?? [])
+
+            if (!config.transcription || config.transcription.inactive) return { location: location(config), data }
+
+            const plugin = {
+              id: "thape-tools",
+              source: { type: "local", path: "/plugins/thape-tools.ts" },
+              state: { status: "active" },
+              features: { server: true },
+            }
+
+            return { location: location(config), data: [...data, plugin] }
+          }),
         mcp: (ctx) =>
           Effect.sync(() => {
             const directory = requestDirectory(config, ctx.request)
@@ -1386,15 +1401,39 @@ function mockHandlers(
             cursor: { next: offset + limit < ordered.length ? String(offset + limit) : undefined },
           })
         },
-        // The goal plugin's pill reads each routed session's goal; no scenario sets one.
-        rpcCall: (ctx) =>
-          ctx.params.rpcID === "opencode.goal" && ctx.params.method === "get"
-            ? Effect.succeed({ output: null })
-            : Effect.fail(
-                new MockUnsupported({
-                  message: `The mock server has no ${ctx.params.rpcID}.${ctx.params.method} RPC`,
-                }),
-              ),
+        rpcCall: (ctx) => {
+          if (ctx.params.rpcID === "opencode.goal" && ctx.params.method === "get") return Effect.succeed({ output: null })
+
+          const preference = config.transcription
+
+          if (ctx.params.rpcID === "thape.transcription" && preference && !preference.inactive) {
+            const defaultModel = "XingChenAGI/XingChenASR-Diarize-V3.0"
+
+            const models = [
+              { id: defaultModel, provider: "SiliconFlow" },
+              { id: "whisper-large-v3-turbo", provider: "OpenCode Zen" },
+            ]
+
+            if (ctx.params.method === "get")
+              return Effect.succeed({ output: { models, defaultModel, model: preference.model } })
+
+            if (ctx.params.method === "set") {
+              if (preference.failWrite) return Effect.fail(new MockUnsupported({ message: "Transcription save failed" }))
+
+              const payload = Schema.decodeUnknownSync(
+                Schema.Struct({ input: Schema.Struct({ model: Schema.NullOr(Schema.String) }) }),
+              )(ctx.payload)
+
+              preference.model = payload.input.model
+
+              return Effect.succeed({ output: null })
+            }
+          }
+
+          return Effect.fail(
+            new MockUnsupported({ message: `The mock server has no ${ctx.params.rpcID}.${ctx.params.method} RPC` }),
+          )
+        },
         sessionActive: () => {
           const status = resolve(config.sessionStatus ?? {})
 

@@ -5,11 +5,14 @@ import { useLayout, type LayoutRoute } from "@/shell/state/layout"
 import { tabHref, tabMatchesRoute, useTabs } from "@/shell/tabs/tabs"
 import { useProjectNavigation } from "@/shell/project-navigation"
 import { useServers } from "@/runtime/server/registry"
+import { useServerCtx } from "@/runtime/server/runtime"
 import { useCommand } from "@/shell/commands/command"
 import { usePlatform } from "@/runtime/platform/platform"
 import { flushPersisted } from "@/runtime/persistence/persist"
 import { createSettingsPages } from "@/runtime/plugin/settings-pages"
 import { useSettingsServers } from "./servers/inventory"
+import { serverPagesConnection } from "./servers/machine"
+import { createTranscriptionSetting } from "./roles/transcription"
 import {
   canReturnToSearchOrigin,
   createSettingsSearchState,
@@ -101,6 +104,16 @@ export const { use: useSettingsSurface, provider: SettingsSurfaceProvider } = cr
         list[0]
       )
     })
+
+    // The row and Settings search share one preference for the selected server while Settings is open.
+    const context = useServerCtx(() => {
+      const selected = open() && server()
+
+      return selected ? serverPagesConnection(selected.availability) : undefined
+    })
+
+    const sdk = createMemo(() => context()?.sdk)
+    const transcription = createMemo(on(sdk, (current) => current && createTranscriptionSetting(current)))
 
     const [searchState, setSearchState] = createSignal(createSettingsSearchState())
     let focus: HTMLElement | undefined
@@ -223,6 +236,7 @@ export const { use: useSettingsSurface, provider: SettingsSurfaceProvider } = cr
       server,
       sourceServer,
       plugins,
+      transcription,
       search: {
         query: () => selectSearchQuery(searchState()),
         active: () => isSearchActive(searchState()),
