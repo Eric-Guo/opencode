@@ -2726,6 +2726,81 @@ test("models: a Console workspace's provider picked on Providers opens its colla
   await expect(settings.getByRole("switch", { name: "Managed Gemini", exact: true })).toBeVisible()
 })
 
+test("models: transcription uses the server preference and follows title generation to Roles", async ({ page }) => {
+  const transcription = { model: null, failWrite: false }
+  const { settings } = await open(page, { transcription })
+  const search = settings.getByRole("combobox", { name: "Search", exact: true })
+  await search.fill("transcription")
+  await settings.getByRole("option", { name: /Transcription model/ }).click()
+  await expect(settings.getByRole("heading", { name: "Models", exact: true })).toBeVisible()
+  const picker = settings.locator('[data-action="settings-transcription-model"]')
+  const reset = settings.getByRole("button", { name: "Reset transcription model" })
+  await expect(picker).toHaveText("Automatic")
+  await expect(reset).toHaveCount(0)
+  await picker.click()
+  const list = page.getByRole("listbox")
+  await expect(list.getByText("SiliconFlow", { exact: true })).toBeVisible()
+  await expect(list.getByText("OpenCode Zen", { exact: true })).toBeVisible()
+  await list.getByRole("option", { name: "whisper-large-v3-turbo" }).click()
+  await expect(picker).toHaveText("whisper-large-v3-turbo")
+  await expect.poll(() => transcription.model).toBe("whisper-large-v3-turbo")
+  await page.reload()
+  await expect(picker).toHaveText("whisper-large-v3-turbo")
+  await settings.getByRole("tab", { name: "Experimental", exact: true }).click()
+  await settings.locator('[data-action="settings-model-roles"] [data-slot="switch-control"]').click()
+  await search.fill("transcription")
+  await settings.getByRole("option", { name: /Transcription model/ }).click()
+  await expect(settings.getByRole("heading", { name: "Roles", exact: true })).toBeVisible()
+  await expect(settings.getByRole("button", { name: /^Title generation model:/ })).toBeVisible()
+  await expect(picker).toHaveText("whisper-large-v3-turbo")
+  transcription.failWrite = true
+  await reset.click()
+  await expect(page.getByText(dict["common.requestFailed"], { exact: true })).toBeVisible()
+  await expect(picker).toHaveText("whisper-large-v3-turbo")
+  transcription.failWrite = false
+  await reset.press("Enter")
+  await expect(picker).toHaveText("Automatic")
+  await expect(reset).toHaveCount(0)
+  await expect.poll(() => transcription.model).toBeNull()
+})
+
+test("models: late transcription plugin activation and server changes update the available picker", async ({ page }) => {
+  const transport = await installSseTransport(page, { server: SERVER })
+  await mockRemoteServer(page, { name: "Build server", directory: "/remote/settings-demo" })
+  const transcription = { model: "XingChenAGI/XingChenASR-Diarize-V3.0", inactive: true }
+
+  const { settings } = await open(page, {
+    transcription,
+    seed: { servers: [{ url: REMOTE_SERVER, name: "Build server" }] },
+  })
+
+  await transport.waitForConnection()
+  await settings.getByRole("tab", { name: "Models", exact: true }).click()
+  const picker = settings.locator('[data-action="settings-transcription-model"]')
+  await expect(settings.getByRole("button", { name: /^Title generation model:/ })).toBeVisible()
+  await expect(picker).toHaveCount(0)
+  transcription.inactive = false
+  await transport.send({
+    id: "evt_thape",
+    created: 1700000001000,
+    type: "plugin.updated",
+    location: { directory },
+    data: {},
+  })
+  await expect(picker).toHaveText(transcription.model)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(picker).toBeInViewport({ ratio: 1 })
+  await expect(settings.getByRole("button", { name: "Reset transcription model" })).toBeInViewport({ ratio: 1 })
+  await picker.click()
+  await expect(page.getByRole("option", { name: /XingChenAGI/ })).toBeInViewport({ ratio: 1 })
+  await page.keyboard.press("Escape")
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await settings.locator('[data-action="settings-server-select"]:visible').click()
+  await page.getByRole("menuitemradio", { name: "Build server", exact: true }).click()
+  await expect(settings.locator('[data-action="settings-server-select"]:visible')).toHaveText("ServerBuild server")
+  await expect(picker).toHaveCount(0)
+})
+
 test("roles: experiment enables Roles page to assign a subagent model with effort and reset it", async ({
   page,
 }) => {
