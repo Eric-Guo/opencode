@@ -533,22 +533,18 @@ fn a_stash_made_while_the_stash_loads_is_kept() {
     let home = opencode_util::temp::TempDir::new().unwrap();
     let state = home.path().join("state");
     ts_stash(&state, "old");
-    // Broken lines keep the load busy past the first frames; it heals them away.
     let file = state.join("prompt-stash.jsonl");
     let mut text = std::fs::read_to_string(&file).unwrap();
-    text.push_str(&"broken\n".repeat(2_000_000));
+    text.push_str("broken\n");
     std::fs::write(&file, text).unwrap();
+    // Hold the initial read until the new entry is queued behind it on the stash worker.
+    let lock =
+        opencode_local::lock::acquire(&state.join("locks"), &file.to_string_lossy(), &Default::default()).unwrap();
     let setup = Setup::with(home, Info::default(), false);
-    assert!(setup.tui.prompt.stash.is_empty(), "the load finished too early for this test");
-    // Without advancing the app: the load finishes on its thread, but the UI has not taken its result.
-    let healed = (0..500).any(|_| {
-        std::thread::sleep(Duration::from_millis(10));
-        std::fs::read_to_string(&file).is_ok_and(|text| text.lines().count() == 1)
-    });
-    assert!(healed);
-    std::thread::sleep(Duration::from_millis(50));
+    assert!(setup.tui.prompt.stash.is_empty());
     let early = json!({ "text": "early", "files": [], "agents": [], "skills": [], "pasted": [] });
     setup.tui.prompt.stash.push(&setup.tui, early, |_| {});
+    lock.release().unwrap();
     let texts = || {
         setup
             .tui
@@ -561,5 +557,6 @@ fn a_stash_made_while_the_stash_loads_is_kept() {
     };
     let merged = setup.app.wait_until(WAIT, || texts() == ["old", "early"]);
     assert!(merged, "the stash is {:?}", texts());
-    setup.wait_stash_file(|file| file.lines().count() == 2 && file.contains("\"early\""));
+    let file = setup.wait_stash_file(|file| file.lines().count() == 2 && file.contains("\"early\""));
+    assert!(file.contains("\"old\"") && !file.contains("broken"), "{file:?}");
 }
