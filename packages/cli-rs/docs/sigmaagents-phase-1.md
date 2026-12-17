@@ -1,13 +1,19 @@
 # SigmaAgents Phase 1 · Rust CLI functional parity
 
-**Assessment on 16 December 2026** · `eric_dev` at `61029a273a9` · [GitLab pipeline 48732](https://git.thape.com.cn/ai/opencode/-/pipelines/48732) passed all 12 jobs.
-
 ## Implementation status
 
-Steps 1–4 passed all 12 jobs in [GitLab pipeline 48767](https://git.thape.com.cn/ai/opencode/-/pipelines/48767) at `754fe1be8ce`. Step 5 uses that green baseline and the same checkout’s TypeScript clients. The TypeScript server, Electron, its CLI selection, packaging and the Rune desktop remain unchanged. Step 6 acceptance is still open.
+**18 December 2026 · Steps 1–4 passed locally** on macOS arm64 with Bun 1.4.5 and the Rust debug build. Both clients came from `eric_dev` at `125653256e3`, after rebasing `520589da5bc` onto `a2a2b290a24`. The [102 upstream commits](https://github.com/anomalyco/opencode/compare/ca6f6699dbb307cf63bb270cde9a5ccea8620dbd...a2a2b290a24a5fd0dc05cc22e905725ad8382e33) include changes to persistent-shell cleanup and Windows port diagnostics.
 
-- Run [the focused comparison](testing.md#sigmaagents-phase-1) from `packages/cli-rs` with `bun run parity:phase1`. It checks 43 CLI cases and three ACP suites in each client pairing, then tests shared workspace ownership and Nexus actions. All four shell completions and the empty-input wizard now have to match.
-- Rust `run` handles live files and history, ACP replays supported files with the assistant message ID, and the TUI renders a label with an optional inline preview. See [local write behavior](../parity/deviations/C10-generated-files.md) and [Low verbosity](../parity/deviations/RM-generated-files.md).
+| Step | Post-rebase verification |
+| --- | --- |
+| 1 · Comparison harness | [Focused comparison](testing.md#sigmaagents-phase-1) passed 43 CLI cases and three ACP suites in each pairing (TS/TS, Rust/Rust and TS/Rust). |
+| 2 · Generated files | All 12 file cases passed in each pairing. Two Rust ACP replay tests and three TUI tests passed, including live/history deduplication and the label fallback when image decoding fails. |
+| 3 · Service and configuration | All eight service tests and the desktop launch test passed with TS required. The focused comparison also covered DB paths, configuration, SSO and serve options. Native Windows port diagnostics remain unverified. |
+| 4 · Message IDs and shared tasks | All four message ID cases passed in each pairing. All nine Rust prompt tests and three shared workspace tests passed, including both settings of `subagent_join`. |
+
+[GitLab pipeline 48806](https://git.thape.com.cn/ai/opencode/-/pipelines/48806) passed `check-cli-rs` (formatting, Clippy and drift). The [unit job](https://git.thape.com.cn/ai/opencode/-/jobs/557018) failed when Patchmark’s GFM differential test exceeded five seconds. [Pipeline 48767](https://git.thape.com.cn/ai/opencode/-/pipelines/48767) at `754fe1be8ce` remains the earlier green baseline for steps 1–4. Step 6 acceptance is still open.
+
+Rust `run` handles live files and history, ACP replays supported files with the assistant message ID, and the TUI renders a label with an optional inline preview. See [local write behavior](../parity/deviations/C10-generated-files.md) and [Low verbosity](../parity/deviations/RM-generated-files.md).
 
 ### Step 3 verification
 
@@ -18,8 +24,8 @@ Steps 1–4 passed all 12 jobs in [GitLab pipeline 48767](https://git.thape.com.
 
 ### Step 4 verification
 
-- [Upstream changes since the rebase](https://github.com/anomalyco/opencode/compare/cbc69dcde0b5ff49b17add06781596ae2dd5f516...b28cbddde4d9a6078b0fde460e7f1f674411d215) left prompt admission and CLI dispatch unchanged. The baseline already includes persistent shell cleanup, the development default for `subagent_join` and cross-session tools. [The lifecycle case](../parity/scenarios/C.10/message-id-jobs.cli.ts) waits for a finite job, cancels the new persistent shell and leaves the existing shell alone.
-- [Location reload handling](https://github.com/anomalyco/opencode/pull/71748) remains upstream. When adopting it, check that already allowed tools continue through reload and that cancelling a pending permission on reload remains distinct from explicit task cancellation.
+- [Persistent-shell cleanup](https://github.com/anomalyco/opencode/pull/71528) now sends `quiet=true` in both clients. The [lifecycle case](../parity/scenarios/C.10/message-id-jobs.cli.ts) waits for a finite job, cancels the new persistent shell and leaves the existing shell alone. [Rust prompt tests](../crates/cli/src/run/prompt.rs) check the query and empty request body on normal exit and abort, including descendant shells.
+- [Location reload handling](https://github.com/anomalyco/opencode/pull/71748) is included. All 186 tests across [permissions](../../core/test/permission.test.ts), [model requests](../../core/test/session-permission-decline.test.ts) and [session steps](../../core/test/session-step.test.ts) passed. Allowed tools continue through reload. A pending permission cancelled by reload can be retried, while explicit rejection still takes precedence.
 - Ordinary Rust `run` accepts the hidden `--message-id` and uses the same ID for admission, delivery, history and pending cancellation. Tests disable the TS executable for explicit-server runs. A same-session retry retains the first payload, and cross-session reuse fails without another model call.
 - Rust delegates shared `run`, shared `session list` and `task status|result|cancel` to the TS CLI. The owner generates the message ID. [Invalid combinations](../parity/scenarios/D.1/workspace-errors.cli.ts) include caller-supplied message IDs in shared mode.
 - [Workspace tests](../parity/cli/workspace.test.ts) run with `subagent_join` off and on. A detached task survives client exit. Retrying before and after completion yields one task, one session and one model call. Both clients agree on output, session listings and cancellation (exit 130). Changed payloads conflict at the request file or, after its removal, at the durable task (`task_id_conflict`). An indeterminate result prevents automatic resubmission.
@@ -48,6 +54,8 @@ The [57 upstream commits reviewed since Step 4](https://github.com/anomalyco/ope
 | `acp` | TypeScript | Stdio initialization and missing member credentials without a second login |
 
 ## Original assessment
+
+**Assessment on 16 December 2026** · `eric_dev` at `61029a273a9` · [GitLab pipeline 48732](https://git.thape.com.cn/ai/opencode/-/pipelines/48732) passed all 12 jobs.
 
 The measurements and gap analysis below describe the checkout before steps 1–5.
 
@@ -130,6 +138,10 @@ export OPENCODE_RS_BIN="$PWD/target/debug/opencode-native"
 bun run parity:phase1
 bun run parity:cli
 bun run parity:acp
+bun run cargo test --locked -p opencode-cli --bin opencode-native run::prompt
+bun run cargo test --locked -p opencode-acp --test acp replay
+bun run cargo test --locked -p opencode-tui --test all generated_
+(cd ../core && bun test ./test/permission.test.ts ./test/session-permission-decline.test.ts ./test/session-step.test.ts)
 OPENCODE_RS_REQUIRE_TS=1 bun run cargo test --locked -p opencode-cli --test service --test desktop_service
 ```
 
