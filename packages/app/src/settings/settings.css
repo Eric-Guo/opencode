@@ -2383,15 +2383,26 @@
   padding-inline: 8px;
 }
 
-.settings-roles [data-slot="settings-row-control"] {
+:is(.settings-roles, .settings-models-preferences) [data-slot="settings-row-control"] {
   min-width: 0;
   max-width: 100%;
 }
 
 @media (min-width: 640px) {
-  .settings-roles [data-slot="settings-row-control"] {
+  :is(.settings-roles, .settings-models-preferences) [data-slot="settings-row-control"] {
     flex-shrink: 1;
     max-width: 60%;
+  }
+}
+
+@container settings-panel (max-width: 520px) {
+  .settings-models-preferences [data-component="settings-row"] {
+    flex-wrap: wrap;
+  }
+
+  :is(.settings-roles, .settings-models-preferences) [data-slot="settings-row-control"] {
+    width: 100%;
+    max-width: 100%;
   }
 }
 
@@ -2403,6 +2414,19 @@
   gap: 8px;
 }
 
-.settings-roles-control > button {
+.settings-roles-control > button,
+.settings-roles-control > [data-component="select-v2-root"] {
   min-width: 0;
+}
+
+/* Align the inline select with the model picker buttons in the same list. */
+.settings-roles-control [data-component="select-v2"][data-appearance="inline"] {
+  height: 28px;
+  padding-inline: 11px;
+  gap: 6px;
+
+  [data-slot="select-v2-value-text"] {
+    color: var(--v2-text-text-muted);
+    font-weight: var(--font-weight-regular);
+  }
 }
