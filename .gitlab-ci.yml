@@ -188,7 +188,9 @@ unit:
     - runuser -u pwuser -- bun turbo test --filter=@opencode/sdk
     # The extension build tests launch several Bun scripts in sequence and can exceed 5s under load.
     - runuser -u pwuser -- bun turbo test --filter=@opencode/desktop-tab -- --timeout=30000
-    - runuser -u pwuser -- bun turbo test --concurrency=2 --filter='!@opencode/sdk' --filter='!@opencode/desktop-tab'
+    # Nested executor claims and MCP startup can exceed 5s while core tests share the runner.
+    - runuser -u pwuser -- bun turbo test --filter=@opencode/nexus-runtime -- --timeout=30000
+    - runuser -u pwuser -- bun turbo test --concurrency=2 --filter='!@opencode/sdk' --filter='!@opencode/desktop-tab' --filter='!@opencode/nexus-runtime'
 
 .unit-rs:
   extends: .test
