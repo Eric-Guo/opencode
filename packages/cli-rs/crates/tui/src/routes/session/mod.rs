@@ -1,6 +1,7 @@
 //! Session route: transcript, docks, prompts, and sidebar.
 
 pub mod actions;
+mod fallback;
 pub mod find;
 pub mod find_view;
 pub mod form;
@@ -31,6 +32,7 @@ pub struct Session {
     scroll: scroll::Controls,
     find: find_view::Find,
     _actions: actions::Actions,
+    _fallback: Disposer,
     queued: queued::Queued,
     slot: RefCell<opencode_plugin::SlotMount>,
     composer_top: View,
@@ -136,6 +138,7 @@ impl Session {
             }),
         );
         Self {
+            _fallback: fallback::listen(tui, id.clone()),
             id,
             frame,
             sidebar,
