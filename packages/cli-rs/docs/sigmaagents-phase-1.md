@@ -11,7 +11,7 @@
 | 3 · Service and configuration | All eight service tests and the desktop launch test passed with TS required. The focused comparison also covered DB paths, configuration, SSO and serve options. Native Windows port diagnostics remain unverified. |
 | 4 · Message IDs and shared tasks | All four message ID cases passed in each pairing. All nine Rust prompt tests and three shared workspace tests passed, including both settings of `subagent_join`. |
 | 5 · Debug agent, Nexus and CLI parity | **Complete** at `47b93e5b1ee`. All 233 CLI cases, 30 Nexus tests, nine interactive wizard comparisons and seven command tree and output tests passed. Fixture drift was clean. |
-| 6 · Terminal and acceptance | Terminal changes implemented and verified locally. [Acceptance remains open](#step-6-verification) for native Windows and a green GitLab run. |
+| 6 · Terminal and acceptance | Terminal changes implemented and verified locally. [Pipeline 48822](https://git.thape.com.cn/ai/opencode/-/pipelines/48822) passed on Linux. [Native Windows acceptance](#native-windows-acceptance) remains open. |
 
 Rust `run` handles live files and history, ACP replays supported files with the assistant message ID, and the TUI renders a label with an optional inline preview. See [local write behavior](../parity/deviations/C10-generated-files.md) and [Low verbosity](../parity/deviations/RM-generated-files.md).
 
@@ -57,10 +57,19 @@ At `47b93e5b1ee`, the post-rebase run confirmed the CLI, wizard, Nexus and fixtu
 
 ### Step 6 verification
 
-**18 December 2026 · Step 6 on `eric_dev` based on `47b93e5b1ee`.** Keep the current desktop entry point. Two acceptance gates remain open.
+**18 December 2026 · Native Windows verification remains open.** Keep the current desktop entry point.
 
-- **Native Windows.** The desktop contract and all eight service tests passed on macOS arm64 and Linux arm64 with Bun 1.4.5, isolated homes and the TS server from source. Run them on Windows to verify registration, port ownership, reconnect, version handoff and shutdown there. Cross-compilation does not exercise Windows process ownership.
-- **GitLab.** [Pipeline 48812](https://git.thape.com.cn/ai/opencode/-/pipelines/48812) covers the committed baseline only. Its [Rust checks](https://git.thape.com.cn/ai/opencode/-/jobs/557187) passed. The [unit job](https://git.thape.com.cn/ai/opencode/-/jobs/557188) failed in two client tests covering replacement of an incompatible service owner and retention of a startup failure until the deadline. The replacement test now waits for the old owner to exit before releasing the replacement. Both client variants allow two seconds for process startup and failure detection. All 298 client tests passed locally. Four concurrent runs of the three affected cases also passed with fixture startup delayed by 650–750 ms. A green pipeline containing the Step 6 changes is still required.
+All 13 jobs in [pipeline 48822](https://git.thape.com.cn/ai/opencode/-/pipelines/48822) passed on `eric_dev` at `31388486f3a`, including the unit suite that failed in [pipeline 48812](https://git.thape.com.cn/ai/opencode/-/pipelines/48812). The replacement test now waits for the previous owner to exit. Both client variants allow two seconds for startup and failure detection. All runners used Linux, including the Windows packaging job. This pipeline predates the native Windows job.
+
+The desktop contract and all eight service tests previously passed on macOS arm64 and Linux arm64 with the TS server from source. The updated tests passed on macOS arm64 with Bun 1.4.5.
+
+#### Native Windows acceptance
+
+1. Register a native Windows runner for project 436 with the **`windows`** tag and the PowerShell shell executor. Install Git, tar, Node.js, the Bun version in the root `package.json`, MSVC Build Tools with the Windows SDK, and rustup with the [pinned Rust toolchain](../rust-toolchain.toml). The runner needs access to the submodules, the Nexus UI checkout and the OpenTUI release archive.
+2. Set `SIGMA_WINDOWS_CI=1` in GitLab and start a new pipeline. The [`windows-cli-rs` job](../../../.gitlab-ci.yml) is absent until enabled. Once enabled it requires a matching runner and blocks the pipeline on failure.
+3. Verify the [test report](../../../.gitlab/windows-cli-rs.ts) in `reports/windows-cli-rs/`. The job retains logs for seven days, including failed runs. Require eight [service and pairing tests](../crates/cli/tests/service.rs), the [desktop launch, reconnect, handoff and quit test](../crates/cli/tests/desktop_service.rs), and [Windows owner replacement protection](../crates/service/src/stop.rs). A missing pass fails the job even if Cargo exits successfully.
+
+Windows may retain a stale registration after terminating the owner. Verify process identity, exit and port release. Record the passing pipeline, commit and Windows job here before closing Step 6.
 
 #### Terminal behavior
 
