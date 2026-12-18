@@ -19,7 +19,7 @@ mock.module(Bun.resolveSync("@opencode/thape/sso", cli), () => ({
       const allowed = headers.get("authorization") === "Bearer fixture-member"
       await appendFile(
         path.join(process.env.HOME!, "requests"),
-        `${process.argv[2]} ${init.method} ${headers.get("JWT-AUD")} ${allowed}\n`,
+        `${process.pid} ${process.argv[2]} ${init.method} ${headers.get("JWT-AUD")} ${allowed}\n`,
       )
       if (!allowed) return new Response(null, { status: 401 })
       const cipher = createCipheriv("aes-128-ecb", Buffer.from(key), null)
