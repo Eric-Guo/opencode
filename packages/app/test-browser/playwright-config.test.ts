@@ -1,5 +1,8 @@
-import { expect, test } from "bun:test"
+import { expect, setDefaultTimeout, test } from "bun:test"
 import path from "node:path"
+
+// Each case imports Playwright in a fresh Bun process, which can exceed 5s on shared CI runners.
+setDefaultTimeout(30_000)
 
 const cwd = path.resolve(import.meta.dirname, "..")
 
@@ -29,7 +32,6 @@ const modeCases = [
 
 const externalFiles = ["./playwright.config.ts", "./e2e/stability/playwright.config.ts"] as const
 
-// Give each case its own startup budget on CPU-limited runners.
 test.each(modeCases)("Playwright uses $name", async ({ ci, build, built }) => {
   const result = await evalConfig('import config from "./playwright.config.ts"; console.log(JSON.stringify(config))', {
     CI: ci,
