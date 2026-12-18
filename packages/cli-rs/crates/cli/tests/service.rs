@@ -1,39 +1,9 @@
 //! Runs service and pairing commands with an isolated home, channel and fake server binary.
-#![cfg(unix)]
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-use opencode_service::ts_command::write_script;
-
-const SERVICE: &str = r#"
-import { appendFile, rename, writeFile, rm } from "node:fs/promises"
-import { provenance } from "SERVICE_PROVENANCE"
-const [registration, log] = process.argv.slice(2)
-const id = crypto.randomUUID()
-const urls = (process.env.FAKE_URLS ?? "").split(",").filter(Boolean)
-const server = Bun.serve({
-  hostname: "127.0.0.1",
-  port: 0,
-  async fetch(request) {
-    const path = new URL(request.url).pathname
-    await appendFile(log, `${process.pid} ${request.method} ${path}\n`)
-    if (path === "/api/info")
-      return Response.json({ version: "fake", pid: process.pid, urls: [...urls, server.url.origin], paths: { tmp: "/tmp" } })
-    if (path === "/api/experimental/persistent-pty/shutdown") return new Response(null, { status: 204 })
-    if (path === "/api/pair") return Response.json({ code: "CODE7", expires_in: 300 })
-    if (path === "/api/config") return Response.json([])
-    return new Response(null, { status: 404 })
-  },
-})
-process.on("SIGTERM", async () => {
-  await appendFile(log, `${process.pid} SIGTERM\n`)
-  if ((await Bun.file(registration).json().catch(() => undefined))?.id === id) await rm(registration)
-  process.exit(0)
-})
-await writeFile(registration + ".tmp", JSON.stringify({ id, version: "fake", url: server.url.origin, pid: process.pid, password: "private", provenance: await provenance() }))
-await rename(registration + ".tmp", registration)
-"#;
+const WRAPPER: &str = if cfg!(windows) { "opencode-ts.cmd" } else { "opencode-ts" };
 
 struct Sandbox {
     root: opencode_util::temp::TempDir,
@@ -50,36 +20,16 @@ impl Sandbox {
             return None;
         }
         let sandbox = Self { root: opencode_util::temp::tempdir().unwrap() };
-        for dir in ["home", "state/opencode", "config/opencode", "data", "cache", "work"] {
+        for dir in ["home", "state/opencode", "config/opencode", "data", "cache", "work", "tmp"] {
             std::fs::create_dir_all(sandbox.path(dir)).unwrap();
         }
-        let provenance = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../client/src/service-provenance.ts");
-        std::fs::write(sandbox.path("service.ts"), SERVICE.replace("SERVICE_PROVENANCE", provenance)).unwrap();
-        let script = format!(
-            r#"#!/bin/sh
-echo "$*" >> '{log}'
-case "$*" in
-  "serve --service") exec bun '{service}' '{registration}' '{log}' ;;
-  "service set remote true")
-    mkdir -p '{data}/opentunnel/default'
-    printf '{{"hostname":"t1.tunnel.test","id":"t","certificateExpiry":"2099-01-01T00:00:00.000Z"}}' > '{data}/opentunnel/default/tunnel.json'
-    for name in token private-key.pem certificate.pem; do printf x > "{data}/opentunnel/default/$name"; done
-    : > '{data}/opentunnel/default/chain.pem'
-    config='{config}'
-    if [ -f "$config" ]; then body=$(sed 's/}}$//' "$config" | tr -d '\n'); else body='{{'; fi
-    case "$body" in "{{") sep="" ;; *) sep="," ;; esac
-    printf '%s%s"remote":{{"route":"r0ute"}}}}\n' "$body" "$sep" > "$config"
-    ;;
-  *) exit 9 ;;
-esac
-"#,
-            log = sandbox.path("log").display(),
-            service = sandbox.path("service.ts").display(),
-            registration = sandbox.path("state/opencode/service-local.json").display(),
-            data = sandbox.path("data").display(),
-            config = sandbox.path("config/opencode/service-local.json").display(),
+        #[cfg(unix)]
+        opencode_service::ts_command::write_script(
+            &sandbox.path(WRAPPER),
+            "#!/bin/sh\nexec bun --no-env-file \"$TS_CLI\" \"$@\"\n",
         );
-        write_script(&sandbox.path("opencode-ts"), &script);
+        #[cfg(windows)]
+        std::fs::write(sandbox.path(WRAPPER), "@bun --no-env-file \"%TS_CLI%\" %*\r\n").unwrap();
         Some(sandbox)
     }
 
@@ -87,22 +37,39 @@ esac
         self.root.path().join(part)
     }
 
-    fn run(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_opencode-native"));
+    fn command(&self, program: &str) -> Command {
+        let mut command = Command::new(program);
+        command.env_clear();
+        for key in ["PATH", "PATHEXT", "SystemRoot", "ComSpec"] {
+            if let Some(value) = std::env::var_os(key) {
+                command.env(key, value);
+            }
+        }
         command
-            .args(args)
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("USERPROFILE", self.path("home"))
+            .env("TEMP", self.path("tmp"))
+            .env("TMP", self.path("tmp"))
+            .env("TMPDIR", self.path("tmp"))
             .env("HOME", self.path("home"))
             .env("XDG_STATE_HOME", self.path("state"))
             .env("XDG_CONFIG_HOME", self.path("config"))
             .env("XDG_DATA_HOME", self.path("data"))
             .env("XDG_CACHE_HOME", self.path("cache"))
-            .env("OPENCODE_CONFIG_DIR", self.path("config/opencode"))
+            .env("OPENCODE_CONFIG_DIR", self.path("config").join("opencode"))
             .env("OPENCODE_CHANNEL", "local")
             .env("OPENCODE_CLI_NAME", "opencode")
-            .env("OPENCODE_TS_BIN", self.path("opencode-ts"))
+            .env("OPENCODE_DISABLE_MODELS_FETCH", "1")
+            .env("OPENCODE_DISABLE_AUTOUPDATE", "1")
+            .env("OPENCODE_TS_BIN", self.path(WRAPPER))
+            .env("SERVICE_SANDBOX", self.root.path())
+            .env("TS_CLI", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake-service.ts"))
             .current_dir(self.path("work"));
+        command
+    }
+
+    fn run(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
+        let mut command = self.command(env!("CARGO_BIN_EXE_opencode-native"));
+        command.args(args);
         for (name, value) in env {
             command.env(name, value);
         }
@@ -134,9 +101,24 @@ esac
             .collect()
     }
 
+    fn assert_stopped(&self, owner: &serde_json::Value) {
+        #[cfg(unix)]
+        {
+            assert_eq!(self.requests(pid(owner)), ["SIGTERM"]);
+        }
+        // Windows terminates the owner by handle. Its registration can remain until the next start.
+        #[cfg(windows)]
+        {
+            assert!(self.requests(pid(owner)).is_empty());
+            assert_exited(owner);
+            assert_closed(owner);
+        }
+    }
+
     // Waits for a second startup attempt a `service start` left to end. A start slower than the pool's spawn delay
     // starts one; it exits once the registered service answers, but one still starting when that service stops binds
     // the port and registers in its place.
+    #[cfg(target_os = "linux")]
     fn settle(&self) {
         let Some(registration) = self.registration() else { return };
         let registered = pid(&registration);
@@ -148,6 +130,7 @@ esac
     }
 
     // The TypeScript service respawns via process.execPath, which npm's Bun resolves to bun.exe even on Linux.
+    #[cfg(target_os = "linux")]
     fn serving(&self) -> Vec<u64> {
         let home = format!("HOME={}", self.path("home").display());
         std::fs::read_dir("/proc")
@@ -174,16 +157,25 @@ esac
 
 impl Drop for Sandbox {
     fn drop(&mut self) {
-        let needle = self.root.path().as_os_str().as_encoded_bytes().to_vec();
-        for entry in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
-            let Some(pid) = entry.file_name().to_str().and_then(|pid| pid.parse::<i32>().ok()) else { continue };
-            let named = std::fs::read(entry.path().join("cmdline"))
-                .is_ok_and(|cmdline| cmdline.windows(needle.len()).any(|window| window == needle.as_slice()));
-            if named && let Some(pid) = rustix::process::Pid::from_raw(pid) {
-                let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
-            }
+        // Pairing leaves a running service. Use its sandbox registration on every platform.
+        if self.registration().is_some_and(|info| info["id"].is_string()) {
+            let _ = self.command(env!("CARGO_BIN_EXE_opencode-native")).args(["service", "stop"]).output();
         }
     }
+}
+
+#[cfg(windows)]
+fn assert_exited(owner: &serde_json::Value) {
+    let pid = u32::try_from(pid(owner)).unwrap();
+    let started = owner["windowsStarted"].as_str().expect("registered Windows start time");
+    assert!(!opencode_util::win::process_alive(pid) || opencode_util::win::process_started(pid).unwrap() != started);
+}
+
+#[cfg(windows)]
+fn assert_closed(owner: &serde_json::Value) {
+    let address = owner["url"].as_str().unwrap().strip_prefix("http://").unwrap();
+    let error = std::net::TcpStream::connect(address).expect_err("service still accepts connections");
+    assert_eq!(error.kind(), std::io::ErrorKind::ConnectionRefused, "{address}: {error}");
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -210,19 +202,20 @@ fn start_status_stop_and_restart() {
     assert_eq!(sandbox.log().matches("serve --service").count(), 1);
     assert_eq!(text(&sandbox.run(&["service", "status"], &[]).stdout), text(&start.stdout));
 
-    // Restart: SIGTERM, then a new service. No explicit terminal shutdown: the daemon stops with its owner.
+    // Restart replaces the owner. No explicit terminal shutdown: the daemon stops with its owner.
     let restart = sandbox.run(&["service", "restart"], &[]);
     assert!(restart.status.success(), "{}", text(&restart.stderr));
     let second = sandbox.registration().unwrap();
     assert_ne!(pid(&second), pid(&first));
     assert_eq!(text(&restart.stdout), format!("{}\n", second["url"].as_str().unwrap()));
-    assert_eq!(sandbox.requests(pid(&first)), ["SIGTERM"]);
+    sandbox.assert_stopped(&first);
 
     let stop = sandbox.run(&["service", "stop"], &[]);
     assert!(stop.status.success(), "{}", text(&stop.stderr));
     assert_eq!(text(&stop.stdout), "");
+    sandbox.assert_stopped(&second);
+    #[cfg(unix)]
     assert!(sandbox.registration().is_none());
-    assert_eq!(sandbox.requests(pid(&second)), ["SIGTERM"]);
     assert_eq!(text(&sandbox.run(&["service", "status"], &[]).stdout), "stopped\n");
 }
 
@@ -249,7 +242,7 @@ fn invalid_service_config_is_not_overwritten_while_status_and_stop_still_work() 
     let url = text(&start.stdout);
     let registration_before = std::fs::read_to_string(sandbox.path("state/opencode/service-local.json")).unwrap();
 
-    let file = sandbox.path("config/opencode/service-local.json");
+    let file = sandbox.path("config").join("opencode").join("service-local.json");
     let raw = "{\"hostname\":\"127.0.0.1\",\"port\":\"4096\",\"password\":\"keep-me\",\"env\":{\"KEEP\":\"1\"}}\n";
     std::fs::write(&file, raw).unwrap();
 
@@ -284,7 +277,14 @@ fn invalid_service_config_is_not_overwritten_while_status_and_stop_still_work() 
 
     let stop = sandbox.run(&["service", "stop"], &[]);
     assert!(stop.status.success(), "{}", text(&stop.stderr));
+    #[cfg(unix)]
     assert!(sandbox.registration().is_none());
+    #[cfg(windows)]
+    {
+        let owner = serde_json::from_str(&registration_before).unwrap();
+        assert_exited(&owner);
+        assert_closed(&owner);
+    }
     assert_eq!(std::fs::read_to_string(&file).unwrap(), raw);
 }
 
@@ -298,8 +298,9 @@ fn set_stops_the_service_without_ending_terminals() {
     assert!(sandbox.registration().is_some());
     let set = sandbox.run(&["service", "set", "port", "5000"], &[]);
     assert!(set.status.success(), "{}", text(&set.stderr));
+    sandbox.assert_stopped(&first);
+    #[cfg(unix)]
     assert!(sandbox.registration().is_none());
-    assert_eq!(sandbox.requests(pid(&first)), ["SIGTERM"]);
     assert_eq!(sandbox.config(), serde_json::json!({ "disabled": false, "port": 5000 }));
 }
 
@@ -311,8 +312,7 @@ fn set_remote_true_runs_the_typescript_command() {
     assert_eq!(sandbox.log(), "service set remote true\n");
     assert_eq!(text(&sandbox.run(&["service", "get", "remote"], &[]).stdout), "true\n");
     // A failure of the TS command is the exit code.
-    write_script(&sandbox.path("opencode-ts"), "#!/bin/sh\necho tunnel failed >&2\nexit 4\n");
-    let failed = sandbox.run(&["service", "set", "remote", "true"], &[]);
+    let failed = sandbox.run(&["service", "set", "remote", "true"], &[("FAIL_TUNNEL", "1")]);
     assert_eq!(failed.status.code(), Some(4));
     assert_eq!(text(&failed.stderr), "tunnel failed\n");
 }
@@ -365,7 +365,7 @@ fn pair_prints_links_and_the_ssh_hint() {
 }
 
 // Interop with the real TS CLI from source, in the same sandbox: a service TS started is seen, stopped, and
-// restarted by Rust, and the other way round. The TS CLI runs under `env -i` with only the sandbox's variables,
+// restarted by Rust, and the other way round. The TS CLI runs with only the sandbox's variables,
 // on a free port from its service config. Needs a TS checkout with `node_modules` (`OPENCODE_TS_ROOT`, else this
 // repository); without one the test passes with a note.
 #[test]
@@ -382,34 +382,17 @@ fn interop_with_a_typescript_service() {
         return;
     }
     let Some(sandbox) = Sandbox::new() else { return };
-    let vars = [
-        ("HOME", "home"),
-        ("XDG_STATE_HOME", "state"),
-        ("XDG_CONFIG_HOME", "config"),
-        ("XDG_DATA_HOME", "data"),
-        ("XDG_CACHE_HOME", "cache"),
-        ("OPENCODE_CONFIG_DIR", "config/opencode"),
-    ]
-    .map(|(name, dir)| format!("{name}='{}'", sandbox.path(dir).display()))
-    .join(" ");
-    let wrapper = sandbox.path("opencode-ts-source");
-    write_script(
-        &wrapper,
-        &format!(
-            "#!/bin/sh\ncd '{}/packages/cli' || exit 1\nexec env -i PATH=\"$PATH\" {vars} OPENCODE_DISABLE_MODELS_FETCH=1 OPENCODE_DISABLE_AUTOUPDATE=1 bun run --silent src/index.ts \"$@\"\n",
-            root.display()
-        ),
-    );
+    let source = root.join("packages/cli/src/index.ts");
     let port = free_port();
     std::fs::write(sandbox.path("config/opencode/service-local.json"), format!("{{\"port\":{port}}}\n")).unwrap();
     let ts = |args: &[&str]| {
-        let output = Command::new(&wrapper).args(args).output().unwrap();
+        let output = sandbox.command("bun").arg("--no-env-file").arg(&source).args(args).output().unwrap();
         assert!(output.status.success(), "ts {args:?}: {}", text(&output.stderr));
         text(&output.stdout)
     };
-    let ts_bin = wrapper.to_str().unwrap();
+
     let rs = |args: &[&str]| {
-        let output = sandbox.run(args, &[("OPENCODE_TS_BIN", ts_bin)]);
+        let output = sandbox.run(args, &[("TS_CLI", source.to_str().unwrap())]);
         assert!(output.status.success(), "rs {args:?}: {}", text(&output.stderr));
         text(&output.stdout)
     };
@@ -417,20 +400,31 @@ fn interop_with_a_typescript_service() {
 
     assert_eq!(ts(&["service", "start"]), url);
     // The TypeScript start is the one that may have left a second attempt; now the service is the only one.
+    #[cfg(target_os = "linux")]
     sandbox.settle();
-    let started = pid(&sandbox.registration().unwrap());
+    let original = sandbox.registration().unwrap();
+    let started = pid(&original);
     assert_eq!(rs(&["service", "status"]), url);
     assert_eq!(rs(&["service", "stop"]), "");
     assert_eq!(ts(&["service", "status"]), "stopped\n");
+    #[cfg(windows)]
+    {
+        assert_exited(&original);
+        assert_closed(&original);
+    }
+    #[cfg(target_os = "linux")]
     assert!(!std::path::Path::new(&format!("/proc/{started}")).exists());
     eprintln!("ts start, rs stop: pid {started} stopped");
 
     assert_eq!(rs(&["service", "start"]), url);
-    let rust_started = pid(&sandbox.registration().unwrap());
+    let owner = sandbox.registration().unwrap();
+    let rust_started = pid(&owner);
     assert_eq!(ts(&["service", "status"]), url);
     assert_eq!(rs(&["service", "restart"]), url);
     let restarted = pid(&sandbox.registration().unwrap());
     assert_ne!(restarted, rust_started);
+    #[cfg(windows)]
+    assert_exited(&owner);
     assert_eq!(ts(&["service", "status"]), url);
     eprintln!("rs start: pid {rust_started}; rs restart: pid {restarted}; ts status: {}", url.trim());
 
