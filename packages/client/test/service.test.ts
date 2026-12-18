@@ -10,7 +10,7 @@ import {
   stopSignal,
   stoppedExitCode,
 } from "./fixture/service-fixture"
-import { accelerate } from "./fixture/service-timing"
+import { accelerate, stallDeadline } from "./fixture/service-timing"
 
 const ensure = accelerate(Service.ensure)
 const stop = accelerate(Service.stop)
@@ -385,19 +385,18 @@ test("reports overlapping contender failures without recruiting replacements", a
 
 test("retains a contender failure until the deadline while its survivor stalls", async () => {
   await using fixture = await serviceFixture()
-  const deadline = 500
   const started = Date.now()
   const pending = run(
     ensure(
       { file: fixture.registration, version: "test", command: fixture.command("controlled") },
-      { spawnDelay: 50, promiseTimeout: deadline },
+      { spawnDelay: 50, promiseTimeout: stallDeadline },
     ),
   ).catch((error: unknown) => error)
   const [first, second] = await fixture.waitForStarts(2)
   await fixture.release(first, "fail")
   const error = await pending
 
-  expect(Date.now() - started).toBeGreaterThanOrEqual(deadline)
+  expect(Date.now() - started).toBeGreaterThanOrEqual(stallDeadline)
   expect(error).toBeInstanceOf(Error)
   if (!(error instanceof Error)) throw error
   expect(error.message).toContain("Server process exited with code 23")
@@ -510,19 +509,21 @@ test("replaces an incompatible owner that appears during startup", async () => {
     ensure({
       file: registration,
       version: "test",
-      command: fixture.command("delayed", "500"),
+      command: fixture.command("controlled"),
     }),
   )
-  await fixture.waitForFile(registration + ".starts")
+  // Account for both detached contenders before allowing either to register.
+  const [replacement] = await fixture.waitForStarts(2)
   const old = fixture.spawn("old")
-  await fixture.waitForFile()
+  // Keep the replacement unpublished until discovery has stopped the incompatible owner.
+  expect(await old.exited).toBe(stoppedExitCode)
+  await fixture.release(replacement, "ready")
   const endpoint = await starting
   const info = await Bun.file(registration).json()
-  fixture.track(info.pid)
 
+  expect(info.pid).toBe(replacement)
   expect(endpoint.url).toBe(info.url)
   expect(info.version).toBe("test")
-  await old.exited
 })
 
 function run<A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem>) {
