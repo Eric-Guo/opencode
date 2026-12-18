@@ -5,7 +5,7 @@
 // Each side runs alone against its own simulated TS server, backend driver, and recording proxy, in a sandbox that
 // never touches the user's config, state, or service. Every process a side starts is killed when the side ends,
 // when the run fails, and when the runner exits.
-import { cp, mkdir, rm, stat, writeFile } from "node:fs/promises"
+import { cp, mkdir, realpath, rm, stat, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import path from "node:path"
 import { Schema } from "effect"
@@ -267,7 +267,8 @@ async function runSide(box: Sandbox, side: Side, label: string, scenario: SimSce
     })
     stopped.push(backend.close)
     debug.model = model
-    const sessions = await createSessions(serverUrl, box.cwd, scenario.sessions ?? [])
+    // The client sees the physical working directory, including /private/tmp on macOS.
+    const sessions = await createSessions(serverUrl, await realpath(box.cwd), scenario.sessions ?? [])
     const proxy = startProxy(serverUrl)
     stopped.push(proxy.stop)
     const args = (scenario.args ?? []).map((arg) =>
