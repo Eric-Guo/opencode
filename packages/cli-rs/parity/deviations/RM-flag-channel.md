@@ -16,3 +16,8 @@ those variables has rich media off, as a released TypeScript client does; compil
 Reason: builds compiled without `OPENCODE_CHANNEL` default to `latest` rather than `local`, so an unconfigured build
 from source follows a release. A P-PTY or P-TUI scenario that runs the TypeScript CLI from source and shows media sets
 the flag in its config.
+
+The [TS location sync](../../../client/src/solid/data.ts) also reads `GET /api/experimental/flag` for server flags.
+The Rust TUI uses its local flag resolver and does not request that snapshot. P-TUI reports the extra TS read.
+The Step 6 simulations use the same client settings on both sides. They do not verify features that require
+a server-only flag.
