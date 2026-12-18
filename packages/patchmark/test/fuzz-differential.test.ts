@@ -1,6 +1,9 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { generate, mutate, normalizeHtml, patchmark, referenceCore, referenceGfm, rng } from "./fuzz"
 import { isKnownGfmDivergence } from "./fuzz-known"
+
+// Each test parses thousands of inputs with two engines and can exceed 5s on shared CI runners.
+setDefaultTimeout(30_000)
 
 describe("differential fuzzing against commonmark 0.31.2 and micromark-gfm", () => {
   test("zero core CommonMark diffs across 5,000 seeded generated + spec-mutated cases", () => {
