@@ -200,13 +200,14 @@ describe("DatabaseMigration", () => {
   })
 
   if (process.platform === "linux") {
+    // The check runs Drizzle twice and formats both generated files, which can exceed 30s on shared runners.
     test("declared schema has no ungenerated migrations", async () => {
       const result = await $`bun ${fileURLToPath(new URL("../script/migration.ts", import.meta.url))} --check`
         .quiet()
         .nothrow()
       expect(result.exitCode, result.stderr.toString()).toBe(0)
       expect(result.stdout.toString()).toContain("No schema changes, nothing to migrate")
-    }, 30_000)
+    }, 120_000)
   }
 
   test("bootstraps the current schema and records the migration registry", async () => {
