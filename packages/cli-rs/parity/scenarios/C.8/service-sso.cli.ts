@@ -19,12 +19,10 @@ export default defineCli({
     OPENCODE_FILEWATCHER_DISABLE: "1",
   },
   timeout: 90_000,
-  collect: ["home/requests", "home/.local/state/opencode/service-local.json"],
+  collect: ["home/.local/state/opencode/service-local.json"],
   validate(record) {
     if (record.exit !== 0 || record.stdout !== "service identity verified\n")
       return "SSO or service configuration failed"
-    if (record.files?.["home/requests"] !== "serve POST opencode true\nserve POST opencode false\n")
-      return "wrong SSO requests"
     if (record.files?.["home/.local/state/opencode/service-local.json"] !== null) return "stale registration"
   },
 })
@@ -65,6 +63,7 @@ if (import.meta.main) {
     path.join(config, "skills", "fixture-skill", "SKILL.md"),
     "---\nname: fixture-skill\ndescription: Fixture skill\n---\nBe brief.",
   )
+  const expected: string[] = []
   for (const member of [true, false]) {
     const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } })
     const port = listener.port
@@ -82,6 +81,7 @@ if (import.meta.main) {
       const headers = { authorization: `Basic ${btoa("opencode:" + password)}` }
       const client = OpenCode.make({ baseUrl: url, headers })
       const owner = await client.server.info()
+      expected.push(`${owner.pid} serve POST opencode ${member}`)
       assert.equal(await run("service", "start"), url)
       const identity = await client.config.global()
       if (member) {
@@ -125,5 +125,15 @@ if (import.meta.main) {
       await run("service", "stop")
     }
   }
+  // Slow startup can launch competing servers. Each authenticates before election.
+  const requests = (await Bun.file(path.join(process.env.HOME!, "requests")).text()).trimEnd().split("\n")
+  const pids = new Set<string>()
+  for (const request of requests) {
+    assert.match(request, /^\d+ serve POST opencode (true|false)$/)
+    const pid = request.split(" ")[0]
+    assert(!pids.has(pid), "duplicate SSO request from the same process")
+    pids.add(pid)
+  }
+  for (const request of expected) assert(requests.includes(request), "wrong SSO request from elected server")
   console.log("service identity verified")
 }
