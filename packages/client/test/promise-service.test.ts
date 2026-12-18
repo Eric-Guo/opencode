@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { Service, type EnsureReason } from "../src/promise/service"
 import { catchesSigterm, expectNotListening, serviceFixture, stopSignal } from "./fixture/service-fixture"
-import { accelerate } from "./fixture/service-timing"
+import { accelerate, stallDeadline } from "./fixture/service-timing"
 
 const ensure = accelerate(Service.ensure)
 const stop = accelerate(Service.stop)
@@ -102,17 +102,16 @@ test("reports a failed registered service", async () => {
 
 test("retains a contender failure until the deadline while its survivor stalls", async () => {
   await using fixture = await serviceFixture()
-  const deadline = 500
   const started = Date.now()
   const pending = ensure(
     { file: fixture.registration, version: "test", command: fixture.command("controlled") },
-    { spawnDelay: 50, promiseTimeout: deadline },
+    { spawnDelay: 50, promiseTimeout: stallDeadline },
   ).catch((error: unknown) => error)
   const [first, second] = await fixture.waitForStarts(2)
   await fixture.release(first, "fail")
   const error = await pending
 
-  expect(Date.now() - started).toBeGreaterThanOrEqual(deadline)
+  expect(Date.now() - started).toBeGreaterThanOrEqual(stallDeadline)
   expect(error).toBeInstanceOf(Error)
   if (!(error instanceof Error)) throw error
   expect(error.message).toContain("Server process exited with code 23")
