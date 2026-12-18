@@ -97,7 +97,14 @@ default:
       curl --fail --silent --show-error --location "$RUSTUP_DIST_SERVER/rustup-init.sh" | \
         sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
       export PATH="$HOME/.cargo/bin:$PATH"
-      rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt
+      install_toolchain() {
+        rustup toolchain install "$RUSTUP_TOOLCHAIN" --no-self-update --profile minimal --component "${RUST_COMPONENTS:-rustfmt}"
+      }
+      if ! install_toolchain; then
+        echo "Rust installation from $RUSTUP_DIST_SERVER failed, retrying from static.rust-lang.org" >&2
+        unset RUSTUP_DIST_SERVER
+        install_toolchain || exit 1
+      fi
 
 check-lint:
   extends: .ci
@@ -144,9 +151,10 @@ check-generated:
 check-cli-rs:
   extends: .ci
   stage: check
+  variables:
+    RUST_COMPONENTS: rustfmt,clippy
   script:
     - !reference [.rust, script]
-    - rustup component add clippy
     - cd packages/cli-rs
     - bun run cargo fmt --check
     - bun run cargo clippy --locked --workspace --all-targets -- -D warnings
