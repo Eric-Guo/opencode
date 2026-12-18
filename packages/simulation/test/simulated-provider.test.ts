@@ -14,6 +14,7 @@ import { LocationServiceMap } from "@opencode/core/location-services"
 import { PermissionPolicy } from "@opencode/core/permission/policy"
 import { Plugin } from "@opencode/core/plugin"
 import { SdkPlugins } from "@opencode/core/plugin/sdk"
+import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionMessage } from "@opencode/core/session/message"
@@ -241,8 +242,9 @@ test("controls arbitrary tools through scoped SDK overlays", async () => {
           Layer.build(locations.get(Location.Ref.make({ directory: AbsolutePath.make(directory) }))),
           Layer.build(locations.get(Location.Ref.make({ directory: AbsolutePath.make(secondDirectory) }))),
         ])
+        const sdk = yield* SdkPlugins.Service
         yield* Effect.forEach([primary, secondary], (context) =>
-          Plugin.Service.use((plugins) => plugins.awaitActivation).pipe(Effect.provide(context)),
+          Plugin.Service.use((plugins) => plugins.activate(sdk.all())).pipe(Effect.provide(context)),
         )
 
         yield* Effect.gen(function* () {
@@ -693,7 +695,11 @@ const toolLifecycleLayer = (endpoint: string) => {
   })
   return AppNodeBuilder.build(
     LayerNode.group([Database.node, Bus.node, SdkPlugins.node, LocationServiceMap.node, provider]),
-    [Config.node.replace(Config.testLayer())],
+    [
+      Config.node.replace(Config.testLayer()),
+      // Activate only the registered SDK plugins in each location, skipping unrelated built-ins.
+      PluginSupervisor.node.replace(Layer.empty),
+    ],
   )
 }
 
