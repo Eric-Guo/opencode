@@ -1,4 +1,4 @@
-# Requires a Linux Docker runner; no Docker-in-Docker service or privileged mode is needed.
+# Linux jobs use unprivileged Docker. The opt-in Windows job uses a native PowerShell runner.
 variables:
   GIT_SUBMODULE_STRATEGY: recursive
   # Keep this version aligned with the @playwright/test catalog entry in package.json.
@@ -207,6 +207,35 @@ unit:
     - bun run --cwd packages/cli build --single --skip-install --skip-web-ui --skip-ripgrep
     - export PATH="$CI_PROJECT_DIR/packages/cli/dist/cli-linux-$(node -p process.arch)/bin:$PATH"
     - cd packages/cli-rs
+
+windows-cli-rs:
+  stage: test
+  tags: [windows]
+  inherit:
+    default: false
+  rules:
+    - if: '$SIGMA_WINDOWS_CI == "1"'
+  timeout: 5400 seconds
+  variables:
+    GIT_STRATEGY: clone
+    OPENCODE_RS_REQUIRE_TS: "1"
+    RUST_TEST_THREADS: "1"
+  script:
+    - |
+      if ($env:OS -ne "Windows_NT") { throw "Native Windows required" }
+      if ("bun@$(bun --version)" -ne (Get-Content -Raw package.json | ConvertFrom-Json).packageManager) {
+        throw "Install the Bun version pinned in package.json"
+      }
+    - bun .gitlab/cache-ghostty.ts
+    - git clone --depth 1 --branch nexus_backend "https://gitlab-ci-token:${env:CI_JOB_TOKEN}@${env:CI_SERVER_HOST}/ai/opencode-agent-7777.git" packages/nexus-ui
+    - bun install --frozen-lockfile
+    - Set-Location packages/cli-rs
+    - bun ../../.gitlab/windows-cli-rs.ts
+  artifacts:
+    when: always
+    expire_in: 7 days
+    paths:
+      - reports/windows-cli-rs/
 
 unit-cli-rs:
   extends: .unit-rs
