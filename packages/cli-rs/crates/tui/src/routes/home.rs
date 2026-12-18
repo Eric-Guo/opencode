@@ -6,10 +6,13 @@ use super::RouteView;
 
 use crate::prelude::*;
 
-pub(crate) const LOGO_LEFT: [&str; 4] =
-    ["                   ", "█▀▀█ █▀▀█ █▀▀█ █▀▀▄", "█__█ █__█ █^^^ █__█", "▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀~~▀"];
-pub(crate) const LOGO_RIGHT: [&str; 4] =
-    ["             ▄     ", "█▀▀▀ █▀▀█ █▀▀█ █▀▀█", "█___ █__█ █__█ █^^^", "▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀"];
+pub(crate) const LOGO_LEFT: [&str; 4] = ["ΣΣΣΣΣ", " Σ   ", " Σ   ", "ΣΣΣΣΣ"];
+pub(crate) const LOGO_RIGHT: [&str; 4] = [
+    "                             ",
+    "█▀▀█ █▀▀▀ █▀▀█ █▀▀▄ █▀▀▀█ █▀▀▀",
+    "█▀▀█ █_▀█ █^^^ █__█ __█__ ^^^█",
+    "▀~~▀ ▀▀▀▀ ▀▀▀▀ ▀~~▀ ~~▀~~ ▀▀▀▀",
+];
 pub(crate) const GO_RIGHT: [&str; 4] = ["    ", "█▀▀█", "█__█", "▀▀▀▀"];
 
 pub struct Home {
