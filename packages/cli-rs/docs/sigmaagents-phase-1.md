@@ -2,7 +2,7 @@
 
 ## Implementation status
 
-**18 December 2026 · Steps 1–4 passed locally** on macOS arm64 with Bun 1.4.5 and the Rust debug build. Both clients came from `eric_dev` at `125653256e3`, after rebasing `520589da5bc` onto `a2a2b290a24`. The [102 upstream commits](https://github.com/anomalyco/opencode/compare/ca6f6699dbb307cf63bb270cde9a5ccea8620dbd...a2a2b290a24a5fd0dc05cc22e905725ad8382e33) include changes to persistent-shell cleanup and Windows port diagnostics.
+**18 December 2026 · Steps 1–5 passed locally** on macOS arm64 with Bun 1.4.5 and the Rust debug build. Steps 1–4 used both clients from `eric_dev` at `125653256e3`, after rebasing `520589da5bc` onto `a2a2b290a24`. The [102 upstream commits](https://github.com/anomalyco/opencode/compare/ca6f6699dbb307cf63bb270cde9a5ccea8620dbd...a2a2b290a24a5fd0dc05cc22e905725ad8382e33) include changes to persistent-shell cleanup and Windows port diagnostics.
 
 | Step | Post-rebase verification |
 | --- | --- |
@@ -10,10 +10,12 @@
 | 2 · Generated files | All 12 file cases passed in each pairing. Two Rust ACP replay tests and three TUI tests passed, including live/history deduplication and the label fallback when image decoding fails. |
 | 3 · Service and configuration | All eight service tests and the desktop launch test passed with TS required. The focused comparison also covered DB paths, configuration, SSO and serve options. Native Windows port diagnostics remain unverified. |
 | 4 · Message IDs and shared tasks | All four message ID cases passed in each pairing. All nine Rust prompt tests and three shared workspace tests passed, including both settings of `subagent_join`. |
-
-[GitLab pipeline 48806](https://git.thape.com.cn/ai/opencode/-/pipelines/48806) passed `check-cli-rs` (formatting, Clippy and drift). The [unit job](https://git.thape.com.cn/ai/opencode/-/jobs/557018) failed when Patchmark’s GFM differential test exceeded five seconds. [Pipeline 48767](https://git.thape.com.cn/ai/opencode/-/pipelines/48767) at `754fe1be8ce` remains the earlier green baseline for steps 1–4. Step 6 acceptance is still open.
+| 5 · Debug agent, Nexus and CLI parity | **Complete** at `47b93e5b1ee`. All 233 CLI cases, 30 Nexus tests, nine interactive wizard comparisons and seven command tree and output tests passed. Fixture drift was clean. |
+| 6 · Terminal and acceptance | Terminal changes implemented and verified locally. [Acceptance remains open](#step-6-verification) for native Windows and a green GitLab run. |
 
 Rust `run` handles live files and history, ACP replays supported files with the assistant message ID, and the TUI renders a label with an optional inline preview. See [local write behavior](../parity/deviations/C10-generated-files.md) and [Low verbosity](../parity/deviations/RM-generated-files.md).
+
+Earlier CI history for steps 1–4 includes [pipeline 48767](https://git.thape.com.cn/ai/opencode/-/pipelines/48767) at `754fe1be8ce`, which passed, and [pipeline 48806](https://git.thape.com.cn/ai/opencode/-/pipelines/48806), where the Rust checks passed and the [Patchmark differential test](https://git.thape.com.cn/ai/opencode/-/jobs/557018) timed out.
 
 ### Step 3 verification
 
@@ -33,7 +35,7 @@ Rust `run` handles live files and history, ACP replays supported files with the 
 
 ### Step 5 verification
 
-The [57 upstream commits reviewed since Step 4](https://github.com/anomalyco/opencode/compare/b28cbddde4d9a6078b0fde460e7f1f674411d215...d6b5b7194dede8b237117b592298e79907c914fc) include transcription timing, streaming, TUI telemetry and desktop changes. They left CLI dispatch and the generated Rust endpoint methods unchanged. The fork's `debug agent` and `nexus` remain the reference for this step.
+At `47b93e5b1ee`, the post-rebase run confirmed the CLI, wizard, Nexus and fixture results using the same checkout for both clients. The live Nexus check below was performed earlier. The [57 upstream commits reviewed since Step 4](https://github.com/anomalyco/opencode/compare/b28cbddde4d9a6078b0fde460e7f1f674411d215...d6b5b7194dede8b237117b592298e79907c914fc) include transcription timing, streaming, TUI telemetry and desktop changes. They left CLI dispatch and the generated Rust endpoint methods unchanged. The fork's `debug agent` and `nexus` remain the reference for this step.
 
 - The full macOS CLI comparison passed **233 of 233** cases. All nine interactive wizard comparisons passed.
 - The native [debug agent handler](../crates/cli/src/commands/debug.rs) discovers the managed service and waits for plugins on the client. [Eight CLI cases](../parity/scenarios/C.1/agent.ts) check a cold plugin list, ID-before-name selection, tool availability, JSON object parameters and the exact request body. A successful execution makes one tool call. Refusals make none. On a cold directory the service can still load tools after the first plugin appears. Both clients printed the exact tool map returned at the time of the request and agreed after loading finished.
@@ -53,11 +55,35 @@ The [57 upstream commits reviewed since Step 4](https://github.com/anomalyco/ope
 | `run` | TypeScript | Text, JSON, live event order, attachment upload, SIGINT and SIGTERM |
 | `acp` | TypeScript | Stdio initialization and missing member credentials without a second login |
 
+### Step 6 verification
+
+**18 December 2026 · Step 6 on `eric_dev` based on `47b93e5b1ee`.** Keep the current desktop entry point. Two acceptance gates remain open.
+
+- **Native Windows.** The desktop contract and all eight service tests passed on macOS arm64 and Linux arm64 with Bun 1.4.5, isolated homes and the TS server from source. Run them on Windows to verify registration, port ownership, reconnect, version handoff and shutdown there. Cross-compilation does not exercise Windows process ownership.
+- **GitLab.** [Pipeline 48812](https://git.thape.com.cn/ai/opencode/-/pipelines/48812) covers the committed baseline only. Its [Rust checks](https://git.thape.com.cn/ai/opencode/-/jobs/557187) passed. The [unit job](https://git.thape.com.cn/ai/opencode/-/jobs/557188) failed in two client tests covering replacement of an incompatible service owner and retention of a startup failure until the deadline. The replacement test now waits for the old owner to exit before releasing the replacement. Both client variants allow two seconds for process startup and failure detection. All 298 client tests passed locally. Four concurrent runs of the three affected cases also passed with fixture startup delayed by 650–750 ms. A green pipeline containing the Step 6 changes is still required.
+
+#### Terminal behavior
+
+- The [Kimi recovery dialog](../crates/tui/src/routes/session/fallback.rs) shows the previous and promoted connections and the local cooldown deadline once per assistant message on the mounted session. Stay is selected initially. Escape dismisses the dialog. New session keeps the model and opens a blank draft. The [Rust regression test](../crates/tui/tests/all/root.rs) covers duplicate and unrelated events, dismissal, both actions and zero writes. Both [TS dialog tests](../../tui/test/cli/tui/dialog-connection-fallback.test.tsx) passed.
+- Existing startup handling preserved an editable draft on empty history and list failure. The [empty-history simulation](../parity/scenarios/C.13/continue-empty.sim.ts) matched all 1,500 cells after editing, with no writes or model calls. [Successful continuation](../parity/scenarios/C.13/prompt-continue.app.ts) still submits to the existing session.
+- Home, statistics and the exit summary use the SigmaAgents wordmark. The [footer](../parity/scenarios/E.1/sso-footer.pty.ts) shows a nonempty client-side `THAPE_SSO_USER_NAME` and otherwise the version. A [server-only login](../parity/deviations/C08-service-sso.md) does not populate the client environment. The TS [default plugin list](../../tui/src/plugin/builtins.ts) omits which-key, so no default activation was added.
+
+#### Acceptance evidence
+
+| Area | Result |
+| --- | --- |
+| CLI and ACP | 233/233 CLI cases passed on macOS and Linux. All three ACP suites matched. Linux also passed the focused TS/TS, Rust/Rust and TS/Rust controls, three workspace tests and 30 Nexus tests. |
+| Rust and terminal tests | The locked macOS workspace run with TS required had 11 failures. All three affected targets passed on rerun with fewer test threads, refreshed screens and a packaged TS executable on PATH. This covered 1,206 enabled TUI tests including P-APP and 74 local storage tests. The PTY footer and exit summary passed. The default plugin machine run passed nine tests and skipped four optional fault runs. Formatting, Clippy, fixture drift and root `bun run check` passed. |
+| Shared server | Core and server suites covered Kimi rotation, permissions, MCP, generated media, session import, event feeds and subagent reporting after publication failures. Plugin interop verified structured 404 and unexpected 503 responses. These checks supplement the CLI and simulated-server comparisons. |
+| Simulated sessions | [Session listing and deletion](../parity/scenarios/E.11a/session-list.sim.ts) and [compaction, failure and undo](../parity/scenarios/E.6b/messages.sim.ts) matched ordered writes. The raw comparator still reports seven screen mismatches. Inspection confirmed the [Q01](../parity/deviations/Q01-quiet-chrome.md) layout difference. Rust uses the last row and omits the idle session directory. The home logo, composer and footer shift down one row. No new comparison allowance was added. |
+
+Read differences remain visible in the reports. TS reads [server flags](../parity/deviations/RM-flag-channel.md) and per-session forms and permissions. Rust reads pending requests [by location](../parity/deviations/O93-asks-by-location.md). Keep the [channel requirement](../parity/deviations/C41-pair-remote-channel.md), [config-aware logout](../parity/deviations/C42-logout-config-dir.md), [generated-file visibility](../parity/deviations/RM-generated-files.md) and [subagent popup](../parity/deviations/X04-subagents-view.md). The TS service still owns authentication, plugins and model execution. Shared workspace commands, task operations and the Nexus actions listed above still require TS.
+
 ## Original assessment
 
 **Assessment on 16 December 2026** · `eric_dev` at `61029a273a9` · [GitLab pipeline 48732](https://git.thape.com.cn/ai/opencode/-/pipelines/48732) passed all 12 jobs.
 
-The measurements and gap analysis below describe the checkout before steps 1–5.
+The measurements and gap analysis below describe the checkout before steps 1–6.
 
 Use the same checkout's [TypeScript CLI](../../cli/src/index.ts) and [TUI](../../tui/src/app.tsx) as the executable reference. Compare against [opencode-native](../crates/cli/src/commands/mod.rs). Use `eric-backup` at `dd45ddf0dc9` for historical intent. I checked the command definitions against that commit. The sole change there is the wording of `debug agent --params`, but the implementation also changed. Target today's JSON-only parser and experimental endpoints. Other differences include explicit-server tab storage, logout, plugin installation and web serving. Pin both sides to the same revision in future reports.
 
@@ -138,12 +164,17 @@ export OPENCODE_RS_BIN="$PWD/target/debug/opencode-native"
 bun run parity:phase1
 bun run parity:cli
 bun run parity:acp
+bun run parity:pty parity/scenarios/E.1/*.pty.ts
+bun run parity:sim parity/scenarios/C.13/continue-empty.sim.ts
+bun run parity:machines
 bun run cargo test --locked -p opencode-cli --bin opencode-native run::prompt
 bun run cargo test --locked -p opencode-acp --test acp replay
 bun run cargo test --locked -p opencode-tui --test all generated_
 (cd ../core && bun test ./test/permission.test.ts ./test/session-permission-decline.test.ts ./test/session-step.test.ts)
 OPENCODE_RS_REQUIRE_TS=1 bun run cargo test --locked -p opencode-cli --test service --test desktop_service
 ```
+
+To inspect the seven Q01 differences, run `bun run parity:sim parity/scenarios/E.11a/session-list.sim.ts parity/scenarios/E.6b/messages.sim.ts`. The command exits nonzero on the screen differences and writes captures and request reports under `parity/out`.
 
 Run the same ACP assertions without the recorder to separate subprocess behavior from transcript capture. The Rust pass still uses the TS backend. The four tests cover an additional directory, stdin EOF, server death and prompt content. The [Rust replay test](../crates/acp/tests/acp/replay.rs) and [TS replay test](../../cli/test/acp/replay.test.ts) cover assistant files separately.
 
