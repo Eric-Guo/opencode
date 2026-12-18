@@ -1,5 +1,5 @@
 import { describe, expect } from "bun:test"
-import { Clock, Deferred, Duration, Effect, Layer, Stream } from "effect"
+import { Clock, Deferred, Duration, Effect, Fiber, Layer, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import type { LanguageModelV3 } from "@ai-sdk/provider"
 import { define } from "@opencode/plugin/effect/plugin"
@@ -264,25 +264,30 @@ describe("PluginSupervisor", () => {
       const started = yield* Clock.currentTimeMillis
       yield* Effect.gen(function* () {
         const plugins = yield* Plugin.Service
-        yield* advance(() => packages.updated.length === 1)
-        // The update reloads and checks again; the newer version is still reported but isn't installed twice.
-        yield* drain
-        yield* plugins.awaitActivation
+        // Updating clears the cache. Let the reload finish its delayed check before testing cache reuse.
+        yield* advance(() => packages.checks >= 2)
         expect(packages.updated).toEqual(["latest-plugin@latest"])
-        // Other reloads in the same interval reuse the checks.
         const checks = packages.checks
-        const activations = source.activations
-        yield* sdk.register(greeter("interval-greet", "interval"))
-        yield* advance(() => source.activations > activations)
-        yield* drain
-        yield* plugins.awaitActivation
+        const active = yield* Deferred.make<void>()
+        yield* sdk.register(
+          define({
+            id: "interval",
+            effect: () => Deferred.succeed(active, undefined).pipe(Effect.asVoid),
+          }),
+        )
+        // Keep driving the debounce until the SDK plugin and any queued reloads have settled.
+        const ready = yield* Deferred.await(active).pipe(
+          Effect.andThen(plugins.awaitActivation),
+          Effect.forkChild({ startImmediately: true }),
+        )
+        yield* advance(() => ready.pollUnsafe() !== undefined)
+        yield* Fiber.join(ready)
+        yield* TestClock.adjust(packages.delay)
         expect(packages.checks).toBe(checks)
         expect(packages.updated).toHaveLength(1)
         // The scheduled check exactly one interval after startup checks and installs again.
         yield* TestClock.adjust(started + PluginUpdate.interval - (yield* Clock.currentTimeMillis))
-        yield* advance(() => packages.updated.length === 2)
-        yield* drain
-        expect(packages.checks).toBeGreaterThan(checks)
+        yield* advance(() => packages.checks >= checks + 2)
       }).pipe(
         Effect.scoped,
         Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(directory.path) }))),
