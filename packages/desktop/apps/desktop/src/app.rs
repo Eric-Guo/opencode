@@ -180,12 +180,7 @@ pub struct App {
     pub services: PlatformServices,
 }
 
-pub(crate) fn arg(name: &str) -> Option<String> {
-    let a = rune::extra_args();
-    a.iter().position(|x| x == name).and_then(|i| a.get(i + 1).cloned())
-}
-
-pub(crate) fn flag(name: &str) -> bool { rune::extra_args().iter().any(|x| x == name) }
+pub(crate) use launch::{arg, flag};
 
 /// A run that renders without a person at it (snapshots, trees, scripts, videos). It can read a
 /// live server but never sends to it or writes the saved tabs, zoom, session and drafts, so a

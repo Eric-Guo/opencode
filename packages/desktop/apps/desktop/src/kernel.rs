@@ -1,7 +1,5 @@
 //! Shell kernel assembly: wires extracted feature crates into `opencode_kernel::Kernel<App>`.
-//!
-//! New Rust features register here via `Feature::register` instead of adding fields to `App` or
-//! editing central dispatch chains in `lib.rs`, `tick.rs`, `shell/input/keys.rs`, or `shell/view/mod.rs`.
+//! Features register through `Feature::register` without adding fields to `App` or editing dispatch chains.
 
 use opencode_kernel::{
     AppEnv, AppFeedback, AppOverlays, EscapeLayer, Kernel, KernelBuilder, OverlayEntry,
@@ -226,6 +224,8 @@ pub fn build() -> Kernel<App> {
     #[cfg(not(target_arch = "wasm32"))]
     b.with_feature(&crate::diag_viewer::CaptureViewerFeature);
     b.with_feature(&crate::surfaces::automations::AutomationsFeature);
+    #[cfg(feature = "sigma-step1")]
+    b.with_feature(&crate::surfaces::sigma::Adapter);
     b.with_feature(&crate::surfaces::egg::EggFeature);
     #[cfg(feature = "office")]
     b.with_feature(&crate::surfaces::office::OfficeFeature);

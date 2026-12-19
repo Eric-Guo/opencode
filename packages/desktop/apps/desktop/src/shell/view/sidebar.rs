@@ -403,6 +403,12 @@ fn contents(s: &App, p: &Pal, top: f32, peek_shown: bool, inputs: impl std::hash
                 .children(header_slots_iter.take().unwrap_or_default())
         }))
         .children(actions_el)
+        .children({
+            #[cfg(feature = "sigma-step1")]
+            { Some(crate::surfaces::sigma::rail(p, s.settings.keep_service_running)) }
+            #[cfg(not(feature = "sigma-step1"))]
+            { None::<El> }
+        })
         .children(show_actions.then(|| plugin_sections(s, p)).flatten())
         .children(show_actions.then(|| el().key("tabs-gap").w_full().h(section_head::NAV_GAP)))
         // The history header reads sidebar_w to decide which buttons fit. Its resize must

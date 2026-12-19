@@ -162,6 +162,7 @@ pub fn updates() -> Option<PathBuf> { None }
 ///   `perf/launch.bench.ts`, which places its fixture under `config/ai.opencode.desktop`).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn official() -> Vec<PathBuf> {
+    if cfg!(feature = "sigma-step1") { return Vec::new(); }
     let Some(app) = app() else { return Vec::new() };
     let names: &[&str] = if app.is_rooted() || cfg!(debug_assertions) {
         &["ai.opencode.desktop.dev", "ai.opencode.desktop"]
