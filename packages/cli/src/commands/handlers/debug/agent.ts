@@ -16,7 +16,7 @@ export default Runtime.handler(
     const endpoint = found ?? (yield* Service.ensure(options))
     const client = OpenCode.make({ baseUrl: endpoint.url, headers: Service.headers(endpoint) })
     const location = { directory: process.cwd() }
-    yield* waitForPlugins(client, location.directory)
+    yield* waitForPlugins(client, location.directory, "opencode.config.agent")
 
     const agents = yield* Effect.promise(() => client.agent.list({ location }))
     const agent =

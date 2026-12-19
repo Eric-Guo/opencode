@@ -105,10 +105,24 @@ pub fn here() -> error::Result<LocationQueryInput> {
 /// activation, so one-shot commands poll the plugin list every 25 ms, for up to 5 s, until it has one. A failed
 /// read stops the wait.
 pub async fn wait_for_plugins(client: &Client, location: Option<LocationQueryInput>) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    wait_for_plugin_list(client, location, None).await;
+}
+
+// Agent discovery scans configuration directories and can outlast the first visible plugin.
+pub async fn wait_for_agent_config(client: &Client, location: Option<LocationQueryInput>) {
+    wait_for_plugin_list(client, location, Some("opencode.config.agent")).await;
+}
+
+async fn wait_for_plugin_list(client: &Client, location: Option<LocationQueryInput>, required: Option<&str>) {
+    let seconds = if required.is_some() { 15 } else { 5 };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
     let input = opencode_api::generated::types::PluginListInput { location };
     while let Ok(plugins) = client.plugin_list(&input).await {
-        if !plugins.data.is_empty() || std::time::Instant::now() >= deadline {
+        let ready = match required {
+            Some(id) => plugins.data.iter().any(|plugin| plugin.id.as_ref().is_some_and(|key| key.0 == id)),
+            None => !plugins.data.is_empty(),
+        };
+        if ready || std::time::Instant::now() >= deadline {
             return;
         }
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
