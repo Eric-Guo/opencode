@@ -8,6 +8,7 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
 import { Npm } from "@opencode/util/npm"
 import { AISDK } from "@opencode/core/aisdk"
+import { BlobStore } from "@opencode/core/blob-store"
 import { Command } from "@opencode/core/command"
 import { ConfigPluginSource } from "@opencode/core/config/plugin/source"
 import { Instance } from "@opencode/core/instance"
@@ -18,6 +19,7 @@ import { Plugin } from "@opencode/core/plugin"
 import { Provider } from "@opencode/core/provider"
 import { SdkPlugins } from "@opencode/core/plugin/sdk"
 import { PluginUpdate } from "@opencode/core/plugin/update"
+import { VideoGeneration } from "@opencode/core/video-generation"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Database } from "../../src/database/database"
 import { Bus } from "../../src/bus"
@@ -57,6 +59,9 @@ const sourceLayer = Layer.succeed(
 // instead of installed.
 const packages = { available: false, delay: Duration.zero, checks: 0, stays: [] as string[], updated: [] as string[] }
 
+// Keep five-second maintenance loops off the clock that advances by whole days for plugin updates.
+const maintenance = Layer.provide(TestClock.layer({ warningDelay: Duration.infinity }))
+
 const instances = Layer.effect(
   LocationServiceMap.Service,
   Effect.gen(function* () {
@@ -70,6 +75,8 @@ const instances = Layer.effect(
       offlineModels,
       Watcher.node.replace(Watcher.configured({ enabled: false })),
       ConfigPluginSource.node.replace(sourceLayer),
+      BlobStore.node.replace(BlobStore.node.mapLayer(maintenance)),
+      VideoGeneration.node.replace(VideoGeneration.node.mapLayer(maintenance)),
       Npm.node.replace(
         Layer.succeed(
           Npm.Service,
