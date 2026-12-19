@@ -12,7 +12,7 @@ export default Runtime.handler(
   Effect.fn("cli.debug.agents")(function* () {
     const { endpoint } = yield* ServerConnection.resolve()
     const client = OpenCode.make({ baseUrl: endpoint.url, headers: Service.headers(endpoint) })
-    yield* waitForPlugins(client, process.cwd())
+    yield* waitForPlugins(client, process.cwd(), "opencode.config.agent")
     const response = yield* Effect.promise(() => client.agent.list({ location: { directory: process.cwd() } }))
     process.stdout.write(
       JSON.stringify(
