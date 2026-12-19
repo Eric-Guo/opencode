@@ -39,7 +39,7 @@ async fn agent(name: &str, tool: Option<&str>, params: Option<&str>) -> error::R
     let found = connect::reconnect(transport.clone(), &Paths::from_env()?, &Env::from_env()).await?;
     let client = found.service.endpoint.client(transport)?;
     let location = Some(here()?);
-    super::client::wait_for_plugins(&client, location.clone()).await;
+    super::client::wait_for_agent_config(&client, location.clone()).await;
     let response =
         client.json::<Value>(Client::agent_list_call(&AgentListInput { location: location.clone() })?).await?;
     let agents = super::models::data(&response);
@@ -78,8 +78,8 @@ async fn agent(name: &str, tool: Option<&str>, params: Option<&str>) -> error::R
 fn agents(context: &Context) -> error::Result<()> {
     let response = block_on(async {
         let server = connect(context).await?;
-        super::client::wait_for_plugins(&server.client, Some(here()?)).await;
         let input = AgentListInput { location: Some(here()?) };
+        super::client::wait_for_agent_config(&server.client, input.location.clone()).await;
         Ok::<_, error::Error>(server.client.json::<Value>(Client::agent_list_call(&input)?).await?)
     })??;
     let mut agents = super::models::data(&response).to_vec();
