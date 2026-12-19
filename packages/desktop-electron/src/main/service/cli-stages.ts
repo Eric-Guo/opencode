@@ -4,13 +4,16 @@ import { Effect, FileSystem, Path } from "effect"
 // beta server still running) is kept: a downgrade stages its copy anew. Windows refuses to delete an executable
 // that has not exited yet, so a failed removal is logged and retried on the next launch.
 export const cleanStages = Effect.fn("DesktopCli.cleanStages")(function* (
+  root: string,
   binary: string,
   options?: { readonly keep?: ReadonlyArray<string> },
 ) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const current = path.dirname(binary)
-  const root = path.dirname(current)
+  // Packaged CLIs live directly in cli/. Walking one level above them would delete desktop user data.
+
+  if (path.dirname(current) !== root) return
   const keep = new Set([path.basename(current), ...(options?.keep ?? [])])
   const entries = yield* fs.readDirectory(root)
   yield* Effect.forEach(
