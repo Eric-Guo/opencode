@@ -261,6 +261,12 @@ describe("SubagentTool", () => {
           const jobs = yield* Job.Service
           const bus = yield* Bus.Service
           const admitted = yield* Deferred.make<Job.Background>()
+          const delivered = yield* bus.subscribe(SessionEvent.InboxDelivered).pipe(
+            Stream.filter((event) => event.data.sessionID === parent.id),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped({ startImmediately: true }),
+          )
           const notifications: SessionMessage.ID[] = []
           yield* bus.project(SessionEvent.InboxEnqueued, (event) =>
             Effect.gen(function* () {
@@ -284,7 +290,9 @@ describe("SubagentTool", () => {
             },
           })
           const marker = yield* Deferred.await(admitted)
-          yield* jobs.pendingBackground.pipe(Effect.repeat({ until: (pending) => pending.length === 0 }))
+          // The job marker clears before the parent wakes, so wait for delivery before checking idle.
+          yield* Fiber.join(delivered)
+          expect(yield* jobs.pendingBackground).toEqual([])
           yield* sessions.wait(parent.id)
           const messages = (yield* sessions.context(parent.id)).filter((message) => message.type === "synthetic")
           expect(messages).toEqual([
