@@ -128,20 +128,37 @@ function rewriteInbox(row: InboxRow, file: (file: SessionStored.File) => Session
  * Base64 bytes by hash, most recently used last. History is re-read on every model step, so the same images would
  * otherwise be read from disk and encoded again each time. Bytes under a hash never change, so entries never go stale.
  */
-const cache = new Map<BlobStore.Hash, string>()
+const cache = new Map<BlobStore.Hash, { data: string; expires: number }>()
 const CACHE_LIMIT = 64 * 1024 * 1024
-const cached = { size: 0 }
+const CACHE_IDLE_MS = 2 * 60_000
+const cached = { size: 0, scheduled: false }
+
+// LRU order is also expiry order. One timer follows the oldest blob even when reads stop entirely.
+function sweep() {
+  const now = performance.now()
+  for (const [hash, entry] of cache) {
+    if (entry.expires > now) {
+      cached.scheduled = true
+      setTimeout(sweep, Math.ceil(entry.expires - now)).unref()
+      return
+    }
+    cache.delete(hash)
+    cached.size -= entry.data.length
+  }
+  cached.scheduled = false
+}
 
 function remember(hash: BlobStore.Hash, data: string) {
   // Two loads that missed the same hash both get here; only the first is counted.
   if (cache.has(hash)) return
-  cache.set(hash, data)
+  cache.set(hash, { data, expires: performance.now() + CACHE_IDLE_MS })
   cached.size += data.length
   for (const [oldest, value] of cache) {
     if (cached.size <= CACHE_LIMIT) break
     cache.delete(oldest)
-    cached.size -= value.length
+    cached.size -= value.data.length
   }
+  if (!cached.scheduled) sweep()
 }
 
 /** The bytes of each hash some blob row still names and whose file is there; others read as unavailable. */
@@ -162,11 +179,16 @@ const load = Effect.fnUntraced(function* (db: DatabaseService, hashes: ReadonlyS
       named,
       (hash) => {
         const hit = cache.get(hash)
-        if (hit !== undefined) {
+        if (hit) {
           cache.delete(hash)
-          cache.set(hash, hit)
-          blobs.set(hash, hit)
-          return Effect.void
+          const now = performance.now()
+          if (hit.expires > now) {
+            hit.expires = now + CACHE_IDLE_MS
+            cache.set(hash, hit)
+            blobs.set(hash, hit.data)
+            return Effect.void
+          }
+          cached.size -= hit.data.length
         }
         return Effect.promise(() => readFile(store.path(hash)).catch(() => undefined)).pipe(
           Effect.map((bytes) => {
