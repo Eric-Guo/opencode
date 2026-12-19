@@ -449,16 +449,16 @@ impl App {
         };
         let is_settings = self.window.is_settings();
         let mut doc = if is_settings { Default::default() } else { telemetry::startup("launch.window_doc", || restore::read_window(self)) };
-        let explicit_session = arg("--session");
-        if explicit_session.is_some() { doc.last_active_url = None; }
+        #[cfg(all(target_os="macos",feature="sigma-step1"))]
+        crate::surfaces::sigma::restore(&mut doc);
+        let explicit_session = arg("--session"); if explicit_session.is_some() { doc.last_active_url = None; }
         if !is_settings {
             let saved_tabs = doc.tabs.as_ref().map(|list| list.iter().map(|t| Tab::from_doc(t, doc.info(&t.key()))).collect());
             self.kernel.slots.get_mut(&restore::RESTORE).unread_tabs = doc.unread_tabs.clone();
             // Desktop's tabs come into a fresh profile's first window only when no Desktop
             // profile seed is deferred for retry; deferred launches gate application in
             // `launch::first_reads` until `storage::is_ready()` reports the seed disposition.
-            let beta = !local_disabled
-                && self.window.fresh
+            let beta = !local_disabled && self.window.fresh
                 && !crate::storage::seed_deferred()
                 && server.base == DEFAULT_SERVER;
             match saved_tabs

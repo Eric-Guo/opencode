@@ -120,6 +120,8 @@ pub(crate) fn active_zoom(user_zoom: f32) -> f32 {
 /// points over the zoom at its scale times the zoom (`Cx::zoom`), as Chromium folds a page zoom
 /// into the device scale, so every size, border, icon and motion is the zoomed one.
 pub fn app(s: &App, cx: &mut Cx<App>) -> El {
+    #[cfg(all(target_os="macos", feature="sigma-step1"))]
+    if !crate::surfaces::sigma::boundary::live() {return text(opencode_desktop_tab_rs::LOCKED);}
     s.bump_view_runs();
     s.set_active_renderer(cx.renderer_kind());
     s.set_render_tier(cx.render_tier());
@@ -552,7 +554,7 @@ fn shell(s: &App, p: &Pal, cx: &mut Cx<App>, zoom: f32) -> El {
     let panel_body = draft_handoff(s, panel_body)
         .child(if s.settings_open() { settings_region(s, p, settings_sz) } else { match &*s.route {
             #[cfg(feature = "sigma-step1")]
-            Route::Draft(_) if crate::surfaces::sigma::desk_open(s) => crate::surfaces::sigma::desk(s, p),
+            Route::Draft(_) if crate::surfaces::sigma::local_open(s) => crate::surfaces::sigma::desk(s, p),
             Route::Home if home_needs_panel => home_region(
                 s,
                 p,

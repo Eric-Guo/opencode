@@ -227,7 +227,10 @@ pub fn request_shared(s: &mut App) {
 /// settles non-transient ones (such as `404` on older servers) so background gates never starve.
 pub fn active_failed(s: &mut App, e: &opencode_kit::wire_error::WireError, tx: &mut Tx) {
     call_failed(s, e, tx);
-    if !e.transient() {
+    // A policy/metadata failure cannot prove an empty active set.
+    #[cfg(all(target_os="macos",feature="sigma-step1"))]
+    if let FetchSync::InFlight { synced, .. } = &mut s.stops.active_sync.active { *synced = false; }
+    if !e.transient() && !cfg!(all(target_os="macos",feature="sigma-step1")) {
         s.stops.active_sync.active.abandon(true);
         return;
     }

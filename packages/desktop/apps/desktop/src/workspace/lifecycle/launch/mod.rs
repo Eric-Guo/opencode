@@ -391,7 +391,12 @@ fn coalescing_waker(handle: rune::AppHandle<App>, poll: fn(&mut App, &mut Tx) ->
 /// Coalesce a burst into one quiet poll. An ordinary window wake requests a drawable even
 /// when the batch only updated a background session; a timer lets Rune skip that present.
 pub fn inbox_waker(handle: rune::AppHandle<App>) -> rune::Waker {
-    coalescing_waker(handle, |_, tx| { tx.wake_after(Duration::ZERO); false })
+    // A background delivery can change the mounted Sigma surface without user input.
+    // Keep burst coalescing, but also request a present for that batch.
+    coalescing_waker(handle, |_, tx| {
+        tx.wake_after(Duration::ZERO);
+        cfg!(all(target_os="macos",feature="sigma-step1"))
+    })
 }
 
 /// What the browser engine's messages wake: a quiet poll that reads them and steps the agent's

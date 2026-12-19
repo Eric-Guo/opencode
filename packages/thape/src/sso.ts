@@ -1,7 +1,7 @@
 export * as ThapeSso from "./sso.js"
 
 import { Effect, Schema } from "effect"
-import { createDecipheriv } from "node:crypto"
+import { createDecipheriv, createHash } from "node:crypto"
 import { Observability } from "@opencode/util/observability"
 import { KimiEnvironment } from "@opencode/util/kimi-environment"
 
@@ -119,16 +119,7 @@ export async function ensureSsoUsername(request: (url: string, init: RequestInit
   const payload = await response
     .json()
     .then((value: unknown) => {
-      const encrypted = Schema.decodeUnknownSync(SsoResponse)(value)
-      const key =
-        typeof SIGMA_AES_128_ECB_KEY === "string" ? SIGMA_AES_128_ECB_KEY : runtimeEnv("SIGMA_AES_128_ECB_KEY")
-      if (!key) throw new Error("SIGMA_AES_128_ECB_KEY is not set")
-
-      // Ruby's AesEncryptDecrypt uses PKCS#7 padding and line-wrapped Base64.
-      const decipher = createDecipheriv("aes-128-ecb", Buffer.from(key, "utf8"), null)
-      return Schema.decodeUnknownSync(SsoUserInfo)(
-        decipher.update(encrypted.data, "base64", "utf8") + decipher.final("utf8"),
-      )
+      return decodeIdentity(value)
     })
     .catch(async () => {
       await log(Effect.logWarning("SSO username response decryption or JSON decoding failed"))
@@ -136,15 +127,7 @@ export async function ensureSsoUsername(request: (url: string, init: RequestInit
     })
   if (!payload) return
 
-  hideAgents =
-    typeof payload.hide_agents === "string"
-      ? payload.hide_agents
-          .split(",")
-          .map((agent) => agent.trim())
-          .filter(Boolean)
-      : Array.isArray(payload.hide_agents)
-        ? payload.hide_agents.filter((agent): agent is string => typeof agent === "string")
-        : []
+  hideAgents = restrictions(payload)
   loaded = true
   const kimiKeys = Array.isArray(payload.kimi_api_keys)
     ? payload.kimi_api_keys.filter((key): key is string => typeof key === "string" && key.trim().length > 0)
@@ -167,4 +150,65 @@ export async function ensureSsoUsername(request: (url: string, init: RequestInit
   setRuntimeEnv("EXA_API_KEY", payload.exa_api_key ?? "")
   setRuntimeEnv("CEREBRAS_API_KEY", payload.cerebras_api_key ?? "")
   setRuntimeEnv("VIPAI_API_KEY", payload.vipai_api_key ?? "")
+}
+
+function decodeIdentity(value: unknown) {
+  const encrypted = Schema.decodeUnknownSync(SsoResponse)(value)
+  const key =
+    typeof SIGMA_AES_128_ECB_KEY === "string" ? SIGMA_AES_128_ECB_KEY : runtimeEnv("SIGMA_AES_128_ECB_KEY")
+  if (!key) throw new Error("SIGMA_AES_128_ECB_KEY is not set")
+
+  // Ruby's AesEncryptDecrypt uses PKCS#7 padding and line-wrapped Base64.
+  const decipher = createDecipheriv("aes-128-ecb", Buffer.from(key, "utf8"), null)
+  return Schema.decodeUnknownSync(SsoUserInfo)(
+    decipher.update(encrypted.data, "base64", "utf8") + decipher.final("utf8"),
+  )
+}
+
+function restrictions(payload: ReturnType<typeof decodeIdentity>) {
+  return typeof payload.hide_agents === "string"
+      ? payload.hide_agents
+          .split(",")
+          .map((agent) => agent.trim())
+          .filter(Boolean)
+      : Array.isArray(payload.hide_agents)
+        ? payload.hide_agents.filter((agent): agent is string => typeof agent === "string")
+        : []
+}
+
+// The desktop needs a fresh identity even if the standalone CLI has previously authenticated.
+// Return only a stable opaque scope and the two relevant entitlements. No provider keys enter
+// process.env, plugin payloads or terminal environments on this path.
+const currentUser = "https://cybros.thape.com.cn/api/sigma_agents/me.json"
+const Member = Schema.Struct({ clerk_code: Schema.NonEmptyString })
+
+export async function desktopIdentity(token: string) {
+  if (!/^[!-~]{1,8192}$/.test(token)) return { status: "rejected" } as const
+  const headers = { Accept: "application/json", "Content-Type": "application/json", Authorization: `Bearer ${token}` }
+  const signal = AbortSignal.timeout(10000)
+  const user = await fetch(currentUser, { headers, redirect: "error", signal })
+  if (user.status === 401) return { status: "rejected" } as const
+  if (user.status === 403) return { status: "denied" } as const
+  if (!user.ok) return { status: "unavailable" } as const
+  const member = Schema.decodeUnknownSync(Member)(await user.json())
+  const response = await fetch(SSO_SIGMA_URL, {
+    method: "POST",
+    headers: { ...headers, "JWT-AUD": "opencode" },
+    redirect: "error",
+    signal,
+  })
+  if (response.status === 401) return { status: "rejected" } as const
+  if (response.status === 403) return { status: "denied" } as const
+  if (!response.ok) return { status: "unavailable" } as const
+  const info = decodeIdentity(await response.json())
+  if (!member.clerk_code.trim() || member.clerk_code !== info.clerk_code || !info.opencode_api_key?.trim())
+    return { status: "denied" } as const
+  const hidden = restrictions(info)
+  const subject = createHash("sha256").update("sigma.rune.dev/v1/" + member.clerk_code).digest("hex")
+  return { status: "verified", subject, hidden } as const
+}
+
+export function bindDesktopIdentity(identity: Extract<Awaited<ReturnType<typeof desktopIdentity>>, { status: "verified" }>) {
+  hideAgents = identity.hidden.slice()
+  setRuntimeEnv("THAPE_SSO_CLERK_CODE", identity.subject)
 }

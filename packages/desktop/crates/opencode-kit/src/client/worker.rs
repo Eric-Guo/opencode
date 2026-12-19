@@ -585,7 +585,9 @@ async fn handle_write(w: Write, server: Server, inbox_tx: Sender<Incoming>, wake
                 server.send_prepared(&session, &prompt, request).await.map(|_| ())
             }
         }
-        Write::Start { directory, prompt } => match server.create_session(&directory).await {
+        Write::Start { directory, prompt } => match if super::access::installed() {
+            server.create_session_as(&super::session_id(), &directory, prompt.agent.as_deref(), prompt.model.as_ref()).await
+        } else { server.create_session(&directory).await } {
             Err(e) => Err(e),
             Ok(mut info) => {
                 wait_after_create(&inbox_tx, &wake, &info);

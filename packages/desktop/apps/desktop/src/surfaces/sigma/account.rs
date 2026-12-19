@@ -1,12 +1,6 @@
-//! Synthetic issuer over an inherited pipe. The issuer selects one scope, never a service credential.
+//! The launch envelope selects a scope. Real access requires independent THAPE verification.
 //! An explicit grant pins a running registration. A managed grant delegates cold election to Rune.
-#[cfg(not(target_os = "macos"))]
-use opencode_kit::{async_task::block_on_fast, client::Server};
-#[cfg(not(target_os = "macos"))]
-use rune_sha::Sha256;
 use serde::Deserialize;
-#[cfg(not(target_os = "macos"))]
-use serde_json::Value;
 use std::io::{BufRead, Read};
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -58,7 +52,7 @@ impl Grant {
     }
 
     #[cfg(target_os = "macos")]
-    fn binding(&self) -> Option<String> {
+    pub(super) fn binding(&self) -> Option<String> {
         let data =
             serde_json::to_vec(&(&self.scope, &self.subject, &self.generation, &self.origin))
                 .ok()?;
@@ -110,6 +104,8 @@ impl Grant {
                     .windows(2)
                     .any(|p| p[0] == "--server" && p[1] == self.origin)
             || [
+                "THAPE_SSO_BEARER_API_KEY",
+                "SIGMA_AES_128_ECB_KEY",
                 "OPENCODE_SERVER_PASSWORD",
                 "OPENCODE_DESKTOP_SERVER_CHANNEL",
                 "OPENCODE_SERVER_URL",
@@ -134,40 +130,6 @@ impl Grant {
         }
         Some(())
     }
-
-    #[cfg(not(target_os = "macos"))]
-    fn matches(&self) -> Option<()> {
-        let service = self.scope.join("e");
-        let bytes = fs::read(
-            service
-                .join("state/opencode")
-                .join(option_env!("OPENCODE_RUNE_SERVICE_FILE")?),
-        )
-        .ok()?;
-        let hash: String = Sha256::digest(&bytes)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        if hash != self.registration {
-            return None;
-        }
-        let record: Value = serde_json::from_slice(&bytes).ok()?;
-        if record["url"] != self.origin
-            || record["pid"] != self.pid
-            || record["version"] != self.version
-            || record["password"].as_str()?.is_empty()
-        {
-            return None;
-        }
-        let server = Server::new(&self.origin);
-        let info = block_on_fast(server.read("/api/info")).ok()?;
-        if info["pid"] != self.pid || info["version"] != self.version {
-            return None;
-        }
-        // A consistency check only. Global config can be overridden by a document.
-        let config = block_on_fast(server.read("/global/config")).ok()?;
-        (config["clerk_code"] == self.subject && self.current()).then_some(())
-    }
 }
 
 fn permit() -> Option<Grant> {
@@ -191,15 +153,53 @@ use crate::servers::sidecar::sigma;
 fn admit() -> Result<Grant, &'static str> {
     let grant = permit().ok_or(opencode_desktop_tab_rs::LOCKED)?;
     #[cfg(target_os = "macos")]
-    sigma::connect(&grant)?;
+    {
+        let locked = opencode_desktop_tab_rs::LOCKED;
+        let _guard = super::boundary::exclusive(&grant).ok_or(locked)?;
+        if crate::flag("--sigma-retire") {
+            if !super::boundary::matches(&grant) || !crate::flag("--sigma-managed") {
+                std::process::exit(45)
+            }
+            let old = ACTIVE.get_or_init(|| grant);
+            let stopped = sigma::retire(old).is_ok() && sigma::identity::clear_owner(old).is_ok();
+            std::process::exit(if stopped && release(old).is_some() {
+                42
+            } else {
+                45
+            })
+        }
+        if grant
+            .transition()
+            .is_none_or(|p| p.try_exists().unwrap_or(true))
+        {
+            return Err(locked);
+        }
+        let tabs = super::routes::policy()?;
+        sigma::identity::start(&grant)?;
+        super::boundary::claim(&grant).ok_or(opencode_desktop_tab_rs::LOCKED)?;
+        sigma::connect(&grant)?;
+        super::routes::initialize(&grant, tabs)?;
+        sigma::identity::commit(&grant)?;
+        if !super::boundary::install() {
+            return Err(opencode_desktop_tab_rs::LOCKED);
+        }
+    }
     #[cfg(not(target_os = "macos"))]
-    grant.matches().ok_or(opencode_desktop_tab_rs::LOCKED)?;
+    return Err(opencode_desktop_tab_rs::LOCKED);
     Ok(grant)
 }
 
 #[cfg(target_os = "macos")]
 pub(crate) fn current() -> Option<&'static Grant> {
     ACTIVE.get().filter(|g| g.current())
+}
+
+// An independent deadline fences dispatch even if Security.framework stops responding.
+static RENEWAL: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+pub(super) fn fresh() -> bool {
+    RENEWAL
+        .lock()
+        .is_ok_and(|limit| limit.is_none_or(|t| std::time::Instant::now() < t))
 }
 
 /// Run before storage, URL handling, plugin startup and single-instance forwarding.
@@ -228,16 +228,41 @@ pub(crate) fn enter() -> bool {
         }
     };
     let current = ACTIVE.get_or_init(|| grant);
+    #[cfg(target_os = "macos")]
     thread::spawn(move || {
-        while current.current() {
+        let mut pending = None;
+        let mut next = std::time::Instant::now() + Duration::from_secs(60);
+        while current.current() && super::boundary::matches(current) {
+            let now = std::time::Instant::now();
+            if !fresh() {
+                break;
+            }
+            if now >= next && pending.is_none() {
+                let (tx, rx) = std::sync::mpsc::sync_channel(1);
+                *RENEWAL.lock().unwrap() = Some(now + Duration::from_secs(14));
+                pending = Some(rx);
+                thread::spawn(move || {
+                    let _ = tx.send(sigma::identity::renew(current));
+                });
+            }
+            if let Some(rx) = &pending {
+                match rx.try_recv() {
+                    Ok(true) if fresh() => {
+                        *RENEWAL.lock().unwrap() = None;
+                        pending = None;
+                        next = now + Duration::from_secs(60);
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => (),
+                    _ => break,
+                }
+            }
             #[cfg(target_os = "macos")]
             if !sigma::bound() {
                 break;
             }
             thread::sleep(Duration::from_millis(200));
         }
-        // Loss of the grant ends the entire client, including every window and worker.
-        std::process::exit(43);
+        super::boundary::revoke();
     });
     true
 }
@@ -246,27 +271,32 @@ pub(crate) fn enter() -> bool {
 // remove its barrier. A preserved external service needs the original issuer to retire it.
 #[cfg(target_os = "macos")]
 fn end_code() -> Option<i32> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
     let grant = current()?;
+    if !super::boundary::ending_locked() || !super::boundary::matches(grant) {
+        return None;
+    }
     let path = grant.transition()?;
     let id = grant.binding()?;
     if !path.try_exists().ok()? {
-        let mut file = fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(0o600)
-            .open(&path)
-            .ok()?;
-        file.write_all(id.as_bytes()).ok()?;
-        file.sync_all().ok()?;
+        // The issuer pin already contains the complete, durable binding. Publish
+        // that inode atomically so a crash cannot leave a short transition record.
+        let root = path.parent()?;
+        let pin = root.join("service.binding");
+        if pin.canonicalize().ok()? != pin {
+            return None;
+        }
+        fs::hard_link(pin, &path).ok()?;
+        fs::File::open(root).ok()?.sync_all().ok()?;
     }
     if fs::read_to_string(&path).ok()? != id {
         return None;
     }
+    if !sigma::identity::forget() {
+        return None;
+    }
     match sigma::quit(sigma::Exit::End) {
         sigma::Outcome::Stopped if grant.current() && fs::read_to_string(&path).ok()? == id => {
-            fs::remove_file(path).ok()?;
+            release(grant)?;
             Some(42)
         }
         sigma::Outcome::Preserved => Some(44),
@@ -280,4 +310,16 @@ pub(super) fn end() -> ! {
     std::process::exit(end_code().unwrap_or(45));
     #[cfg(not(target_os = "macos"))]
     std::process::exit(44)
+}
+
+#[cfg(target_os = "macos")]
+fn release(grant: &Grant) -> Option<()> {
+    let path = grant.transition()?;
+    if path.try_exists().ok()? {
+        if fs::read_to_string(&path).ok()? != grant.binding()? {
+            return None;
+        }
+        fs::remove_file(path).ok()?;
+    }
+    super::boundary::release(grant)
 }

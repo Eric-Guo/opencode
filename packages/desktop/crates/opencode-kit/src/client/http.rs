@@ -135,7 +135,7 @@ fn call_idempotent_dyn(
 ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
     let deadline = timeout.map(|t| Instant::now() + t);
     match build().call() {
-        Err(err) if is_stale_socket_error(&err) => {
+        Err(err) if !super::access::installed() && is_stale_socket_error(&err) => {
             let remaining = match deadline {
                 Some(dl) => {
                     let rem = dl.saturating_duration_since(Instant::now());
@@ -249,31 +249,33 @@ impl Server {
 
     /// One request: `body` sent as JSON when there is one, `timeout` for the whole exchange.
     pub(crate) async fn exchange(&self, method: &'static str, path: &str, body: Option<&[u8]>, timeout: Option<Duration>, headers: &[(&str, &str)]) -> Result<Answer, WireError> {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.exchange_with_limit_sync(method, path, body, timeout, headers, inline_limit(path))
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            self.exchange_with_limit(method, path, body, timeout, headers, inline_limit(path)).await
-        }
+        self.exchange_with_limit(method, path, body, timeout, headers, inline_limit(path)).await
     }
 
     pub(crate) async fn exchange_with_limit(&self, method: &'static str, path: &str, body: Option<&[u8]>, timeout: Option<Duration>, headers: &[(&str, &str)], limit: u64) -> Result<Answer, WireError> {
+        super::access::check(self, method, path)?;
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.exchange_with_limit_sync(method, path, body, timeout, headers, limit)
-        }
+        let mut answer = self.exchange_with_limit_sync(method, path, body, timeout, headers, limit)?;
         #[cfg(target_arch = "wasm32")]
-        {
-            let url = self.endpoint_url(path);
-            self.exchange_once(method, path, &url, body, timeout, headers, limit).await
+        let mut answer = self.exchange_once(method, path, &self.endpoint_url(path), body, timeout, headers, limit).await?;
+        if super::access::installed() {
+            // Filter a caller's response without changing the shared cache or other readers.
+            let bytes = match &mut answer.body {
+                AnswerBody::Owned(bytes) => bytes,
+                #[cfg(not(target_arch = "wasm32"))]
+                AnswerBody::Shared(bytes) => Arc::make_mut(bytes),
+            };
+            super::access::authorize(self, method, path, super::access::Phase::Response {
+                request: body, status: answer.status, bytes,
+            })?;
         }
+        Ok(answer)
     }
 
     #[cfg(target_arch = "wasm32")]
     #[allow(clippy::too_many_arguments)]
     async fn exchange_once(&self, method: &'static str, path: &str, url: &str, body: Option<&[u8]>, timeout: Option<Duration>, headers: &[(&str, &str)], limit: u64) -> Result<Answer, WireError> {
+        super::access::authorize(self, method, path, super::access::Phase::Dispatch(body))?;
         let fail = |kind| WireError::new(method, path, kind);
         let a = self.agent();
         let sent = match (method, body) {

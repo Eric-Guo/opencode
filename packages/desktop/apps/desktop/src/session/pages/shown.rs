@@ -512,6 +512,11 @@ impl crate::App {
             self.open_now(&id, tx);
         }
         self.show_page_owned(*owned, false, tx);
+        #[cfg(all(target_os="macos",feature="sigma-step1"))]
+        if routed && crate::surfaces::sigma::reserved(self,&id) && crate::surfaces::sigma::boundary::live() {
+            self.poll_open(tx);
+            tx.settle();
+        }
         if speculative_routed
             && self.live()
             && !self.queue.starts.has(&id)

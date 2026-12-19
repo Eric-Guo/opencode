@@ -119,6 +119,8 @@ impl SendFailedHost for App {
     }
 
     fn outbox_server(&self) -> Option<String> {
+        #[cfg(all(target_os="macos",feature="sigma-step1"))]
+        if !crate::surfaces::sigma::boundary::live() {return None;}
         let Source::Live { server, .. } = &*self.source else { return None };
         let is_managed_sidecar = self.checkout.active_untracked().is_sidecar()
             && crate::servers::has_local_server_slot()
