@@ -538,15 +538,15 @@ impl Transcript {
         // A tool row waiting on a permission request takes the warning color.
         let permissions = changes.has(session, Touched::PERMISSIONS);
         // A subagent row spins while its child session runs, and the last reply's footer waits for the family's work:
-        // a member's status or jobs, or the family changing (a member that registers or goes touches the root's info).
+        // a member's cost, status or jobs, or the family changing (joining or leaving touches the root's info).
         // Quiet's live line also counts the session's own work and gives way to a member's permission request or
         // question, which the prompt's dock shows.
         let family = Touched::INFO | Touched::STATUS | Touched::JOBS;
         let member = match low {
-            true => Touched::STATUS | Touched::JOBS | Touched::PERMISSIONS | Touched::FORMS,
-            false => Touched::STATUS | Touched::JOBS,
+            true => family | Touched::PERMISSIONS | Touched::FORMS,
+            false => family,
         };
-        let children = changes.any(family | member)
+        let children = changes.any(member)
             && tui.data.read(|state| {
                 changes.has(state.root(session), family)
                     || state.family(session).iter().any(|id| (low || id != session) && changes.has(id, member))
