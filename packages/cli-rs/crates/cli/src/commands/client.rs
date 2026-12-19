@@ -101,11 +101,12 @@ pub fn here() -> error::Result<LocationQueryInput> {
     Ok(LocationQueryInput { directory: Some(std::env::current_dir()?.to_string_lossy().into_owned()) })
 }
 
-/// `PluginsNotLoadedError`: `wait_for_plugins` ran out of time while the location still listed no plugins.
+/// `PluginsNotLoadedError`: `wait_for_plugins` ran out of time before the requested plugins were listed.
 #[derive(Debug, PartialEq, Eq)]
 pub struct PluginsNotLoaded {
     pub directory: String,
     pub timeout: std::time::Duration,
+    pub required: Option<&'static str>,
 }
 
 impl std::fmt::Display for PluginsNotLoaded {
@@ -115,7 +116,11 @@ impl std::fmt::Display for PluginsNotLoaded {
         } else {
             format!("{}ms", self.timeout.as_millis())
         };
-        write!(f, "No plugins were active in {} after {timeout}, so the result would be incomplete", self.directory)
+        match self.required {
+            Some(id) => write!(f, "Plugin {id} was not active")?,
+            None => write!(f, "No plugins were active")?,
+        }
+        write!(f, " in {} after {timeout}, so the result would be incomplete", self.directory)
     }
 }
 
@@ -130,23 +135,35 @@ pub fn report_plugins_not_loaded(error: &PluginsNotLoaded) -> error::Error {
 /// `Err(PluginsNotLoaded)` when the list is still empty at the deadline; a failed read stops the wait and returns
 /// `Ok(())` so the read that follows reports it.
 pub async fn wait_for_plugins(client: &Client, location: Option<LocationQueryInput>) -> Result<(), PluginsNotLoaded> {
-    wait_for_plugins_for(client, location, std::time::Duration::from_secs(5)).await
+    wait_for_plugins_for(client, location, std::time::Duration::from_secs(5), None).await
+}
+
+// Agent discovery scans configuration directories and can outlast the first visible plugin.
+pub async fn wait_for_agent_config(client: &Client, location: Option<LocationQueryInput>) -> error::Result<()> {
+    wait_for_plugins_for(client, location, std::time::Duration::from_secs(15), Some("opencode.config.agent"))
+        .await
+        .map_err(|error| report_plugins_not_loaded(&error))
 }
 
 async fn wait_for_plugins_for(
     client: &Client,
     location: Option<LocationQueryInput>,
     timeout: std::time::Duration,
+    required: Option<&'static str>,
 ) -> Result<(), PluginsNotLoaded> {
     let directory = location.as_ref().and_then(|item| item.directory.clone()).unwrap_or_default();
     let deadline = tokio::time::Instant::now() + timeout;
     let input = opencode_api::generated::types::PluginListInput { location };
     while let Ok(plugins) = client.plugin_list(&input).await {
-        if !plugins.data.is_empty() {
+        let ready = match required {
+            Some(id) => plugins.data.iter().any(|plugin| plugin.id.as_ref().is_some_and(|key| key.0 == id)),
+            None => !plugins.data.is_empty(),
+        };
+        if ready {
             return Ok(());
         }
         if tokio::time::Instant::now() >= deadline {
-            return Err(PluginsNotLoaded { directory, timeout });
+            return Err(PluginsNotLoaded { directory, timeout, required });
         }
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
@@ -306,11 +323,13 @@ process.exit(0)
     async fn wait_for_plugins_fails_when_the_location_stays_empty() {
         let client = Client::with_transport("http://127.0.0.1:4096", Arc::new(Empty)).unwrap();
         let location = LocationQueryInput { directory: Some("/w".to_owned()) };
-        let error =
-            wait_for_plugins_for(&client, Some(location), std::time::Duration::from_millis(100)).await.unwrap_err();
+        let error = wait_for_plugins_for(&client, Some(location), std::time::Duration::from_millis(100), None)
+            .await
+            .unwrap_err();
         assert_eq!(error.to_string(), "No plugins were active in /w after 100ms, so the result would be incomplete");
         assert_eq!(
-            PluginsNotLoaded { directory: "/w".to_owned(), timeout: std::time::Duration::from_secs(5) }.to_string(),
+            PluginsNotLoaded { directory: "/w".to_owned(), timeout: std::time::Duration::from_secs(5), required: None }
+                .to_string(),
             "No plugins were active in /w after 5s, so the result would be incomplete"
         );
     }
