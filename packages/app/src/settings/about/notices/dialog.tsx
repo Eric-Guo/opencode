@@ -1,7 +1,7 @@
 import { For, Show } from "solid-js"
+import { ExternalLink } from "@opencode/ui/external-link"
 import { Dialog, DialogBody, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
 import { useLanguage } from "@/runtime/i18n/language"
-import { ExternalLink } from "@/runtime/platform/external-link"
 import { fonts } from "./fonts"
 import { crateNotices, notices } from "./notices"
 

@@ -1,4 +1,4 @@
-import { ComponentProps, splitProps } from "solid-js"
+import { splitProps, type ComponentProps } from "solid-js"
 
 export interface ExternalLinkProps extends Omit<ComponentProps<"a">, "href"> {
   href: string
