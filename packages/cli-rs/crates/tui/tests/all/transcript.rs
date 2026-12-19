@@ -124,6 +124,21 @@ fn event(kind: &str, seq: u64, data: Value) -> Value {
 }
 
 #[test]
+fn sidebar_distinguishes_cache_reuse_cold_start_and_unsupported_models() {
+    let first = assistant("msg_1", 1000, json!([{ "type": "text", "text": "First" }]), Some(2000));
+    let mut next = assistant("msg_2", 3000, json!([{ "type": "text", "text": "Next" }]), Some(4000));
+    next["tokens"]["cache"]["read"] = json!(0);
+    let view = |messages| open(170, 40, "ses_r", messages, Info::default());
+    let hit = view(vec![first.clone()]);
+    hit.wait_for("71% cached");
+    let cold = view(vec![first, next.clone()]);
+    cold.wait_for("cold start · 0% cached");
+    let unsupported = view(vec![next]);
+    let screen = unsupported.wait_for("1,250 tokens");
+    assert!(!screen.contains("% cached"), "{screen}");
+}
+
+#[test]
 fn user_markdown_reasoning_and_footer_render_as_the_typescript_rows() {
     let messages = vec![
         json!({

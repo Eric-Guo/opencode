@@ -2247,6 +2247,24 @@ mod tests {
         assert!(transcript.event(&step("msg_b")).commits.is_empty());
     }
 
+    #[test]
+    fn cache_hit_is_shown_only_when_the_step_reused_tokens() {
+        let mut transcript = Transcript::new("ses_1", true, false, true, None);
+        for (read, expected) in [(60, Some(60.0)), (0, None)] {
+            let tokens = json!({ "input": 30, "output": 10, "reasoning": 0, "cache": { "read": read, "write": 10 } });
+            let step = event(
+                "session.step.ended",
+                json!({ "assistantMessageID": "msg_a", "finish": "stop", "cost": 0.25, "tokens": tokens }),
+            );
+            let usage = transcript.event(&step).patch.unwrap().usage.flatten().unwrap();
+            assert_eq!(usage.cache_hit_percent, expected);
+            let updated = event("session.usage.updated", json!({ "cost": 1.25, "tokens": tokens }));
+            let usage = transcript.event(&updated).patch.unwrap().usage.flatten().unwrap();
+            assert_eq!(usage.cache_hit_percent, expected);
+            assert_eq!(usage.cost, Some(1.25));
+        }
+    }
+
     /// A live call prints its start, new output and end once; a buffered start does not reset a listed running call.
     #[test]
     fn live_tool_events_print_the_start_new_output_and_the_end_once() {
