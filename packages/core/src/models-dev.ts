@@ -1040,21 +1040,19 @@ export const decodeCompiledSnapshot = (compiled: CompiledSnapshot, today = utcDa
 // packages/core/src/models-dev/snapshot.txt and refreshed via
 // `bun run script/update-models-snapshot.ts`. Production builds pre-normalize
 // and gzip it into `models-dev/bundled.ts`, while dev and tests decode the raw
-// snapshot directly. Cached once per isolate (invalidated on UTC day rollover
-// for date-scoped promo prices) because one isolate can host many runtimes
-// (Cloudflare colocates Durable Object instances).
-const bundledCache: { day?: string; value?: readonly Snapshot[] } = {}
+// snapshot directly. Runtimes sharing an isolate can reuse the same fallback
+// until the UTC day changes or the last runtime switches to a newer catalog.
+const bundledCache: { day?: string; value?: WeakRef<readonly Snapshot[]> } = {}
 const bundledSnapshot = Effect.gen(function* () {
   const day = utcDay()
-  if (bundledCache.day !== day) {
-    bundledCache.day = day
-    bundledCache.value = undefined
-  }
-  if (bundledCache.value) return bundledCache.value
+  const cached = bundledCache.day === day ? bundledCache.value?.deref() : undefined
+  if (cached) return cached
   const { bundled } = yield* Effect.promise(() => import("./models-dev/bundled.js"))
   const load = typeof bundled === "string" ? decodeSnapshot(bundled) : decodeCompiledSnapshot(bundled, day)
-  bundledCache.value = yield* load
-  return bundledCache.value
+  const snapshots = yield* load
+  bundledCache.day = day
+  bundledCache.value = new WeakRef(snapshots)
+  return snapshots
 })
 
 // Versioned so an entry cached for another catalog query or format is never read: v1 was the v1 API, v2 had no
