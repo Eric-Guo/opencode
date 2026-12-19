@@ -4,12 +4,26 @@ Electron runs alongside the Rune workspace in `packages/desktop`. Run `bun run d
 
 The customized build needs the 7777, desktop-tab and nexus-runtime submodules. Keep plm-meeting and nexus-ui as local checkouts under packages, and opencode-thape in resources/thape-config. Run `bun install` at the repository root after preparing these checkouts.
 
-The packaged development app bundles the TypeScript CLI with Node on the `dev` channel. It keeps the `dev` feature defaults and shares `service-eric_dev.json` and `opencode-eric_dev.db` with the `eric_dev` branch. To check the same service from the native Rust client after building both, run this from the repository root.
+## Testing the native CLI on macOS
+
+Run the usual build from the repository root on a Mac with the [native CLI toolchain](../cli-rs/README.md) installed.
 
 ```bash
-OPENCODE_CHANNEL=dev OPENCODE_TS_BIN="$PWD/packages/desktop-electron/resources/opencode-cli" \
-  packages/cli-rs/target/debug/opencode-native service status
+bun install && bun turbo build && cd packages/desktop-electron && bun run build && bun run pack
 ```
+
+For a local `dev` package targeting the host architecture, `pack` builds `opencode-native` with the bundled Node server's version. Electron and GUI plugins invoke the Rust CLI for service commands. Rust handles configuration and delegates `serve --service` to the staged Node executable. Seeing Node as the long-running server is expected. The app uses `service-eric_dev.json` and `opencode-eric_dev.db`. The system CLI installation still uses the self-contained Node binary.
+
+Quit any other running SigmaAgents instance before opening the new app. From `packages/desktop-electron` on Apple Silicon, run the following commands to check the same service after the window opens. On Intel, replace `mac-arm64` with `mac`.
+
+```bash
+app="$PWD/dist/mac-arm64/SigmaAgents.app"
+open "$app"
+resources="$app/Contents/Resources"
+OPENCODE_CHANNEL=dev OPENCODE_TS_BIN="$resources/opencode-cli" "$resources/opencode-native" service status
+```
+
+Use `session list` in place of `service status` to compare the terminal and desktop histories. For a Node-only comparison, run `OPENCODE_DESKTOP_CLI=node bun run pack` against the same build. Cross-packages, supplied CLI distributions (`OPENCODE_CLI_DIST`), release channels and `bun dev` retain their existing launch paths.
 
 ## Development
 
