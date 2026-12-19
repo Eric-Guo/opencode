@@ -139,7 +139,7 @@ struct Footer {
 struct Model {
     prompt: PromptInput,
     width: u16,
-    scripts: usize,
+    jobs: sidebar_context::Jobs,
     subagents: usize,
     shells: usize,
     goal: Option<Rc<Goal>>,
@@ -240,7 +240,7 @@ impl Footer {
         let model = Model {
             prompt: input.prompt.unwrap_or(PromptInput { shell: false, show_details: true }),
             width: self.width,
-            scripts: last.map_or(0, |last| last.scripts),
+            jobs: last.map(|last| last.jobs).unwrap_or_default(),
             subagents: last.map_or(0, |last| last.running),
             shells: last.map_or(0, |last| last.shells),
             goal: input.session_id.as_deref().and_then(|session| goals.goal(session)),
@@ -301,12 +301,15 @@ fn view(model: &Model, session: &str) -> Node {
     }
     let plural = |count: usize, what: &str| format!("{count} {what}{}", if count == 1 { "" } else { "s" });
     // One pill for the most pressing live work, which opens the session popup on its tab:
-    // subagents (`⠋ 3 working`), else scripts, else shells. The popup's tabs count the rest.
-    let pill = match (model.subagents, model.scripts, model.shells) {
-        (1.., _, _) => Some((format!("{} working", model.subagents), "subagents")),
-        (0, 1.., _) => Some((plural(model.scripts, "script"), "scripts")),
-        (0, 0, 1..) => Some((plural(model.shells, "shell"), "shell")),
-        _ => None,
+    // subagents, then the session's own jobs, then shells.
+    let jobs = model.jobs;
+    let pill = match (model.subagents, jobs.scripts, jobs.images, jobs.videos) {
+        (1.., ..) => Some((format!("{} working", model.subagents), "subagents")),
+        (0, 0, 0, 0) => (model.shells > 0).then(|| (plural(model.shells, "shell"), "shell")),
+        (0, scripts, 0, 0) => Some((plural(scripts, "script"), "scripts")),
+        (0, 0, images, 0) => Some((plural(images, "image"), "jobs")),
+        (0, 0, 0, videos) => Some((plural(videos, "video"), "jobs")),
+        _ => Some((plural(jobs.scripts + jobs.images + jobs.videos, "job"), "jobs")),
     };
     // Two spaces part the items, as the row's own gap does.
     let separator = "  ";

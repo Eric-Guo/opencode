@@ -881,9 +881,10 @@ impl abi::Read for Reader<'_> {
 
     fn family(&self, id: &str) -> abi::Family {
         self.session(id, |state, id| {
+            use opencode_api::generated::JobInfo;
             let jobs = state.jobs(id);
             let owned = state.owned_jobs(&jobs);
-            abi::Family {
+            let mut family = abi::Family {
                 members: state
                     .family(id)
                     .iter()
@@ -898,8 +899,17 @@ impl abi::Read for Reader<'_> {
                     .collect(),
                 cost: state.cost(id),
                 shells: state.session_shells(id).len(),
-                scripts: jobs.iter().filter(|job| is_script(job, id)).count(),
+                ..abi::Family::default()
+            };
+            for job in listed_jobs(state, id, jobs) {
+                match job {
+                    JobInfo::Codemode(_) => family.scripts += 1,
+                    JobInfo::Image(_) => family.images += 1,
+                    JobInfo::Video(_) => family.videos += 1,
+                    _ => unreachable!(),
+                }
             }
+            family
         })
     }
 
@@ -1810,9 +1820,20 @@ pub fn markdown_in(tui: &Tui, theme: &Theme, renderers: &CodeBlockRenderers) -> 
     opencode_tui_ui::markdown::view(&tui.app, theme, &syntax, renderers, conceal, false)
 }
 
-/// A Code Mode script the session itself runs (the prompt footer's and the Scripts tab's count).
-pub(crate) fn is_script(job: &opencode_api::generated::JobInfo, session: &SessionID) -> bool {
-    matches!(job, opencode_api::generated::JobInfo::Codemode(_)) && job.session_id() == session.0
+/// Only the root's own scripts and media belong in Jobs. Child work counts toward Subagents.
+pub(crate) fn listed_jobs<'a>(
+    state: &opencode_store::State,
+    session: &SessionID,
+    mut jobs: Vec<&'a opencode_api::generated::JobInfo>,
+) -> Vec<&'a opencode_api::generated::JobInfo> {
+    use opencode_api::generated::JobInfo;
+    if state.session(session).is_some_and(|info| info.parent_id.is_some()) {
+        return Vec::new();
+    }
+    jobs.retain(|job| {
+        job.session_id() == session.0 && matches!(job, JobInfo::Codemode(_) | JobInfo::Image(_) | JobInfo::Video(_))
+    });
+    jobs
 }
 
 #[cfg(test)]

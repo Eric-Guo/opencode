@@ -72,9 +72,15 @@ pub struct Last {
     /// Subagents that run or own running background jobs.
     pub running: usize,
     pub shells: usize,
-    /// Code Mode scripts the session runs in the background.
-    pub scripts: usize,
+    pub jobs: Jobs,
     pub shown: Option<Model>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Jobs {
+    pub scripts: usize,
+    pub images: usize,
+    pub videos: usize,
 }
 
 impl Last {
@@ -138,7 +144,7 @@ impl Last {
             }
             self.running = direct.len();
             self.shells = family.shells;
-            self.scripts = family.scripts;
+            self.jobs = Jobs { scripts: family.scripts, images: family.images, videos: family.videos };
             self.family = family.members.into_iter().map(|member| member.id).collect();
             self.cost = family.cost;
         }
@@ -389,7 +395,7 @@ mod tests {
                 updated: 1.0,
                 jobs: 0,
             };
-            abi::Family { members: vec![member("ses_a"), member("ses_b")], cost: 1.0, shells: 0, scripts: 0 }
+            abi::Family { members: vec![member("ses_a"), member("ses_b")], cost: 1.0, ..abi::Family::default() }
         }
     }
 

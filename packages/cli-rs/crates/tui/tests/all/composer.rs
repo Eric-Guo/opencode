@@ -671,6 +671,51 @@ fn a_finished_subagent_leaves_the_selection_on_its_row_index() {
     assert!(harness.wait(|harness| !harness.app.text().contains("Subagents")));
 }
 
+#[test]
+fn media_jobs_show_progress_cancel_the_selected_job_and_keep_scripts_open() {
+    let script = json!({ "kind": "codemode", "id": "job_s", "sessionID": "ses_a", "title": "Build",
+        "status": "running", "time": { "started": FUTURE } });
+    let mut image = json!({ "kind": "image", "id": "job_i", "sessionID": "ses_a", "path": "D:\\out\\map.png",
+        "model": "Canvas", "status": "running", "time": { "started": FUTURE }, "progress": { "progress": 1, "total": 4 } });
+    let mut video = json!({ "kind": "video", "id": "job_v", "sessionID": "ses_a", "path": "/tmp/demo.mp4",
+        "status": "running", "time": { "started": FUTURE }, "progress": { "phase": "Encoding" } });
+    let cancel = "/api/experimental/job/job_v/cancel";
+    let mut routes = vec![
+        MemoryRoute::json("GET", "/api/session/active", 200, &json!({ "data": {} })),
+        MemoryRoute::json("GET", "/api/experimental/job", 200, &json!({ "data": [script, image, video] })),
+        MemoryRoute::json("POST", cancel, 200, &json!(null)),
+    ];
+    routes.extend(self::routes());
+    let harness = mount_routes(None, routes);
+    assert!(harness.wait(|h| h.at("3 jobs").is_some()), "{}", harness.app.text());
+    let (x, y) = harness.at("3 jobs").unwrap();
+    harness.app.click(x, y);
+    support::wait_for_all(
+        &harness.app,
+        &["Jobs", "Script Build", "Image map.png", "Canvas", "25%", "Video demo.mp4", "Encoding"],
+    );
+    let update = |seq: u64, job: &Value| {
+        harness.memory.emit(&json!({
+            "id": format!("evt_{seq}"), "created": seq, "type": "experimental.job.updated",
+            "location": { "directory": "/project" }, "data": { "info": job },
+        }))
+    };
+    video["progress"] = json!({ "progress": 0.8 });
+    update(1, &video);
+    support::wait_for_all(&harness.app, &["80%"]);
+    harness.app.press("down");
+    harness.app.press("down");
+    harness.app.press("ctrl+d");
+    assert!(harness.wait(|h| h.requests("POST", cancel).len() == 1), "{}", harness.app.text());
+    video["status"] = json!("cancelled");
+    image["status"] = json!("completed");
+    update(2, &video);
+    update(3, &image);
+    support::wait_for_all(&harness.app, &["Scripts", "Build"]);
+    let text = harness.app.text();
+    assert!(!text.contains("demo.mp4") && !text.contains("map.png") && !text.contains("Script Build"), "{text}");
+}
+
 /// A subagent leaves the footer's pill and the Subagents tab each time it goes idle, also after a resume, against a
 /// server that lists running jobs but sends no job events (before `experimental.job.updated`).
 #[test]

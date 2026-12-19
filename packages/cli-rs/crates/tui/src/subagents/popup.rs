@@ -1,12 +1,12 @@
 //! The session popup over the dimmed transcript, drawn as a `Select`. `Subagents`, `Shell`,
-//! `Scripts` (while the session runs one) and `Terminals` (while the server offers them) share one dialog, which
+//! `Jobs` (called `Scripts` for scripts alone) and `Terminals` (while the server offers them) share one dialog, which
 //! replaces the old bottom drawer.
 //!
 //! `Subagents` shows the whole family as one indented tree (2 cells a level, `▾`/`▸` folds only where a branch
 //! shows). Keys: `↑`/`↓` move, `Enter` opens any row, `←`/`→` and `Tab`/`Shift+Tab` switch tabs on every tab, `space`
 //! folds and unfolds a branch (or a click on its `▾`/`▸`), typing filters across every level, `ctrl+f` lists failed
 //! rows and `ctrl+a` every row (each again goes back to active rows), `ctrl+d` twice stops the row and everything
-//! below it, `esc` clears a filter and then closes. Shells kill and scripts cancel on `ctrl+d`; `Enter` shows a
+//! below it, `esc` clears a filter and then closes. Shells kill and jobs cancel on `ctrl+d`; `Enter` shows a
 //! shell's output or a terminal, and folds a script.
 //!
 //! At most [`CAP`] rows mount, whatever the family's size. Spinners and clocks tick only while the popup shows a
@@ -41,6 +41,7 @@ pub(crate) enum Tab {
     Subagents,
     Shell,
     Scripts,
+    Jobs,
     Terminals,
 }
 
@@ -50,6 +51,7 @@ impl Tab {
             Tab::Subagents => "Subagents",
             Tab::Shell => "Shell",
             Tab::Scripts => "Scripts",
+            Tab::Jobs => "Jobs",
             Tab::Terminals => "Terminals",
         }
     }
@@ -59,6 +61,7 @@ impl Tab {
             "subagents" => Some(Tab::Subagents),
             "shell" => Some(Tab::Shell),
             "scripts" => Some(Tab::Scripts),
+            "jobs" => Some(Tab::Jobs),
             "terminals" => Some(Tab::Terminals),
             _ => None,
         }
@@ -459,9 +462,15 @@ impl Popup {
         let (tabs, rows, failed, working) = {
             let state = self.state.borrow();
             tui.data.read(|store| {
-                let scripts = scripts(store, session);
+                let jobs = crate::plugins::host::listed_jobs(store, session, store.jobs(session));
                 let mut tabs = vec![Tab::Subagents, Tab::Shell];
-                tabs.extend((!scripts.is_empty()).then_some(Tab::Scripts));
+                if !jobs.is_empty() {
+                    tabs.push(if jobs.iter().all(|job| matches!(job, JobInfo::Codemode(_))) {
+                        Tab::Scripts
+                    } else {
+                        Tab::Jobs
+                    });
+                }
                 tabs.extend(tui.terminals.available().then_some(Tab::Terminals));
                 let tab = shown(state.tab(), &tabs);
                 let (rows, failed, working) = match tab {
@@ -477,7 +486,9 @@ impl Popup {
                         (built.rows, built.failed, built.working)
                     }
                     Tab::Shell => (shell_rows(store, session), state.failed, Vec::new()),
-                    Tab::Scripts => (script_rows(store, session, &scripts), state.failed, Vec::new()),
+                    Tab::Jobs | Tab::Scripts => {
+                        (job_rows(store, session, &jobs, tab == Tab::Jobs), state.failed, Vec::new())
+                    }
                     Tab::Terminals => (terminal_rows(tui, session), state.failed, Vec::new()),
                 };
                 (tabs, rows, failed, working)
@@ -703,7 +714,7 @@ impl Popup {
         }
     }
 
-    /// Subagents arm on the first `ctrl+d` and stop on the second; shells are killed and scripts cancelled at once.
+    /// Subagents arm on the first `ctrl+d` and stop on the second; shells are killed and jobs cancelled at once.
     fn stop(self: &Rc<Self>) {
         let Some(tui) = self.tui.upgrade() else { return };
         let Some(row) = self.state.borrow().selected_row().cloned() else { return };
@@ -713,7 +724,7 @@ impl Popup {
                 let cancel = tui.data.job_cancel(id);
                 tui.app.runtime().spawn(async move {
                     if let Err(error) = cancel.await {
-                        log::warn!("failed to cancel the script: {error}");
+                        log::warn!("failed to cancel the job: {error}");
                     }
                 });
                 return;
@@ -811,7 +822,7 @@ impl Popup {
             (_, Tab::Subagents, Show::Failed) => "No failed subagents".to_owned(),
             (_, Tab::Subagents, Show::All) => "No subagents in this family yet".to_owned(),
             (_, Tab::Shell, _) => "No shell commands".to_owned(),
-            (_, Tab::Scripts | Tab::Terminals, _) => "Nothing running".to_owned(),
+            (_, Tab::Scripts | Tab::Jobs | Tab::Terminals, _) => "Nothing running".to_owned(),
         };
         view.empty_text.set_text(message);
         view.empty.visible(state.rows.is_empty());
@@ -819,7 +830,13 @@ impl Popup {
         let tree = tree_shape(&state);
         let status_of = |row: &Row, armed: bool| match (row.clock, armed) {
             (_, true) => "ctrl+d again to stop".to_owned(),
-            (Some(start), _) => super::clock((now - start) / 1000.0),
+            (Some(start), _) => {
+                let elapsed = super::clock((now - start) / 1000.0);
+                if row.badge.is_empty() {
+                    return elapsed;
+                }
+                format!("{}  {elapsed}", cut(&row.badge, (inner / 3).min(24)))
+            }
             (None, _) => row.badge.replace('⠋', spinner),
         };
         let badge_len = |cost: Option<&str>, status: &str| match (cost, width(status)) {
@@ -1051,7 +1068,12 @@ impl Popup {
 
 /// `tab` while it shows, else the first.
 fn shown(tab: Tab, tabs: &[Tab]) -> Tab {
-    if tabs.contains(&tab) { tab } else { Tab::Subagents }
+    match tab {
+        Tab::Scripts if tabs.contains(&Tab::Jobs) => Tab::Jobs,
+        Tab::Jobs if tabs.contains(&Tab::Scripts) => Tab::Scripts,
+        _ if tabs.contains(&tab) => tab,
+        _ => Tab::Subagents,
+    }
 }
 
 /// The filter's query, trimmed; `None` while it is empty, as the tree reads it.
@@ -1119,7 +1141,7 @@ fn footer_parts(state: &State, tab: Tab, width: usize) -> FooterParts {
             fold.into_iter().chain(stop).collect()
         }
         (Tab::Shell, Some(_)) => vec![item("ctrl+d", "kill", Popup::stop)],
-        (Tab::Scripts, Some(_)) => vec![item("ctrl+d", "cancel", Popup::stop)],
+        (Tab::Scripts | Tab::Jobs, Some(_)) => vec![item("ctrl+d", "cancel", Popup::stop)],
         _ => Vec::new(),
     };
     FooterParts { matches, left, right, armed }
@@ -1157,42 +1179,54 @@ fn kill(tui: &Tui, session: &SessionID, id: &str) {
     });
 }
 
-/// The Code Mode scripts the session runs in the background.
-fn scripts(state: &opencode_store::State, session: &SessionID) -> Vec<JobInfo> {
-    let jobs = state.jobs(session);
-    jobs.into_iter().filter(|job| crate::plugins::host::is_script(job, session)).cloned().collect()
-}
-
-/// A script's row: the first line of its code once it moved to the background, else the job's title.
-fn script_rows(state: &opencode_store::State, session: &SessionID, scripts: &[JobInfo]) -> Vec<Row> {
+fn job_rows(state: &opencode_store::State, session: &SessionID, jobs: &[&JobInfo], mixed: bool) -> Vec<Row> {
     let messages = state.messages(session);
-    scripts
-        .iter()
-        .map(|job| {
-            let code = messages
-                .iter()
-                .flat_map(|message| match message {
-                    SessionMessageInfo::Assistant(message) => message.content.as_slice(),
-                    _ => &[],
-                })
-                .filter_map(|part| {
-                    let SessionMessageAssistantContentItem::Tool(tool) = part else { return None };
-                    let SessionMessageAssistantToolState::Completed(done) = &tool.state else { return None };
-                    let owner =
-                        done.metadata.as_ref().and_then(|metadata| metadata.get("jobID")).and_then(Value::as_str);
-                    (tool.name == "execute" && owner == Some(job.id()))
-                        .then(|| done.input.get("code")?.as_str())
-                        .flatten()
-                })
-                .next_back();
-            let line = code.and_then(|code| code.split('\n').map(str::trim).find(|line| !line.is_empty()));
-            Row {
+    // The server's paths can use either separator, regardless of the client's OS.
+    let file = |path: &str| path.rsplit(['/', '\\']).next().filter(|name| !name.is_empty()).unwrap_or(path).to_owned();
+    jobs.iter()
+        .filter_map(|job| {
+            let (kind, name, model) = match job {
+                JobInfo::Image(image) => ("Image", file(&image.path), Some(image.model.clone())),
+                JobInfo::Video(video) => ("Video", file(&video.path), None),
+                JobInfo::Codemode(_) => {
+                    let code = messages
+                        .iter()
+                        .flat_map(|message| match message {
+                            SessionMessageInfo::Assistant(message) => message.content.as_slice(),
+                            _ => &[],
+                        })
+                        .filter_map(|part| {
+                            let SessionMessageAssistantContentItem::Tool(tool) = part else { return None };
+                            let SessionMessageAssistantToolState::Completed(done) = &tool.state else { return None };
+                            let owner = done
+                                .metadata
+                                .as_ref()
+                                .and_then(|metadata| metadata.get("jobID"))
+                                .and_then(Value::as_str);
+                            (tool.name == "execute" && owner == Some(job.id()))
+                                .then(|| done.input.get("code")?.as_str())
+                                .flatten()
+                        })
+                        .next_back();
+                    let line = code.and_then(|code| code.split('\n').map(str::trim).find(|line| !line.is_empty()));
+                    ("Script", line.or(job.title()).unwrap_or("Script").to_owned(), None)
+                }
+                _ => return None,
+            };
+            let progress = job.progress().and_then(|info| {
+                let Some(done) = info.progress else { return info.message.clone().or_else(|| info.phase.clone()) };
+                let share = info.total.filter(|total| *total != 0.0).map_or(done, |total| done / total);
+                Some(format!("{}%", (share.clamp(0.0, 1.0) * 100.0).round()))
+            });
+            Some(Row {
                 key: Some(Key::Job(job.id().to_owned())),
                 glyph: Some(Glyph::Working),
-                title: line.or(job.title()).unwrap_or("Script").to_owned(),
+                title: if mixed { format!("{kind} {name}") } else { name },
+                model,
+                badge: progress.unwrap_or_default(),
                 clock: Some(job.time_started()),
                 ..Row::default()
-            }
+            })
         })
         .collect()
 }

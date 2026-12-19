@@ -1139,6 +1139,11 @@ pub struct Family {
     /// [`Changed::sessions`] when they change.
     #[serde(default, skip_serializing_if = "is_zero_usize")]
     pub scripts: usize,
+    /// Image and video generation jobs owned directly by the session.
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub images: usize,
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub videos: usize,
 }
 
 /// The host, from [`Read::info`].
