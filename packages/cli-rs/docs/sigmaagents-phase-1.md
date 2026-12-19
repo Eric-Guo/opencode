@@ -2,16 +2,19 @@
 
 ## Implementation status
 
-**18 December 2026 · Steps 1–5 passed locally** on macOS arm64 with Bun 1.4.5 and the Rust debug build. Steps 1–4 used both clients from `eric_dev` at `125653256e3`, after rebasing `520589da5bc` onto `a2a2b290a24`. The [102 upstream commits](https://github.com/anomalyco/opencode/compare/ca6f6699dbb307cf63bb270cde9a5ccea8620dbd...a2a2b290a24a5fd0dc05cc22e905725ad8382e33) include changes to persistent-shell cleanup and Windows port diagnostics.
+**19 December 2026 · Step 6A is complete locally on macOS arm64. Phase 1 remains open.** The release owner will run the Linux pipeline and native Windows acceptance. Keep the Node CLI as the default. Electron, packaging, update channels and the TypeScript server stay in place. Step 6B requires a separate decision after Phase 1 acceptance.
 
-| Step | Post-rebase verification |
+The local `eric_dev` code under test is `700dfe7a2bc`. The rebase moved `b9e01664572` from `645f8fda8b8` onto local `dev` at [9ff0cfa7b08](https://github.com/anomalyco/opencode/commit/9ff0cfa7b080affa80da19c34f2a7fd3b639667e). The [131 upstream commits](https://github.com/anomalyco/opencode/compare/645f8fda8b8f10c359a1118e0745c71b746fa99e...9ff0cfa7b080affa80da19c34f2a7fd3b639667e) include durable session recovery, immediate publication of the first streamed delta and Gemini Helium as the Google AI plan default in both TUIs. The fork stays on **2.5.3**.
+
+| Step | Latest local evidence |
 | --- | --- |
-| 1 · Comparison harness | [Focused comparison](testing.md#sigmaagents-phase-1) passed 43 CLI cases and three ACP suites in each pairing (TS/TS, Rust/Rust and TS/Rust). |
-| 2 · Generated files | All 12 file cases passed in each pairing. Two Rust ACP replay tests and three TUI tests passed, including live/history deduplication and the label fallback when image decoding fails. |
-| 3 · Service and configuration | All eight service tests and the desktop launch test passed with TS required. The focused comparison also covered DB paths, configuration, SSO and serve options. Native Windows port diagnostics remain unverified. |
-| 4 · Message IDs and shared tasks | All four message ID cases passed in each pairing. All nine Rust prompt tests and three shared workspace tests passed, including both settings of `subagent_join`. |
-| 5 · Debug agent, Nexus and CLI parity | **Complete** at `47b93e5b1ee`. All 233 CLI cases, 30 Nexus tests, nine interactive wizard comparisons and seven command tree and output tests passed. Fixture drift was clean. |
-| 6 · Terminal and acceptance | Terminal changes implemented and verified locally. [Pipeline 48822](https://git.thape.com.cn/ai/opencode/-/pipelines/48822) passed on Linux. [Native Windows acceptance](#native-windows-acceptance) remains open. |
+| 1 · Comparison harness | [Focused comparisons](testing.md#sigmaagents-phase-1) passed 43 CLI cases and three ACP suites in each of TS/TS, Rust/Rust and TS/Rust. |
+| 2 · Generated files | All 12 file cases passed in each pairing. The Rust workspace covers ACP replay, live/history deduplication and preview fallback. |
+| 3 · Service and configuration | Eight service tests and the desktop helper contract passed. The [SSO comparison](../parity/scenarios/C.8/service-sso.cli.ts) now requires the first `debug agents` call to find the bundled agent before SDK catalog reads. |
+| 4 · Message IDs and shared tasks | All four ID cases passed in each pairing. Three shared workspace tests passed, covering both settings of `subagent_join`. See [recovery after the rebase](#recovery-after-the-rebase). |
+| 5 · Debug agent, Nexus and CLI parity | 233 CLI comparisons, 30 Nexus tests and nine interactive wizard comparisons passed. |
+| 6A · Local functional acceptance | [Media jobs, usage reporting and local verification](#step-6a-local-acceptance) complete. [Linux and Windows acceptance](#remaining-phase-1-checks) pending. |
+| 6B · Rust-first distribution | Deferred. No change to the default executable or desktop service selection. |
 
 Rust `run` handles live files and history, ACP replays supported files with the assistant message ID, and the TUI renders a label with an optional inline preview. See [local write behavior](../parity/deviations/C10-generated-files.md) and [Low verbosity](../parity/deviations/RM-generated-files.md).
 
@@ -32,6 +35,12 @@ Earlier CI history for steps 1–4 includes [pipeline 48767](https://git.thape.c
 - Rust delegates shared `run`, shared `session list` and `task status|result|cancel` to the TS CLI. The owner generates the message ID. [Invalid combinations](../parity/scenarios/D.1/workspace-errors.cli.ts) include caller-supplied message IDs in shared mode.
 - [Workspace tests](../parity/cli/workspace.test.ts) use a shared owner with unconditional subagent joining. A detached task survives client exit. Retrying before and after completion yields one task, one session and one model call. Both clients agree on output, session listings and cancellation (exit 130). Changed payloads conflict at the request file or, after its removal, at the durable task (`task_id_conflict`). An indeterminate result prevents automatic resubmission.
 - A separate shared task calls `tools.opencode.session.prompt` to reach the ordinary run's session. Replaying it preserves one delivery and the sender's `sessionOrigin` metadata. The sender makes two model calls and the recipient makes one.
+
+#### Recovery after the rebase
+
+The [doorbell migration](../../core/src/database/migration/20261218030000_session_doorbell.ts) moves restart state from the inbox to the session. The fork's [coordinator](../../core/src/session/run-coordinator.ts) still captures an active execution before asynchronous reads so that a concurrent resume observes its result. [Regression tests](../../core/test/session-run-coordinator.test.ts) cover the race.
+
+On the rebased baseline `a3378ba5bfa`, Core passed 9,476 tests with 43 skipped and Server passed 325 with three skipped. A disposable SQLite exercise covered upgrade, downgrade, re-upgrade and reopening with pending and cancelled work. Retrying the same ID during recovery preserved one delivery in the exercise. This verifies the tested admission and recovery paths. It does not guarantee exactly-once execution of external side effects. The subsequent Step 6A changes are confined to `packages/cli-rs`.
 
 ### Step 5 verification
 
@@ -55,13 +64,32 @@ At `47b93e5b1ee`, the post-rebase run confirmed the CLI, wizard, Nexus and fixtu
 | `run` | TypeScript | Text, JSON, live event order, attachment upload, SIGINT and SIGTERM |
 | `acp` | TypeScript | Stdio initialization and missing member credentials without a second login |
 
-### Step 6 verification
+### Step 6A local acceptance
 
-**18 December 2026 · Native Windows verification remains open.** Keep the current desktop entry point.
+**19 December 2026 · macOS arm64** · Bun 1.4.5 · Rust 1.100.1 · packaged Node 26.15.1 · SigmaAgents 2.5.3, dev channel.
 
-All 13 jobs in [pipeline 48822](https://git.thape.com.cn/ai/opencode/-/pipelines/48822) passed on `eric_dev` at `31388486f3a`, including the unit suite that failed in [pipeline 48812](https://git.thape.com.cn/ai/opencode/-/pipelines/48812). The replacement test now waits for the previous owner to exit. Both client variants allow two seconds for startup and failure detection. All runners used Linux, including the Windows packaging job. This pipeline predates the native Windows job.
+- **Jobs** (`1c1c6b3cff8`, generated declarations in `6646899a401`). The [Rust popup](../crates/tui/src/subagents/popup.rs) lists the root session's own scripts, images and videos. It shows filenames, progress or phase, elapsed time and the image model when space permits. One `ctrl+d` cancels the selected job. A scripts-only list keeps the Scripts label. The [composer test](../crates/tui/tests/all/composer.rs) exercises live progress, cancellation by job ID and the transition back to Scripts. The [X04](../parity/deviations/X04-subagents-view.md) popup and single footer pill remain intentional.
+- **Cache usage** (`c9519dce5ab`). The sidebar distinguishes cold starts from models without known cache support. Prompt cache hits use input, reads and writes, excluding output and reasoning. A partial hit never rounds up to 100%. The footer and mini show reuse when space permits. Debug token details show per-step hits. The [sidebar](../crates/tui/src/routes/session/sidebar.rs) reserves one column for the vertical scrollbar so that a new cache line can cause overflow without reflowing the content. The [transcript](../parity/scenarios/E.6a/transcript.app.ts), [sidebar](../parity/scenarios/E.14/sidebar.app.ts) and [light-theme variant](../parity/scenarios/rs-theme-colors/tokyonight-light-sidebar.app.ts) were each recorded twice from TS with identical output.
+- **Subagent spending** (`cf45608fd6a`). The root total already includes descendants. The sidebar and optional footer cost display identify the included portion. The popup and [tool rows](../crates/tui/src/routes/session/tools/subagent.rs) show child costs. [Q01](../parity/deviations/Q01-quiet-chrome.md) keeps numeric footer costs opt-in through `session.footer_cost`.
+- **Cold SSO discovery** (`5276963ab71`). Both one-shot clients find the fixture agent on a cold location. The fixture checks skill discovery independently. The shared server continues to load plugins asynchronously.
 
-The desktop contract and all eight service tests previously passed on macOS arm64 and Linux arm64 with the TS server from source. The updated tests passed on macOS arm64 with Bun 1.4.5.
+| Verification | Result at the local baseline |
+| --- | --- |
+| CLI, ACP and services | 233/233 full CLI comparisons, 129/129 focused CLI pairs, 9/9 ACP suite comparisons, 30/30 Nexus tests and 3/3 workspace scenarios passed. The source comparisons use the TS checkout under Bun. |
+| Packaged Node | All four [ACP subprocess checks](../../cli/test/acp) passed through each client with the headless Node backend, covering extra directories, prompt content, stdin EOF and server death. Separate cancellation checks passed through both clients on the rebased baseline. The [desktop helper test](../crates/cli/tests/desktop_service.rs) passed with matching 2.5.3 binaries, covering service launch, authenticated reconnect, handoff and quit. This exercises Electron's platform-independent helpers. The installed Electron app, installer and update flow remain outside this test. |
+| Rust and plugins | The locked workspace with TS required passed 2,512 tests with 32 ignored and zero failures, including 1,209 enabled TUI integration tests and all 95 P-APP recordings. The default plugin machine suite passed nine tests and skipped four optional fault runs. |
+| Terminal | All 11 PTY comparisons passed, including nine wizard paths, the SSO footer and the exit summary. Editing after empty-history continuation matched all 1,500 cells and ordered writes. |
+| Known visual differences | [Session list](../parity/scenarios/E.11a/session-list.sim.ts) and [messages](../parity/scenarios/E.6b/messages.sim.ts) matched ordered writes. The raw simulator exits nonzero on the same seven Q01 checkpoints. Rust uses the last row and omits the idle session directory. Both sides' text captures match prior captures after accounting for sandbox paths and the randomized placeholder. No comparison rule changed. |
+| Repository checks | Rust formatting, locked workspace Clippy with warnings denied, standard fixture drift and root `bun run check` all passed. The root check completed all 46 tasks with existing warnings. |
+
+The first workspace run overlapped fixture generation. The CLI output tests encountered missing files, the TUI replay found three stale recordings and the bundled Bun probe failed once. The probe passed in isolation and on the clean rerun. Its initial failure remains unexplained.
+
+#### Remaining Phase 1 checks
+
+1. **Linux** · Run the existing GitLab pipeline on the published rebased revision. Record the SHA, pipeline URL, overall result and retained CLI, ACP, workspace and Nexus results. Earlier green pipelines predate this rebase.
+2. **Windows** · Run [native Windows acceptance](#native-windows-acceptance) on that revision. Record the native job and report. Also review the [TS service tests](../../cli/test/service.test.ts) for occupied ports and reserved ranges. Cross-compiling Windows packages on Linux provides no runtime evidence.
+
+Keep Phase 1 open until both results have been reviewed. Rust owns client behavior including argument parsing, HTTP/SSE, TUI, ACP stdio and service coordination. The TS server owns authentication, plugins and model execution. Shared workspace commands, task operations and the Step 5 Nexus actions marked TypeScript still depend on the TS CLI.
 
 #### Native Windows acceptance
 
@@ -69,7 +97,19 @@ The desktop contract and all eight service tests previously passed on macOS arm6
 2. Set `SIGMA_WINDOWS_CI=1` in GitLab and start a new pipeline. The [`windows-cli-rs` job](../../../.gitlab-ci.yml) is absent until enabled. Once enabled it requires a matching runner and blocks the pipeline on failure.
 3. Verify the [test report](../../../.gitlab/windows-cli-rs.ts) in `reports/windows-cli-rs/`. The job retains logs for seven days, including failed runs. Require eight [service and pairing tests](../crates/cli/tests/service.rs), the [desktop launch, reconnect, handoff and quit test](../crates/cli/tests/desktop_service.rs), and [Windows owner replacement protection](../crates/service/src/stop.rs). A missing pass fails the job even if Cargo exits successfully.
 
-Windows may retain a stale registration after terminating the owner. Verify process identity, exit and port release. Record the passing pipeline, commit and Windows job here before closing Step 6.
+Windows may retain a stale registration after terminating the owner. Verify process identity, exit and port release. Record the passing pipeline, commit and Windows job here before Phase 1 sign-off.
+
+### Step 6B distribution decision
+
+After Phase 1 acceptance, decide separately whether to ship Rust as the default CLI alongside a private Node executable. Preserve the Electron service contract and verify clean install, upgrade, rollback, service handoff and reconnect before changing distribution. A standalone Rust backend or a desktop migration requires a separate plan.
+
+### Earlier Step 6 evidence
+
+**18 December 2026 · Before the rebase onto 9ff0cfa7b08**
+
+All 13 jobs in [pipeline 48822](https://git.thape.com.cn/ai/opencode/-/pipelines/48822) passed on `eric_dev` at `31388486f3a`, including the unit suite that failed in [pipeline 48812](https://git.thape.com.cn/ai/opencode/-/pipelines/48812). The replacement test now waits for the previous owner to exit. Both client variants allow two seconds for startup and failure detection. All runners used Linux, including the Windows packaging job. This pipeline predates the native Windows job.
+
+The desktop contract and all eight service tests previously passed on macOS arm64 and Linux arm64 with the TS server from source. The updated tests passed on macOS arm64 with Bun 1.4.5.
 
 #### Terminal behavior
 
@@ -173,7 +213,7 @@ export OPENCODE_RS_BIN="$PWD/target/debug/opencode-native"
 bun run parity:phase1
 bun run parity:cli
 bun run parity:acp
-bun run parity:pty parity/scenarios/E.1/*.pty.ts
+bun run parity:pty parity/scenarios/E.1/*.pty.ts parity/scenarios/C.15/*.pty.ts
 bun run parity:sim parity/scenarios/C.13/continue-empty.sim.ts
 bun run parity:machines
 bun run cargo test --locked -p opencode-cli --bin opencode-native run::prompt
@@ -182,6 +222,10 @@ bun run cargo test --locked -p opencode-tui --test all generated_
 (cd ../core && bun test ./test/permission.test.ts ./test/session-permission-decline.test.ts ./test/session-step.test.ts)
 OPENCODE_RS_REQUIRE_TS=1 bun run cargo test --locked -p opencode-cli --test service --test desktop_service
 ```
+
+For full acceptance, put the checkout’s headless Bun build of `opencode` on PATH as in [GitLab](../../../.gitlab-ci.yml). Run `bun run check:drift` to completion before `OPENCODE_RS_REQUIRE_TS=1 RUST_TEST_THREADS=2 bun run cargo test --locked --workspace --no-fail-fast`. The generator replaces CLI fixtures that the workspace tests read.
+
+For packaged desktop verification, set `OPENCODE_VERSION=2.5.3`, `OPENCODE_CHANNEL=dev`, `OPENCODE_RS_REQUIRE_TS=1` and `OPENCODE_TS_BIN` to the matching headless Node executable for `bun run cargo test --locked -p opencode-cli --test desktop_service`. The version must be set at compile time. The local-version test uses TS source. Rebuild with the normal local settings before source comparisons.
 
 To inspect the seven Q01 differences, run `bun run parity:sim parity/scenarios/E.11a/session-list.sim.ts parity/scenarios/E.6b/messages.sim.ts`. The command exits nonzero on the screen differences and writes captures and request reports under `parity/out`.
 
