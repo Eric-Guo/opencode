@@ -57,6 +57,8 @@ fn react_heard(s: &mut App, h: &crate::events::Heard, motion_wanted: bool, need_
     }
     changed |= match h {
         crate::events::Heard::Event(e) => {
+            #[cfg(all(feature="sigma-step1",target_os="macos"))]
+            crate::surfaces::sigma::delivered(&e.ty,&e.data);
             if motion_wanted { s.diag.motion_events.note(&e.ty); }
             let deleted = (e.ty == "session.deleted")
                 .then(|| e.data["sessionID"].as_str().filter(|sid| !sid.is_empty()))
@@ -566,6 +568,8 @@ pub(crate) fn reply(s: &mut App, m: Incoming, tx: &mut Tx) -> bool {
         }
         Incoming::Event { ty, data } => {
             if crate::motion_log::wanted() { s.diag.motion_events.note(&ty); }
+            #[cfg(all(feature="sigma-step1",target_os="macos"))]
+            crate::surfaces::sigma::delivered(&ty,&data);
             return s.live_event(ty, data, tx);
         }
         m @ (Incoming::Delta(_)

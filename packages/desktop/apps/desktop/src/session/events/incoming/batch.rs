@@ -171,6 +171,8 @@ impl DrainBudget {
                 windows::peer::touch(s);
                 self.touched = true;
             }
+            #[cfg(all(target_os="macos",feature="sigma-step1"))]
+            if !crate::surfaces::sigma::event_allowed(&m) { continue; }
             self.changed |= reply(s, m, tx);
             replied += 1;
             self.items_applied += 1;
@@ -188,6 +190,8 @@ impl DrainBudget {
     ) -> DrainStop {
         let mut need_heard_check = true;
         while !queued.is_empty() {
+            #[cfg(all(target_os="macos",feature="sigma-step1"))]
+            if !crate::surfaces::sigma::boundary::permitted() { return DrainStop::Empty; }
             if self.heard_exhausted() {
                 return DrainStop::Budget;
             }
@@ -253,6 +257,8 @@ pub(crate) fn poll_background(s: &mut App, tx: &mut Tx) -> bool {
 }
 
 fn poll_with_mode(s: &mut App, tx: &mut Tx, background: bool) -> bool {
+    #[cfg(all(target_os="macos", feature="sigma-step1"))]
+    if !crate::surfaces::sigma::boundary::live() {return false;}
     // O(1) empty-stream fast exit: zero `Instant::now()`, zero `ServerKey` clone, zero map lookup.
     let (has_phases, has_catch_up) = s
         .kernel

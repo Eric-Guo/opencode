@@ -4,9 +4,9 @@ use super::*;
 use std::collections::BTreeMap;
 use std::process::{Command, Stdio};
 
-pub(super) const NODE: &str = "0d88a59b1610bf3f1a7093a246bfc7060eb3e6a5d25acc2e002dc13be651e36b";
-const RUST: &str = "4f66088b9f24ed45010458e3a926a672972356a31e827218eebbc9ca95abdd9b";
-pub(super) const VERSION: &str = "0.0.0-dev-202612200006";
+pub(super) const NODE: &str = "3ef01c0ef5f1f6aa52e8f485866553156c9be737c75264e67284f42cd947b9e3";
+const RUST: &str = "327d63f8df2d529d2bc3e26b4bcc994a76fc5a58aca59752a60504995ff60e22";
+pub(super) const VERSION: &str = "0.0.0-dev-202612200440";
 pub(super) type Env = BTreeMap<String, String>;
 const PROXY: &[&str] = &[
     "HTTPS_PROXY",
@@ -97,10 +97,13 @@ fn environment(g: &Grant, root: &Path, file: &Path) -> Check<Env> {
         ("OPENCODE_DISABLE_AUTOUPDATE", "1"),
         ("NODE_USE_SYSTEM_CA", "1"),
         ("NODE_USE_ENV_PROXY", "1"),
-        ("THAPE_SSO_CLERK_CODE", &g.subject),
     ] {
         env.insert(k.into(), v.into());
     }
+    if super::identity::fixture() {
+        env.insert("THAPE_SSO_CLERK_CODE".into(), g.subject.clone());
+    }
+    super::proxy::apply(root, &mut env)?;
     Ok(env)
 }
 
@@ -189,6 +192,9 @@ pub(super) fn prepare(g: &Grant, root: &Path, file: &Path) -> Check<Env> {
         }
     }
     validate(&dir, &mut env)?;
+    if super::identity::fixture() {
+        env.insert("THAPE_SSO_CLERK_CODE".into(), g.subject.clone());
+    }
     Ok(env)
 }
 pub(super) fn configure(root: &Path, env: &Env) -> Check<()> {

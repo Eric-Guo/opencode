@@ -123,6 +123,7 @@ impl Server {
     /// Pre-work for sending `prompt` from a staged revert (`composer/submit.ts`): switches agent,
     /// commits the staged revert, and switches model synchronously on the session lane.
     pub(crate) async fn prepare_from_revert(&self, session: &str, prompt: &Prompt) -> Result<Prepared, WireError> {
+        crate::client::access::choice(self, session, prompt)?;
         // The reverted message may be the last reference to its media. Read it before
         // committing so the replacement carries its own bytes, like a fresh paste.
         let mut restored = std::borrow::Cow::Borrowed(prompt);

@@ -80,7 +80,7 @@ impl App {
 
     pub(crate) fn submit_mode_from(&mut self, mode: SubmitMode, origin: PromptOrigin<'_>, tx: &mut Tx) {
         #[cfg(feature = "sigma-step1")]
-        if matches!(&*self.route, Route::Draft(id) if id == crate::surfaces::sigma::NOTES) { return; }
+        if !crate::surfaces::sigma::can_submit(self) { return; }
         // Finish before capturing a draft or confirming a queue edit. Dictation
         // resumes here with the original delivery mode and optional preview.
         if matches!(origin, PromptOrigin::Editor | PromptOrigin::Deferred)
@@ -299,6 +299,11 @@ impl App {
         }
         let sub_mode = match mode { SubmitMode::Default => "default", SubmitMode::Alternate => "alternate", SubmitMode::InPlace => "in-place", SubmitMode::QueueFirst => "queue-first" };
         let sub_sid = self.active_session_id().map(str::to_owned);
+        #[cfg(all(target_os="macos",feature="sigma-step1"))]
+        if !crate::surfaces::sigma::can_choose(self,self.picked_choice().0.as_deref()){
+            *self.diag.status="Choose the matching agent and workspace".into();
+            return
+        }
         let sub_dir = self.composer_directory();
         let command = self.slash_command(&wire.text);
         // Match official `packages/app/src/composer/submit.ts`: block live non-slash, non-shell

@@ -135,6 +135,8 @@ pub fn heard(
                 item
             };
             let Some(m) = next else { break };
+            #[cfg(all(target_os="macos",feature="sigma-step1"))]
+            if !crate::surfaces::sigma::event_allowed(&m) { continue; }
             applied.push(Rc::new(s.apply_shared_for_peer(m, keep)));
         }
     } else if !peer.stream.pending.borrow().is_empty() {

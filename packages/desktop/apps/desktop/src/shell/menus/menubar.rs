@@ -143,6 +143,12 @@ fn items_in(app: Option<&App>) -> Vec<MenuItem<App>> {
         view(),
         crate::history::menu_items(),
         go(),
+        #[cfg(all(target_os="macos",feature="sigma-step1"))]
+        crate::surfaces::sigma::commands().into_iter().map(|(id,name,keys,action)| {
+            fixed(MenuItem::with_action(name,move |s:&mut App,tx:&mut Tx| {
+                crate::surfaces::sigma::dispatch(s,tx,action)
+            }).menu("Go").id(id),keys).keys_first()
+        }).collect(),
         help(),
         other_plugins
             .iter()

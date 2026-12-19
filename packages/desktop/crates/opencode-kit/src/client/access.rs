@@ -1,0 +1,64 @@
+//! Optional process-wide transport boundary. Hosts without a policy retain the normal client.
+//! Installation is one-way. A principal change requires a new process.
+use super::Server;
+use crate::wire_error::{WireError, WireKind};
+use std::sync::OnceLock;
+
+pub enum Phase<'a> {
+    Request,
+    Choice(Option<&'a str>),
+    Dispatch(Option<&'a [u8]>),
+    Response {
+        request: Option<&'a [u8]>,
+        status: u16,
+        bytes: &'a mut Vec<u8>,
+    },
+}
+pub type Permit = fn(origin: &str, method: &str, path: &str, phase: Phase<'_>) -> bool;
+static POLICY: OnceLock<Permit> = OnceLock::new();
+pub fn install(permit: Permit) -> bool {
+    POLICY.set(permit).is_ok()
+}
+
+pub(super) fn check(server: &Server, method: &'static str, path: &str) -> Result<(), WireError> {
+    authorize(server, method, path, Phase::Request)
+}
+pub(super) fn authorize(
+    server: &Server,
+    method: &'static str,
+    path: &str,
+    phase: Phase<'_>,
+) -> Result<(), WireError> {
+    if POLICY
+        .get()
+        .is_some_and(|allow| !allow(&server.base, method, path, phase))
+    {
+        return Err(WireError::new(
+            method,
+            path,
+            WireKind::Other("Account or session locked".into()),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn installed() -> bool {
+    POLICY.get().is_some()
+}
+
+// Check the complete choice before any switch or revert (including queue delivery).
+pub(crate) fn choice(
+    server: &Server,
+    session: &str,
+    prompt: &super::Prompt,
+) -> Result<(), WireError> {
+    if installed() {
+        authorize(
+            server,
+            "POST",
+            &format!("/api/session/{session}/prompt"),
+            Phase::Choice(prompt.agent.as_deref()),
+        )?;
+    }
+    Ok(())
+}

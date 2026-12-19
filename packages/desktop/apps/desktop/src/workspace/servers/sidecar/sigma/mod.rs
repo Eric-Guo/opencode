@@ -1,6 +1,8 @@
 //! Apple Silicon dev foundation. Only a verified election gives stop authority.
 //! The rest of the app uses the ordinary explicit URL transport and existing SSE hub.
+pub(crate) mod identity;
 mod mac;
+pub(crate) mod proxy;
 mod recovery;
 mod stage;
 use super::{probe, process, pty_handoff};
@@ -191,6 +193,9 @@ fn capabilities(
     stamp: &Stamp,
     file: &Path,
 ) -> Check<()> {
+    if !identity::authorized("7777") {
+        return Ok(());
+    }
     let loc = root.join("work/7777");
     directory(&loc)?;
     let query = url::form_urlencoded::Serializer::new(String::new())
@@ -389,7 +394,15 @@ fn connect_inner(g: &Grant, root: &Path) -> Check<Bound> {
     }
     authenticated(&info)?;
     trace(root, "verified-http");
-    if get(&info, "/global/config")?["clerk_code"] != g.subject
+    let global = get(&info, "/global/config")?;
+    if global["clerk_code"] != g.subject
+        || (!identity::fixture() && !ours)
+        || ["7777", "cybros-bi"].iter().any(|agent| {
+            let hidden = global["hide_agents"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|v| v == *agent));
+            hidden == identity::authorized(agent)
+        })
         || !g.current()
         || !same(&file, &stamp)
     {
@@ -414,6 +427,13 @@ fn connect_inner(g: &Grant, root: &Path) -> Check<Bound> {
     capabilities(g, root, &info, &stamp, &file)?;
     if !g.current() || !same(&file, &stamp) {
         return Err(BIND);
+    }
+    if owned {
+        let _guard = lock(root)?;
+        if !g.current() || !owns(root, &stamp) || !same(&file, &stamp) {
+            return Err(OWNER);
+        }
+        proxy::publish(root, &stamp)?;
     }
     trace(root, "ready");
     Ok(Bound {
@@ -603,4 +623,77 @@ pub(crate) fn quit(exit: Exit) -> Outcome {
         return Outcome::Refused;
     }
     Outcome::Stopped
+}
+
+/// Authenticated metadata only. This must not re-enter the client's routing policy.
+pub(crate) fn history(path: &str) -> Option<Value> {
+    let b = ACTIVE.get()?;
+    let (info, _) = read(&b.file).ok()?;
+    if info.url != b.origin || !same(&b.file, &b.stamp) || !crate::surfaces::sigma::boundary::permitted() {
+        return None;
+    }
+    let reply = get(&info, path).ok()?;
+    (crate::surfaces::sigma::boundary::permitted() && same(&b.file, &b.stamp)).then_some(reply)
+}
+
+/// Re-resolve the selected agent before any delayed mutation, including inbox replay.
+pub(crate) fn verify_target(id: &str, agent: &str, directory: &Path) -> bool {
+    let Some(b) = ACTIVE.get() else { return false };
+    let Ok((info, _)) = read(&b.file) else {
+        return false;
+    };
+    if !same(&b.file, &b.stamp) || info.url != b.origin || !identity::authorized(agent) || !crate::surfaces::sigma::boundary::live() {
+        return false;
+    }
+    let Ok(reply) = get(&info, &format!("/api/session/{id}")) else {
+        return false;
+    };
+    let row = &reply["data"];
+    row["id"] == id
+        && row["agent"] == agent
+        && row["location"]["directory"].as_str() == directory.to_str()
+        && same(&b.file, &b.stamp)
+}
+
+pub(crate) fn managed() -> bool {
+    ACTIVE.get().is_some_and(|v| v.owned)
+}
+// Retirement-only entry point. No launch, restore, credential use, adoption or forwarding.
+// Accept only the issuer's current grant for the pinned generation and its exact election.
+pub(crate) fn retire(g: &Grant) -> Check<()> {
+    if !g.current() || g.version != stage::VERSION || g.pid != 0 || !g.registration.is_empty() {
+        return Err(BIND);
+    }
+    let root = g.scope.join("e");
+    directory(&root)?;
+    let file = root.join("state/opencode").join(FILE);
+    let db = root.join("data/opencode").join(DB);
+    let guard = lock(&root)?;
+    if pending(&root).try_exists().map_err(|_| OWNER)? {
+        return Err(OWNER);
+    }
+    let launch = recovery::resume(g, &root, &file, &db)?;
+    if launch.is_some() {
+        return Err(OWNER);
+    }
+    if !file.try_exists().map_err(|_| OWNER)? && !lease(&root).try_exists().map_err(|_| OWNER)? {
+        return mac::vacant(&db, port(&g.origin)?);
+    }
+    let (info, registration) = read(&file)?;
+    let (created, _) = mac::inspect(&info, &db, port(&g.origin)?)?;
+    let stamp = Stamp::new(g, info.pid, created, registration);
+    if info.url != g.origin || !owns(&root, &stamp) {
+        return Err(OWNER);
+    }
+    drop(guard);
+    stop(
+        &Bound {
+            root,
+            file,
+            stamp,
+            origin: g.origin.clone(),
+            owned: true,
+        },
+        Policy::Clear,
+    )
 }

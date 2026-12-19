@@ -104,6 +104,8 @@ pub(crate) fn restore(s: &mut App) -> bool {
     };
     let projects = materialize_projects(raw_projects);
     rune::marks::mark("state.list");
+    #[cfg(all(target_os="macos",feature="sigma-step1"))]
+    let sessions: Vec<_> = sessions.into_iter().filter(|s| crate::surfaces::sigma::known(&s.id)).collect();
     let saved_list = SavedList::from_sessions(&sessions);
     *s.projects = projects;
     s.sessions_listed(sessions);

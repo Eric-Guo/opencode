@@ -3,6 +3,8 @@ use super::*;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 
+static EXIT: OnceLock<std::sync::Mutex<std::sync::mpsc::Receiver<u8>>> = OnceLock::new();
+
 fn journal(root: &Path) -> PathBuf {
     root.join("launching.json")
 }
@@ -74,10 +76,13 @@ fn remove(path: &Path, stamp: &Stamp) -> Check<()> {
 /// retain the child's PID and kernel birth time on macOS.
 pub(super) fn start(g: &Grant, root: &Path, env: &stage::Env, port: u16) -> Check<Stamp> {
     let binary = stage::path(root).join("opencode-native");
+    let auth = (!identity::fixture()).then_some(("SIGMA_RUNE_AUTH", "serve"));
     let mut child = Command::new("/bin/sh")
         .args([
             "-c",
-            r#"IFS= read -r gate && [ "$gate" = go ] && exec "$@""#,
+            r#"IFS= read -r gate && [ "$gate" = go ] || exit 1
+            if [ "$SIGMA_RUNE_AUTH" = serve ]; then export SIGMA_RUNE_CHANNEL=3:$$; exec 3<&0 </dev/null; fi
+            exec "$@""#,
             "sigma-gate",
         ])
         .arg(&binary)
@@ -91,6 +96,7 @@ pub(super) fn start(g: &Grant, root: &Path, env: &stage::Env, port: u16) -> Chec
         ])
         .env_clear()
         .envs(env)
+        .envs(auth)
         .current_dir(root.join("home"))
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -101,12 +107,16 @@ pub(super) fn start(g: &Grant, root: &Path, env: &stage::Env, port: u16) -> Chec
     let mut pipe = child.stdin.take().ok_or(OWNER)?;
     let pid = child.id();
     let created = mac::born(pid);
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    EXIT.set(std::sync::Mutex::new(rx)).map_err(|_| OWNER)?;
     thread::spawn(move || {
-        let _ = child.wait();
+        let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(1);
+        let _ = tx.send(code as u8);
     });
     let launch = Stamp::new(g, pid, created.ok_or(OWNER)?, String::new());
     let path = journal(root);
     write(root, &path, &launch)?;
+    proxy::pending(root, &launch)?;
     if !g.current()
         || load(&path)?.as_ref() != Some(&launch)
         || mac::born(pid) != created
@@ -121,6 +131,7 @@ pub(super) fn start(g: &Grant, root: &Path, env: &stage::Env, port: u16) -> Chec
     }
     mac::vacant(&root.join("data/opencode").join(DB), port)?;
     pipe.write_all(b"go\n").map_err(|_| OWNER)?;
+    identity::transfer(&mut pipe)?;
     trace(root, "spawned-native");
     Ok(launch)
 }
@@ -132,7 +143,16 @@ pub(super) fn wait(g: &Grant, file: &Path, db: &Path, launch: &Stamp) -> Check<(
             return Err(BIND);
         }
         if mac::born(launch.pid) != Some(launch.created) {
-            return Err(OWNER);
+            let code = EXIT
+                .get()
+                .and_then(|rx| {
+                    rx.lock()
+                        .ok()?
+                        .recv_timeout(Duration::from_millis(500))
+                        .ok()
+                })
+                .ok_or(OWNER)?;
+            return identity::failure(code);
         }
         if file.is_file() && db.is_file() {
             let (info, _) = read(file)?;

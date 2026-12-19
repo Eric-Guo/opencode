@@ -15,9 +15,7 @@ pub(crate) mod stories;
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "stories"))]
 pub use opencode_feature_inbox::send_failed::{SlowSend, machine};
-pub use opencode_feature_inbox::send_failed::{
-    Log, OutboxReadiness, Phase, Sent, State, reason,
-};
+pub use opencode_feature_inbox::send_failed::{Log, OutboxReadiness, Phase, Sent, State, reason};
 
 use std::collections::HashMap;
 
@@ -147,6 +145,8 @@ impl SendFailedHost for App {
     }
 
     fn outbox_server(&self) -> Option<String> {
+        #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+        if !crate::surfaces::sigma::boundary::live() { return None; }
         let Source::Live { server, .. } = &*self.source else { return None };
         outbox_server_for(self.checkout.active_untracked(), server)
     }

@@ -214,6 +214,14 @@ impl Tab {
         }
     }
 
+    fn window_doc(&self) -> Option<(doc::Tab, doc::TabInfo)> {
+        #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
+        if self.is_draft() && (!self.server.is_sidecar() || !crate::surfaces::sigma::draft_in_scope(&self.id, &self.directory)) {
+            return None;
+        }
+        Some(self.to_doc())
+    }
+
     /// The tab as the window's file keeps it, with what `tabs.info` saves of it.
     pub fn to_doc(&self) -> (doc::Tab, doc::TabInfo) {
         let text = |s: &str| (!s.is_empty()).then(|| s.to_owned());

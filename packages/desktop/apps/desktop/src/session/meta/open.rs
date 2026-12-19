@@ -416,7 +416,7 @@ impl App {
     /// Requests missing session metadata (`Request::Lookup` for `id` itself so a 404 yields
     /// `Incoming::LookupMissing` without an error toast, or `Request::Info` for an unloaded
     /// ancestor) so newly opened nested sessions resolve their title and root tab.
-    fn fetch_missing_lineage(&self, id: &str) {
+    pub(crate) fn fetch_missing_lineage(&self, id: &str) {
         if id.is_empty() || self.queue.starts.has(id) {
             return;
         }
@@ -468,6 +468,8 @@ impl App {
         left_settings: bool,
         tx: &mut Tx,
     ) {
+        #[cfg(all(target_os="macos",feature="sigma-step1"))]
+        if !crate::surfaces::sigma::can_open(self,id) {return;}
         let target_route = Route::here(id.to_owned());
         let route_changed = *rune::Tracked::untracked(&self.route) != target_route;
         // What the session's screen draws from plugins is there in its first frame

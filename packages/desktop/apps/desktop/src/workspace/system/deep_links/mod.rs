@@ -289,6 +289,14 @@ fn notification_click_from_url(url: &str, scheme: &str) -> Option<rune_notify::C
 /// `App::on_open_url`.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn open(s: &mut App, url: &str, tx: &mut Tx) {
+    #[cfg(all(target_os="macos",feature="sigma-step1"))]
+    {
+        if !crate::surfaces::sigma::link(url) { return; }
+        if let Some(id) = url.strip_prefix("opencode-local://session?id=") {
+            crate::surfaces::sigma::open_link(s, id.into(), tx);
+            return;
+        }
+    }
     let product = crate::launch::product();
     let scheme = product.scheme();
     if let Some(click) = notification_click_from_url(url, scheme) {
