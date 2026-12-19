@@ -1,16 +1,20 @@
 import assert from "node:assert/strict"
 import { mkdir, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
 import path from "node:path"
 import { OpenCode } from "../../../../client/src/promise/index"
 import { command } from "../../cli/client"
 import { defineCli } from "../../cli/run"
 
+const timeout = 90_000
 const entry = path.join(import.meta.dir, "identity.ts")
 
 export default defineCli({
   args: [],
   command: (side) => ["bun", "--no-env-file", "--no-install", import.meta.path, ...command(side, [], entry)],
   env: {
+    // Reuse transpiled CLI source across the isolated homes of both sides.
+    BUN_RUNTIME_TRANSPILER_CACHE_PATH: path.join(tmpdir(), "opencode-rs-sso-bun-cache"),
     OPENCODE_TS_BIN: entry,
     OPENCODE_CHANNEL: "local",
     OPENCODE_DISABLE_MODELS_FETCH: "1",
@@ -18,7 +22,7 @@ export default defineCli({
     OPENCODE_DISABLE_FFF: "1",
     OPENCODE_FILEWATCHER_DISABLE: "1",
   },
-  timeout: 90_000,
+  timeout,
   collect: ["home/.local/state/opencode/service-local.json"],
   validate(record) {
     if (record.exit !== 0 || record.stdout !== "service identity verified\n")
@@ -28,16 +32,23 @@ export default defineCli({
 })
 
 if (import.meta.main) {
+  const deadline = performance.now() + timeout
+  // Share the scenario budget across cold starts and debug commands, leaving time for service stop.
+  const workDeadline = deadline - 15_000
   const config = path.join(process.env.HOME!, "bundled config")
   const password = crypto.randomUUID()
   await mkdir(config)
   const run = async (...args: string[]) => {
+    const name = args.slice(0, 2).join(" ")
+    const start = performance.now()
+    const remaining = Math.floor((name === "service stop" ? deadline : workDeadline) - start)
+    assert(remaining > 0, `scenario deadline reached before ${name}`)
     const child = Bun.spawn([...Bun.argv.slice(2), ...args], {
       env: { ...process.env, OPENCODE_CONFIG_DIR: config, OPENCODE_PASSWORD: password },
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",
-      timeout: 25_000,
+      timeout: remaining,
     })
     const [out, err, exit] = await Promise.all([
       new Response(child.stdout).text(),
@@ -46,7 +57,7 @@ if (import.meta.main) {
     ])
     for (const secret of [password, "fixture-member", "fixture-provider-key", "fixture-expired"])
       assert(!out.includes(secret) && !err.includes(secret), "credential printed by CLI")
-    assert.equal(exit, 0, err)
+    assert.equal(exit, 0, `${name} exited with ${exit} after ${Math.round(performance.now() - start)}ms\n${err}`)
     return out.trim()
   }
   await Bun.write(
@@ -90,14 +101,14 @@ if (import.meta.main) {
         assert.deepEqual(identity.hide_agents, ["fixture-private"])
         // A cold location can return partial catalogs while its plugins are loading.
         const location = { directory: process.cwd() }
-        const deadline = performance.now() + 15_000
+        const catalogDeadline = Math.min(workDeadline, performance.now() + 15_000)
         while (true) {
           const agents = await client.agent.list({ location })
           const skills = await client.skill.list({ location })
           const agent = agents.data.some((item) => item.id === "fixture-agent")
           const skill = skills.data.some((item) => item.id === "fixture-skill")
           if (agent && skill) break
-          assert(performance.now() < deadline, agent ? "missing bundled skill" : "missing bundled agent")
+          assert(performance.now() < catalogDeadline, agent ? "missing bundled skill" : "missing bundled agent")
           await Bun.sleep(100)
         }
         const agents = await run("debug", "agents")
