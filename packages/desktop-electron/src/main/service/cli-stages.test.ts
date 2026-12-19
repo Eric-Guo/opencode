@@ -5,9 +5,32 @@ import path from "node:path"
 import { NodeFileSystem, NodePath } from "@effect/platform-node"
 import { Effect, Layer } from "effect"
 
+import { cliInstallPath } from "../cli-install"
 import { cleanStages } from "./cli-stages"
 
 describe("cleanStages", () => {
+  test("a packaged CLI staged as a file never cleans other desktop data", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "opencode-desktop-"))
+
+    try {
+      const binary = cliInstallPath(home, "2.5.3-arm64")
+      mkdirSync(path.dirname(binary))
+      writeFileSync(binary, "current")
+      mkdirSync(path.join(home, "sessions"))
+      writeFileSync(path.join(home, "sessions", "state"), "saved")
+
+      await Effect.runPromise(
+        cleanStages(path.join(home, "cli"), binary).pipe(
+          Effect.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer)),
+        ),
+      )
+
+      expect(readdirSync(path.join(home, "sessions"))).toEqual(["state"])
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
   test.each([
     { name: "upgrade", staged: ["2.0.18", "2.0.19", "2.0.20"], current: "2.0.20" },
     { name: "downgrade", staged: ["2.0.18", "2.0.19", "2.0.20"], current: "2.0.18" },
@@ -24,7 +47,7 @@ describe("cleanStages", () => {
       writeFileSync(path.join(root, "unrelated"), "")
 
       await Effect.runPromise(
-        cleanStages(path.join(root, input.current, "opencode-cli"), { keep: input.keep }).pipe(
+        cleanStages(root, path.join(root, input.current, "opencode-cli"), { keep: input.keep }).pipe(
           Effect.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer)),
         ),
       )
