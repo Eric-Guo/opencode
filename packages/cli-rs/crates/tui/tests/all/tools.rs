@@ -15,9 +15,7 @@ fn fake(messages: Vec<Value>, permissions: Vec<Value>) -> Fake {
     Fake::new(move |seen| match (seen.method.as_str(), seen.path.as_str()) {
         ("GET", "/api/session") => (200, json!({ "data": [], "cursor": {} })),
         ("GET", "/api/session/ses_t") => (200, json!({ "data": session("ses_t", "Tools") })),
-        ("GET", "/api/session/ses_child") => {
-            (200, json!({ "data": support::merge(session("ses_child", "Child work"), json!({ "parentID": "ses_t" })) }))
-        }
+        ("GET", "/api/session/ses_child") => (200, json!({ "data": child_session() })),
         ("GET", "/api/session/ses_t/message") => {
             (200, json!({ "data": messages.iter().rev().collect::<Vec<_>>(), "cursor": {} }))
         }
@@ -36,6 +34,11 @@ fn fake(messages: Vec<Value>, permissions: Vec<Value>) -> Fake {
 
 fn session(id: &str, title: &str) -> Value {
     support::merge(support::session(id, title), json!({ "agent": "build" }))
+}
+
+// Starting the child refreshes its metadata from GET, including the cost already in the store.
+fn child_session() -> Value {
+    support::merge(session("ses_child", "Child work"), json!({ "parentID": "ses_t", "cost": 0.75 }))
 }
 
 fn turn(tools: Vec<Value>) -> Vec<Value> {
@@ -680,13 +683,13 @@ fn a_subagent_row_follows_its_child_status() {
     )]);
     let h = open(100, 30, messages, Vec::new());
     h.wait_for("   ✓ General Subagent — Check the docs\n");
-    let child = support::merge(session("ses_child", "Child work"), json!({ "parentID": "ses_t" }));
-    h.tui.data.remember(serde_json::from_value(child).unwrap());
+    h.tui.data.remember(serde_json::from_value(child_session()).unwrap());
+    h.wait_for("   ✓ General Subagent — Check the docs · $0.75\n");
     let child = SessionID("ses_child".into());
     h.tui.data.set_status(&child, opencode_store::SessionStatus::Running);
-    h.wait_for("   ⋯ General Subagent — Check the docs\n");
+    h.wait_for("   ⋯ General Subagent — Check the docs · $0.75\n");
     h.tui.data.set_status(&child, opencode_store::SessionStatus::Idle);
-    h.wait_for("   ✓ General Subagent — Check the docs\n");
+    h.wait_for("   ✓ General Subagent — Check the docs · $0.75\n");
     let usage = support::event(
         "ses_child",
         "session.usage.updated",
