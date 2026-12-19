@@ -360,7 +360,7 @@ mod tests {
                 _ => None,
             };
             let info = serde_json::from_value(serde_json::json!({
-                "id": id, "parentID": parent, "title": id, "projectID": "project", "cost": 0,
+                "id": id, "parentID": parent, "title": id, "projectID": "project", "cost": 0.25,
                 "tokens": { "input": 0, "output": 0, "reasoning": 0, "cache": { "read": 0, "write": 0 } },
                 "time": { "created": 1, "updated": 1 }, "location": { "directory": "/project" },
             }))
@@ -392,7 +392,9 @@ mod tests {
     fn the_cost_skips_sessions_outside_the_family() {
         let store = Store { families: Cell::new(0) };
         let mut last = Last::new("ses_a");
-        last.update(&store, &Changed::everything(), true);
+        let summary = last.update(&store, &Changed::everything(), true).unwrap();
+        assert_eq!(summary.cost, 1.0);
+        assert_eq!(summary.subagent_cost, 0.75);
         assert_eq!(store.families.get(), 1);
         let changed = |id: &str| Changed { sessions: vec![id.to_owned()], ..Changed::default() };
         last.update(&store, &changed("ses_other"), false);

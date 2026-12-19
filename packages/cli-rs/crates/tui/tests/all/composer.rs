@@ -680,6 +680,28 @@ fn a_finished_subagent_leaves_the_selection_on_its_row_index() {
     assert!(harness.wait(|harness| !harness.app.text().contains("Subagents")));
 }
 
+#[test]
+fn subagent_spend_is_part_of_the_family_total_and_identified_in_the_popup() {
+    let mut root = session("ses_a", None, "Fix the parser", 3);
+    root["cost"] = json!(1.0);
+    let mut child = session("ses_c", Some("ses_a"), "Scan (@explore subagent)", 2);
+    child["cost"] = json!(0.25);
+    let mut nested = session("ses_d", Some("ses_c"), "Read (@explore subagent)", 1);
+    nested["cost"] = json!(0.5);
+    let mut routes = vec![
+        MemoryRoute::json("GET", "/api/session/ses_a", 200, &json!({ "data": root })),
+        MemoryRoute::json("GET", "/api/session", 200, &json!({ "data": [root, child, nested], "cursor": {} })),
+    ];
+    routes.extend(self::routes());
+    let harness = mount_routes(None, routes);
+    harness.app.resize(170, 40);
+    support::wait_for_all(&harness.app, &["$1.75 spent", "$0.75 subagents"]);
+    harness.app.press("down");
+    assert!(harness.wait(|harness| {
+        harness.app.text().lines().any(|line| line.contains("Scan") && line.matches("$0.25").count() == 1)
+    }));
+}
+
 /// A subagent leaves the footer's pill and the Subagents tab each time it goes idle, also after a resume, against a
 /// server that lists running jobs but sends no job events (before `experimental.job.updated`).
 #[test]
