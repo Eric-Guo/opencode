@@ -5,30 +5,45 @@ import { Duration, Effect, Schedule, Schema } from "effect"
 export class PluginsNotLoadedError extends Schema.TaggedError<PluginsNotLoadedError>()("PluginsNotLoadedError", {
   directory: Schema.String,
   timeout: Schema.String,
+  required: Schema.optional(Schema.String),
 }) {
   override get message() {
-    return `No plugins were active in ${this.directory} after ${this.timeout}, so the result would be incomplete`
+    const reason = this.required ? `Plugin ${this.required} was not active` : "No plugins were active"
+    return `${reason} in ${this.directory} after ${this.timeout}, so the result would be incomplete`
   }
 }
 
 // Catalog reads return whatever is loaded, and a cold Location lists no plugins until its first activation.
-// One-shot commands read once and exit, so they give that first activation a moment before reading, and fail rather
-// than print a result from a Location with nothing active yet. This only detects the cold case: once anything is
-// active (local plugins apply before package installs finish), the list is non-empty and the wait ends.
-export const waitForPlugins = (client: OpenCodeClient, directory: string, timeout: Duration.Input = "5 seconds") =>
+// Agent discovery scans configuration directories and can outlast the first visible plugin.
+export const waitForAgentConfig = (client: OpenCodeClient, directory: string) =>
+  waitForPlugins(client, directory, "15 seconds", "opencode.config.agent")
+
+export const waitForPlugins = (
+  client: OpenCodeClient,
+  directory: string,
+  timeout: Duration.Input = "5 seconds",
+  required?: string,
+) =>
   Effect.tryPromise((signal) => client.plugin.list({ location: { directory } }, { signal })).pipe(
+    Effect.map((plugins) =>
+      required ? plugins.data.some((plugin) => plugin.id === required) : plugins.data.length > 0,
+    ),
     Effect.repeat({
-      until: (plugins) => plugins.data.length > 0,
+      until: (ready) => ready,
       schedule: Schedule.spaced("25 millis").pipe(Schedule.upTo({ duration: timeout })),
     }),
     // A failed request is left to the read that follows, which reports it.
-    Effect.orElseSucceed(() => undefined),
-    Effect.flatMap((plugins) =>
-      plugins && plugins.data.length === 0
-        ? Effect.fail(
-            new PluginsNotLoadedError({ directory, timeout: Duration.format(Duration.fromInputUnsafe(timeout)) }),
-          )
-        : Effect.void,
+    Effect.orElseSucceed(() => true),
+    Effect.flatMap((ready) =>
+      ready
+        ? Effect.void
+        : Effect.fail(
+            new PluginsNotLoadedError({
+              directory,
+              required,
+              timeout: Duration.format(Duration.fromInputUnsafe(timeout)),
+            }),
+          ),
     ),
   )
 
