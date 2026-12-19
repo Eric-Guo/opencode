@@ -4,7 +4,7 @@ import type { Logged } from "../../lib/fake-server"
 import { env, info, register } from "../C.8/fixture"
 
 const location = { directory: "/work" }
-const plugin = { id: "builtin", source: { type: "builtin" }, state: { status: "active" }, features: {} }
+const plugin = { id: "opencode.config.agent", source: { type: "builtin" }, state: { status: "active" }, features: {} }
 const agents = [
   { id: "other", name: "build" },
   { id: "build", name: "Builder", extra: { enabled: true } },
