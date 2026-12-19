@@ -50,6 +50,17 @@ use rune::time::Instant;
 use crate::reconnect::ServerId;
 use crate::{App, Route, Source};
 
+pub(crate) fn arg(name: &str) -> Option<String> {
+    #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
+    if name == "--server" && let Some(origin) = crate::servers::sidecar::sigma::origin() {
+        return Some(origin.to_owned());
+    }
+    let args = rune::extra_args();
+    args.iter().position(|x| x == name).and_then(|i| args.get(i + 1).cloned())
+}
+
+pub(crate) fn flag(name: &str) -> bool { rune::extra_args().iter().any(|x| x == name) }
+
 /// A server that didn't answer, trying it again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Again {
