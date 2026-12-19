@@ -26,7 +26,7 @@ const reply = {
 
 export default defineApp({
   width: 140,
-  height: 35,
+  height: 34,
   config: { experimental: { "new-designs": true } },
   args: { sessionID: "ses_s" },
   routes: [
