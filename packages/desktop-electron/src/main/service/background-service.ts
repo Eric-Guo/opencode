@@ -156,7 +156,7 @@ const connect = Effect.fn("BackgroundService.connect")(function* (
   // The service now runs the current version, so an older copy at most belongs to a process still exiting.
   if (mode === "initial" && (app.isPackaged || isolated) && cli.binary)
     runFork(
-      cleanStages(cli.binary).pipe(
+      cleanStages(path.join(app.getPath("userData"), "cli"), cli.binary).pipe(
         Effect.catch((error) => Effect.logError("failed to clean staged v2 CLIs", { error })),
       ),
     )
