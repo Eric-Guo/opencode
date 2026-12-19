@@ -48,6 +48,13 @@ if (!process.versions.bun && "setGlobalProxyFromEnv" in http && typeof http.setG
 // The pane's OSC 7577 program resume token must not reach any child: the service, shells or session environments.
 delete process.env.OSC7577_TOKEN
 
+// A stray mode variable must never divert ordinary input into an authentication request.
+if (process.env.SIGMA_RUNE_CHANNEL !== undefined || process.argv[2] === "--sigma-rune-verify") {
+  const { sigmaChannel } = await import("./sigma-channel")
+  await sigmaChannel().catch(() => process.exit(48))
+}
+delete process.env.SIGMA_RUNE_AUTH
+
 ensurePluginRuntime()
 
 if (process.env.OPENCODE_SSH_ASKPASS_PORT) {
