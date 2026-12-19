@@ -1938,13 +1938,21 @@ fn a_plugin_importing_a_package_nobody_installed_fails_and_nothing_is_fetched() 
 
 #[test]
 fn the_bundled_opencode_as_bun_installs_nothing_either() {
-    if config().is_none() {
-        return;
-    }
+    let Some(mut config) = config() else { return };
     let Some(opencode) = opencode_plugin::pipe::find("opencode") else {
         assert!(std::env::var_os("OPENCODE_RS_REQUIRE_TS").is_none(), "OPENCODE_RS_REQUIRE_TS is set: needs opencode");
         return;
     };
+    // A cold launch can exceed Config::find's one-second probe. Warm the bundle before testing discovery.
+    let opencode = opencode.canonicalize().unwrap();
+    let output = std::process::Command::new(&opencode)
+        .current_dir(opencode.parent().unwrap())
+        .env_clear()
+        .env("BUN_BE_BUN", "1")
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}: {output:?}", opencode.display());
     let home = std::env::var_os("HOME");
     let var = |name: &str| match name {
         "HOME" => home.clone(),
@@ -1954,10 +1962,9 @@ fn the_bundled_opencode_as_bun_installs_nothing_either() {
     let Some(found) =
         Config::find(var, work.path().to_path_buf(), &opencode_plugin::pipe::Server::Remote, Some(opencode.clone()))
     else {
-        panic!("{} does not run as Bun", opencode.display())
+        panic!("{} does not run as Bun, initial probe: {output:?}", opencode.display())
     };
     assert!(found.opencode, "{found:?}");
-    let mut config = config().unwrap();
     config.bun = found.bun;
     config.opencode = true;
     config.bun_version = found.bun_version;
