@@ -1,0 +1,9 @@
+[package]
+name = "opencode-desktop-tab-rs"
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+[dependencies]
+opencode-ui = { path = "../desktop/crates/opencode-ui" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "95bb3fcb3b118d7c7d8d87140e171ed50c470cbb", default-features = false }

@@ -592,6 +592,8 @@ pub fn run_native() {
     if genui::skill::maybe_cli() {
         return;
     }
+    #[cfg(feature = "sigma-step1")]
+    if !surfaces::sigma::account::enter() { return; }
     // Drive's runs are their own instance, in folders of their own (`launch::drive`).
     let drive = launch::drive::requested();
     // Prefault launch image pages unless headless/Drive/`--profile-tabs` (explicit env still wins).
