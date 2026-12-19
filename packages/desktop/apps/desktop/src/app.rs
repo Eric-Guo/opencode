@@ -181,6 +181,10 @@ pub struct App {
 }
 
 pub(crate) fn arg(name: &str) -> Option<String> {
+    #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
+    if name == "--server" && let Some(origin) = crate::servers::sidecar::sigma::origin() {
+        return Some(origin.to_owned());
+    }
     let a = rune::extra_args();
     a.iter().position(|x| x == name).and_then(|i| a.get(i + 1).cloned())
 }

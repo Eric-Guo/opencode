@@ -8,6 +8,8 @@ pub mod mcp_apps;
 #[cfg(feature = "office")]
 pub mod office;
 pub mod review;
+#[cfg(feature = "sigma-step1")]
+pub(crate) mod sigma;
 pub(crate) mod split;
 pub mod terminal;
 pub mod updater;

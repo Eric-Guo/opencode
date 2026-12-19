@@ -1,0 +1,9 @@
+[package]
+name = "opencode-agent-7777-rs"
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+[dependencies]
+opencode-ui = { path = "../desktop/crates/opencode-ui" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "02e5210e07af16fcc6493628802a7a64d0794a0d", default-features = false }

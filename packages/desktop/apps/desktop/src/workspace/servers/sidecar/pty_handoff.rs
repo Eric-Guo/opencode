@@ -159,6 +159,24 @@ fn publish(file: &Path, info: &Info, handoff: Option<Handoff>) {
     }
 }
 
+#[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+pub(super) fn fresh(file: &Path) -> bool {
+    read(file).is_some_and(|r| r.expires_at > now_ms() &&
+        r.handoff.as_ref().is_none_or(|h| h.expires_at > now_ms()))
+}
+
+/// A managed dev handoff must never use the best-effort shutdown fallback.
+#[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+pub(super) fn prepare_checked(file: &Path, info: &Info) -> Option<()> {
+    if handoff_path(file).try_exists().ok()? {
+        return None;
+    }
+    let response = post_pty(info, "/api/experimental/persistent-pty/handoff", HANDOFF_TIMEOUT).ok()?;
+    publish(file, info, parse_handoff(&response).ok()?);
+    let saved = read(file)?;
+    (same_source(&saved.source, info) && saved.expires_at > now_ms()).then_some(())
+}
+
 /// `PtyHandoff.prepare` (`packages/client/src/pty-handoff.ts:22-50`).
 pub(super) fn prepare(file: &Path, info: &Info, timeout: Duration) {
     if let Some(existing) = read(file)
