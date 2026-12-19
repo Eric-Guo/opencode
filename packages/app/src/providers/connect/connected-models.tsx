@@ -1,7 +1,7 @@
 import { DialogBody, DialogTitle } from "@opencode/ui/dialog"
+import { matchesModelSearch } from "@opencode/ui/model-search"
 import { SearchHighlight, SearchList } from "@opencode/ui/search-list"
 import { createMemo, createSignal, Show } from "solid-js"
-import { matchesModelSearch } from "@/providers/models/search"
 import { useLanguage } from "@/runtime/i18n/language"
 import { modelKey } from "./controller"
 import { RemoteServerLabel } from "./remote"

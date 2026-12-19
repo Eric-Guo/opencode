@@ -58,6 +58,7 @@
     "./loader": "./src/feedback/loader/loader.tsx",
     "./mcp-sign-in": "./src/overlays/mcp-sign-in/mcp-sign-in.ts",
     "./mcp-sign-in/machine": "./src/overlays/mcp-sign-in/machine.ts",
+    "./model-search": "./src/forms/search-list/model-search.ts",
     "./menu": "./src/navigation/menu/menu.tsx",
     "./motion": "./src/motion/index.ts",
     "./motion/solid": "./src/motion/solid.ts",
