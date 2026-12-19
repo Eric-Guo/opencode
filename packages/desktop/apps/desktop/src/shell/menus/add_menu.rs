@@ -225,6 +225,8 @@ impl AddMenu {
 impl App {
     /// The open page has a composer: a draft, or a session that isn't a subagent's.
     pub fn has_composer(&self) -> bool {
+        #[cfg(feature = "sigma-step1")]
+        if matches!(&*self.route, Route::Draft(id) if id == crate::surfaces::sigma::NOTES) { return false; }
         match &*self.route {
             Route::Draft(_) => true,
             Route::Session { server, id } => {
