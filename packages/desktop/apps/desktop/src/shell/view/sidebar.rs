@@ -404,6 +404,12 @@ fn contents(s: &App, p: &Pal, top: f32, peek_shown: bool, inputs: impl std::hash
         }))
         .children(actions_el)
         .children({
+            #[cfg(feature = "sigma-step1")]
+            { Some(crate::surfaces::sigma::rail(p, s.settings.keep_service_running)) }
+            #[cfg(not(feature = "sigma-step1"))]
+            { None::<El> }
+        })
+        .children({
             let sections = crate::plugin_host::sidebar_section_slots(s, p);
             (!sections.is_empty()).then(|| col().key("plugin-sidebar-sections").w_full().mt(10.0).gap(8.0).children(sections))
         })

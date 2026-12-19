@@ -562,6 +562,8 @@ fn shell(s: &App, p: &Pal, cx: &mut Cx<App>, zoom: f32) -> El {
     }
     let panel_body = draft_handoff(s, panel_body)
         .child(if s.settings_open() { settings_region(s, p, settings_sz) } else { match &*s.route {
+            #[cfg(feature = "sigma-step1")]
+            Route::Draft(_) if crate::surfaces::sigma::desk_open(s) => crate::surfaces::sigma::desk(s, p),
             Route::Home if home_needs_panel => home_region(
                 s,
                 p,
@@ -572,6 +574,9 @@ fn shell(s: &App, p: &Pal, cx: &mut Cx<App>, zoom: f32) -> El {
             ),
             Route::Home => home::connection(s, p),
             Route::Automations => automations_region(s, p, [panel_sz.0, panel_sz.1]),
+            #[cfg(feature = "sigma-step1")]
+            Route::Session { id, .. } if crate::surfaces::sigma::reserved(s, id) =>
+                crate::surfaces::sigma::page(s, p, id, || session_page(s, p, id)),
             Route::Session { id, .. } => session_page(s, p, id),
             Route::Draft(_) => draft_region(s, p, panel_sz),
         } });
