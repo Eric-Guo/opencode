@@ -3,6 +3,7 @@ import { $ } from "bun"
 import { cp, mkdir, readdir, rm, stat, unlink } from "node:fs/promises"
 import path from "node:path"
 import { getConfig } from "../electron-builder.config"
+import { parseCliVersion } from "../src/main/service/cli-version"
 import { getCurrentCli, resolveChannel } from "./utils"
 
 // Packages the built app (out/) for OPENCODE_TARGET into dist/desktop at the repository root, unsigned:
@@ -58,7 +59,31 @@ if (!app && os === "mac") {
   const bundles = (await readdir(parent)).filter((file) => file.endsWith(".app"))
 
   if (bundles.length !== 1) throw new Error(`Expected one .app bundle in ${parent}, found ${bundles.join(", ")}`)
-  await writeUpdateConfig(path.join(parent, bundles[0], "Contents", "Resources"))
+  const resources = path.join(parent, bundles[0], "Contents", "Resources")
+  await writeUpdateConfig(resources)
+
+  if (
+    resolveChannel() === "dev" &&
+    process.platform === "darwin" &&
+    process.arch === cli.cpu &&
+    !process.env.OPENCODE_CLI_DIST &&
+    process.env.OPENCODE_DESKTOP_CLI !== "node"
+  ) {
+    // The server's preview version is stamped at build time and can differ from the app version.
+    const version = parseCliVersion((await $`${path.join(resources, "opencode-cli")} --version`.text()).trim())
+    const root = path.resolve(dir, "../cli-rs")
+    const native = path.join(resources, "opencode-native")
+    await $`bun run cargo build --locked --release --bin opencode-native`
+      .cwd(root)
+      .env({ ...process.env, OPENCODE_VERSION: version })
+    await cp(path.resolve(root, process.env.CARGO_TARGET_DIR ?? "target", "release/opencode-native"), native)
+    await $`codesign --force --sign - ${native}`
+
+    if (parseCliVersion((await $`${native} --version`.text()).trim()) !== version)
+      throw new Error("Native CLI and bundled server versions differ")
+    console.log(`Packaged native CLI and Node server ${version}`)
+  }
+
   await $`tar -cf ${path.join(out, `opencode-desktop-mac-${cli.cpu}.app.tar`)} -C ${parent} ${bundles[0]}`
 }
 
