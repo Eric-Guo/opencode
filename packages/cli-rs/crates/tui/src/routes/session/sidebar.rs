@@ -19,6 +19,7 @@ struct Inner {
     title: Text,
     docked: View,
     overlay: View,
+    scroll: ScrollBox,
     content: View,
     footer: View,
     /// Keep claims mounted only while the sidebar is visible.
@@ -53,12 +54,13 @@ enum Place {
 pub fn mount(tui: &Tui, row: &View, session: &SessionID) -> Sidebar {
     let app = &tui.app;
     let title = Text::new(app, "").bold();
-    let content = View::new(app).column().shrink(0.0).gap(1).padding_edge(Edge::Right, 1);
-    let scroll = ScrollBox::new(app).axes(false, true).scrollbars(false).grow(1.0).min_height(0);
+    let width = crate::frame::sidebar_width(tui);
+    // Keep both panel insets and the scrollbar column reserved even while the list fits.
+    let content = View::new(app).column().shrink(0.0).gap(1).width(width.saturating_sub(5));
+    let scroll = ScrollBox::new(app).axes(false, true).scrollbars(true).scrollbar_arrows(false).grow(1.0).min_height(0);
     opencode_tui_ui::scroll::apply(&scroll, crate::dialogs::scroll_config(&tui.settings.info()));
     scroll.add(&content);
     let footer = View::new(app).column().shrink(0.0).gap(1).padding_edge(Edge::Top, 1);
-    let width = crate::frame::sidebar_width(tui);
     let panel = View::new(app)
         .column()
         .width(width)
@@ -89,6 +91,7 @@ pub fn mount(tui: &Tui, row: &View, session: &SessionID) -> Sidebar {
         title,
         docked,
         overlay,
+        scroll,
         content,
         footer,
         slots: RefCell::default(),
@@ -201,6 +204,7 @@ impl Inner {
     fn paint(&self, theme: &Theme) {
         self.title.fg(theme.text.base);
         self.panel.bg(theme.background.raised.base);
+        self.scroll.scrollbar_colors(theme.scrollbar.base, theme.background.raised.base);
     }
 
     fn mount_slots(&self, tui: &Tui) -> Vec<SlotMount> {
@@ -270,6 +274,7 @@ impl Inner {
         if self.width.replace(width) != width {
             self.panel.width(width);
             self.docked.width(width);
+            self.content.width(width.saturating_sub(5));
             tui.app.request_redraw();
         }
         crate::frame::sidebar_placed(tui, &self.session, place != Place::Hidden, place == Place::Docked);
