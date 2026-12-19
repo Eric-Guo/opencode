@@ -5,7 +5,8 @@ import { promisify } from "node:util"
 import { app } from "electron"
 import { Context, Effect, FileSystem, Layer, Option, Path, Schema } from "effect"
 import installer from "../../../../../install?raw"
-import { cliInstallPath } from "../cli-install"
+import { cliCommand, cliInstallPath } from "../cli-install"
+import { CHANNEL } from "../constants"
 import { DesktopPaths } from "../paths"
 import { parseCliVersion, stageName } from "./cli-version"
 import { DesktopCliState } from "./desktop-cli-state"
@@ -105,7 +106,18 @@ const resolveBundledCli = Effect.fn("DesktopCli.resolveBundled")(function* (isol
       ? yield* installCli(bundled, version, version)
       : bundled
 
-  return { version, binary, command: [binary] }
+  if (app.isPackaged && process.platform === "darwin" && CHANNEL === "dev") {
+    const fs = yield* FileSystem.FileSystem
+    const native = path.join(process.resourcesPath, "opencode-native")
+
+    if (yield* fs.exists(native)) {
+      yield* Effect.logInfo("v2 native CLI selected", { native, server: binary, version })
+
+      return { version, binary, command: cliCommand(binary, native) }
+    }
+  }
+
+  return { version, binary, command: cliCommand(binary) }
 })
 
 const ExecFailure = Schema.Struct({ stdout: Schema.optional(Schema.String), stderr: Schema.optional(Schema.String) })
