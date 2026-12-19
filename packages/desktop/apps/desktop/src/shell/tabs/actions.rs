@@ -608,8 +608,7 @@ impl App {
                 None => {
                     self.close_picker(false);
                     self.open_home(tx);
-                    // Desktop leaves nothing focused on Home after its last tab (`fn-key-tab.close`),
-                    // where the closed page's focus would fall to New session.
+                    // Match Desktop on last close (`fn-key-tab.close`): avoid focusing New session on Home.
                     tx.blur();
                 }
             }
@@ -619,6 +618,8 @@ impl App {
             let still_open = self.tabs.iter().any(|t| !t.is_draft() && t.server == server && t.id == id)
                 || matches!(&*self.route, Route::Session { server: rsrv, id: rid } if *rsrv == server && rid == &id);
             if !still_open {
+                #[cfg(feature = "sigma-step1")]
+                crate::surfaces::sigma::closed(self, &server, &id);
                 crate::servers::runtime::with_server(self, &server, |s| {
                     s.leave_session_queue_edit_local(&id);
                 });
