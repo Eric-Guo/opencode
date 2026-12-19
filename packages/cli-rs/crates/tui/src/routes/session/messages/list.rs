@@ -496,15 +496,12 @@ impl Transcript {
         // A tool row waiting on a permission request takes the warning color.
         let permissions = changes.has(session, Touched::PERMISSIONS);
         // A subagent row spins while its child session runs, and the last reply's footer waits for the family's work:
-        // a member's status or jobs, or the family changing (a member that registers or goes touches the root's info).
+        // a member's cost, status or jobs, or the family changing (a member that registers or goes touches the root's info).
         let family = Touched::INFO | Touched::STATUS | Touched::JOBS;
         let children = changes.any(family)
             && tui.data.read(|state| {
                 changes.has(state.root(session), family)
-                    || state
-                        .family(session)
-                        .iter()
-                        .any(|id| id != session && changes.has(id, Touched::STATUS | Touched::JOBS))
+                    || state.family(session).iter().any(|id| id != session && changes.has(id, family))
             });
         let force =
             changes.has(session, Touched::SHAPE | Touched::INFO) || catalogs || pending || permissions || children;

@@ -678,13 +678,14 @@ fn a_subagent_row_follows_its_child_status() {
     )]);
     let h = open(100, 30, messages, Vec::new());
     h.wait_for("   ✓ General Subagent — Check the docs\n");
-    let child = support::merge(session("ses_child", "Child work"), json!({ "parentID": "ses_t" }));
+    let child = support::merge(session("ses_child", "Child work"), json!({ "parentID": "ses_t", "cost": 0.75 }));
     h.tui.data.remember(serde_json::from_value(child).unwrap());
+    h.wait_for("   ✓ General Subagent — Check the docs · $0.75\n");
     let child = SessionID("ses_child".into());
     h.tui.data.set_status(&child, opencode_store::SessionStatus::Running);
-    h.wait_for("   ⋯ General Subagent — Check the docs\n");
+    h.wait_for("   ⋯ General Subagent — Check the docs · $0.75\n");
     h.tui.data.set_status(&child, opencode_store::SessionStatus::Idle);
-    h.wait_for("   ✓ General Subagent — Check the docs\n");
+    h.wait_for("   ✓ General Subagent — Check the docs · $0.75\n");
     let usage = support::event(
         "ses_child",
         "session.usage.updated",
