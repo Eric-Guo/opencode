@@ -744,6 +744,7 @@ pub(crate) fn event_allowed(s: &mut App, m: &opencode_kit::client::Incoming) -> 
     let id = match m {
         Incoming::Event { ty, data, .. } => {
             let id = data["sessionID"].as_str().or_else(|| data["form"]["sessionID"].as_str());
+            if ty == "session.deleted" && let Some(id) = id { discovery::deleted(s, id); }
             if ty == "experimental.job.updated" {
                 let job = &data["info"];
                 if let Some(child) = job["childSessionID"].as_str() && !known(child) {

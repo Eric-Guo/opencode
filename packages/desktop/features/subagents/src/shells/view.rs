@@ -394,7 +394,8 @@ fn build_stop_button_shell(p: &Pal, kind: Kind, stopping: bool, armed: bool) -> 
     } else {
         (word.to_owned(), p.muted, p.hover, p.pressed)
     };
-    b.px(6.0)
+    // Keep the hover target fixed when confirmation adds a question mark.
+    b.w(stop_w()).px(6.0)
         .help(label)
         .fill(fill)
         .focus_default(p)

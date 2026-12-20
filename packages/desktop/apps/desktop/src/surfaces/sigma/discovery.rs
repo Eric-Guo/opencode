@@ -15,12 +15,17 @@ type Reply = Option<(routes::Verified, Value)>;
 enum Read {
     #[default]
     Idle,
-    Pending(Arc<OnceLock<Reply>>),
+    Pending {
+        slot: Arc<OnceLock<Reply>>,
+        updated: bool,
+        deleted: Vec<String>,
+    },
 }
 
 #[derive(Default)]
 pub(crate) struct Queue {
-    updated: bool,
+    // One additional bounded batch of unsolicited notices can wait behind a full page.
+    backlog: VecDeque<String>,
     ids: VecDeque<String>,
     read: Read,
 }
@@ -34,7 +39,7 @@ impl Queue {
         if id.len() > 256 || !routes::valid_id(id) {
             return false;
         }
-        let first = usize::from(matches!(self.read, Read::Pending(_)));
+        let first = usize::from(matches!(self.read, Read::Pending { .. }));
         if let Some(index) = self.ids.iter().position(|item| item == id) {
             if index <= first {
                 return true;
@@ -43,6 +48,7 @@ impl Queue {
         } else if self.ids.len() >= 64 {
             return false;
         }
+        self.backlog.retain(|v| v != id);
         self.ids.insert(first, id.to_owned());
         true
     }
@@ -51,22 +57,32 @@ impl Queue {
         if !matches!(self.read, Read::Idle) { return None; }
         let id = self.ids.front()?.clone();
         let slot = Arc::new(OnceLock::new());
-        self.read = Read::Pending(slot.clone());
+        self.read = Read::Pending { slot: slot.clone(), updated: false, deleted: Vec::new() };
         Some((id, slot))
     }
 
     fn take(&mut self) -> Reply {
-        let Read::Pending(slot) = &mut self.read else { return None };
+        let Read::Pending { slot, updated, deleted } = &mut self.read else { return None };
         let result = Arc::get_mut(slot)?.take()?;
+        let retry = *updated && result.is_none();
+        let result = result.filter(|(proof, _)| !deleted.iter().any(|id| proof.depends_on(id)));
         // A creation read can see an empty link before the Job is persisted.
         // Coalesce notifications for the in-flight head into one later read.
         if let Some(id) = self.ids.pop_front()
-            && std::mem::take(&mut self.updated) && result.is_none()
+            && retry
         {
             self.ids.push_back(id);
         }
         self.read = Read::Idle;
+        self.refill();
         result
+    }
+
+    fn refill(&mut self) {
+        while self.ids.len() < 64 {
+            let Some(id) = self.backlog.pop_front() else { break };
+            self.ids.push_back(id);
+        }
     }
 }
 
@@ -108,15 +124,41 @@ pub(super) fn enqueue(s: &App, id: &str) {
     if id.len() > 256 || !routes::valid_id(id) { return; }
     let mut queue = queue(s).borrow_mut();
     // Job and execution notices can both overtake creation verification.
-    if matches!(queue.read, Read::Pending(_)) && queue.ids.front().is_some_and(|v| v == id) {
-        queue.updated = true;
+    if queue.ids.front().is_some_and(|v| v == id)
+        && let Read::Pending { updated, .. } = &mut queue.read
+    {
+        *updated = true;
         return;
     }
-    if queue.ids.len() < 64 && !queue.ids.iter().any(|v| v == id) {
+    if queue.ids.iter().chain(&queue.backlog).any(|v| v == id) { return; }
+    if queue.ids.len() < 64 {
         queue.ids.push_back(id.into());
-        drop(queue);
-        if let Some(wake) = crate::windows::peer::waker(s) { wake(); }
+    } else if queue.backlog.len() < 64 {
+        queue.backlog.push_back(id.into());
     }
+    drop(queue);
+    if let Some(wake) = crate::windows::peer::waker(s) { wake(); }
+}
+
+// Deletion can precede adoption, when neither the child nor its parent is known locally.
+pub(super) fn deleted(s: &App, id: &str) {
+    if id.len() > 256 || !routes::valid_id(id) { return; }
+    let mut q = queue(s).borrow_mut();
+    let head = q.ids.front().is_some_and(|v| v == id);
+    q.ids.retain(|v| v != id);
+    q.backlog.retain(|v| v != id);
+    if let Read::Pending { deleted, .. } = &mut q.read {
+        if head {
+            q.read = Read::Idle;
+        } else if deleted.len() < 64 {
+            deleted.push(id.into());
+        } else {
+            // The held proof can no longer be checked against every deletion.
+            q.read = Read::Idle;
+            q.ids.pop_front();
+        }
+    }
+    q.refill();
 }
 
 pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
@@ -129,6 +171,11 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
         && routes::accept(proof)
     {
         crate::windows::peer::touch(s);
+        // An idle-held Job has no active execution. Recover the missed update from the
+        // verified owner tree even when the server sends no further start events.
+        if let Some(parent) = row["parentID"].as_str() {
+            crate::subagents::jobs::list(s, parent);
+        }
         let info = opencode_kit::model::parse_session(&row);
         crate::incoming::reply(s, Incoming::Info(info), tx);
         crate::reconnect::after_discovery(s);

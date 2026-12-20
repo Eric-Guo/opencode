@@ -368,6 +368,11 @@ fn open_subagent_session_impl(s: &mut App, parent: &str, child: &str, title: &st
 }
 
 impl SubagentsHost for App {
+    #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
+    fn child_sessions_read_only(&self) -> bool {
+        crate::servers::sidecar::sigma::bound()
+    }
+
     fn shells(&self) -> &Shells { self.kernel.slots.get(&SHELLS) }
     fn shells_mut(&mut self) -> &mut Shells { self.kernel.slots.get_mut(&SHELLS) }
     fn working_jobs_changed(&mut self) {
