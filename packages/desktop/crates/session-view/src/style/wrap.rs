@@ -568,6 +568,7 @@ fn code_card_overflows(
 }
 
 struct CodeCardFns {
+    preview: fn(&Pal, &str, &str) -> Option<El>,
     copy: fn(&Pal, bool, usize, CopyPayload) -> El,
     wrap: fn(&Pal, String, bool, bool) -> El,
     actions: fn(&Pal, Option<&str>, &str) -> Vec<El>,
@@ -585,12 +586,13 @@ pub(super) fn code_card<S: TimelineHost>(
     scope: &str, overflow_frame: Option<&str>, code_index_offset: usize, code_source: Option<&CodeSourceRef>,
 ) -> El {
     code_card_inner(p, card, c, &CodeCardMeta { copied, wrap_default, scope, overflow_frame, code_index_offset, code_source },
-        CodeCardFns { copy: copy_button::<S>, wrap: wrap_button::<S>, actions: S::code_block_actions })
+        CodeCardFns { preview: S::code_preview, copy: copy_button::<S>, wrap: wrap_button::<S>, actions: S::code_block_actions })
 }
 
 #[inline(never)]
 fn code_card_inner(p: &Pal, card: El, c: &rune_kit::CodeFrame<'_>, m: &CodeCardMeta<'_>, fns: CodeCardFns) -> El {
     let abs_index = c.index + m.code_index_offset;
+    let preview = c.language.filter(|_| !c.open).and_then(|lang| (fns.preview)(p, lang, c.source));
     let done = is_code_copied(m.copied, abs_index, c.source);
     let payload = match m.code_source.filter(|_| c.open && !c.source.is_empty()) {
         Some(src) => CopyPayload::Lazy { src: src.clone(), local_index: c.index, expected_len: c.source.len() },
@@ -598,7 +600,7 @@ fn code_card_inner(p: &Pal, card: El, c: &rune_kit::CodeFrame<'_>, m: &CodeCardM
     };
     let copy = (fns.copy)(p, done, abs_index, payload);
     let actions = if c.open { Vec::new() } else { (fns.actions)(p, c.language, c.source) };
-    let wrap = (!c.open && code_card_overflows(c, crate::scroller::device_scale(), m.overflow_frame))
+    let wrap = (preview.is_none() && !c.open && code_card_overflows(c, crate::scroller::device_scale(), m.overflow_frame))
         .then(|| (fns.wrap)(p, format!("{}:{abs_index}", m.scope), c.wrapped, m.wrap_default));
     // `markdown.css:421-432` (UP-065 #64576): opaque code background behind the hover buttons,
     // fading 24 pt left and 8 pt down so lines soften instead of cutting, stopping 1 pt inside
@@ -625,7 +627,7 @@ fn code_card_inner(p: &Pal, card: El, c: &rune_kit::CodeFrame<'_>, m: &CodeCardM
         .w_full()
         .hover_group_focus()
         .hover_motion(HOVER_FADE, HOVER_FADE)
-        .child(card)
+        .child(preview.unwrap_or(card))
         .child(buttons.group_opacity(idle, 1.0))
 }
 

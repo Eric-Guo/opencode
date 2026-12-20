@@ -76,6 +76,8 @@ pub fn exporting(host: &dyn SessionMenuHost, server: &ServerKey, id: &str) -> bo
 
 /// Fetches session `id` from `server` and prompts to save (native) or downloads it (`wasm32`).
 pub fn export_session_on(host: &mut dyn SessionMenuHost, server: &ServerKey, id: &str) {
+    let allowed = host.export_allowed();
+    if !allowed(id) { return; }
     let target = (server.clone(), id.to_owned());
     if !host.menus_mut().exports.step(&target, Event::Request) {
         return;
@@ -91,6 +93,7 @@ pub fn export_session_on(host: &mut dyn SessionMenuHost, server: &ServerKey, id:
     if let Err(e) = opencode_kit::async_task::spawn_async("session-export", async move {
         let result = client.export_session(&job.1).await;
         deliver(Box::new(move |h, tx| match result {
+            _ if !allowed(&job.1) => { h.menus_mut().exports.step(&job, Event::Finished); }
             Ok((name, json)) if h.menus_mut().exports.step(&job, Event::Fetched) => save(h, tx, job, name, json),
             Err(e) => failed(h, &job, e.to_string()),
             _ => {}
@@ -117,10 +120,23 @@ fn saved(host: &mut dyn SessionMenuHost, target: &ExportTarget, name: &str) {
 fn save(host: &mut dyn SessionMenuHost, tx: &mut Tx, target: ExportTarget, name: String, json: String) {
     let opts = rune::FileDialogOptions { title: t!("desktop.dialog.saveFile").into(), file_name: Some(name.clone()), ..Default::default() }
         .filter("JSON", &["json"]);
+    let markdown = host.markdown_export();
+    let allowed = host.export_allowed();
+    let opts = if markdown {
+        rune::FileDialogOptions {
+            title: format!("{} · .json / .md", t!("desktop.dialog.saveFile")),
+            ..opts.filter("Markdown", &["md"])
+        }
+    } else {
+        opts
+    };
     host.save_file(
         opts,
         tx,
         Box::new(move |h, answer, _| match answer {
+            _ if !allowed(&target.1) => {
+                h.menus_mut().exports.step(&target, Event::Finished);
+            }
             Ok(None) => {
                 h.menus_mut().exports.step(&target, Event::Finished);
             }
@@ -136,8 +152,17 @@ fn save(host: &mut dyn SessionMenuHost, tx: &mut Tx, target: ExportTarget, name:
                     .unwrap_or(name);
                 let job = target.clone();
                 if let Err(e) = rune::task::spawn("session-export-save", move || {
-                    let result = std::fs::write(&path, json);
+                    let content = if markdown && path.extension().is_some_and(|v| v.eq_ignore_ascii_case("md")) {
+                        transcript(&json)
+                    } else {
+                        Ok(json)
+                    };
+                    let result = content.and_then(|text| {
+                        if !allowed(&job.1) { return Err(std::io::ErrorKind::PermissionDenied.into()); }
+                        std::fs::write(&path, text)
+                    });
                     deliver(Box::new(move |h, _| match result {
+                        _ if !allowed(&job.1) => { h.menus_mut().exports.step(&job, Event::Finished); }
                         Ok(()) => saved(h, &job, &saved_name),
                         Err(e) => failed(h, &job, format!("{}: {e}", path.display())),
                     }));
@@ -155,4 +180,53 @@ fn save(host: &mut dyn SessionMenuHost, _: &mut Tx, target: ExportTarget, name: 
         Ok(_) => saved(host, &target, &name),
         Err(e) => failed(host, &target, e),
     }
+}
+
+/// Keep the original order and all structured parts, including unknown future
+/// ones. Use a longer fence than any run in the payload, even nested code.
+#[cfg(not(target_arch = "wasm32"))]
+fn transcript(json: &str) -> std::io::Result<String> {
+    use serde_json::Value;
+    let session: Value = serde_json::from_str(json)?;
+    let messages = session["messages"].as_array().ok_or(std::io::ErrorKind::InvalidData)?;
+    let mut out = format!("# {}\n\n", session["info"]["title"].as_str().unwrap_or("Session"));
+    for message in messages {
+        let kind = message["type"].as_str().unwrap_or("Message");
+        let id = message["id"].as_str().unwrap_or_default();
+        out.push_str(&format!("## {kind} · {id}\n\n"));
+        if kind == "user" && let Some(text) = message["text"].as_str() {
+            out.push_str(text);
+            out.push_str("\n\n");
+        }
+        let parts = message["content"].as_array().or_else(|| message["parts"].as_array());
+        if let Some(parts) = parts {
+            for part in parts {
+                if part["type"] == "text" && let Some(text) = part["text"].as_str() {
+                    out.push_str(text);
+                    out.push_str("\n\n");
+                } else {
+                    structured(&mut out, part)?;
+                }
+            }
+        } else if kind != "user" {
+            structured(&mut out, message)?;
+        }
+        if kind == "user" {
+            for key in ["files", "attachments"] {
+                if let Some(value) = message.get(key) {
+                    structured(&mut out, &serde_json::json!({ (key): value }))?;
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn structured(out: &mut String, value: &serde_json::Value) -> std::io::Result<()> {
+    let data = serde_json::to_string_pretty(value)?;
+    let longest = data.split(|c| c != '`').map(str::len).max().unwrap_or_default();
+    let fence = "`".repeat((longest + 1).max(3));
+    out.push_str(&format!("{fence}json\n{data}\n{fence}\n\n"));
+    Ok(())
 }

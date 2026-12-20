@@ -63,7 +63,10 @@ pub fn column_min<S: TimelineHost>(s: &S, session: &str, cap: f32) -> f32 {
 /// instructions): "Read", the file's name and its `offset=`/`limit=`; "Loaded …" under it for
 /// the instructions it loaded. An image it returned shows under the group.
 pub fn read<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
-    let d = Display::of(s, cx, c, false);
+    let result = s.conversation_details()
+        && *c.status == opencode_kit::model::ToolStatus::Completed
+        && super::output_len(c) > 0;
+    let d = Display::of(s, cx, c, result);
     let sum = c.summary();
     let t = Trigger {
         title: opencode_i18n::t!("ui.tool.read").into(),
@@ -71,7 +74,15 @@ pub fn read<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
         args: read_args_summary(sum),
         ..Default::default()
     };
-    let mut out = still(trigger(s, p, cx, c, d, t, Press::None, None));
+    let mut out = if result {
+        let line = trigger(s, p, cx, c, d, t, Press::Toggle(super::key(c.id)), None);
+        disclosure(s, line, d, || {
+            let result = super::console::output_view::<S>(p, cx.session, c.id, &output(c), false);
+            body(super::console::capped(result), true, 4.0)
+        })
+    } else {
+        still(trigger(s, p, cx, c, d, t, Press::None, None))
+    };
     if *c.status == opencode_kit::model::ToolStatus::Completed && !sum.loaded().is_empty() {
         let loaded: Vec<&str> = sum.loaded().iter().map(|x| super::session_relative(s, cx.session, x)).collect();
         out = out.gap(crate::style::ROW_GAP).child(loaded_item(s, p, opencode_i18n::t!("ui.tool.loaded"), &[(loaded.join(", "), false)], None).w_full());
@@ -141,6 +152,11 @@ fn read_group_finish(row_el: El, code_act: Option<El>, open: bool) -> El {
 
 pub(crate) fn read_group_in<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, calls: &[Call], inset: f32) -> El {
     let Some(first) = calls.first() else { return col() };
+    // The grouped label only expands filenames. Preserve a disclosure per
+    // completed call so distinct results retain their own stable call IDs.
+    if s.conversation_details() && calls.iter().any(|c| super::output_len(c) > 0) {
+        return calls.iter().fold(col().w_full(), |rows, c| rows.child(read(s, p, cx, c)));
+    }
     let (list, args, needed_base) = format_read_group_list(p, calls);
     let code_act = shared_execute_code_action(s, p, cx.session, calls);
     let action_w = if code_act.is_some() { 26.0 } else { 0.0 };

@@ -32,6 +32,8 @@ use rune::Tracked;
 #[cfg(not(target_arch = "wasm32"))]
 mod filter;
 mod heard;
+#[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+pub(crate) use heard::discovery;
 mod vault;
 mod wake;
 
@@ -83,6 +85,8 @@ struct Stream {
 pub struct ServerPeer {
     vault: RefCell<Vault>,
     stream: Stream,
+    #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+    discovery: RefCell<crate::surfaces::sigma::discovery::Queue>,
     members: RefCell<Vec<Member>>,
     /// The members' wakers, masked by window obstruction/sleep state on native targets.
     wakers: wake::WakeSet,
@@ -575,6 +579,7 @@ pub fn join(s: &mut App, wake: Option<rune::Waker>) {
                 vault: RefCell::new(vault),
                 stream: Stream { hub, events, pending: RefCell::default(), pending_unpolled: Cell::new(0) },
                 members: RefCell::default(),
+                #[cfg(all(target_os = "macos", feature = "sigma-step1"))] discovery: RefCell::default(),
                 wakers,
                 #[cfg(not(target_arch = "wasm32"))] browser_rpc_ver: Cell::new(0),
                 #[cfg(not(target_arch = "wasm32"))] filter_state: RefCell::default(),

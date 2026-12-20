@@ -469,7 +469,7 @@ impl App {
         tx: &mut Tx,
     ) {
         #[cfg(all(target_os="macos",feature="sigma-step1"))]
-        if !crate::surfaces::sigma::can_open(self,id) {return;}
+        if !crate::surfaces::sigma::prepare(self, id, tx) { return; }
         let target_route = Route::here(id.to_owned());
         let route_changed = *rune::Tracked::untracked(&self.route) != target_route;
         // What the session's screen draws from plugins is there in its first frame

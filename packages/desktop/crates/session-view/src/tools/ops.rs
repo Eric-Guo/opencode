@@ -41,6 +41,7 @@ pub(super) trait ToolsOps: 'static {
     fn reduced_motion(&self) -> bool;
     fn software_decorative_reduced(&self) -> bool;
     fn session_directory(&self, session: &str) -> Option<&str>;
+    fn conversation_details(&self) -> bool;
     fn timeline_detail(&self) -> Detail;
     fn springing(&self) -> bool;
     fn full_codemode(&self, session: &str) -> bool;
@@ -64,6 +65,7 @@ impl<S: TimelineHost> ToolsOps for S {
     fn reduced_motion(&self) -> bool { <S as TimelineHost>::reduced_motion(self) }
     fn software_decorative_reduced(&self) -> bool { <S as TimelineHost>::software_decorative_reduced(self) }
     fn session_directory(&self, session: &str) -> Option<&str> { <S as TimelineHost>::session_directory(self, session) }
+    fn conversation_details(&self) -> bool { <S as TimelineHost>::conversation_details(self) }
     fn timeline_detail(&self) -> Detail { <S as TimelineHost>::timeline_detail(self) }
     fn springing(&self) -> bool { crate::disclosure::springing(self) }
     fn full_codemode(&self, session: &str) -> bool { <S as TimelineHost>::full_codemode(self, session) }
@@ -116,6 +118,9 @@ pub(super) fn shows_body_inner(s: &dyn ToolsOps, cx: Ctx<'_>, c: &Call<'_>, afte
             .map_or(default, crate::disclosure::Disclosure::is_open);
     }
     match c.name {
+        "read" if s.conversation_details() && *c.status == opencode_kit::model::ToolStatus::Completed => {
+            display_open(s, cx, c, output_len(c) > 0)
+        }
         "wait" => display_open(s, cx, c, true),
         "shell" if is_shell_msg => {
             trigger_inner::shell_message_failed(c)

@@ -183,6 +183,7 @@ pub fn window_drafts(host: &dyn RestoreHost) -> (Vec<(TabKey, Value)>, Vec<Strin
     let (mut ready, mut pending) = (Vec::new(), Vec::new());
     for doc in host.storage_doc_keys(&prefix) {
         let Some(key) = doc.strip_prefix(&prefix).and_then(TabKey::parse) else { continue };
+        if !host.allows_draft(&key) { continue; }
         match host.storage_doc(&doc) {
             Lookup::Ready(Some(text)) => ready.extend(serde_json::from_str(&text).ok().map(|v| (key, v))),
             Lookup::Ready(None) => {}
@@ -190,6 +191,40 @@ pub fn window_drafts(host: &dyn RestoreHost) -> (Vec<(TabKey, Value)>, Vec<Strin
         }
     }
     (ready, pending)
+}
+
+/// Revisit a document omitted during window hydration, before mounting its composer.
+/// The caller retries the read on wake and requests at most one lazy load per open.
+pub fn resume_draft(host: &mut dyn RestoreHost, key: TabKey, requested: Option<&mut bool>) -> bool {
+    if !host.persists() || host.window_id().is_empty() {
+        return true;
+    }
+    if !host.storage_is_ready() || !host.allows_draft(&key) {
+        return false;
+    }
+    let encoded = key.encode();
+    if host.restore().written.borrow().drafts.contains_key(&encoded) {
+        return true;
+    }
+    let doc = opencode_storage::draft_document(host.window_id(), &encoded);
+    match host.storage_doc(&doc) {
+        Lookup::Ready(None) => true,
+        Lookup::Ready(Some(text)) => {
+            let Ok(value @ (Value::String(_) | Value::Object(_))) = serde_json::from_str(&text) else { return false };
+            super::take_drafts(host, &[(key, value)], true);
+            true
+        }
+        Lookup::Pending => {
+            if let Some(requested) = requested && !*requested {
+                *requested = true;
+                let wake = host.waker();
+                host.storage_load_docs(&[&doc], Box::new(move || {
+                    if let Some(wake) = wake { wake(); }
+                }));
+            }
+            false
+        }
+    }
 }
 
 /// Sets `key` of window `host`'s namespace (`Null` removes it). An unchanged value writes nothing.

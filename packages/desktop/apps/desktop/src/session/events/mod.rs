@@ -596,6 +596,16 @@ impl App {
     /// `root_of`, and family status know `parent` before the server read settles, then fetches the
     /// authoritative `SessionInfo` (`packages/client/src/solid/data.ts:901-905` calls `session.sync`).
     fn apply_created(&mut self, ty: &str, data: &Value, sid: &str, now: i64) -> bool {
+        #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+        if matches!(ty, "session.created" | "session.forked") && data["parentID"].is_null()
+            && crate::surfaces::sigma::known(sid) && !self.queue.starts.has(sid)
+        {
+            // Import commits the whole transcript with one creation event. There
+            // need not be a later message event or a page-one row for this id.
+            self.fetch_info(sid);
+            self.session_search.invalidate();
+            return true;
+        }
         if ty != "session.created" || sid.is_empty() { return false; }
         let Some(parent) = data["parentID"].as_str().filter(|p| !p.is_empty()) else { return false };
         crate::shell::navigation::subagents::note(self, parent, true);

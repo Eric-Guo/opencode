@@ -57,6 +57,8 @@ pub type SaveFileDone = Box<dyn FnOnce(&mut dyn SessionMenuHost, Result<Option<P
 /// Object-safe host boundary for session context menus, inline/dialog rename, undoable delete,
 /// session export, manual unread marks, and per-session hide/mute preferences.
 pub trait SessionMenuHost: opencode_kernel::AppEnv + opencode_kernel::AppOverlays {
+    fn markdown_export(&self) -> bool { false }
+    fn export_allowed(&self) -> fn(&str) -> bool { |_| true }
     /// Session menu state (tracked read).
     fn menus(&self) -> &Menus;
     /// Session menu state (tracked write — callers only invoke when mutating).

@@ -2082,6 +2082,13 @@ pub fn experimental_secret_remove(input: &ExperimentalSecretRemoveInput) -> Call
     call
 }
 
+/// `GET /api/experimental/job/link/:childSessionID` (`job.link`)
+pub fn experimental_job_link(input: &ExperimentalJobLinkInput) -> Call<ExperimentalJobLinkOutput> {
+    let mut call = Call::new("GET", String::new(), Reply::Data, 200, &[400, 401]);
+    call.path = format!("/api/experimental/job/link/{}", call.param(&input.child_session_id));
+    call
+}
+
 /// `GET /api/experimental/job` (`job.list`)
 pub fn experimental_job_list(input: &ExperimentalJobListInput) -> Call<ExperimentalJobListOutput> {
     let mut call = Call::new("GET", "/api/experimental/job".to_owned(), Reply::Data, 200, &[400, 401, 404]);
@@ -3961,6 +3968,10 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
                 project_id: field(input, "projectID")?,
             })
             .cast())
+        })()),
+        "experimental.job.link" => Some((|| {
+            Ok(experimental_job_link(&ExperimentalJobLinkInput { child_session_id: field(input, "childSessionID")? })
+                .cast())
         })()),
         "experimental.job.list" => Some((|| {
             Ok(experimental_job_list(&ExperimentalJobListInput {

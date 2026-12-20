@@ -214,6 +214,7 @@ impl Client {
     endpoint!(" `GET /api/experimental/secret` (`secret.list`)", experimental_secret_list, experimental_secret_list_call, data, ExperimentalSecretListOutput, input: ExperimentalSecretListInput);
     endpoint!(" `PUT /api/experimental/secret` (`secret.set`)", experimental_secret_set, experimental_secret_set_call, data, ExperimentalSecretSetOutput, input: ExperimentalSecretSetInput);
     endpoint!(" `DELETE /api/experimental/secret` (`secret.remove`)", experimental_secret_remove, experimental_secret_remove_call, empty, (), input: ExperimentalSecretRemoveInput);
+    endpoint!(" `GET /api/experimental/job/link/:childSessionID` (`job.link`)", experimental_job_link, experimental_job_link_call, data, ExperimentalJobLinkOutput, input: ExperimentalJobLinkInput);
     endpoint!(" `GET /api/experimental/job` (`job.list`)", experimental_job_list, experimental_job_list_call, data, ExperimentalJobListOutput, input: ExperimentalJobListInput);
     endpoint!(" `POST /api/experimental/job/:id/cancel` (`job.cancel`)", experimental_job_cancel, experimental_job_cancel_call, empty, (), input: ExperimentalJobCancelInput);
     endpoint!(

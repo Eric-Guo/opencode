@@ -136,7 +136,7 @@ pub fn heard(
             };
             let Some(m) = next else { break };
             #[cfg(all(target_os="macos",feature="sigma-step1"))]
-            if !crate::surfaces::sigma::event_allowed(&m) { continue; }
+            if !crate::surfaces::sigma::event_allowed(s, &m) { continue; }
             applied.push(Rc::new(s.apply_shared_for_peer(m, keep)));
         }
     } else if !peer.stream.pending.borrow().is_empty() {
@@ -299,4 +299,10 @@ pub fn take_resync_owed(s: &App) -> bool {
         .iter_mut()
         .find(|m| m.token == token)
         .is_some_and(|m| std::mem::take(&mut m.resync_owed))
+}
+
+/// Discovery follows the same server lifetime as the consumed event.
+#[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+pub(crate) fn discovery(s: &App) -> Option<&std::cell::RefCell<crate::surfaces::sigma::discovery::Queue>> {
+    rune::Tracked::untracked(&s.store).peer.as_ref().map(|peer| &peer.discovery)
 }

@@ -195,3 +195,19 @@ it.live("rejects an invalid imported message without creating the session", () =
     }).pipe(Effect.scoped),
   )
 })
+
+it.live("imports history without carrying the source session's permission overrides", () =>
+  Effect.gen(function* () {
+    const request = yield* setup
+    const decode = Schema.decodeUnknownSync(SessionResponse)
+    const permissions = [{ action: "*", resource: "*", effect: "allow" }] as const
+    const source = decode(yield* request("/api/session", { permissions }))
+    const id = Session.ID.create()
+    const result = decode(
+      yield* request("/api/experimental/session/import", { info: { ...source.data, id }, messages: [] }),
+    )
+    expect(result.data.permissions).toBeUndefined()
+    expect(decode(yield* request(`/api/session/${id}`)).data.permissions).toBeUndefined()
+    expect(decode(yield* request(`/api/session/${source.data.id}`)).data.permissions).toEqual(permissions)
+  }).pipe(Effect.scoped),
+)

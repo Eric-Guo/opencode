@@ -1,5 +1,6 @@
 //! Reasoning disclosure rows and expanded thought Markdown views ([`super`]).
 
+use std::borrow::Cow;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
@@ -38,6 +39,23 @@ pub(crate) const TRIGGER_INSET: f32 = 6.0;
 pub struct ThoughtPart<'a> {
     pub body: &'a opencode_kit::model::ReasoningText,
     pub streaming: bool,
+}
+
+pub(super) fn thought_heading<'a>(parts: &[ThoughtPart<'a>], allow_plain: bool) -> Option<Cow<'a, str>> {
+    let heading = parts.iter().rev().find_map(|part| part.body.heading());
+    if heading.is_some() || !allow_plain {
+        return heading;
+    }
+    // Only a short, single-line summary already visible in the disclosure.
+    // Check the byte limit before unpacking a potentially large body.
+    let body = parts.iter().rev().find(|part| !part.body.is_blank())?.body;
+    if body.len() > 384 {
+        return None;
+    }
+    let text = body.as_cow();
+    let line = text.trim();
+    (!line.is_empty() && !line.contains(char::is_control) && line.chars().count() <= 96)
+        .then(|| Cow::Owned(line.to_owned()))
 }
 
 /// Per-part incremental Markdown streaming metadata for `reasoning_body_inner` (`StreamSourceKey`
@@ -209,7 +227,7 @@ fn reasoning_in_row_inner(s: &dyn ops::ReasoningOps, p: &Pal, a: ReasoningHeadAr
     let streaming = thinking;
     let default_open = s.thinking_default_open();
     let closing = s.is_shutting(key);
-    let meta = outline::reasoning_header_meta(parts, secs, streaming, open || closing);
+    let meta = outline::reasoning_header_meta(parts, secs, streaming, open || closing, s.conversation_details());
     let open = open && meta.has_details;
     let closing = closing && meta.has_details;
     let quiet = s.quiet();
@@ -372,6 +390,7 @@ mod ops {
 
     pub(super) trait ReasoningOps: 'static {
         fn thinking_default_open(&self) -> bool;
+        fn conversation_details(&self) -> bool;
         fn is_shutting(&self, key: &str) -> bool;
         fn quiet(&self) -> bool;
         fn shimmer(&self, p: &Pal, words: &str, font: TextStyle) -> El;
@@ -396,6 +415,7 @@ mod ops {
         fn thinking_default_open(&self) -> bool {
             <S as TimelineHost>::timeline_detail(self).expanded(crate::detail::Category::Thinking)
         }
+        fn conversation_details(&self) -> bool { <S as TimelineHost>::conversation_details(self) }
         fn is_shutting(&self, key: &str) -> bool { crate::disclosure::is_shutting(self, key) }
         fn quiet(&self) -> bool {
             <S as TimelineHost>::reduced_motion(self) || <S as TimelineHost>::software_decorative_reduced(self)

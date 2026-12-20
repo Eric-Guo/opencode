@@ -1,7 +1,24 @@
 //! Session revert and fork operations on [`Server`] (`packages/app/src/session/{revert,fork}.ts`,
 //! `packages/app/src/composer/submit.ts`).
 
+use std::collections::BTreeSet;
+use std::sync::Mutex;
 use std::time::Duration;
+
+// Independent windows can display the same global elicitation. Guard both actions
+// for the duration of the exchange, including cancellation of the calling task.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct GlobalForm(String, String, String);
+
+static SENDING: Mutex<BTreeSet<GlobalForm>> = Mutex::new(BTreeSet::new());
+
+struct Submission(GlobalForm);
+
+impl Drop for Submission {
+    fn drop(&mut self) {
+        SENDING.lock().unwrap().remove(&self.0);
+    }
+}
 
 use serde::Serialize;
 use serde_json::Value;
@@ -258,6 +275,16 @@ impl Server {
     }
 
     async fn write_form(&self, method: &'static str, path: &str, body: Option<&[u8]>, session: &str, directory: Option<&str>) -> Result<(), WireError> {
+        let _submission = if session == "global" {
+            let form = path.strip_suffix("/reply").unwrap_or(path);
+            let key = GlobalForm(self.base.clone(), directory.unwrap_or_default().to_owned(), form.to_owned());
+            if !SENDING.lock().unwrap().insert(key.clone()) {
+                return Err(WireError::new(method, path, WireKind::Other("Form submission in progress".into())));
+            }
+            Some(Submission(key))
+        } else {
+            None
+        };
         let encoded_dir = (session == "global")
             .then(|| directory.filter(|d| !d.is_empty()).map(crate::client::encode_component))
             .flatten();

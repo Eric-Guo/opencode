@@ -8,6 +8,7 @@
 //! process) so the two show the same tabs; without Desktop it starts with none.
 
 pub mod actions;
+mod draft;
 // Keep `tab-badges` registered without `stories` for `pgo-train-macos.sh` (`--scene tab-badges`).
 #[cfg(not(target_arch = "wasm32"))]
 pub mod badges;
@@ -362,6 +363,10 @@ pub struct Closed(Vec<ClosedTab>, Vec<(String, i64)>);
 /// How long a closed draft stays reopenable.
 pub const DRAFT_DAYS: i64 = 7;
 
+pub(crate) fn expired(at: i64, now_ms: i64) -> bool {
+    now_ms.saturating_sub(at) > DRAFT_DAYS * 24 * 3600 * 1000
+}
+
 impl Closed {
     pub fn push(&mut self, entry: ClosedTab) {
         self.0.retain(|e| !e.tab.is(&entry.tab.server, &entry.tab.id));
@@ -399,7 +404,7 @@ impl Closed {
         let mut expired = Vec::new();
         for d in v.as_array().into_iter().flatten() {
             let (Some(id), Some(at)) = (d["draftID"].as_str(), d["closedAt"].as_i64()) else { continue };
-            if now_ms - at > DRAFT_DAYS * 24 * 3600 * 1000 {
+            if self::expired(at, now_ms) {
                 expired.push(id.to_owned());
                 continue;
             }

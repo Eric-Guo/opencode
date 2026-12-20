@@ -172,7 +172,7 @@ impl DrainBudget {
                 self.touched = true;
             }
             #[cfg(all(target_os="macos",feature="sigma-step1"))]
-            if !crate::surfaces::sigma::event_allowed(&m) { continue; }
+            if !crate::surfaces::sigma::event_allowed(s, &m) { continue; }
             self.changed |= reply(s, m, tx);
             replied += 1;
             self.items_applied += 1;

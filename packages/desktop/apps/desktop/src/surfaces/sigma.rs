@@ -8,6 +8,14 @@ pub(crate) mod boundary;
 pub(crate) mod preferences;
 #[cfg(target_os = "macos")]
 mod routes;
+#[cfg(target_os = "macos")]
+pub(crate) mod discovery;
+#[cfg(target_os = "macos")]
+pub(crate) mod chart;
+#[cfg(target_os = "macos")]
+pub(crate) mod recovery;
+#[cfg(target_os = "macos")]
+pub(crate) use recovery::{draft_in_scope, restore};
 pub(crate) const SETTINGS: &str = "draft_sigma_settings";
 use crate::{App, Route, Source};
 use opencode_desktop_tab_rs::{Intent, Retention};
@@ -32,6 +40,8 @@ impl Feature<App> for Adapter {
     fn register(&self, builder: &mut KernelBuilder<App>) {
         builder.register_slot(&WINDOW);
         builder.add_close("sigma.close", |s| {
+            #[cfg(target_os = "macos")]
+            s.kernel.slots.get_mut(&WINDOW).discovery.get_mut().clear();
             step(s.kernel.slots.get_mut(&WINDOW), Event::Dispose);
         });
         builder.schedule(
@@ -39,18 +49,19 @@ impl Feature<App> for Adapter {
             "sigma.route",
             |s, _, tx| {
                 #[cfg(target_os = "macos")]
-                {
+                let changed = {
                     if !boundary::permitted() { return false; }
-                    if poll_open(s, tx) {
-                        return true;
-                    }
+                    let changed = discovery::poll(s, tx) | poll_open(s, tx);
                     preferences::tick(s, tx);
-                }
+                    changed
+                };
+                #[cfg(not(target_os = "macos"))]
+                let changed = false;
                 let w = s.kernel.slots.untracked(&WINDOW);
                 #[cfg(target_os = "macos")]
                 let active = match &*s.route {
                     Route::Session { id, .. } if !s.settings_open() => {
-                        routes::target(id).map(|t| t.0)
+                        routes::family(id)
                     }
                     _ => None,
                 };
@@ -106,7 +117,7 @@ impl Feature<App> for Adapter {
                     );
                     return true;
                 }
-                false
+                changed
             },
         );
     }
@@ -138,11 +149,17 @@ struct PendingOpen {
     from: Route,
     id: String,
     expires: std::time::Instant,
+    stage: discovery::Open,
 }
 
 struct Window {
     #[cfg(target_os = "macos")]
     pending: Option<PendingOpen>,
+    #[cfg(target_os = "macos")]
+    discovery: std::cell::RefCell<discovery::Queue>,
+    #[cfg(target_os = "macos")]
+    final_page: Option<String>,
+    #[cfg(target_os = "macos")] draft_checked: bool,
     binding: Option<Binding>,
     policy: Retention,
     agent: Mount,
@@ -160,6 +177,11 @@ impl Default for Window {
         Self {
             #[cfg(target_os = "macos")]
             pending: None,
+            #[cfg(target_os = "macos")]
+            discovery: Default::default(),
+            #[cfg(target_os = "macos")]
+            final_page: None,
+            #[cfg(target_os = "macos")] draft_checked: false,
             binding: Binding::read(),
             policy: opencode_desktop_tab_rs::retention(crate::flag("--sigma-retain")),
             agent: Mount::Absent,
@@ -318,6 +340,16 @@ fn scope(s: &App, id: &str) -> Result<(), &'static str> {
 
 pub(crate) fn closed(s: &mut App, server: &ServerKey, id: &str) {
     if server == crate::servers::runtime::active(s) && reserved(s, id) {
+        #[cfg(target_os = "macos")]
+        let bi = {
+            let Some(name) = routes::family(id) else { return };
+            if matches!(&*s.route, Route::Session {id: active, ..}
+                if active != id && routes::target(active).is_some_and(|t| t.0 == name)) {
+                return;
+            }
+            name == "cybros-bi"
+        };
+        #[cfg(not(target_os = "macos"))]
         let bi = s
             .kernel
             .slots
@@ -329,14 +361,17 @@ pub(crate) fn closed(s: &mut App, server: &ServerKey, id: &str) {
     }
 }
 
-pub(crate) fn rail(p: &Pal, keep: bool) -> El {
+pub(crate) fn rail(s: &App, p: &Pal) -> El {
     #[cfg(target_os = "macos")]
     let tabs = routes::menu();
     #[cfg(not(target_os = "macos"))]
     let tabs = vec!["opencode"];
-    opencode_desktop_tab_rs::rail(p, keep, chinese(), &tabs, |intent, button| {
+    let rail = opencode_desktop_tab_rs::rail(p, s.settings.keep_service_running, chinese(), &tabs, |intent, button| {
         button.on_press(move |s: &mut App, tx: &mut Tx| dispatch(s, tx, intent))
-    })
+    });
+    #[cfg(target_os = "macos")]
+    let rail = rail.children(recovery::recent(s, p));
+    rail
 }
 fn chinese() -> bool {
     opencode_i18n::locale().id().starts_with("zh")
@@ -390,17 +425,16 @@ pub(crate) fn link(url: &str) -> bool {
 // A later selection, lost authority or disposal must cancel the delayed action.
 #[cfg(target_os = "macos")]
 pub(crate) fn open_link(s: &mut App, id: String, tx: &mut Tx) {
-    if !boundary::live() || routes::target(&id).is_none() || s.composer.is_composing() {
-        return;
-    }
+    if !boundary::live() || !routes::valid_id(&id) || s.composer.is_composing() { return; }
     // The policy index and the window's session list page independently.
     // Request the authorized target once instead of waiting for a list refresh.
-    if s.session(&id).is_none() {
+    if known(&id) && s.session(&id).is_none() {
         s.fetch_missing_lineage(&id);
     }
     s.kernel.slots.get_mut(&WINDOW).pending = Some(PendingOpen {
         id,
         from: (*s.route).clone(),
+        stage: discovery::Open::Waiting,
         expires: std::time::Instant::now() + std::time::Duration::from_secs(6),
     });
     tx.wake_after(std::time::Duration::ZERO);
@@ -422,19 +456,21 @@ fn poll_open(s: &mut App, tx: &mut Tx) -> bool {
         s.kernel.slots.get_mut(&WINDOW).pending = None;
         return false;
     }
-    if !s.pages.has_pool() || scope(s, &req.id).is_err() {
-        if std::time::Instant::now() < req.expires {
-            tx.wake_after(
-                req.expires
-                    .saturating_duration_since(std::time::Instant::now()),
-            );
+    let id = req.id.clone();
+    let expires = req.expires;
+    let mut stage = req.stage;
+    if !stage.ready(s, &id) {
+        if let Some(req) = &mut s.kernel.slots.get_mut(&WINDOW).pending {
+            req.stage = stage;
+        }
+        if std::time::Instant::now() < expires {
+            tx.wake_after(std::time::Duration::from_millis(32));
             return false;
         }
         s.kernel.slots.get_mut(&WINDOW).pending = None;
-        *s.diag.status = "Session metadata unavailable · Retry from the sidebar".into();
+        *s.diag.status = "Session or draft unavailable · Retry from the sidebar".into();
         return true;
     }
-    let id = req.id.clone();
     s.kernel.slots.get_mut(&WINDOW).pending = None;
     s.open(&id, tx);
     if s.route.is_session(&id) {
@@ -476,12 +512,14 @@ pub(crate) fn dispatch(s: &mut App, tx: &mut Tx, intent: Intent) {
         {
             #[cfg(target_os = "macos")]
             if let Some(directory) = routes::draft(name) {
-                use crate::pickers::PickerHost as _;
-                s.new_session_in(&directory, tx);
+                s.close_settings();
+                s.project_state.home_menu_open = false;
+                *s.default_dir = directory;
+                *s.opening = None;
+                s.open_draft_for(name);
+                crate::view::sidebar::rows::start_at_top(s, tx);
+                tx.settle();
                 crate::new_worktree::forget_new_worktree(s);
-                let mut pick = s.selection();
-                pick.agent = name.into();
-                s.commit_selection(pick, crate::pickers::Kind::Agent);
                 s.focus_composer(tx);
                 tx.instant();
             }
@@ -621,24 +659,20 @@ pub(crate) fn page(s: &App, p: &Pal, id: &str, render: impl FnOnce() -> El) -> E
         return text("Loading 7777…").color(p.faint);
     }
     #[cfg(target_os = "macos")]
-    let is_bi = routes::target(id).is_some_and(|t| t.0 == "cybros-bi");
+    let is_bi = routes::family(id) == Some("cybros-bi");
     #[cfg(not(target_os = "macos"))]
     let is_bi = w.binding.as_ref().is_some_and(|b| b.bi == id);
     let messages = s.transcripts.get(id).map_or(0, |t| t.messages.len());
-    if is_bi {
-        return if matches!(w.bi, Mount::Active(_)) {
-            render()
-        } else {
-            text("Opening Cybros BI…").color(p.faint)
-        };
-    }
-    let visits = match w.agent {
-        Mount::Active(n) => n,
+    let visits = match if is_bi { &w.bi } else { &w.agent } {
+        Mount::Active(n) => *n,
+        _ if is_bi => return text("Opening Cybros BI…").color(p.faint),
         _ => return text("Opening 7777…").color(p.faint),
     };
+    let session = id.to_owned();
     let epoch = w.epoch;
     let status = opencode_agent_7777_rs::Status {
-        messages,
+        name: if is_bi { "Cybros BI" } else { "7777" },
+        messages, cost: s.session(id).map(|row| row.cost),
         busy: s.session_executing(id),
         visits,
     };
@@ -647,7 +681,7 @@ pub(crate) fn page(s: &App, p: &Pal, id: &str, render: impl FnOnce() -> El) -> E
             if !s.settings_open()
                 && s.kernel.slots.get(&WINDOW).epoch == epoch
                 && let Route::Session { id, .. } = &*s.route
-                && scope(s, id).is_ok()
+                && *id == session && scope(s, id).is_ok()
                 && s.displayed_session(id) == Some(id)
             {
                 s.focus_composer(tx);
@@ -658,17 +692,20 @@ pub(crate) fn page(s: &App, p: &Pal, id: &str, render: impl FnOnce() -> El) -> E
 
 pub(crate) fn can_open(s: &App, id: &str) -> bool {
     #[cfg(target_os = "macos")]
-    if !boundary::live() {
-        return false;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        routes::resolve(id) && (s.session(id).is_none() || scope(s, id).is_ok())
-    }
+    { boundary::live() && known(id) && (s.session(id).is_none() || scope(s, id).is_ok()) }
     #[cfg(not(target_os = "macos"))]
     {
         false
     }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn prepare(s: &mut App, id: &str, tx: &mut Tx) -> bool {
+    if !known(id) { open_link(s, id.to_owned(), tx); return false; }
+    if !can_open(s, id) { return false; }
+    if recovery::ready(s, id, None) { return true; }
+    open_link(s, id.to_owned(), tx);
+    false
 }
 
 pub(crate) fn can_submit(s: &App) -> bool {
@@ -678,6 +715,10 @@ pub(crate) fn can_submit(s: &App) -> bool {
     }
     match &*s.route {
         Route::Draft(id) if local(id) => false,
+        #[cfg(target_os = "macos")]
+        Route::Draft(id) => draft_in_scope(id, s.draft_dir()),
+        #[cfg(target_os = "macos")]
+        Route::Session { id, .. } if routes::target(id).is_some_and(|t| t.0 == "explore") => false,
         Route::Session { id, .. } => scope(s, id).is_ok() && s.displayed_session(id) == Some(id),
         _ => true,
     }
@@ -688,72 +729,38 @@ pub(crate) fn can_choose(s: &App, proposed: Option<&str>) -> bool {
     match &*s.route {
         Route::Session { id, .. } => routes::choice(id, proposed),
         Route::Draft(id) if !local(id) => {
-            routes::draft_allowed(proposed.unwrap_or("build"), s.draft_dir())
+            recovery::owner(id).is_some_and(|agent| {
+                proposed.unwrap_or("build") == agent && routes::draft_allowed(agent, s.draft_dir())
+            })
         }
         _ => false,
     }
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn draft_in_scope(id: &str, directory: &str) -> bool {
-    local(id) || ["build", "7777", "cybros-bi"].iter().any(|agent| routes::draft_allowed(agent, directory))
-}
-
-// Filter the decoded copy before boot previews, recent URLs, drafts or closed tabs are adopted.
-#[cfg(target_os = "macos")]
-pub(crate) fn restore(doc: &mut opencode_servers::tabs::WindowDoc) {
-    use opencode_kit::servers::key::{Route as Saved, TabKey};
-    use opencode_servers::tabs::{SessionTab, Tab};
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    let allowed = |id: &str| routes::target(id).is_some()
-        || std::time::Instant::now() < deadline && routes::resolve(id);
-    let session = |t: &SessionTab| {
-        t.server.is_sidecar()
-            && allowed(&t.session_id)
-            && t.route_session_id.as_deref().is_none_or(allowed)
-            && t.route_parent_id.as_deref().is_none_or(allowed)
-    };
-    let mut drafts = std::collections::HashSet::new();
-    if let Some(tabs) = &mut doc.tabs {
-        tabs.retain(|t| match t {
-            Tab::Session(t) => session(t),
-            Tab::Draft(t) => {
-                let visible = t.server.is_sidecar()
-                    && draft_in_scope(&t.draft_id, &t.directory);
-                if visible {
-                    drafts.insert(t.draft_id.clone());
-                }
-                visible
-            }
-        });
-    }
-    let valid = |k: &TabKey| match k {
-        TabKey::Session { server, session_id } => server.is_sidecar() && allowed(session_id),
-        TabKey::Draft(id) => drafts.contains(id),
-    };
-    doc.info.retain(|(k, _)| valid(k));
-    doc.drafts.retain(|(k, _)| valid(k));
-    doc.closed.retain(|entry| session(&entry.tab));
-    if doc.recent.as_ref().is_some_and(|k| !valid(k)) {
-        doc.recent = None
-    }
-    match doc.route() {
-        Some(Saved::Session { server, session_id })
-            if !server.is_sidecar() || !allowed(&session_id) =>
-        {
-            doc.last_active_url = None
-        }
-        Some(Saved::Draft(id)) if !drafts.contains(&id) => doc.last_active_url = None,
-        _ => (),
-    }
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn event_allowed(m: &opencode_kit::client::Incoming) -> bool {
+pub(crate) fn event_allowed(s: &mut App, m: &opencode_kit::client::Incoming) -> bool {
     use opencode_kit::client::Incoming;
     if !boundary::live() { return false; }
     let id = match m {
-        Incoming::Event { data, .. } => data["sessionID"].as_str(),
+        Incoming::Event { ty, data, .. } => {
+            let id = data["sessionID"].as_str().or_else(|| data["form"]["sessionID"].as_str());
+            if ty == "experimental.job.updated" {
+                let job = &data["info"];
+                if let Some(child) = job["childSessionID"].as_str() && !known(child) {
+                    discovery::enqueue(s, child);
+                    return false;
+                }
+                return routes::job_event(job);
+            }
+            if id == Some("global") { return routes::global_event(ty, data); }
+            if let Some(id) = id && matches!(ty.as_str(), "session.created" | "session.forked" | "session.execution.started" | "session.step.started")
+                && !known(id) && !s.queue.starts.has(id)
+            {
+                discovery::enqueue(s, id);
+                return false;
+            }
+            id
+        }
         Incoming::Delta(v) => Some(v.session_id.as_str()),
         Incoming::StepStreamed(v) => Some(v.session_id.as_str()),
         Incoming::PartLifecycle(v) => Some(v.session_id.as_str()),
@@ -762,7 +769,7 @@ pub(crate) fn event_allowed(m: &opencode_kit::client::Incoming) -> bool {
         Incoming::ToolEvent(v) => Some(v.session_id.as_ref()),
         _ => None,
     };
-    id.is_none_or(|id| known(id) || routes::resolve(id))
+    id.is_none_or(|id| known(id) || s.queue.starts.has(id))
 }
 
 #[cfg(target_os = "macos")]

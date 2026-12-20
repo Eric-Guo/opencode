@@ -275,7 +275,7 @@ impl Server {
     #[cfg(target_arch = "wasm32")]
     #[allow(clippy::too_many_arguments)]
     async fn exchange_once(&self, method: &'static str, path: &str, url: &str, body: Option<&[u8]>, timeout: Option<Duration>, headers: &[(&str, &str)], limit: u64) -> Result<Answer, WireError> {
-        super::access::authorize(self, method, path, super::access::Phase::Dispatch(body))?;
+        super::access::dispatch(self, method, path, body, headers)?;
         let fail = |kind| WireError::new(method, path, kind);
         let a = self.agent();
         let sent = match (method, body) {

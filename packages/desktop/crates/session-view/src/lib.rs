@@ -401,6 +401,8 @@ pub trait TimelineHost: Sized + 'static {
     fn code_block_actions(_p: &palette::Pal, _language: Option<&str>, _source: &str) -> Vec<El> {
         Vec::new()
     }
+    /// Optional local rendering of a completed fenced block.
+    fn code_preview(_p: &palette::Pal, _language: &str, _source: &str) -> Option<El> { None }
     fn send_request(&self, _req: Request) {}
     fn can_switch_model(&self) -> bool {
         false
@@ -604,6 +606,8 @@ pub trait TimelineHost: Sized + 'static {
     fn timeline_detail(&self) -> detail::Detail {
         detail::Detail::default()
     }
+    /// Show compact reasoning summaries and expandable completed reads.
+    fn conversation_details(&self) -> bool { false }
     /// Settings › Preferences › Changed files: a finished turn lists the files it changed.
     fn turn_diffs(&self) -> bool {
         false

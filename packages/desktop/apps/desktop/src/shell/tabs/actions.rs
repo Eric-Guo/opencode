@@ -47,6 +47,14 @@ impl App {
     pub(crate) fn save_tabs(&mut self) {
         // Keep titles fresh for sessions outside the loaded list next launch.
         self.sync_tab_titles();
+        #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
+        {
+            let tabs = &self.tabs;
+            self.kernel.slots.get_mut(&crate::restore::RESTORE).unread_tabs.retain(|row| {
+                opencode_servers::tabs::Tab::from_json(row)
+                    .is_none_or(|saved| !tabs.iter().any(|t| t.key() == saved.key()))
+            });
+        }
         self.persist_tabs();
     }
 
@@ -63,7 +71,21 @@ impl App {
                     list.push(tab.to_json());
                     (list, info)
                 });
-            list.extend(self.kernel.slots.untracked(&crate::restore::RESTORE).unread_tabs.iter().cloned());
+            let unread = &self.kernel.slots.untracked(&crate::restore::RESTORE).unread_tabs;
+            #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
+            {
+                // A direct link may have reopened a previously deferred tab.
+                for row in unread {
+                    if !list.contains(row) { list.push(row.clone()); }
+                }
+                // Keep the original draft reference even when its directory disappeared.
+                // It cannot be hydrated or submitted until its scope is confirmed again.
+                for t in self.tabs.iter().filter(|t| t.is_draft() && t.window_doc().is_none()) {
+                    list.push(t.to_doc().0.to_json());
+                }
+            }
+            #[cfg(not(all(feature = "sigma-step1", target_os = "macos")))]
+            list.extend(unread.iter().cloned());
             crate::windows::store::save_owned(&self.window, "tabs", Value::Array(list));
             crate::windows::store::save_owned(&self.window, "tabs.info", Value::Object(info));
         }
@@ -433,71 +455,10 @@ impl App {
         self.settings.new_navigation.recent_list()
     }
 
-    fn dispose_empty_draft_state(&mut self, id: String) {
+    pub(super) fn dispose_empty_draft_state(&mut self, id: String) {
         self.forget_draft_history(&id);
         self.kernel.slots.get_mut(&crate::restore::RESTORE).clear_draft_memory(&id);
         self.kernel.slots.get_mut(&crate::add_menu::ADD_MENU).park(id, session_view::composer::mode::Mode::Normal);
-    }
-
-    /// Drops empty draft tabs (other than `keep`) and clears their parked/history entries.
-    fn prune_empty_drafts(&mut self, keep: Option<&str>) {
-        let stale: Vec<String> = self.tabs.iter()
-            .filter(|t| t.is_draft() && keep != Some(t.id.as_str()) && !self.draft_has_content(&t.id))
-            .map(|t| t.id.clone())
-            .collect();
-        if stale.is_empty() { return; }
-        self.tabs.retain(|t| !stale.iter().any(|id| t.is_draft() && t.id == *id));
-        for id in stale { self.dispose_empty_draft_state(id); }
-    }
-
-    pub(crate) fn new_draft_tab(&mut self, tx: &mut Tx) {
-        *self.opening = None;
-        self.open_draft_tab();
-        crate::view::sidebar::rows::start_at_top(self, tx);
-    }
-
-    /// Adds a "New session" draft tab in the last folder picked and shows it (`newDraft`).
-    ///
-    /// In session-list layouts (`uses_drafts_section`), where inactive empty drafts are omitted
-    /// from the sidebar, reuses an already-active empty draft on the active server and prunes stale
-    /// empty drafts so repeated "New session" clicks never accumulate hidden empty tabs.
-    pub(crate) fn open_draft_tab(&mut self) {
-        self.clear_header_launch();
-        let dir = (*self.default_dir).clone();
-        let here = crate::servers::runtime::active(self).clone();
-        let reused = self.uses_drafts_section() && {
-            let current_empty = match &*self.route {
-                Route::Draft(id) if !self.draft_has_content(id) => {
-                    self.tabs.iter().find(|t| t.is_draft() && t.id == *id && t.server == here).map(|t| t.id.clone())
-                }
-                _ => None,
-            };
-            self.prune_empty_drafts(current_empty.as_deref());
-            if let Some(id) = current_empty.as_deref()
-                && let Some(tab) = self.tabs.iter_mut().find(|t| t.is_draft() && t.id == id)
-                && tab.directory != dir
-            {
-                tab.directory.clone_from(&dir);
-                self.forget_new_worktree();
-            }
-            current_empty.is_some()
-        };
-        if !reused {
-            let id = tabs::draft_id();
-            self.tabs.push(Tab::draft(id.clone(), dir.clone()));
-            *self.route = Route::Draft(id);
-        }
-        let _ = self.show_draft();
-        self.apply_default_destination();
-        // Official's `LocationProvider` (`workspaces/location.tsx:63-64`) resolves the draft's
-        // directory on mount, bumping the project's `time.active` above untouched projects.
-        if let Some(pid) = self.project_at(&dir).map(|p| p.id.clone()) {
-            self.touch_project(&pid);
-        }
-        self.composer.focused = self.fixture_run.stage.is_none()
-            && !crate::location_missing::replaces_composer(self)
-            && !session_view::style::touch_controls();
-        self.save_tabs();
     }
 
     /// Shows tab `key` (`tab_at`): a session tab opens its session, a draft tab its new-session

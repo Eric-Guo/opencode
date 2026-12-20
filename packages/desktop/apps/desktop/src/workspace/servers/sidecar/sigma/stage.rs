@@ -4,9 +4,9 @@ use super::*;
 use std::collections::BTreeMap;
 use std::process::{Command, Stdio};
 
-pub(super) const NODE: &str = "3ef01c0ef5f1f6aa52e8f485866553156c9be737c75264e67284f42cd947b9e3";
-const RUST: &str = "327d63f8df2d529d2bc3e26b4bcc994a76fc5a58aca59752a60504995ff60e22";
-pub(super) const VERSION: &str = "0.0.0-dev-202612200440";
+pub(super) const NODE: &str = "16eb91316370094bd8eaa9cb8d29a62fa2b87b44a86183c430b520ca75942b76";
+const RUST: &str = "3c57a2c72eb80ab23057dd2a9fb38eec73f34ec797d8bc223a7e7887aff38dae";
+pub(super) const VERSION: &str = "0.0.0-dev-202612201415";
 pub(super) type Env = BTreeMap<String, String>;
 const PROXY: &[&str] = &[
     "HTTPS_PROXY",
@@ -126,7 +126,9 @@ fn run(binary: &Path, env: &Env, args: &[&str], version: bool) -> Check<()> {
         })
         .spawn()
         .map_err(|_| PAIR)?;
-    let until = Instant::now() + Duration::from_secs(8);
+    // First execution of a freshly staged Mac binary may spend more than
+    // eight seconds in image validation under concurrent cold starts.
+    let until = Instant::now() + Duration::from_secs(if version { 20 } else { 8 });
     loop {
         if let Some(status) = child.try_wait().map_err(|_| PAIR)? {
             if !status.success() {

@@ -54,7 +54,6 @@ impl<P: Default> FetchSync<P> {
             Self::Idle { synced } | Self::InFlight { synced, .. } | Self::Retry { synced, .. } => synced,
         }
     }
-
     fn start(&mut self, reset: bool, send: bool, owner: u64, now: Instant) -> bool {
         let prev_synced = !reset && self.synced();
         if !send {
@@ -75,18 +74,15 @@ impl<P: Default> FetchSync<P> {
             }
         }
     }
-
     fn settle(&mut self) -> P {
         match std::mem::replace(self, Self::Idle { synced: true }) {
             Self::InFlight { payload, .. } => payload,
             _ => P::default(),
         }
     }
-
     fn abandon(&mut self, mark_synced: bool) {
         *self = Self::Idle { synced: mark_synced || self.synced() };
     }
-
     fn failed(&mut self, now: Instant, max_shift: u32, max_delay: f64) -> Duration {
         let attempts = match *self {
             Self::InFlight { attempts, .. } | Self::Retry { attempts, .. } => attempts,
@@ -97,7 +93,6 @@ impl<P: Default> FetchSync<P> {
         *self = Self::Retry { due: now + delay, attempts: attempts.saturating_add(1), synced };
         delay
     }
-
     fn release_owner(&mut self, token: u64, now: Instant) -> bool {
         match *self {
             Self::InFlight { owner, attempts, synced, .. } if owner == token => {
@@ -107,11 +102,9 @@ impl<P: Default> FetchSync<P> {
             _ => false,
         }
     }
-
     fn is_armed(&self) -> bool {
         !matches!(self, Self::Idle { .. })
     }
-
     fn is_due(&self, now: Instant) -> bool {
         match *self {
             Self::Retry { due, .. } => now >= due,
@@ -125,6 +118,8 @@ impl<P: Default> FetchSync<P> {
 /// `Projects`) for one server (`packages/client/src/solid/data.ts:783-807`).
 #[derive(Default)]
 pub struct ActiveSync {
+    #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+    refresh_after_read: bool,
     active: FetchSync<HashMap<String, bool>>,
     sessions: FetchSync,
     projects: FetchSync,
@@ -146,31 +141,25 @@ impl ActiveSync {
         self.epoch = self.epoch.wrapping_add(1);
         self.epoch
     }
-
     pub fn mark_boot_synced(&mut self) {
         let _ = self.active.settle();
     }
-
     pub fn absorb(&mut self, from: ActiveSync) {
         if !self.synced() && from.synced() {
             let _ = self.active.settle();
         }
     }
-
     pub fn note_execution(&mut self, sid: &str, started: bool) {
         if let FetchSync::InFlight { payload, .. } = &mut self.active {
             payload.insert(sid.to_owned(), started);
         }
     }
-
     pub fn landed(&mut self) -> HashMap<String, bool> {
         self.active.settle()
     }
-
     pub fn sessions_landed(&mut self) {
         self.sessions.settle();
     }
-
     pub fn projects_landed(&mut self) {
         self.projects.settle();
     }
@@ -181,13 +170,22 @@ impl ActiveSync {
             | self.sessions.release_owner(token, now)
             | self.projects.release_owner(token, now)
     }
-
     fn any_armed(&self) -> bool {
         self.active.is_armed() || self.sessions.is_armed() || self.projects.is_armed()
     }
 
     fn any_due(&self, now: Instant) -> bool {
         self.active.is_due(now) || self.sessions.is_due(now) || self.projects.is_due(now)
+    }
+}
+
+// A newly verified ID could have started after the outstanding snapshot.
+#[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+pub(crate) fn after_discovery(s: &mut App) {
+    if matches!(s.stops.active_sync.active, FetchSync::InFlight { .. }) {
+        s.stops.active_sync.refresh_after_read = true;
+    } else {
+        request_active(s, false);
     }
 }
 
@@ -742,6 +740,8 @@ pub(crate) fn is_refreshing(s: &App, id: &str) -> bool {
 /// The server's running sessions: families we don't know are looked up, and right after a
 /// reconnect each running subagent's page is read too.
 pub fn active(s: &mut App, ids: &[String]) {
+    #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+    if std::mem::take(&mut s.stops.active_sync.refresh_after_read) { request_active(s, false); }
     let Some(server) = server_of(s) else { return };
     let catching_up = s.services.server_links.catch_up.remove(&server) == Some(CatchUp::AwaitingActive);
     let mut missing: Vec<String> = ids.iter().filter_map(|id| s.missing_ancestor(id)).collect();

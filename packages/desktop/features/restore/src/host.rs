@@ -39,6 +39,10 @@ pub trait RestoreHost: opencode_kernel::AppEnv {
 
     /// Per-window restoration state (tracked read).
     fn restore(&self) -> &Restore;
+    /// Keep unavailable documents on disk, outside the live draft and deletion sets.
+    fn allows_draft(&self, _key: &TabKey) -> bool { true }
+    fn allows_closed(&self, _tab: &ClosedTab) -> bool { true }
+    fn allows_closed_draft(&self, _row: &Value, _now_ms: i64) -> bool { true }
     /// Per-window restoration state (tracked write — callers only invoke when mutating).
     fn restore_mut(&mut self) -> &mut Restore;
     /// Per-window restoration state (untracked write — used when updating only `shown` cursor

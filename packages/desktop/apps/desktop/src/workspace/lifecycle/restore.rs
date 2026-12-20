@@ -196,21 +196,8 @@ pub(crate) fn draft_key_ref(route: &Route) -> Option<&str> {
     match route { Route::Session { id, .. } | Route::Draft(id) => Some(id), Route::Home | Route::Automations => None }
 }
 
-fn to_restore_route(route: &Route) -> RestoreRoute {
-    match route {
-        Route::Home | Route::Automations => RestoreRoute::Home,
-        Route::Draft(id) => RestoreRoute::Draft(id.clone()),
-        Route::Session { server, id } => RestoreRoute::Session { server: server.clone(), id: id.clone() },
-    }
-}
-
-fn from_restore_route(route: RestoreRoute) -> Route {
-    match route {
-        RestoreRoute::Home => Route::Home,
-        RestoreRoute::Draft(id) => Route::Draft(id),
-        RestoreRoute::Session { server, id } => Route::Session { server, id },
-    }
-}
+mod routes;
+use routes::{from_restore_route, to_restore_route};
 
 impl RestoreHost for App {
     crate::kernel::impl_app_slot_methods! {
@@ -319,6 +306,12 @@ impl RestoreHost for App {
     fn tab_key_by_id(&self, id: &str) -> Option<TabKey> { self.tabs.iter().find(|t| t.id == id).map(crate::tabs::Tab::key) }
     fn tab_server_by_id(&self, id: &str) -> Option<ServerKey> { self.tabs.iter().find(|t| t.id == id).map(|t| t.server.clone()) }
     fn session_tab_ids(&self) -> Vec<String> { self.tabs.iter().filter(|t| !t.is_draft()).map(|t| t.id.clone()).collect() }
+    #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+    fn allows_draft(&self, key: &TabKey) -> bool { crate::surfaces::sigma::recovery::hydrate(self, key) }
+    #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+    fn allows_closed(&self, entry: &ClosedTab) -> bool { crate::surfaces::sigma::recovery::session_in_scope(&entry.tab) }
+    #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+    fn allows_closed_draft(&self, row: &Value, now: i64) -> bool { crate::surfaces::sigma::recovery::closed_draft(row, now) }
     fn restore_closed_tabs(&mut self, closed: &[ClosedTab]) { *self.gestures.closed = crate::tabs::Closed::from_doc(closed); }
 
     fn hydrate_closed_tabs(&mut self, closed_doc: &[ClosedTab], closed_drafts: &Value, now_ms: i64) -> Vec<String> {
@@ -334,7 +327,13 @@ impl RestoreHost for App {
     }
 
     fn closed_tabs_doc(&self) -> Vec<ClosedTab> { self.gestures.closed.to_doc() }
-    fn closed_drafts_json(&self) -> Value { self.gestures.closed.drafts_json() }
+    fn closed_drafts_json(&self) -> Value {
+        let mut rows = self.gestures.closed.drafts_json();
+        if let Some(list) = rows.as_array_mut() {
+            list.extend(self.restore().unread_closed_drafts.iter().cloned());
+        }
+        rows
+    }
     fn closed_tabs_stamp(&self) -> u64 { rune::Tracked::version(&self.gestures.closed) }
     fn composer_version(&self) -> u64 { rune::Tracked::version(&self.composer) }
     fn composer_mode(&self) -> Mode { self.kernel.slots.get(&crate::add_menu::ADD_MENU).mode }

@@ -155,10 +155,13 @@ fn port(origin: &str) -> Check<u16> {
     Ok(addr.port())
 }
 fn get(info: &probe::Info, path: &str) -> Check<Value> {
+    get_with_timeout(info, path, Duration::from_secs(2))
+}
+fn get_with_timeout(info: &probe::Info, path: &str, timeout: Duration) -> Check<Value> {
     let http = net_trust::build_agent(
         net_trust::agent_config_for(&info.url)
             .proxy(None)
-            .timeout_global(Some(Duration::from_secs(2)))
+            .timeout_global(Some(timeout))
             .max_redirects(0)
             .build(),
     );
@@ -394,7 +397,10 @@ fn connect_inner(g: &Grant, root: &Path) -> Check<Bound> {
     }
     authenticated(&info)?;
     trace(root, "verified-http");
-    let global = get(&info, "/global/config")?;
+    // Cold location activation can outlast HTTP readiness under disk contention.
+    // Keep the shorter deadline on every subsequent verification and retirement.
+    let seconds = if launched.is_some() { 6 } else { 2 };
+    let global = get_with_timeout(&info, "/global/config", Duration::from_secs(seconds))?;
     if global["clerk_code"] != g.subject
         || (!identity::fixture() && !ours)
         || ["7777", "cybros-bi"].iter().any(|agent| {
