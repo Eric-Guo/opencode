@@ -3,6 +3,7 @@ export * as Form from "./form.js"
 import { Form } from "@opencode/schema/form"
 import { Cache, Context, Deferred, Duration, Effect, Exit, Layer, Option, Schema, Stream } from "effect"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
+import { KeyedMutex } from "./effect/keyed-mutex.js"
 import { Bus } from "./bus.js"
 import { SessionEvent } from "./session/event.js"
 import { InteractionSettlement } from "./session/interaction-settlement.js"
@@ -107,6 +108,9 @@ export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const bus = yield* Bus.Service
+    // Keep the pending check, publication and terminal write in one critical section.
+    // On publication failure the form stays pending and the next caller can try again.
+    const settlement = KeyedMutex.makeUnsafe<ID>()
     let closed = false
     const forms = yield* Cache.makeWith<ID, Entry>(
       () => Effect.die(new Error("Form cache must be used via set/getSuccess, never get")),
@@ -194,7 +198,7 @@ export const layer = Layer.effect(
           })
           yield* Cache.set(forms, input.id, { ...entry, state: next })
           yield* Deferred.succeed(entry.deferred, next)
-        }),
+        }).pipe(settlement.withLock(input.id)),
       ),
     )
 
@@ -210,7 +214,7 @@ export const layer = Layer.effect(
           yield* bus.publish(Form.Event.Cancelled, { id, sessionID: entry.form.sessionID })
           yield* Cache.set(forms, id, { ...entry, state: next })
           yield* Deferred.succeed(entry.deferred, next)
-        }),
+        }).pipe(settlement.withLock(id)),
       ),
     )
 

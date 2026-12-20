@@ -191,7 +191,7 @@ describe("subagent_join held subagent restart recovery", () => {
       )
     })
 
-  it.effect("rehydrates an unclaimed held subagent with its notificationID and reports once", () =>
+  const recoverReport = (status: "running" | "completed") =>
     Effect.gen(function* () {
       const database = yield* Database.Service
       const parent = sessionID("ses_restart_join_parent")
@@ -204,7 +204,8 @@ describe("subagent_join held subagent restart recovery", () => {
         parent,
         child,
         notificationID,
-        status: "running",
+        status,
+        output: status === "completed" ? "Held answer" : undefined,
         description: "Held restart",
         timeCreated: 2,
       })
@@ -234,8 +235,16 @@ describe("subagent_join held subagent restart recovery", () => {
       expect(body).not.toContain("Background work still running:")
       expect(body).not.toContain('state="running"')
       expect(yield* jobRows(database, child)).toEqual([])
+      const jobs = yield* Job.Service
+      expect(yield* jobs.link(child)).toEqual([{ childSessionID: child, sessionID: parent, agent: "explore" }])
       expect(yield* claimValue(database, child)).toBeNull()
-    }),
+    })
+
+  it.effect("rehydrates an unclaimed held subagent with its notificationID and reports once", () =>
+    recoverReport("running"),
+  )
+  it.effect("retains a settled subagent link after restart delivers its report exactly once", () =>
+    recoverReport("completed"),
   )
 
   it.effect("wakes a held subagent when its inbox already has pending work instead of reporting", () =>
@@ -808,6 +817,7 @@ function seedSubagentRow(
     readonly notificationID: SessionMessage.ID
     readonly status: "running" | "completed" | "error" | "cancelled"
     readonly description: string
+    readonly output?: string | undefined
     readonly timeCreated: number
     readonly afterSeq?: number
   },
@@ -822,7 +832,7 @@ function seedSubagentRow(
       kind: "subagent",
       title: input.description,
       status: input.status,
-      output: null,
+      output: input.output ?? null,
       error: null,
       recovery: {
         kind: "subagent",
