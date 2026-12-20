@@ -8,6 +8,28 @@ import { createAcpFixture, expectOk, initialize, newSession } from "./subprocess
 const tinyPng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
 
 describe("acp prompt content subprocess", () => {
+  test("returns exhausted provider quota with its retry delay", async () => {
+    await using fixture = await createAcpFixture({
+      respond: () =>
+        Response.json(
+          { error: { code: "insufficient_quota", message: "Weekly limit reached" } },
+          { status: 429, headers: { "retry-after": "3600" } },
+        ),
+    })
+    const acp = fixture.spawn()
+    await initialize(acp)
+    const session = await newSession(acp, fixture.home)
+    const response = await acp.request<PromptResponse>("session/prompt", {
+      sessionId: session.sessionId,
+      prompt: [{ type: "text", text: "Hello" }],
+    })
+    expect(response.error).toEqual({
+      code: -32003,
+      message: "Weekly limit reached",
+      data: { service: "session", errorName: "provider.quota", status: 429, retryAfterMs: 3_600_000 },
+    })
+  }, 60_000)
+
   test("accepts embedded text resource, inline and remote image, and file resource link prompt content", async () => {
     // The first prompt generates a title concurrently with the reply. Let the title request
     // (which has no tools) complete before streaming the reply so P-WIRE can check their order.
