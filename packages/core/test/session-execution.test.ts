@@ -9,7 +9,7 @@ import { Bus } from "@opencode/core/bus"
 import { CodeModeAgents } from "@opencode/core/codemode/agents"
 import { Instance } from "@opencode/core/instance/service"
 import { Job } from "@opencode/core/job"
-import { JobTable } from "@opencode/core/job/sql"
+import { JobTable, SubagentLinkTable } from "@opencode/core/job/sql"
 import { KV } from "@opencode/core/kv"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { makeLocationServiceMap } from "./fixture/location-service-map"
@@ -2381,7 +2381,11 @@ describe("SessionRestart background recovery", () => {
         },
         run: Effect.never,
       })
-      yield* jobs.background(child)
+      const background = yield* jobs.background(child)
+      if (!background?.notificationID) throw new Error("Missing background notification")
+      // Simulate a genuine Job persisted before the link migration.
+      yield* database.db.delete(SubagentLinkTable).where(eq(SubagentLinkTable.child_id, child)).run().pipe(Effect.orDie)
+      expect(yield* jobs.link(child)).toEqual([])
 
       const parentWoken = yield* Deferred.make<void>()
       const drained: Session.ID[] = []
@@ -2404,6 +2408,7 @@ describe("SessionRestart background recovery", () => {
       expect((yield* claims(database))[child]).toBe(false)
       expect(yield* SessionInbox.list(database.db, parent)).toMatchObject([
         {
+          id: background.notificationID,
           payload: {
             text: expect.stringContaining("will not be resumed automatically"),
             metadata: { source: "subagent", childID: child, state: "error" },
@@ -2411,6 +2416,8 @@ describe("SessionRestart background recovery", () => {
         },
       ])
       expect(yield* restarted.pendingBackground).toEqual([])
+      const reopened = yield* Job.make.pipe(Effect.provideService(Scope.Scope, scope))
+      expect(yield* reopened.link(child)).toEqual([{ childSessionID: child, sessionID: parent, agent: "explore" }])
     }),
   )
 

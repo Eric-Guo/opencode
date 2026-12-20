@@ -1705,7 +1705,7 @@ describe("SessionTransfer", () => {
         title: "Exported",
         location,
         metadata: { channel: "C123" },
-        permissions: [{ action: "edit", resource: "*", effect: "deny" }],
+        permissions: undefined,
       })
       expect(imported.time).toMatchObject({
         updated: DateTime.makeUnsafe(1_000),
