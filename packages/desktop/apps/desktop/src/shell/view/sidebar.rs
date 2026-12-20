@@ -318,7 +318,13 @@ pub(super) fn region_inputs(s: &App, p: &Pal) -> impl std::hash::Hash {
         crate::plugin_host::sidebar_surfaces_version(s, chrome().layout != crate::layout_state::TabLayout::Horizontal),
         crate::plugin_host::ui::tooltip::slot_version_any(s, &["slot:sidebar.header:", "slot:sidebar.section:", "slot:sidebar.footer:", "titlebar:"]),
         crate::keymap::overrides::version(),
-        (sidebar_sessions_stamp(s), if s.shows_sidebar() { list_stamp::working_jobs_sidebar_digest(s) } else { 0 }),
+        (
+            sidebar_sessions_stamp(s),
+            if s.shows_sidebar() { list_stamp::working_jobs_sidebar_digest(s) } else { 0 },
+            // The Sigma rail also shows imported roots without open tabs.
+            #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+            crate::session_cost::sessions_structural_version(s),
+        ),
         s.browser_heard_stamp(),
         if s.shows_sidebar() { crate::shell::navigation::drafts::drafts_restore_stamp(s) } else { 0 },
         (
@@ -405,7 +411,7 @@ fn contents(s: &App, p: &Pal, top: f32, peek_shown: bool, inputs: impl std::hash
         .children(actions_el)
         .children({
             #[cfg(feature = "sigma-step1")]
-            { Some(crate::surfaces::sigma::rail(p, s.settings.keep_service_running)) }
+            { Some(crate::surfaces::sigma::rail(s, p)) }
             #[cfg(not(feature = "sigma-step1"))]
             { None::<El> }
         })

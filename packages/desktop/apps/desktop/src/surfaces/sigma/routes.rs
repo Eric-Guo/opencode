@@ -1,5 +1,7 @@
 //! Credential-free launch policy, plus a process-local index of confirmed sessions.
 //! Never infer authorization from a tab id, launch argument, directory or loopback URL.
+mod conversation;
+mod jobs;
 use super::{account::Grant, boundary};
 use crate::servers::sidecar::sigma;
 use serde::Deserialize;
@@ -39,6 +41,11 @@ struct Target {
     session: String,
     directory: PathBuf,
     agent: &'static str,
+    parent: Option<String>,
+}
+pub(super) struct Verified {
+    target: Target,
+    owner: Option<Target>,
 }
 struct Binding {
     tabs: Vec<Tab>,
@@ -251,7 +258,7 @@ pub(super) fn startup() -> Option<String> {
     std::env::args().find_map(|v| {
         v.strip_prefix("opencode-local://session?id=")
             .map(String::from)
-    })
+    }).or_else(|| crate::arg("--session"))
 }
 
 fn safe_link(url: &str, permitted: impl FnOnce(&str) -> bool) -> bool {
@@ -262,7 +269,7 @@ fn safe_link(url: &str, permitted: impl FnOnce(&str) -> bool) -> bool {
 }
 
 pub(super) fn allowed_link(url: &str) -> bool {
-    safe_link(url, resolve)
+    safe_link(url, |id| id.len() <= 256 && valid_id(id))
 }
 
 pub(super) fn resolve(id: &str) -> bool {
@@ -303,7 +310,7 @@ pub(super) fn release(id: &str) -> bool {
 use opencode_kit::client::access::Phase;
 use serde_json::Value;
 
-fn valid_id(id: &str) -> bool {
+pub(super) fn valid_id(id: &str) -> bool {
     id.starts_with("ses_")
         && id.len() > 4
         && id
@@ -325,23 +332,50 @@ impl Binding {
     }
     fn confirmed(&self, row: &Value) -> Option<Target> {
         let directory = PathBuf::from(row["location"]["directory"].as_str()?);
+        if !row["parentID"].is_null() || row["location"].get("workspaceID").is_some() {
+            return None;
+        }
         let agent = self.scope(row["agent"].as_str()?, &directory)?;
         let session = row["id"].as_str()?;
         valid_id(session).then(|| Target {
             agent,
             directory,
             session: session.into(),
+            parent: None,
         })
     }
     // Only rows supplied by the authenticated service may extend the index.
     fn adopt(&self, row: &Value) -> Option<Target> {
         let target = self.confirmed(row)?;
+        self.install(Verified { target, owner: None })
+    }
+    fn install(&self, verified: Verified) -> Option<Target> {
         let mut rows = self.targets.write().ok()?;
+        let target = verified.target;
+        if let Some(owner) = verified.owner {
+            if let Some(old) = rows.iter().find(|t| t.session == owner.session) {
+                if *old != owner { return None; }
+            } else {
+                rows.push(owner);
+            }
+        }
         if let Some(old) = rows.iter().find(|t| t.session == target.session) {
             return (*old == target).then_some(target);
         }
         rows.push(target.clone());
         Some(target)
+    }
+    fn check(&self, row: &Value, grant: &Grant) -> Result<Option<Verified>, ()> {
+        if !row["id"].as_str().is_some_and(valid_id)
+            || row["agent"].as_str().is_none_or(str::is_empty)
+            || row["location"]["directory"].as_str().is_none_or(str::is_empty)
+        {
+            return Err(());
+        }
+        if row["parentID"].is_null() {
+            return Ok(self.confirmed(row).map(|target| Verified { target, owner: None }));
+        }
+        jobs::child(self, row, grant)
     }
     // A failed read is different from a proven policy exclusion. In particular
     // the former must not synthesize an idle execution or a missing receipt.
@@ -358,6 +392,16 @@ impl Binding {
         if !valid_id(id) {
             return Err(());
         }
+        let row = self.metadata(id, grant)?;
+        let proof = self.check(&row, grant)?;
+        if !grant.current() || !boundary::matches(grant) || !boundary::permitted() { return Err(()); }
+        let target = proof.map(|p| self.install(p).ok_or(())).transpose()?;
+        if target.is_none() {
+            self.targets.write().map_err(|_| ())?.retain(|v| v.session != id && v.parent.as_deref() != Some(id));
+        }
+        Ok(target)
+    }
+    fn read(&self, path: &str, grant: &Grant) -> Result<Value, ()> {
         let current = || {
             grant.current()
                 && boundary::matches(grant)
@@ -367,20 +411,19 @@ impl Binding {
         if !current() {
             return Err(());
         }
-        let reply = sigma::history(&format!("/api/session/{id}")).ok_or(())?;
+        let reply = sigma::history(path).ok_or(())?;
+        current().then_some(reply).ok_or(())
+    }
+    fn metadata(&self, id: &str, grant: &Grant) -> Result<Value, ()> {
+        let reply = self.read(&format!("/api/session/{id}"), grant)?;
         let row = &reply["data"];
-        if !current()
-            || row["id"] != id
-            || row["location"]["directory"].as_str().is_none()
-            || row["agent"].as_str().is_none()
+        if row["id"] != id
+            || row["location"]["directory"].as_str().is_none_or(str::is_empty)
+            || row["agent"].as_str().is_none_or(str::is_empty)
         {
             return Err(());
         }
-        let target = self.adopt(row);
-        if target.is_none() {
-            self.targets.write().map_err(|_| ())?.retain(|v| v.session != id);
-        }
-        Ok(target)
+        Ok(row.clone())
     }
     fn resolve(&self, id: &str) -> Result<Option<Target>, ()> {
         self.lookup(id, super::account::current().ok_or(())?)
@@ -439,6 +482,19 @@ pub(super) fn target(id: &str) -> Option<(&'static str, String)> {
     let t = ROUTES.get()?.get(id)?;
     Some((t.agent, t.directory.to_str()?.into()))
 }
+pub(super) fn family(id: &str) -> Option<&'static str> {
+    let b = ROUTES.get()?;
+    let t = b.get(id)?;
+    match t.parent {
+        Some(parent) => Some(b.get(&parent)?.agent),
+        None => Some(t.agent),
+    }
+}
+
+pub(super) fn job_event(row: &Value) -> bool {
+    ROUTES.get().is_some_and(|b| jobs::visible(b, row))
+}
+
 pub(super) fn choice(id: &str, proposed: Option<&str>) -> bool {
     target(id).is_some_and(|(name, _)| proposed.is_none_or(|agent| agent == name))
 }
@@ -501,7 +557,7 @@ fn observe(
         && valid_id(id)
     {
         let response: Value = serde_json::from_slice(bytes).ok()?;
-        let observed = b.confirmed(&response["data"])?;
+        let observed = b.check(&response["data"], super::account::current()?).ok()??.target;
         if b.get(id).as_ref() != Some(&observed) {
             return None;
         }
@@ -509,7 +565,14 @@ fn observe(
     if route == "/api/session" && method == "GET" {
         let mut response: Value = serde_json::from_slice(bytes).ok()?;
         let data = response["data"].as_array_mut()?;
-        data.retain(|row| b.adopt(row).is_some());
+        let mut allowed = Vec::with_capacity(data.len());
+        let grant = super::account::current()?;
+        for row in std::mem::take(data) {
+            if let Some(proof) = b.check(&row, grant).ok()? && b.install(proof).is_some() {
+                allowed.push(row);
+            }
+        }
+        *data = allowed;
         *bytes = serde_json::to_vec(&response).ok()?;
     }
     if method == "DELETE"
@@ -534,6 +597,21 @@ pub(super) fn allows_request(method: &str, path: &str, phase: Phase<'_>) -> bool
     if route == "/api/session/active" && (method != "GET" || path != route) {
         return false;
     }
+    if route.starts_with("/api/experimental/job") {
+        return jobs::allow(b, method, route, path, phase).is_some();
+    }
+    if route == "/api/form" {
+        return method == "GET" && conversation::list(b, path, phase).is_some();
+    }
+    if let Some(rest) = route.strip_prefix("/api/session/global/form/") {
+        return route == path && conversation::form(b, method, rest, phase).is_some();
+    }
+    if route == "/api/experimental/session/import" || route.ends_with("/fork") {
+        if method != "POST" || route != path { return false; }
+        let source = conversation::fork_source(route);
+        return (source.is_some() || route == "/api/experimental/session/import")
+            && conversation::transfer(b, source, phase).is_some();
+    }
     if let Phase::Response {
         status,
         request,
@@ -550,15 +628,13 @@ pub(super) fn allows_request(method: &str, path: &str, phase: Phase<'_>) -> bool
     }
     if route == "/api/session" && method == "POST" {
         return match phase {
-            Phase::Dispatch(body) => body
+            Phase::Dispatch(body, _) => body
                 .and_then(|v| serde_json::from_slice(v).ok())
                 .is_some_and(|v| b.creating(&v)),
             _ => true,
         };
     }
-    if route == "/api/experimental/session/import"
-        || route.ends_with("/fork")
-        || route.contains('%') && route.starts_with("/api/session")
+    if route.contains('%') && route.starts_with("/api/session")
     {
         return false;
     }
@@ -569,13 +645,19 @@ pub(super) fn allows_request(method: &str, path: &str, phase: Phase<'_>) -> bool
     let Ok(Some(t)) = b.resolve(id) else {
         return false;
     };
+    if t.parent.is_some() {
+        return matches!(method, "GET" | "HEAD") && !matches!(phase, Phase::Choice(_))
+            && (!matches!(phase, Phase::Dispatch(..)) || super::account::current().is_some_and(|g| {
+                b.refresh(id, g).is_ok_and(|v| v.as_ref() == Some(&t))
+            }));
+    }
     if let Phase::Choice(agent) = phase {
         return agent.is_none_or(|v| v == t.agent);
     }
     if matches!(method, "GET" | "HEAD") {
         return true;
     }
-    let Phase::Dispatch(body) = phase else {
+    let Phase::Dispatch(body, _) = phase else {
         return true;
     };
     if let Some(bytes) = body
@@ -593,10 +675,27 @@ pub(super) fn allows_request(method: &str, path: &str, phase: Phase<'_>) -> bool
     clean(&t.directory) && sigma::verify_target(id, t.agent, &t.directory) && boundary::live()
 }
 
+// Only a live member of the originating server peer can adopt this read.
+pub(super) fn discover(id: &str) -> Result<Option<(Verified, Value)>, ()> {
+    let b = ROUTES.get().ok_or(())?;
+    let grant = super::account::current().ok_or(())?;
+    let row = b.metadata(id, grant)?;
+    Ok(b.check(&row, grant)?.map(|v| (v, row)))
+}
+
+pub(super) fn accept(proof: Verified) -> bool {
+    boundary::live() && super::account::current().is_some_and(Grant::current)
+        && ROUTES.get().is_some_and(|b| b.install(proof).is_some())
+}
+
 pub(super) fn remove(id: &str) {
     if let Some(b) = ROUTES.get()
         && let Ok(mut rows) = b.targets.write()
     {
-        rows.retain(|t| t.session != id)
+        rows.retain(|t| t.session != id && t.parent.as_deref() != Some(id))
     }
+}
+
+pub(super) fn global_event(ty: &str, data: &Value) -> bool {
+    ROUTES.get().is_some_and(|b| conversation::global_event(b, ty, data))
 }

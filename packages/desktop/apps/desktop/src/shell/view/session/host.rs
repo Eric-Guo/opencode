@@ -100,7 +100,16 @@ impl session_view::TimelineHost for App {
         plugin_host::services::timeline::highlighted_row(self, session)
     }
     fn timeline_detail(&self) -> session_view::detail::Detail {
+        #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+        if self.conversation_details() && self.settings.timeline_detail == Default::default() {
+            return crate::surfaces::sigma::preferences::conversation_detail();
+        }
         self.settings.timeline_detail
+    }
+    #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+    fn conversation_details(&self) -> bool {
+        matches!(&*self.route, crate::Route::Session { id, .. }
+            if crate::surfaces::sigma::known(id) && crate::surfaces::sigma::reserved(self, id))
     }
     fn code_block_lang(&self, language: &str) -> bool {
         plugin_host::surfaces::code_block_lang(self, language)
@@ -514,6 +523,10 @@ impl session_view::TimelineHost for App {
     }
     fn reply_link_help_version() -> Option<u64> {
         Some(crate::files::split::link_tip_version())
+    }
+    #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+    fn code_preview(p: &palette::Pal, language: &str, source: &str) -> Option<rune::El> {
+        crate::surfaces::sigma::chart::render(p, language, source)
     }
     fn code_block_actions(p: &palette::Pal, language: Option<&str>, source: &str) -> Vec<rune::El> {
         plugin_host::code_block_actions(p, language, source)

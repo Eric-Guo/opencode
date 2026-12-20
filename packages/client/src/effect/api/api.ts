@@ -3143,6 +3143,16 @@ export type ExperimentalSecretRemoveOperation<E = never> = (
   input: ExperimentalSecretRemoveInput,
 ) => Effect.Effect<ExperimentalSecretRemoveOutput, E>
 
+export type ExperimentalJobLinkInput = { readonly childSessionID: Session.ID }
+export type ExperimentalJobLinkOutput = ReadonlyArray<{
+  readonly childSessionID: Session.ID
+  readonly sessionID: Session.ID
+  readonly agent: string
+}>
+export type ExperimentalJobLinkOperation<E = never> = (
+  input: ExperimentalJobLinkInput,
+) => Effect.Effect<ExperimentalJobLinkOutput, E>
+
 export type ExperimentalJobListInput = {
   readonly sessionID?: Session.ID | undefined
   readonly kind?: Job.Kind | undefined
@@ -3424,7 +3434,11 @@ export interface ExperimentalApi<E = never> {
     readonly set: ExperimentalSecretSetOperation<E>
     readonly remove: ExperimentalSecretRemoveOperation<E>
   }
-  readonly job: { readonly list: ExperimentalJobListOperation<E>; readonly cancel: ExperimentalJobCancelOperation<E> }
+  readonly job: {
+    readonly link: ExperimentalJobLinkOperation<E>
+    readonly list: ExperimentalJobListOperation<E>
+    readonly cancel: ExperimentalJobCancelOperation<E>
+  }
   readonly machine: {
     readonly list: ExperimentalMachineListOperation<E>
     readonly add: ExperimentalMachineAddOperation<E>

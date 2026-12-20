@@ -218,6 +218,12 @@ impl App {
     ) -> bool {
         let (ty, data, done) = (e.ty.as_ref(), e.data.as_ref(), &e.done);
         let sid = e.session_id.as_ref();
+        // One window drains a shared event. Each window owns its selected page
+        // and must reconcile it even when the draining window is on Home.
+        #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+        if (is_execution_ended(ty) || ty == "session.idle") && !is_shutdown_interrupt(ty, data) {
+            crate::surfaces::sigma::discovery::final_page(self, sid);
+        }
         if matches!(ty, "session.asset.removed" | "session.revert.staged" | "session.revert.cleared"
             | "session.revert.committed" | "session.moved" | "session.deleted")
             || (matches!(ty, "session.asset.added" | "session.asset.updated") && data["asset"]["source"] == "reply")

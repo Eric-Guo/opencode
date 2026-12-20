@@ -245,6 +245,7 @@ pub struct Restore {
     /// (`WindowDoc::unread_tabs`), so a launch never loses a tab it doesn't show.
     pub unread_tabs: Vec<Value>,
     pub(crate) unread_closed: Vec<Value>,
+    pub unread_closed_drafts: Vec<Value>,
     /// Content digests of each row as last written (`RefCell` so write-behind bookkeeping never
     /// bumps the `RESTORE` tracked slot).
     pub(crate) written: RefCell<Written>,

@@ -30,12 +30,13 @@ pub(super) fn reasoning_header_meta(
     secs: Option<i64>,
     streaming: bool,
     open: bool,
+    plain: bool,
 ) -> ReasoningHeaderMeta {
     let has_details = parts.iter().any(|part| !part.body.is_blank());
     let open = open && has_details;
     let thinking_word = opencode_i18n::t!("ui.sessionTurn.status.thinking");
     let thought_word = opencode_i18n::t!("ui.message.thought");
-    let raw_heading = parts.iter().rev().find_map(|part| part.body.heading());
+    let raw_heading = super::reasoning::thought_heading(parts, plain && !streaming && !open);
     let heading = (!open).then_some(raw_heading.as_deref()).flatten();
     let settled_secs = (!streaming).then_some(secs).flatten().filter(|&n| n > 0);
     let duration = settled_secs.map(|n| crate::turns::elapsed(n * 1000));

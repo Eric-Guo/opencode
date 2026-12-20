@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 pub enum Phase<'a> {
     Request,
     Choice(Option<&'a str>),
-    Dispatch(Option<&'a [u8]>),
+    Dispatch(Option<&'a [u8]>, Option<&'a str>),
     Response {
         request: Option<&'a [u8]>,
         status: u16,
@@ -61,4 +61,17 @@ pub(crate) fn choice(
         )?;
     }
     Ok(())
+}
+
+pub(super) fn dispatch(
+    server: &Server,
+    method: &'static str,
+    path: &str,
+    body: Option<&[u8]>,
+    headers: &[(&str, &str)],
+) -> Result<(), WireError> {
+    let directory = headers.iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case("x-opencode-directory"))
+        .map(|(_, value)| *value);
+    authorize(server, method, path, Phase::Dispatch(body, directory))
 }

@@ -663,6 +663,17 @@ pub(crate) fn reply(s: &mut App, m: Incoming, tx: &mut Tx) -> bool {
                 }
             }
             s.stops.reconcile(&reconciled);
+            // A stream gap can hide both edges of an execution. Refresh from the active
+            // snapshot unless an interrupt is still pending.
+            #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+            if let Route::Session { id, .. } = &*s.route
+                && !merged.contains(id)
+                && !s.stops.pending(id)
+                && crate::surfaces::sigma::known(id)
+            {
+                let id = id.clone();
+                crate::surfaces::sigma::discovery::final_page(s, &id);
+            }
             reconnect::active(s, &reconciled);
             // A stop the server hasn't confirmed yet stays stopped, whichever window pressed it.
             let next: std::collections::HashSet<String> = merged.into_iter().filter(|id| !s.stops.pending(id)).collect();

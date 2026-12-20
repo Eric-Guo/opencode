@@ -317,6 +317,8 @@ import type {
   ExperimentalSecretSetOutput,
   ExperimentalSecretRemoveInput,
   ExperimentalSecretRemoveOutput,
+  ExperimentalJobLinkInput,
+  ExperimentalJobLinkOutput,
   ExperimentalJobListInput,
   ExperimentalJobListOutput,
   ExperimentalJobCancelInput,
@@ -1733,6 +1735,17 @@ export function make(options: ClientOptions) {
           ),
       },
       job: {
+        link: (input: ExperimentalJobLinkInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalJobLinkOutput }>(
+            {
+              method: "GET",
+              path: `/api/experimental/job/link/${encodeURIComponent(input.childSessionID)}`,
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
         list: (input?: ExperimentalJobListInput, requestOptions?: RequestOptions) =>
           request<{ readonly data: ExperimentalJobListOutput }>(
             {

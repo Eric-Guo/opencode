@@ -148,6 +148,14 @@ pub(super) fn tab_menu_extra(s: &App, uid: &str) -> Vec<Line> {
 }
 
 impl SessionMenuHost for App {
+    #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+    fn markdown_export(&self) -> bool { true }
+
+    #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+    fn export_allowed(&self) -> fn(&str) -> bool {
+        use crate::surfaces::sigma;
+        |id| sigma::boundary::live() && sigma::known(id)
+    }
     crate::kernel::impl_app_slot_methods!(MENUS => get: menus, mut: menus_mut -> Menus);
     crate::kernel::delegate_app_host_methods!(
         sessions, sessions_mut_opt, transcript,

@@ -449,12 +449,27 @@ pub fn hydrate_restore(host: &mut dyn RestoreHost) -> bool {
     }
     let mut expired = Vec::new();
     if matches!(host.restore().hydration, Hydration::Boot) {
-        let hydrated = doc::load_hydration_rows(host);
+        let mut hydrated = doc::load_hydration_rows(host);
+        hydrated.closed.retain(|entry| {
+            if host.allows_closed(entry) { return true; }
+            hydrated.unread_closed.push(entry.to_json());
+            false
+        });
         let now_ms = host.now_ms();
+        if let Some(rows) = hydrated.closed_drafts.as_array_mut() {
+            rows.retain(|row| {
+                if host.allows_closed_draft(row, now_ms) { return true; }
+                host.restore_mut().unread_closed_drafts.push(row.clone());
+                false
+            });
+        }
         // Tabs closed since launch stay newest.
         expired = host.hydrate_closed_tabs(&hydrated.closed, &hydrated.closed_drafts, now_ms);
         let closed = closed_json(&host.closed_tabs_doc(), &hydrated.unread_closed);
         let closed_drafts = host.closed_drafts_json();
+        if !expired.is_empty() {
+            doc::save_window_key(host, "rune.closedDrafts", &closed_drafts);
+        }
         host.restore_side_rest(&hydrated.side_rest);
         let browser_rekeyed =
             host.restore_browser_tabs_rest(&hydrated.browser_tabs_rest, &hydrated.browser_tabs_icons);
@@ -481,9 +496,16 @@ pub fn hydrate_restore(host: &mut dyn RestoreHost) -> bool {
     take_drafts(host, &ready, true);
     // A draft closed more than a week ago goes with its words.
     if !expired.is_empty() {
-        let r = host.restore_mut();
         for id in expired {
-            r.clear_draft_memory(&id);
+            let tab = TabKey::draft(&id);
+            if host.tab_key_by_id(&id).is_some() || host.restore().unread_tabs.iter()
+                .filter_map(opencode_servers::tabs::Tab::from_json).any(|row| row.key() == tab)
+            {
+                continue;
+            }
+            host.restore_mut().clear_draft_memory(&id);
+            doc::save_window_draft(host, &tab, None);
+            undo::forget_undo(host, &tab);
         }
     }
     // A draft that still can't be read after its load stays where it is, unshown.

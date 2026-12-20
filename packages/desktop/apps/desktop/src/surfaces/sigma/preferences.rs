@@ -20,6 +20,15 @@ const STALE: &str = "Settings changed · Refresh to review before saving";
 const READY: &str = "User preferences   /   7777 project   ·   Changes save immediately";
 type Result<T> = std::result::Result<T, &'static str>;
 
+pub(crate) fn conversation_detail() -> session_view::detail::Detail {
+    use session_view::detail::{Activity, Category, Detail, Placement};
+    let mut detail = Detail::default();
+    for category in [Category::Thinking, Category::Tools] {
+        detail.set(category, Activity { placement: Placement::Separate, expanded: false });
+    }
+    detail
+}
+
 #[derive(Default)]
 pub(super) struct Page {
     rows: Vec<Setting>,

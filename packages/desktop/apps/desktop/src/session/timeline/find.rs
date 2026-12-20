@@ -321,7 +321,22 @@ impl Feature<App> for FindFeature {
         builder.schedule(crate::tick::stage::INGEST_LOCAL, "find.split", |s, _, tx| split::poll_load(s, tx));
         // Known: `find::matches` reads and writes `expanded` and reads timeline projection.
         builder
-            .schedule(crate::tick::stage::DERIVE_TIMELINE, "find.poll", |s, _, tx| split::poll_find(s, tx))
+            .schedule(crate::tick::stage::DERIVE_TIMELINE, "find.poll", |s, _, tx| {
+                let changed = split::poll_find(s, tx);
+                // Ordinary Find indexes resident rows. Sigma searches the entire
+                // session using the same serialized page reader as scrolling.
+                #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+                if s.find().is_open() && !s.find().query().is_empty()
+                    && let Route::Session { id, .. } = &*s.route
+                    && s.pages.first_read_done(id)
+                    && s.pages.more_above(id)
+                    && crate::surfaces::sigma::known(id)
+                {
+                    let id = id.clone();
+                    return s.read_older(&id, tx) || changed;
+                }
+                changed
+            })
             .after("timeline.projection");
     }
 }

@@ -313,6 +313,8 @@ import type {
   ExperimentalSecretSetOutput,
   ExperimentalSecretRemoveInput,
   ExperimentalSecretRemoveOutput,
+  ExperimentalJobLinkInput,
+  ExperimentalJobLinkOutput,
   ExperimentalJobListInput,
   ExperimentalJobListOutput,
   ExperimentalJobCancelInput,
@@ -2117,6 +2119,14 @@ const EndpointExperimentalSecretRemove =
       }).pipe(Effect.mapError(mapClientError)),
     )
 
+const EndpointExperimentalJobLink = (raw: RawClient["server.experimental"]) => (input: ExperimentalJobLinkInput) =>
+  preserveEffect<ExperimentalJobLinkOutput>()(
+    raw["job.link"]({ params: { childSessionID: input["childSessionID"] } }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
 const EndpointExperimentalJobList = (raw: RawClient["server.experimental"]) => (input?: ExperimentalJobListInput) =>
   preserveEffect<ExperimentalJobListOutput>()(
     raw["job.list"]({
@@ -2370,7 +2380,11 @@ const adaptGroupExperimental = (raw: RawClient["server.experimental"]) => ({
     set: EndpointExperimentalSecretSet(raw),
     remove: EndpointExperimentalSecretRemove(raw),
   },
-  job: { list: EndpointExperimentalJobList(raw), cancel: EndpointExperimentalJobCancel(raw) },
+  job: {
+    link: EndpointExperimentalJobLink(raw),
+    list: EndpointExperimentalJobList(raw),
+    cancel: EndpointExperimentalJobCancel(raw),
+  },
   machine: {
     list: EndpointExperimentalMachineList(raw),
     add: EndpointExperimentalMachineAdd(raw),
