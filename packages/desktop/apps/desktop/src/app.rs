@@ -191,14 +191,10 @@ pub(crate) fn arg(name: &str) -> Option<String> {
 
 pub(crate) fn flag(name: &str) -> bool { rune::extra_args().iter().any(|x| x == name) }
 
-/// A run that renders without a person at it (snapshots, trees, scripts, videos). It can read a
-/// live server but never sends to it or writes the saved tabs, zoom, session and drafts, so a
-/// test can't post or type as Kit.
+/// Headless runs may read a live server. Writes require an isolated harness root.
 pub(crate) use rune::is_headless as headless;
 
-/// `--harness-writes`, honoured only when `RUNE_DIRS_ROOT` moves every folder this app writes:
-/// a headless run (the parity harness's `--realtime` probes) sends, stops and saves as a window
-/// does, into its own root and to the server it was given.
+/// Allow harness writes only when RUNE_DIRS_ROOT redirects every writable folder.
 pub(crate) fn harness_writes() -> bool { flag("--harness-writes") && dirs::rooted() }
 
 /// `--realtime`: a headless run on the wall clock, the harness's stand-in for a window. Rune takes

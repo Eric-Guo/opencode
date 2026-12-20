@@ -254,6 +254,8 @@ impl Server {
 
     pub(crate) async fn exchange_with_limit(&self, method: &'static str, path: &str, body: Option<&[u8]>, timeout: Option<Duration>, headers: &[(&str, &str)], limit: u64) -> Result<Answer, WireError> {
         super::access::check(self, method, path)?;
+        // Every caller needs authorization, including followers that share an in-flight GET.
+        super::access::dispatch(self, method, path, body, headers)?;
         #[cfg(not(target_arch = "wasm32"))]
         let mut answer = self.exchange_with_limit_sync(method, path, body, timeout, headers, limit)?;
         #[cfg(target_arch = "wasm32")]
@@ -275,7 +277,6 @@ impl Server {
     #[cfg(target_arch = "wasm32")]
     #[allow(clippy::too_many_arguments)]
     async fn exchange_once(&self, method: &'static str, path: &str, url: &str, body: Option<&[u8]>, timeout: Option<Duration>, headers: &[(&str, &str)], limit: u64) -> Result<Answer, WireError> {
-        super::access::dispatch(self, method, path, body, headers)?;
         let fail = |kind| WireError::new(method, path, kind);
         let a = self.agent();
         let sent = match (method, body) {

@@ -1,13 +1,7 @@
-//! What survives a relaunch beyond the tabs: the open page, every composer draft, the closed
-//! tabs ⇧⌘T reopens and the inbox's disclosures. The auto-rebuild restarts the app on each
-//! merge, so live mode keeps this current on every change, in the app's database
-//! (`opencode_storage`), one row per thing, written behind: the window's own (its page, panes and
-//! closed tabs as `lastActiveUrl`, `tabs.recent`, `side`, `tabs.closed` of
-//! `opencode.window.<id>.dat`, each draft its own document), and what every window shares in
-//! Desktop's global keys (`layout`'s sidebar, `sidebar.inbox`, `sidebar.organize`, `sidebar.view`,
-//! `sidebar.recent`). A keystroke writes only its draft's document; a sidebar drag only `layout`.
-//!
-//! All entrypoints operate on non-generic `&dyn RestoreHost` / `&mut dyn RestoreHost`.
+//! Restore tabs, drafts, closed tabs, and inbox disclosures from the app database.
+//! Window documents hold the active URL, tabs and panes. Layout and sidebar state are
+//! shared across windows. Each composer draft is separate so typing writes just that row.
+//! All entrypoints use a non-generic `&dyn RestoreHost` or `&mut dyn RestoreHost`.
 
 #![forbid(unsafe_code)]
 
@@ -449,22 +443,8 @@ pub fn hydrate_restore(host: &mut dyn RestoreHost) -> bool {
     }
     let mut expired = Vec::new();
     if matches!(host.restore().hydration, Hydration::Boot) {
-        let mut hydrated = doc::load_hydration_rows(host);
-        hydrated.closed.retain(|entry| {
-            if host.allows_closed(entry) { return true; }
-            hydrated.unread_closed.push(entry.to_json());
-            false
-        });
-        let now_ms = host.now_ms();
-        if let Some(rows) = hydrated.closed_drafts.as_array_mut() {
-            rows.retain(|row| {
-                if host.allows_closed_draft(row, now_ms) { return true; }
-                host.restore_mut().unread_closed_drafts.push(row.clone());
-                false
-            });
-        }
-        // Tabs closed since launch stay newest.
-        expired = host.hydrate_closed_tabs(&hydrated.closed, &hydrated.closed_drafts, now_ms);
+        let (hydrated, stale) = doc::hydrate_closed(host);
+        expired = stale;
         let closed = closed_json(&host.closed_tabs_doc(), &hydrated.unread_closed);
         let closed_drafts = host.closed_drafts_json();
         if !expired.is_empty() {
