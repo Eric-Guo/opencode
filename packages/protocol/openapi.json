@@ -16052,6 +16052,80 @@
         "summary": "Remove environment secret"
       }
     },
+    "/api/experimental/job/link/{childSessionID}": {
+      "get": {
+        "tags": ["experimental"],
+        "operationId": "experimental.job.link",
+        "parameters": [
+          {
+            "name": "childSessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "childSessionID": {
+                            "$ref": "#/components/schemas/Session.ID"
+                          },
+                          "sessionID": {
+                            "$ref": "#/components/schemas/Session.ID"
+                          },
+                          "agent": {
+                            "type": "string"
+                          }
+                        },
+                        "required": ["childSessionID", "sessionID", "agent"],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Return the service-recorded parent and agent for a child, including after notification consumption, or an empty list if unverified. Experimental: may change without compatibility guarantees.",
+        "summary": "Get the recorded subagent Job relationship"
+      }
+    },
     "/api/experimental/job": {
       "get": {
         "tags": ["experimental"],

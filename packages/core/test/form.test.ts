@@ -355,3 +355,35 @@ describe("Form", () => {
     }),
   )
 })
+
+for (const other of ["reply", "cancel"]) {
+  it.effect(`settles once when a second ${other} races a publishing global reply`, () =>
+    Effect.gen(function* () {
+      const service = yield* Form.Service
+      const bus = yield* Bus.Service
+      const form = yield* service.create({ ...input, sessionID: "global" })
+      const publishing = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const events: string[] = []
+      const unsubscribe = yield* bus.listen((event) =>
+        Effect.gen(function* () {
+          if (event.type !== Form.Event.Replied.type && event.type !== Form.Event.Cancelled.type) return
+          events.push(event.type)
+          yield* Deferred.succeed(publishing, undefined)
+          yield* Deferred.await(release)
+        }),
+      )
+      yield* Effect.addFinalizer(() => unsubscribe)
+      const first = yield* service.reply({ id: form.id, answer: { name: "first" } }).pipe(Effect.forkScoped)
+      yield* Deferred.await(publishing)
+      const second = other === "reply" ? service.reply({ id: form.id, answer: { name: "second" } }) : service.cancel(form.id)
+      const racing = yield* second.pipe(Effect.exit, Effect.forkScoped({ startImmediately: true }))
+      yield* Effect.yieldNow
+      yield* Deferred.succeed(release, undefined)
+      yield* Fiber.join(first)
+      expect(Exit.isFailure(yield* Fiber.join(racing))).toBe(true)
+      expect(events).toEqual([Form.Event.Replied.type])
+      expect(yield* service.state(form.id)).toEqual({ status: "answered", answer: { name: "first" } })
+    }),
+  )
+}

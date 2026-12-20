@@ -12848,6 +12848,24 @@ pub struct ExperimentalArtifactsViewInput {
     pub path: String,
 }
 
+/// Input of `Client::experimental_job_link`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJobLinkInput {
+    pub child_session_id: SessionID,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalJobLinkOutputItem {
+    #[serde(rename = "childSessionID")]
+    pub child_session_id: SessionID,
+    #[serde(rename = "sessionID")]
+    pub session_id: SessionID,
+    pub agent: String,
+}
+
+/// Output of `Client::experimental_job_link`.
+pub type ExperimentalJobLinkOutput = Vec<ExperimentalJobLinkOutputItem>;
+
 literal_enum! {
 /// `Job.Kind`
 JobKind {

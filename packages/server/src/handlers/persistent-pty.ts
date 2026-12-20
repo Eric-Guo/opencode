@@ -81,6 +81,7 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
       .handle("blob.update", (ctx) => blob.update(ctx.params.blobID, ctx.payload))
       .handle("blob.remove", (ctx) => blob.remove(ctx.params.blobID))
       .handleRaw("browser.tunnel", (ctx) => browserTunnel(ctx.request))
+      .handle("job.link", (ctx) => job.link(ctx.params.childSessionID))
       .handle("job.list", (ctx) => job.list(ctx.query))
       .handle("job.cancel", (ctx) => job.cancel(ctx.params.id, ctx.query))
       .handleRaw("machine.link", (ctx) => machineLink(ctx.request))
