@@ -36,6 +36,20 @@ export type CancelQuery = typeof CancelQuery.Type
 
 /** Lives in the `server.experimental` group (see `groups/experimental.ts`). */
 export const JobEndpoints = [
+  HttpApiEndpoint.get("job.link", "/api/experimental/job/link/:childSessionID", {
+    params: { childSessionID: Session.ID },
+    success: Schema.Struct({
+      data: Schema.Array(Schema.Struct({ childSessionID: Session.ID, sessionID: Session.ID, agent: Schema.String })),
+    }),
+  }).annotateMerge(
+    OpenApi.annotations({
+      identifier: "experimental.job.link",
+      summary: "Get the recorded subagent Job relationship",
+      description:
+        "Return the service-recorded parent and agent for a child, including after notification consumption, or an empty list if unverified. Experimental: may change without compatibility guarantees.",
+      transform: (operation) => ({ ...operation, tags: ["experimental"] }),
+    }),
+  ),
   HttpApiEndpoint.get("job.list", "/api/experimental/job", {
     query: ListQuery,
     success: Schema.Struct({ data: Schema.Array(Job.Info) }),

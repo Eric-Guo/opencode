@@ -1,5 +1,6 @@
 import { index, sqliteTable, text } from "drizzle-orm/sqlite-core"
 import { Timestamps } from "../database/schema.sql.js"
+import { SessionTable } from "../session/sql.js"
 import type { Job } from "../job.js"
 import type { SessionMessage } from "../session/message.js"
 import type { SessionSchema } from "../session/schema.js"
@@ -24,4 +25,15 @@ export const JobTable = sqliteTable(
     index("job_child_session_idx").on(table.child_session_id),
     index("job_id_idx").on(table.id),
   ],
+)
+
+// Notification rows are consumed. This relationship lasts only as long as both sessions.
+export const SubagentLinkTable = sqliteTable(
+  "subagent_link",
+  {
+    child_id: text().$type<SessionSchema.ID>().primaryKey().references(() => SessionTable.id, { onDelete: "cascade" }),
+    parent_id: text().$type<SessionSchema.ID>().notNull().references(() => SessionTable.id, { onDelete: "cascade" }),
+    agent: text().notNull(),
+  },
+  (table) => [index("subagent_link_parent_idx").on(table.parent_id)],
 )

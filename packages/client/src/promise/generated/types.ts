@@ -5773,6 +5773,12 @@ export type ExperimentalArtifactsViewInput = {
 
 export type ExperimentalArtifactsViewOutput = globalThis.Uint8Array
 
+export type ExperimentalJobLinkInput = { readonly childSessionID: string }
+
+export type ExperimentalJobLinkOutput = {
+  data: Array<{ childSessionID: SessionID; sessionID: SessionID; agent: string }>
+}["data"]
+
 export type ExperimentalJobListInput = {
   readonly sessionID?: string | undefined
   readonly kind?: ("shell" | "subagent" | "image" | "video" | "codemode") | undefined
