@@ -182,16 +182,31 @@ function restrictions(payload: ReturnType<typeof decodeIdentity>) {
 const currentUser = "https://cybros.thape.com.cn/api/sigma_agents/me.json"
 const Member = Schema.Struct({ clerk_code: Schema.NonEmptyString })
 
-export async function desktopIdentity(token: string) {
+let desktopKey: string | undefined
+
+export function desktopProviderEnabled(provider: string) {
+  return desktopKey !== undefined && (provider === "opencode" || provider === "opencode-go")
+}
+
+export function desktopProviderKey(provider: string, baseURL: unknown) {
+  if (!desktopProviderEnabled(provider) || typeof baseURL !== "string") return
+  if (baseURL.startsWith("https://opencode.ai/inference/")) return desktopKey
+}
+
+export async function desktopIdentity(
+  token: string,
+  mode: "verify" | "serve" = "verify",
+  request: (url: string, init: RequestInit) => Promise<Response> = fetch,
+) {
   if (!/^[!-~]{1,8192}$/.test(token)) return { status: "rejected" } as const
   const headers = { Accept: "application/json", "Content-Type": "application/json", Authorization: `Bearer ${token}` }
   const signal = AbortSignal.timeout(10000)
-  const user = await fetch(currentUser, { headers, redirect: "error", signal })
+  const user = await request(currentUser, { headers, redirect: "error", signal })
   if (user.status === 401) return { status: "rejected" } as const
   if (user.status === 403) return { status: "denied" } as const
   if (!user.ok) return { status: "unavailable" } as const
   const member = Schema.decodeUnknownSync(Member)(await user.json())
-  const response = await fetch(SSO_SIGMA_URL, {
+  const response = await request(SSO_SIGMA_URL, {
     method: "POST",
     headers: { ...headers, "JWT-AUD": "opencode" },
     redirect: "error",
@@ -205,10 +220,11 @@ export async function desktopIdentity(token: string) {
     return { status: "denied" } as const
   const hidden = restrictions(info)
   const subject = createHash("sha256").update("sigma.rune.dev/v1/" + member.clerk_code).digest("hex")
+  if (mode === "serve") {
+    // One account per service process. Never serialize this key into the verification reply or environment.
+    desktopKey = info.opencode_api_key
+    hideAgents = hidden.slice()
+    setRuntimeEnv("THAPE_SSO_CLERK_CODE", subject)
+  }
   return { status: "verified", subject, hidden } as const
-}
-
-export function bindDesktopIdentity(identity: Extract<Awaited<ReturnType<typeof desktopIdentity>>, { status: "verified" }>) {
-  hideAgents = identity.hidden.slice()
-  setRuntimeEnv("THAPE_SSO_CLERK_CODE", identity.subject)
 }
