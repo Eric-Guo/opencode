@@ -2,7 +2,7 @@
 // A dedicated descriptor, an exact invocation and a complete frame are all required.
 import { fstatSync, writeSync } from "node:fs"
 import { Socket } from "node:net"
-import { bindDesktopIdentity, desktopIdentity } from "@opencode/thape/sso"
+import { desktopIdentity } from "@opencode/thape/sso"
 
 const maximum = 8192
 
@@ -54,7 +54,7 @@ export async function sigmaChannel() {
     process.env.THAPE_SSO_BEARER_API_KEY || process.env.THAPE_SSO_CLERK_CODE ||
     !fstatSync(0).isCharacterDevice() || !fstatSync(3).isFIFO()) process.exit(48)
   const token = await frame(mode)
-  const identity = await desktopIdentity(token).catch(() => ({ status: "unavailable" }) as const)
+  const identity = await desktopIdentity(token, mode).catch(() => ({ status: "unavailable" }) as const)
   if (verify) {
     const reply = identity.status === "verified"
       ? { ...identity, hidden: identity.hidden.filter((id) => id === "7777" || id === "cybros-bi" || id === "build") }
@@ -64,5 +64,4 @@ export async function sigmaChannel() {
   }
   if (identity.status === "unavailable") process.exit(47)
   if (identity.status !== "verified") process.exit(46)
-  bindDesktopIdentity(identity)
 }
