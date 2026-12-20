@@ -35,13 +35,17 @@ test(
     await using temporary = await tmpdir()
     const key = "0123456789abcdef"
     const cipher = createCipheriv("aes-128-ecb", Buffer.from(key), null)
-    const data =
-      cipher.update(JSON.stringify({ chinese_name: "测试用户", opencode_api_key: "sso-test-key" }), "utf8", "base64") +
-      cipher.final("base64")
+    const payload = JSON.stringify({
+      chinese_name: "测试用户",
+      clerk_code: "123",
+      opencode_api_key: "sso-test-key",
+      hide_agents: ["7777"],
+    })
+    const data = cipher.update(payload, "utf8", "base64") + cipher.final("base64")
     const entry = path.join(temporary.path, "entry.mjs")
     await Bun.write(
       entry,
-      `export { ensureSsoUsername } from ${JSON.stringify(path.resolve(import.meta.dirname, "../../thape/src/sso.ts"))}`,
+      `export { ensureSsoUsername, desktopIdentity, desktopProviderKey, desktopProviderEnabled, ssoHideAgents } from ${JSON.stringify(path.resolve(import.meta.dirname, "../../thape/src/sso.ts"))}`,
     )
     const config = mainConfig({
       version: "test",
@@ -69,8 +73,28 @@ test(
         `import assert from "node:assert/strict"
 assert.equal(process.env.SIGMA_AES_128_ECB_KEY, undefined)
 const sso = await import(${JSON.stringify(pathToFileURL(path.join(outDir, "index.mjs")).href)})
+const response = () => Promise.resolve(Response.json({data: ${JSON.stringify(data)}}))
+const request = (code) => (url) => url.endsWith("/me.json")
+  ? Promise.resolve(Response.json({clerk_code: code}))
+  : response()
+const url = "https://opencode.ai/inference/google/v1beta"
+const verified = await sso.desktopIdentity("test-token", "verify", request("123"))
+assert.equal(verified.status, "verified")
+assert.deepEqual(Object.keys(verified).sort(), ["hidden", "status", "subject"])
+assert.equal(sso.desktopProviderEnabled("opencode"), false)
+assert.deepEqual(await sso.desktopIdentity("test-token", "serve", request("other")), {status: "denied"})
+assert.equal(sso.desktopProviderKey("opencode", url), undefined)
+assert.deepEqual(await sso.desktopIdentity("test-token", "serve", request("123")), verified)
+assert.deepEqual(sso.ssoHideAgents(), ["7777"])
+assert.equal(process.env.THAPE_SSO_CLERK_CODE, verified.subject)
+assert.equal(process.env.OPENCODE_API_KEY, undefined)
+assert.equal(process.env.THAPE_SSO_BEARER_API_KEY, undefined)
+assert.equal(sso.desktopProviderKey("opencode", url), "sso-test-key")
+assert.equal(sso.desktopProviderKey("opencode-go", "https://opencode.ai/inference/go/openai/v1"), "sso-test-key")
+assert.equal(sso.desktopProviderKey("other", url), undefined)
+assert.equal(sso.desktopProviderKey("opencode", "https://opencode.ai.example.com/inference/"), undefined)
 process.env.THAPE_SSO_BEARER_API_KEY = "test-token"
-await sso.ensureSsoUsername(() => Promise.resolve(Response.json({data: ${JSON.stringify(data)}})))
+await sso.ensureSsoUsername(response)
 assert.equal(process.env.THAPE_SSO_USER_NAME, "测试用户")
 assert.equal(process.env.OPENCODE_API_KEY, "sso-test-key")`,
       ],
@@ -78,6 +102,7 @@ assert.equal(process.env.OPENCODE_API_KEY, "sso-test-key")`,
         ...process.env,
         SIGMA_AES_128_ECB_KEY: undefined,
         THAPE_SSO_USER_NAME: undefined,
+        THAPE_SSO_BEARER_API_KEY: undefined,
         OPENCODE_API_KEY: undefined,
       },
       stdout: "pipe",

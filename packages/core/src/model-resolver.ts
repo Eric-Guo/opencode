@@ -1,5 +1,6 @@
 export * as ModelResolver from "./model-resolver.js"
 
+import { desktopProviderKey } from "@opencode/thape/sso"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { ai, type Model as AIModel, AIError, ProviderID } from "@opencode/ai/effect"
 import { Context, Effect, Layer, Schema, Struct } from "effect"
@@ -615,7 +616,6 @@ export const layer = Layer.effect(
       const token = named === undefined ? undefined : yield* authorized(identities.token(named))
       const integrationID = provider?.integrationID ?? Integration.ID.make(selected.providerID)
       const connection = token === undefined ? yield* integrations.connection.active(integrationID) : undefined
-      const credential = connection ? yield* integrations.connection.resolve(connection) : undefined
       const selectedVariant = yield* withVariant(selected, variant)
       const headers = yield* authorized(identities.headers(selectedVariant.headers))
       const defaults = inheritedSettings(provider, selectedVariant.package)
@@ -645,6 +645,14 @@ export const layer = Layer.effect(
                 apiKey: Provider.isAISDK(selectedVariant.package) ? AISDK.IDENTITY_KEY : false,
               },
             }
+      const key = !connection && !named && !hasConfiguredAuth(runtimeInfo)
+        ? desktopProviderKey(selected.providerID, settings?.baseURL)
+        : undefined
+      const credential = connection
+        ? yield* integrations.connection.resolve(connection)
+        : key
+          ? Credential.Key.make({ type: "key", key })
+          : undefined
       const providerScope = {
         id: selectedVariant.providerID,
         canonical: selectedVariant.canonical ?? provider?.canonical,
