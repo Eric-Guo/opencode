@@ -63,6 +63,9 @@ pub struct SubagentModel {
 /// Object-safe host boundary for the subagents activity capsule, background shells, shell output
 /// followers, and subagent reply bar.
 pub trait SubagentsHost: opencode_kernel::AppEnv + opencode_kernel::AppFeedback {
+    /// A restricted host can cancel the owning Job but cannot write to child sessions.
+    fn child_sessions_read_only(&self) -> bool { false }
+
     /// Background shells state (tracked read).
     fn shells(&self) -> &Shells;
     /// Background shells state (tracked write — callers only invoke when mutating).

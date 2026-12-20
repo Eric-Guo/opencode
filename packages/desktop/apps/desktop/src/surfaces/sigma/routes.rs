@@ -47,6 +47,11 @@ pub(super) struct Verified {
     target: Target,
     owner: Option<Target>,
 }
+impl Verified {
+    pub(super) fn depends_on(&self, id: &str) -> bool {
+        self.target.session == id || self.target.parent.as_deref() == Some(id)
+    }
+}
 struct Binding {
     tabs: Vec<Tab>,
     root: PathBuf,

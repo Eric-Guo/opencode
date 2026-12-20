@@ -779,7 +779,7 @@ fn subagent_stop_target(host: &dyn SubagentsHost, key: String) -> StopTarget {
         .filter(|&(s, sh)| host.same_server_scope(s, scope) && crate::descends(host, &sh.session, &key))
         .map(|(_, sh)| (sh.id.clone(), sh.directory.clone()))
         .collect();
-    StopTarget::Subagent { sessions, jobs, fallback_jobs, shells }
+    StopTarget::Subagent { sessions, jobs, fallback_jobs, shells, job_only: host.child_sessions_read_only() }
 }
 
 fn send_request(host: &mut dyn SubagentsHost, request: SubagentRequest) {
