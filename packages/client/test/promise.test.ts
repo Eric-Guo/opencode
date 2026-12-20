@@ -132,6 +132,26 @@ test("exposes every standard HTTP API group", () => {
   expect(client.experimental.persistentPty.read).toBeFunction()
 })
 
+test("looks up a job link by encoded child session ID and unwraps the result", async () => {
+  const link = { childSessionID: "ses_child/a ?#%", sessionID: "ses_parent", agent: "explore" }
+  const calls: string[] = []
+  const client = OpenCode.make({
+    baseUrl: "http://localhost:3000",
+    fetch: async (input, init) => {
+      const request = new Request(input, init)
+      calls.push(`${request.method} ${request.url}`)
+      return Response.json({ data: calls.length === 1 ? [link] : [] })
+    },
+  })
+
+  expect(await client.experimental.job.link({ childSessionID: link.childSessionID })).toEqual([link])
+  expect(await client.experimental.job.link({ childSessionID: "ses_unknown" })).toEqual([])
+  expect(calls).toEqual([
+    "GET http://localhost:3000/api/experimental/job/link/ses_child%2Fa%20%3F%23%25",
+    "GET http://localhost:3000/api/experimental/job/link/ses_unknown",
+  ])
+})
+
 test("nests a method under client.experimental exactly when its route is experimental", async () => {
   let url: URL | undefined
   const client = OpenCode.make({

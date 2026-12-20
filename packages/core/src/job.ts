@@ -942,22 +942,17 @@ export const make = Effect.gen(function* () {
         const entry = [...jobs].find(([, job]) => job.info.notificationID === notificationID)
         const remove = db.delete(JobTable).where(eq(JobTable.notification_id, notificationID)).run()
         if (!entry) {
-          // Restart can deliver an already settled report without starting or
-          // rehydrating a Job. Preserve its proof before consuming the only row.
+          // Restart can report an exhausted child while its durable Job still says running.
+          // Preserve the verified relationship before consuming the only row.
           yield* db
             .transaction(() =>
               Effect.gen(function* () {
                 const row = yield* db
-                  .select({ id: JobTable.id, status: JobTable.status, recovery: JobTable.recovery })
+                  .select({ id: JobTable.id, recovery: JobTable.recovery })
                   .from(JobTable)
                   .where(eq(JobTable.notification_id, notificationID))
                   .get()
-                if (
-                  row &&
-                  row.status !== "running" &&
-                  row.recovery?.kind === "subagent" &&
-                  row.id === row.recovery.childSessionID
-                ) {
+                if (row?.recovery?.kind === "subagent" && row.id === row.recovery.childSessionID) {
                   yield* recordLink(row.recovery, notificationID)
                 }
                 yield* remove
