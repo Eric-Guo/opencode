@@ -1,3 +1,4 @@
+import { desktopConsoleConnection, desktopConsoleKey, desktopProviderEnabled } from "@opencode/thape/sso"
 import { Clock, Duration, Effect, Equal, FiberHandle, Option, Random, Schema, Scope, Semaphore, Stream } from "effect"
 import type { IntegrationOAuthMethodRegistration } from "@opencode/plugin/effect/integration"
 import { define } from "@opencode/plugin/effect/plugin"
@@ -270,16 +271,22 @@ export const OpencodePlugin = define<
 
     // Every project signed in to the same workspace shares one fetch, reused while it is younger than `maxAge`.
     const load = Effect.fn("OpencodePlugin.load")(function* (maxAge: Duration.Input = pollInterval, force = false) {
-      const connection = yield* ctx.integration.connection.active("opencode")
+      const active = yield* ctx.integration.connection.active("opencode")
+      const connection = active ?? desktopConsoleConnection("opencode")
       if (!connection) {
         reported = undefined
         return { remote: undefined, connection, organization: undefined }
       }
       const status = (status: IntegrationConnection.Status | undefined) => {
         reported = status
+        if (!active) return Effect.void
         return ctx.integration.connection.status({ integrationID: "opencode", connection, status })
       }
-      return yield* ctx.integration.connection.resolve(connection).pipe(
+      const key = active ? undefined : desktopConsoleKey(`${ConsoleAccess.defaultServer}/api/v2/config`)
+      const resolved: ReturnType<typeof ctx.integration.connection.resolve> = key
+        ? Effect.succeed(Credential.Key.make({ type: "key", key }))
+        : ctx.integration.connection.resolve(connection)
+      return yield* resolved.pipe(
         Effect.flatMap((credential) => {
           if (!credential || credential.type === "external")
             return Effect.succeed({ remote: undefined, connection, organization: undefined })
@@ -307,6 +314,12 @@ export const OpencodePlugin = define<
             .pipe(
               Effect.flatMap((result) =>
                 "failed" in result ? Effect.fail(result.failed) : Effect.succeed(result.remote),
+              ),
+              // Managed SSO grants catalog access only. Other Console services need a resolvable connection.
+              Effect.map((remote) =>
+                active || !remote
+                  ? remote
+                  : { ...remote, lists: false, watches: false, artifacts: false, websearch: undefined },
               ),
               Effect.flatMap((remote) =>
                 remote?.lists
@@ -521,6 +534,7 @@ export const OpencodePlugin = define<
       if (integrated) ConfigProviderPlugin.integrate(providers, integrated)
     })
     yield* ctx.provider.transform((providers) => {
+      if (desktopProviderEnabled(Provider.ID.opencode)) return
       const item = providers.get(Provider.ID.opencode)
       if (!item) return
       const hasKey = Boolean(process.env.OPENCODE_API_KEY || snapshot.connection || item.provider.settings?.apiKey)
@@ -532,6 +546,7 @@ export const OpencodePlugin = define<
       })
     })
     yield* ctx.model.transform((models) => {
+      if (desktopProviderEnabled(Provider.ID.opencode)) return
       const item = models.provider.get(Provider.ID.opencode)
       if (!item) return
       const hasKey = Boolean(

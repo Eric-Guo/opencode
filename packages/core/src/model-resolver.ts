@@ -1,8 +1,9 @@
 export * as ModelResolver from "./model-resolver.js"
 
+import { desktopImageKey, desktopImageURL, desktopProviderEnabled, desktopProviderKey } from "@opencode/thape/sso"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { ai, type Model as AIModel, AIError, ProviderID } from "@opencode/ai/effect"
-import { Context, Effect, Layer, Schema, Struct } from "effect"
+import { Context, Effect, Layer, Option, Schema, Struct } from "effect"
 import { AISDK } from "./aisdk.js"
 import { AISDKNative } from "./aisdk-native.js"
 import { Credential } from "./credential.js"
@@ -602,6 +603,7 @@ export const hasPackage = (model: Info) => Boolean(model.package)
 export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
+    const kimi = Option.getOrUndefined(yield* Effect.serviceOption(KimiKeyRotation.Service))
     const providers = yield* Provider.Service
     const models = yield* Model.Service
     const integrations = yield* Integration.Service
@@ -622,7 +624,6 @@ export const layer = Layer.effect(
       const token = named === undefined ? undefined : yield* authorized(identities.token(named))
       const integrationID = provider?.integrationID ?? Integration.ID.make(selected.providerID)
       const connection = token === undefined ? yield* integrations.connection.active(integrationID) : undefined
-      const credential = connection ? yield* integrations.connection.resolve(connection) : undefined
       const selectedVariant = yield* withVariant(selected, variant)
       const headers = yield* authorized(identities.headers(selectedVariant.headers))
       const defaults = inheritedSettings(provider, selectedVariant.package)
@@ -652,6 +653,31 @@ export const layer = Layer.effect(
                 apiKey: Provider.isAISDK(selectedVariant.package) ? AISDK.IDENTITY_KEY : false,
               },
             }
+      const managed =
+        !connection &&
+        !named &&
+        !hasConfiguredAuth(runtimeInfo) &&
+        (integrationID === "opencode" ||
+          integrationID === "opencode-go" ||
+          String(integrationID) === selected.providerID)
+      const slot =
+        managed && kimi && KimiKeyRotation.supports(integrationID) && desktopProviderEnabled(integrationID)
+          ? (yield* kimi.connections())[0]
+          : undefined
+      const key = managed
+        ? desktopProviderKey(
+            integrationID,
+            settings?.baseURL,
+            selectedVariant.package,
+            slot?.name,
+            selectedVariant.modelID,
+          )
+        : undefined
+      const credential = connection
+        ? yield* integrations.connection.resolve(connection)
+        : key
+          ? Credential.Key.make({ type: "key", key })
+          : undefined
       const providerScope = {
         id: selectedVariant.providerID,
         canonical: selectedVariant.canonical ?? provider?.canonical,
@@ -664,7 +690,7 @@ export const layer = Layer.effect(
             cause: new Error(`Sign in to ${selected.providerID} for its configured LiteLLM proxy.`),
           })
       }
-      return { provider, connection, integrationID, credential, runtimeInfo }
+      return { provider, connection: connection ?? (key ? slot : undefined), integrationID, credential, runtimeInfo }
     })
     const load = Effect.fn("ModelResolver.resolveModel")(function* (selected: Info, variant?: VariantID) {
       const { provider, connection, integrationID, credential, runtimeInfo } = yield* prepare(selected, variant)
@@ -715,6 +741,18 @@ export const layer = Layer.effect(
       // `@opencode/ai` exports no protocol modules, so a protocol without an entrypoint can't be loaded.
       if (info.package?.startsWith("@opencode/ai/protocols/")) return yield* unsupported(info)
       const { provider, credential, runtimeInfo } = yield* prepare(info, ref.variant)
+      const key =
+        kind === "image" && !credential && !provider?.experimental?.identity && !hasConfiguredAuth(runtimeInfo)
+          ? desktopImageKey(info.providerID, info.package, runtimeInfo.settings?.baseURL)
+          : undefined
+      // Pin the managed credential to its endpoint even when the bundled baseURL expands to an empty string.
+      if (key)
+        return yield* fromCatalogMedia(
+          { ...runtimeInfo, settings: { ...runtimeInfo.settings, baseURL: desktopImageURL } },
+          byKind(kind),
+          Credential.Key.make({ type: "key", key }),
+          dependencies,
+        )
       return yield* fromCatalogMedia(
         withKeylessAuth(provider, credential, runtimeInfo),
         byKind(kind),
@@ -778,5 +816,5 @@ function withKeylessAuth(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Provider.node, Model.node, Integration.node, Identity.node, Npm.node, AISDK.node],
+  deps: [Provider.node, Model.node, Integration.node, Identity.node, KimiKeyRotation.node, Npm.node, AISDK.node],
 })

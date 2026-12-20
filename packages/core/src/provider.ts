@@ -1,5 +1,6 @@
 export * as Provider from "./provider.js"
 
+import { desktopConsoleConnection, desktopProviderEnabled } from "@opencode/thape/sso"
 import { Context, Effect, Layer, Option, Schema, Stream, Struct } from "effect"
 import { Provider } from "@opencode/schema/provider"
 import { Model } from "@opencode/schema/model"
@@ -330,16 +331,17 @@ const layer = Layer.effect(
         const byID = new Map(connections.map((integration) => [integration.id, integration]))
         const available = Array.from(records.values()).filter((record) => {
           if (record.provider.activation === "disabled") return false
-          const integration = byID.get(record.provider.integrationID ?? Integration.ID.make(record.provider.id))
+          const integrationID = record.provider.integrationID ?? Integration.ID.make(record.provider.id)
+          const integration = byID.get(integrationID)
           // Never combine the previous account's discovered endpoints/models with a new connection.
           if (
             record.sourceConnection &&
             IntegrationConnection.key(record.sourceConnection) !==
-              IntegrationConnection.key(integration?.connections[0])
+              IntegrationConnection.key(integration?.connections[0] ?? desktopConsoleConnection(integrationID))
           )
             return false
           if (record.provider.activation === "enabled") return true
-          if (integration?.connections.length) return true
+          if (integration?.connections.length || desktopProviderEnabled(record.provider.id)) return true
           return record.provider.integrationID === undefined && !integration
         })
         // models.dev names catalog providers. One a plugin or config adds without a name of its own, such as a gateway
