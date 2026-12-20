@@ -1,3 +1,4 @@
+import { desktopProviderEnabled } from "@opencode/thape/sso"
 import { Clock, Duration, Effect, Equal, FiberHandle, Option, Random, Schema, Scope, Semaphore, Stream } from "effect"
 import type { IntegrationOAuthMethodRegistration } from "@opencode/plugin/effect/integration"
 import { define } from "@opencode/plugin/effect/plugin"
@@ -497,6 +498,7 @@ export const OpencodePlugin = define<
       if (integrated) ConfigProviderPlugin.integrate(providers, integrated)
     })
     yield* ctx.provider.transform((providers) => {
+      if (desktopProviderEnabled(Provider.ID.opencode)) return
       const item = providers.get(Provider.ID.opencode)
       if (!item) return
       const hasKey = Boolean(process.env.OPENCODE_API_KEY || snapshot.connection || item.provider.settings?.apiKey)
@@ -508,6 +510,7 @@ export const OpencodePlugin = define<
       })
     })
     yield* ctx.model.transform((models) => {
+      if (desktopProviderEnabled(Provider.ID.opencode)) return
       const item = models.provider.get(Provider.ID.opencode)
       if (!item) return
       const hasKey = Boolean(

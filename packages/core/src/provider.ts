@@ -1,5 +1,6 @@
 export * as Provider from "./provider.js"
 
+import { desktopProviderEnabled } from "@opencode/thape/sso"
 import { Context, Effect, Layer, Option, Schema, Stream, Struct } from "effect"
 import { Provider } from "@opencode/schema/provider"
 import { Model } from "@opencode/schema/model"
@@ -335,7 +336,7 @@ const layer = Layer.effect(
           )
             return false
           if (record.provider.activation === "enabled") return true
-          if (integration?.connections.length) return true
+          if (integration?.connections.length || desktopProviderEnabled(record.provider.id)) return true
           return record.provider.integrationID === undefined && !integration
         })
         // models.dev names catalog providers. One a plugin or config adds without a name of its own, such as a gateway
