@@ -61,6 +61,8 @@ it.live("lists background jobs by session, kind, and descendants until completio
       })
     })
 
+    const link = () => Effect.promise(() => api.experimental.job.link({ childSessionID: child.id }))
+    expect(yield* link()).toEqual([])
     const fgGate = yield* Deferred.make<string>()
     const shellGate = yield* Deferred.make<string>()
     const subagentGate = yield* Deferred.make<string>()
@@ -180,6 +182,7 @@ it.live("lists background jobs by session, kind, and descendants until completio
     yield* Deferred.succeed(childShellGate, "done")
     yield* Deferred.succeed(imageGate, "done")
     if (subagentBg?.notificationID) yield* jobs.completeBackground(subagentBg.notificationID)
+    expect(yield* link()).toEqual([{ childSessionID: child.id, sessionID: root.id, agent: "explore" }])
     if (childShellBg?.notificationID) yield* jobs.completeBackground(childShellBg.notificationID)
     if (imageBg?.notificationID) yield* jobs.completeBackground(imageBg.notificationID)
   }),

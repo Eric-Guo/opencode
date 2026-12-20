@@ -1,6 +1,6 @@
 export * as Job from "./job.js"
 
-import { asc, eq, or } from "drizzle-orm"
+import { asc, eq, or, sql } from "drizzle-orm"
 import {
   Array,
   Cause,
@@ -22,7 +22,7 @@ import { Bus } from "./bus.js"
 import { Database } from "./database/database.js"
 import { JobList } from "./job/list.js"
 import { type Recovery, RecoverySchema } from "./job/recovery.js"
-import { JobTable } from "./job/sql.js"
+import { JobTable, SubagentLinkTable } from "./job/sql.js"
 import { SessionMessage } from "./session/message.js"
 import { SessionSchema } from "./session/schema.js"
 
@@ -208,6 +208,7 @@ export interface Interface {
   readonly runningBackground: Effect.Effect<readonly Recovery[]>
   /** Backgrounded jobs whose completion notification has not been acknowledged yet. */
   readonly unacknowledgedBackground: Effect.Effect<readonly UnacknowledgedBackground[]>
+  readonly link: (child: SessionSchema.ID) => Effect.Effect<readonly { childSessionID: SessionSchema.ID; sessionID: SessionSchema.ID; agent: string }[]>
   readonly backgroundJobs: Effect.Effect<readonly JobList.Item[]>
   /** Resolves when this job's notification is acknowledged or its entry is cancelled/removed. */
   readonly acknowledged: (id: string) => Effect.Effect<Deferred.Deferred<void> | undefined>
@@ -362,11 +363,27 @@ export const make = Effect.gen(function* () {
       .run()
       .pipe(Effect.orDie)
 
+  // A held Job can be restored across a schema upgrade without rewriting its
+  // notification. Only a still-present service Job with both endpoints can
+  // establish the link. Replaying a transcript never supplies that evidence.
+  const recordLink = (recovery: Extract<Recovery, { kind: "subagent" }>, notificationID: SessionMessage.ID) =>
+    db.run(sql`
+      INSERT INTO subagent_link (child_id, parent_id, agent)
+      SELECT c.id, p.id, ${recovery.agent}
+      FROM job AS j
+      JOIN session_v2 AS c ON c.id = j.child_session_id
+      JOIN session_v2 AS p ON p.id = j.session_id AND p.id = c.parent_id
+      WHERE j.notification_id = ${notificationID} AND j.kind = 'subagent'
+        AND c.id = ${recovery.childSessionID} AND p.id = ${recovery.parentSessionID}
+      ON CONFLICT(child_id) DO NOTHING
+    `)
+
   const persistBackground = Effect.fnUntraced(function* (job: Active) {
     if (!job.recovery || !job.info.notificationID) return
     const now = yield* Clock.currentTimeMillis
-    yield* upsertBackground({
-      notification_id: job.info.notificationID,
+    const notificationID = job.info.notificationID
+    const write = upsertBackground({
+      notification_id: notificationID,
       id: job.info.id,
       session_id: ownerSessionID(job.recovery),
       child_session_id: job.recovery.kind === "subagent" ? job.recovery.childSessionID : null,
@@ -379,6 +396,17 @@ export const make = Effect.gen(function* () {
       time_created: job.info.started_at,
       time_updated: now,
     })
+    const recovery = job.recovery
+    if (recovery.kind !== "subagent") return yield* write
+    // Only a real Job can vouch for this pair. Never project links from imported messages.
+    yield* db
+      .transaction(() =>
+        Effect.gen(function* () {
+          yield* write
+          yield* recordLink(recovery, notificationID)
+        }),
+      )
+      .pipe(Effect.orDie)
   })
 
   const settle = Effect.fnUntraced(function* (id: string, active: Active, exit: Exit.Exit<string, unknown>) {
@@ -873,11 +901,22 @@ export const make = Effect.gen(function* () {
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const row = yield* db
-          .select({ time_created: JobTable.time_created })
+          .select({ time_created: JobTable.time_created, recovery: JobTable.recovery })
           .from(JobTable)
           .where(eq(JobTable.notification_id, input.notificationID))
           .get()
           .pipe(Effect.orDie)
+        const recovery = row?.recovery
+        if (
+          recovery?.kind === "subagent" &&
+          input.recovery.kind === "subagent" &&
+          input.id === recovery.childSessionID &&
+          input.recovery.childSessionID === recovery.childSessionID &&
+          input.recovery.parentSessionID === recovery.parentSessionID &&
+          input.recovery.agent === recovery.agent
+        ) {
+          yield* recordLink(recovery, input.notificationID).pipe(Effect.orDie)
+        }
         const started_at = row?.time_created ?? (yield* Clock.currentTimeMillis)
         return yield* create({
           id: input.id,
@@ -900,9 +939,34 @@ export const make = Effect.gen(function* () {
   const completeBackground: Interface["completeBackground"] = Effect.fn("Job.completeBackground")((notificationID) =>
     SynchronizedRef.updateEffect(state.jobs, (jobs) =>
       Effect.gen(function* () {
-        yield* db.delete(JobTable).where(eq(JobTable.notification_id, notificationID)).run().pipe(Effect.orDie)
         const entry = [...jobs].find(([, job]) => job.info.notificationID === notificationID)
-        if (!entry) return jobs
+        const remove = db.delete(JobTable).where(eq(JobTable.notification_id, notificationID)).run()
+        if (!entry) {
+          // Restart can deliver an already settled report without starting or
+          // rehydrating a Job. Preserve its proof before consuming the only row.
+          yield* db
+            .transaction(() =>
+              Effect.gen(function* () {
+                const row = yield* db
+                  .select({ id: JobTable.id, status: JobTable.status, recovery: JobTable.recovery })
+                  .from(JobTable)
+                  .where(eq(JobTable.notification_id, notificationID))
+                  .get()
+                if (
+                  row &&
+                  row.status !== "running" &&
+                  row.recovery?.kind === "subagent" &&
+                  row.id === row.recovery.childSessionID
+                ) {
+                  yield* recordLink(row.recovery, notificationID)
+                }
+                yield* remove
+              }),
+            )
+            .pipe(Effect.orDie)
+          return jobs
+        }
+        yield* remove.pipe(Effect.orDie)
         yield* Deferred.succeed(entry[1].acknowledged, undefined)
         // Cancellation releases held work after its scope closes; a running report acknowledgment releases it now.
         if (entry[1].held && entry[1].info.status === "running") yield* Deferred.succeed(entry[1].held, undefined)
@@ -996,6 +1060,17 @@ export const make = Effect.gen(function* () {
     pendingBackground,
     runningBackground,
     unacknowledgedBackground,
+    link: (child) =>
+      db
+        .select({
+          childSessionID: SubagentLinkTable.child_id,
+          sessionID: SubagentLinkTable.parent_id,
+          agent: SubagentLinkTable.agent,
+        })
+        .from(SubagentLinkTable)
+        .where(eq(SubagentLinkTable.child_id, child))
+        .all()
+        .pipe(Effect.orDie),
     backgroundJobs: JobList.read(db, state.jobs),
     acknowledged,
     hold,
