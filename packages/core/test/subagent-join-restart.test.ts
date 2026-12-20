@@ -37,7 +37,7 @@ import { Tool } from "@opencode/core/tool"
 import { ToolOutput } from "@opencode/core/tool-output"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Context, DateTime, Deferred, Effect, Exit, Layer, Option, Schema, Scope } from "effect"
-import { eq } from "drizzle-orm"
+import { eq, sql } from "drizzle-orm"
 import { testEffect } from "./lib/effect"
 
 const it = testEffect(
@@ -245,6 +245,60 @@ describe("subagent_join held subagent restart recovery", () => {
   )
   it.effect("retains a settled subagent link after restart delivers its report exactly once", () =>
     recoverReport("completed"),
+  )
+
+  it.effect("rolls back link preservation if consuming an old running Job is interrupted", () =>
+    Effect.gen(function* () {
+      const database = yield* Database.Service
+      const jobs = yield* Job.Service
+      const parent = sessionID("ses_ack_parent")
+      const child = sessionID("ses_ack_child")
+      yield* seedSessions(database, [parent])
+      yield* seedSessions(database, [child], { parent_id: parent, agent: "explore" })
+      const notificationID = SessionMessage.ID.create()
+      yield* seedSubagentRow(database, {
+        parent,
+        child,
+        notificationID,
+        status: "running",
+        description: "Interrupted acknowledgement",
+        timeCreated: 2,
+      })
+      yield* database.db.run(sql`CREATE TRIGGER interrupt_ack BEFORE DELETE ON job
+        BEGIN SELECT RAISE(ABORT, 'interrupted'); END`)
+      expect(Exit.isFailure(yield* Effect.exit(jobs.completeBackground(notificationID)))).toBe(true)
+      expect(yield* jobRows(database, child)).toHaveLength(1)
+      expect(yield* jobs.link(child)).toEqual([])
+
+      yield* database.db.run(sql`DROP TRIGGER interrupt_ack`)
+      yield* jobs.completeBackground(notificationID)
+      yield* jobs.completeBackground(notificationID)
+      expect(yield* jobRows(database, child)).toEqual([])
+      expect(yield* jobs.link(child)).toEqual([{ childSessionID: child, sessionID: parent, agent: "explore" }])
+    }),
+  )
+
+  it.effect("rejects a running Job whose recorded parent disagrees with the child", () =>
+    Effect.gen(function* () {
+      const database = yield* Database.Service
+      const jobs = yield* Job.Service
+      const parent = sessionID("ses_job_parent")
+      const other = sessionID("ses_actual_parent")
+      const child = sessionID("ses_unverified_child")
+      yield* seedSessions(database, [parent, other])
+      yield* seedSessions(database, [child], { parent_id: other, agent: "explore" })
+      const notificationID = SessionMessage.ID.create()
+      yield* seedSubagentRow(database, {
+        parent,
+        child,
+        notificationID,
+        status: "running",
+        description: "Wrong parent",
+        timeCreated: 2,
+      })
+      yield* jobs.completeBackground(notificationID)
+      expect(yield* jobs.link(child)).toEqual([])
+    }),
   )
 
   it.effect("wakes a held subagent when its inbox already has pending work instead of reporting", () =>
