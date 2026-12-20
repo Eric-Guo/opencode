@@ -118,7 +118,6 @@ impl Server {
         limit: u64,
         cache: Option<(&RequestKey, Option<&str>)>,
     ) -> Result<Answer, WireError> {
-        super::super::access::dispatch(self, method, path, body, headers)?;
         let fail = |kind| WireError::new(method, path, kind);
         let a = self.agent();
         let sent = match (method, body) {

@@ -329,9 +329,7 @@ impl RestoreHost for App {
     fn closed_tabs_doc(&self) -> Vec<ClosedTab> { self.gestures.closed.to_doc() }
     fn closed_drafts_json(&self) -> Value {
         let mut rows = self.gestures.closed.drafts_json();
-        if let Some(list) = rows.as_array_mut() {
-            list.extend(self.restore().unread_closed_drafts.iter().cloned());
-        }
+        if let Some(list) = rows.as_array_mut() { list.extend(self.restore().unread_closed_drafts.iter().cloned()); }
         rows
     }
     fn closed_tabs_stamp(&self) -> u64 { rune::Tracked::version(&self.gestures.closed) }

@@ -353,3 +353,24 @@ fn parse_recent_key(raw: &str) -> Option<TabKey> {
         _ => None,
     }
 }
+
+/// Park unread rows before applying expiry so an unavailable owner never loses a draft.
+pub(crate) fn hydrate_closed(host: &mut dyn RestoreHost) -> (HydrationRows, Vec<String>) {
+    let mut hydrated = load_hydration_rows(host);
+    hydrated.closed.retain(|entry| {
+        if host.allows_closed(entry) { return true; }
+        hydrated.unread_closed.push(entry.to_json());
+        false
+    });
+    let now_ms = host.now_ms();
+    if let Some(rows) = hydrated.closed_drafts.as_array_mut() {
+        rows.retain(|row| {
+            if host.allows_closed_draft(row, now_ms) { return true; }
+            host.restore_mut().unread_closed_drafts.push(row.clone());
+            false
+        });
+    }
+    // Tabs closed since launch stay newest.
+    let expired = host.hydrate_closed_tabs(&hydrated.closed, &hydrated.closed_drafts, now_ms);
+    (hydrated, expired)
+}
