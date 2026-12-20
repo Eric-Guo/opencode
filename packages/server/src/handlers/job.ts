@@ -14,6 +14,9 @@ export const makeJob = Effect.gen(function* () {
   }
 
   return {
+    link: Effect.fn("JobHandler.link")(function* (child: Session.ID) {
+      return { data: yield* jobs.link(child) }
+    }),
     list: Effect.fn("JobHandler.list")(function* (query: ListQuery) {
       if (query.sessionID !== undefined) {
         yield* sessions.get(query.sessionID).pipe(Effect.catchTag("Session.NotFoundError", missingSession))

@@ -119,6 +119,7 @@ const layer = Layer.effect(
           split.some((row) => row.moved) &&
           (yield* SessionBlob.enabledFor(instances, {
             ...input.data.info,
+            permissions: undefined,
             projectID: project.id,
             location: input.location,
             subpath,
@@ -140,7 +141,7 @@ const layer = Layer.effect(
               agent: input.data.info.agent,
               model: input.data.info.model,
               metadata: input.data.info.metadata,
-              permissions: input.data.info.permissions,
+              // A transcript cannot grant permissions. Use the destination agent’s rules, as on fresh creation.
             },
             {
               location: input.location,

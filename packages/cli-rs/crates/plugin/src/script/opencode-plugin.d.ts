@@ -5410,6 +5410,13 @@ declare module "opencode:plugin" {
           id: string
           quiet?: boolean
         }) => Promise<void>
+        link: (input: {
+          childSessionID: string
+        }) => Promise<Array<{
+          childSessionID: SessionID
+          sessionID: SessionID
+          agent: string
+        }>>
         list: (input?: {
           sessionID?: string
           kind?: "shell" | "subagent" | "image" | "video" | "codemode"
