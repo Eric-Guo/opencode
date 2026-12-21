@@ -224,8 +224,26 @@ pub(super) fn resume(g: &Grant, root: &Path, file: &Path, db: &Path) -> Check<Op
     vacant()?;
     if file.try_exists().map_err(|_| OWNER)? {
         let (info, hash) = read(file)?;
-        if info.url != g.origin || info.pid != prior.pid || hash != prior.registration {
+        if info.url != g.origin
+            || info.pid != prior.pid
+            || elected.is_some() && hash != prior.registration
+        {
             return Err(OWNER);
+        }
+        if elected.is_none() {
+            // Process death between registration and lease publication leaves
+            // no verified hash. Preserve the original privately before freeing
+            // the registration slot, including across another interrupted boot.
+            let saved = root.join(format!(".interrupted-{}-{}", prior.pid, prior.created));
+            if !saved.try_exists().map_err(|_| OWNER)? {
+                fs::hard_link(file, &saved).map_err(|_| OWNER)?;
+                File::open(root)
+                    .and_then(|d| d.sync_all())
+                    .map_err(|_| OWNER)?;
+            }
+            if read(&saved)?.1 != hash {
+                return Err(OWNER);
+            }
         }
         vacant()?;
         if read(file)?.1 != hash {

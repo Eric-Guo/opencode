@@ -677,10 +677,15 @@ pub(crate) fn verify_target(id: &str, agent: &str, directory: &Path) -> bool {
 pub(crate) fn managed() -> bool {
     ACTIVE.get().is_some_and(|v| v.owned)
 }
-// Retirement-only entry point. No launch, restore, credential use, adoption or forwarding.
+// Retirement-only entry point. Never start or attach a service here.
 // Accept only the issuer's current grant for the pinned generation and its exact election.
 pub(crate) fn retire(g: &Grant) -> Check<()> {
-    if !g.current() || g.version != stage::VERSION || g.pid != 0 || !g.registration.is_empty() {
+    if !g.current()
+        || g.version != stage::VERSION
+        || g.pid != 0
+        || !g.registration.is_empty()
+        || !crate::surfaces::sigma::boundary::matches(g)
+    {
         return Err(BIND);
     }
     let root = g.scope.join("e");
@@ -692,16 +697,35 @@ pub(crate) fn retire(g: &Grant) -> Check<()> {
         return Err(OWNER);
     }
     let launch = recovery::resume(g, &root, &file, &db)?;
-    if launch.is_some() {
-        return Err(OWNER);
+    if let Some(launch) = &launch {
+        // A fresh credential cannot attach to the previous provider. Finish the
+        // interrupted election solely to verify ownership before stopping it.
+        recovery::wait(g, &file, &db, launch)?;
     }
     if !file.try_exists().map_err(|_| OWNER)? && !lease(&root).try_exists().map_err(|_| OWNER)? {
         return mac::vacant(&db, port(&g.origin)?);
     }
     let (info, registration) = read(&file)?;
-    let (created, _) = mac::inspect(&info, &db, port(&g.origin)?)?;
+    if info.url != g.origin {
+        return Err(OWNER);
+    }
+    let (created, node) = mac::inspect(&info, &db, port(&g.origin)?)?;
     let stamp = Stamp::new(g, info.pid, created, registration);
-    if info.url != g.origin || !owns(&root, &stamp) {
+    if let Some(launch) = &launch {
+        if info.pid != launch.pid
+            || created != launch.created
+            || node != stage::path(&root).join("opencode-cli")
+        {
+            return Err(OWNER);
+        }
+        mac::binary(&node, stage::NODE)?;
+        authenticated(&info)?;
+        if get(&info, "/global/config")?["clerk_code"] != g.subject {
+            return Err(BIND);
+        }
+        recovery::publish(g, &root, &file, launch, &stamp)?;
+    }
+    if !owns(&root, &stamp) {
         return Err(OWNER);
     }
     drop(guard);
