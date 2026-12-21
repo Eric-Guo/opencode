@@ -442,6 +442,14 @@ fn embedded_builtins() -> &'static [EmbeddedBuiltin] {
 /// The built-ins: the copies built into the binary, after (in a debug build) the repository's
 /// folders, so saving one reloads it. A release build reads no file here.
 pub fn builtins() -> Vec<Found> {
+    let mut plugins = all_builtins();
+    if !cfg!(all(feature = "sigma-step1", target_os = "macos")) {
+        plugins.retain(|p| p.manifest.id != "sigma");
+    }
+    plugins
+}
+
+fn all_builtins() -> Vec<Found> {
     #[cfg(disk_builtins)]
     {
         opencode_plugin_runtime::sources::scan(Tier::Bundled, disk::root())
@@ -450,6 +458,9 @@ pub fn builtins() -> Vec<Found> {
     {
         #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
         {
+            if cfg!(all(feature = "sigma-step1", target_os = "macos")) {
+                return embedded_builtins().iter().map(EmbeddedBuiltin::to_found).collect();
+            }
             let mut out = opencode_plugin_runtime::sources::scan(Tier::Bundled, repo_root());
             let embedded: Vec<Found> = {
                 let repo_ids: rustc_hash::FxHashSet<&str> = out.iter().map(|f| f.manifest.id.as_str()).collect();
@@ -472,6 +483,7 @@ pub fn builtins() -> Vec<Found> {
 /// Looks up a single built-in plugin by manifest `id`, preferring the repository folder in debug
 /// builds and cloning only the matched cached embedded manifest otherwise.
 pub fn builtin_by_id(id: &str) -> Option<Found> {
+    if id == "sigma" && !cfg!(all(feature = "sigma-step1", target_os = "macos")) { return None; }
     #[cfg(disk_builtins)]
     {
         read_dir_builtin(disk::root(), id).or_else(|| {
@@ -483,7 +495,7 @@ pub fn builtin_by_id(id: &str) -> Option<Found> {
     #[cfg(not(disk_builtins))]
     {
         #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
-        if let Some(found) = read_dir_builtin(repo_root(), id) {
+        if !cfg!(all(feature = "sigma-step1", target_os = "macos")) && let Some(found) = read_dir_builtin(repo_root(), id) {
             return Some(found);
         }
         embedded_builtins().iter().find(|b| b.manifest.id == id).map(EmbeddedBuiltin::to_found)

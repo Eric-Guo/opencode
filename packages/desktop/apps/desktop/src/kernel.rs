@@ -224,7 +224,7 @@ pub fn build() -> Kernel<App> {
     #[cfg(not(target_arch = "wasm32"))]
     b.with_feature(&crate::diag_viewer::CaptureViewerFeature);
     b.with_feature(&crate::surfaces::automations::AutomationsFeature);
-    #[cfg(feature = "sigma-step1")]
+    #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
     b.with_feature(&crate::surfaces::sigma::Adapter);
     b.with_feature(&crate::surfaces::egg::EggFeature);
     #[cfg(feature = "office")]

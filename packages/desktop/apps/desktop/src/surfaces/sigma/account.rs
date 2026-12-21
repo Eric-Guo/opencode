@@ -166,9 +166,7 @@ impl Grant {
 }
 
 fn permit() -> Option<Grant> {
-    if env::var_os("SIGMA_EXPERIMENT_PIPE").is_none() {
-        return None;
-    }
+    env::var_os("SIGMA_EXPERIMENT_PIPE")?;
     let mut bytes = Vec::new();
     io::stdin()
         .lock()
@@ -322,7 +320,7 @@ pub(crate) fn enter() -> bool {
         Ok(g) => g,
         Err(reason) => {
             static REASON: OnceLock<&str> = OnceLock::new();
-            let _ = REASON.set(reason);
+            let _recorded = REASON.set(reason);
             rune::run(rune::AppSpec::new(
                 "SigmaAgents",
                 (420.0, 180.0),
