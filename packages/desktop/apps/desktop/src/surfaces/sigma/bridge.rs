@@ -214,9 +214,15 @@ fn entry(s: &App, id: &str, vm: u64, lease: &Lease, loading: bool) -> bool {
             .get_owned(PLUGIN, id)
             .is_some_and(|entry| {
                 entry.vm_id == Some(vm)
-                    && (entry.phase.status() == "ready"
-                        || loading && entry.phase.status() == "loading")
-                    && entry.phase.url() == lease.url
+                    && match entry.phase.status() {
+                        "ready" => entry.phase.url() == lease.url,
+                        // CEF reports its initial blank page while navigating. Keep the
+                        // allocation alive, but only the ready lease URL can exchange frames.
+                        "loading" if loading => {
+                            entry.phase.url() == lease.url || entry.phase.url() == "about:blank"
+                        }
+                        _ => false,
+                    }
             })
 }
 
