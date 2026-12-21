@@ -54,12 +54,12 @@ Profile state is under `~/Library/Application Support/SigmaAgents Rune`. A locke
 
 ## Develop against an existing local service
 
-From `packages/desktop`, build and launch the OpenCode and 7777 sidebar against a running `eric_dev` service:
+From `packages/desktop`, build and launch the OpenCode, 7777 and Cybros BI sidebar against a running `eric_dev` service:
 
 ```sh
 apps/desktop/scripts/dev.sh --sigma-dev
 ```
 
-Rune reads the loopback URL and password from the registration at launch and uses them for its normal client connection. The dev build uses your service's existing sessions, agent configuration, and permissions. Click **7777** to open the most recent loaded 7777 conversation, or use its **New conversation** button to start a draft with 7777 selected. The server must advertise 7777 in the current location for a new conversation.
+Rune reads the loopback URL and password from the registration at launch and uses them for its normal client connection. The dev build uses your service's existing sessions, agent configuration, and permissions. Click **7777** or **Cybros BI** to open the most recent loaded conversation for that agent. Its **New conversation** button starts a draft with the agent selected. The server must advertise the selected agent in the current location.
 
 The script installs `~/Applications/SigmaAgents Rune Dev.app` and gives it its own window and desktop preferences. Use the same command to relaunch it after the service restarts. The dev build leaves service startup and shutdown to the process that owns it.

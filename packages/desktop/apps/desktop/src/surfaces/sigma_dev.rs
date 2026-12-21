@@ -50,17 +50,19 @@ pub(crate) fn rail(p: &Pal) -> Option<El> {
     Some(opencode_desktop_tab_rs::conversation_rail(
         p,
         zh,
-        &["opencode", "7777"],
+        &["opencode", "7777", "cybros-bi"],
         |intent, button| {
             button.on_press(move |s: &mut App, tx: &mut Tx| match intent {
+                _ if s.composer.is_composing() => (),
                 Intent::Home => s.open_home(tx),
-                Intent::Agent => {
+                Intent::Agent | Intent::Bi => {
+                    let agent = if matches!(intent, Intent::Bi) { "cybros-bi" } else { "7777" };
                     if crate::servers::runtime::active(s).is_sidecar()
                         && let Some(session) = s
                             .sessions
                             .iter()
                             .filter(|row| {
-                                row.agent.as_str() == "7777"
+                                row.agent.as_str() == agent
                                     && row.parent.is_none()
                                     && !row.is_archived()
                             })
@@ -70,7 +72,7 @@ pub(crate) fn rail(p: &Pal) -> Option<El> {
                         s.open(&id, tx);
                         return;
                     }
-                    new_conversation(s, tx, "7777");
+                    new_conversation(s, tx, agent);
                 }
                 Intent::New(agent) => new_conversation(s, tx, agent),
                 _ => (),
@@ -110,17 +112,21 @@ fn new_conversation(s: &mut App, tx: &mut Tx, agent: &str) {
     }
 }
 
-pub(crate) fn is_agent_session(s: &App, id: &str) -> bool {
-    server().is_some()
-        && crate::servers::runtime::active(s).is_sidecar()
-        && s.displayed_session(id) == Some(id)
-        && s.session(id)
-            .is_some_and(|row| row.agent.as_str() == "7777")
+pub(crate) fn agent_name(s: &App, id: &str) -> Option<&'static str> {
+    server()?;
+    if !crate::servers::runtime::active(s).is_sidecar() || s.displayed_session(id) != Some(id) {
+        return None;
+    }
+    match s.session(id)?.agent.as_str() {
+        "7777" => Some("7777"),
+        "cybros-bi" => Some("Cybros BI"),
+        _ => None,
+    }
 }
 
-pub(crate) fn page(s: &App, p: &Pal, id: &str, conversation: El) -> El {
+pub(crate) fn page(s: &App, p: &Pal, id: &str, name: &'static str, conversation: El) -> El {
     let status = opencode_agent_7777_rs::Status {
-        name: "7777",
+        name,
         messages: s.transcripts.get(id).map_or(0, |row| row.messages.len()),
         cost: s.session(id).map(|row| row.cost),
         busy: s.session_executing(id),
@@ -130,7 +136,7 @@ pub(crate) fn page(s: &App, p: &Pal, id: &str, conversation: El) -> El {
     opencode_agent_7777_rs::page(p, status, conversation, |button| {
         button.on_press(move |s: &mut App, tx: &mut Tx| {
             if matches!(&*s.route, Route::Session { id, .. } if id == &session)
-                && is_agent_session(s, &session)
+                && agent_name(s, &session) == Some(name)
                 && !s.settings_open()
             {
                 s.focus_composer(tx);

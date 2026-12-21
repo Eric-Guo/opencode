@@ -13,6 +13,24 @@ pub(crate) mod sigma;
 #[cfg(all(target_os = "macos", any(feature = "sigma-dev", feature = "sigma-step1")))]
 #[path = "sigma/chart.rs"]
 pub(crate) mod sigma_chart;
+
+#[cfg(all(target_os = "macos", any(feature = "sigma-dev", feature = "sigma-step1")))]
+pub(crate) fn conversation_details(s: &crate::App, id: &str) -> bool {
+    #[cfg(feature = "sigma-step1")]
+    { sigma::known(id) && sigma::reserved(s, id) }
+    #[cfg(not(feature = "sigma-step1"))]
+    { sigma_dev::agent_name(s, id).is_some() }
+}
+
+#[cfg(all(target_os = "macos", any(feature = "sigma-dev", feature = "sigma-step1")))]
+pub(crate) fn conversation_detail() -> session_view::detail::Detail {
+    use session_view::detail::{Activity, Category, Detail, Placement};
+    let mut detail = Detail::default();
+    for category in [Category::Thinking, Category::Tools] {
+        detail.set(category, Activity { placement: Placement::Separate, expanded: false });
+    }
+    detail
+}
 #[cfg(all(target_os = "macos", feature = "sigma-dev", not(feature = "sigma-step1")))]
 pub(crate) mod sigma_dev;
 pub(crate) mod split;

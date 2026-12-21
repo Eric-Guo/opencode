@@ -39,8 +39,8 @@ pub(crate) fn session_page(s: &App, p: &Pal, id: &str) -> El {
         return col().key("session").grow(1.0).w_full().child(panel);
     }
     #[cfg(all(target_os = "macos", feature = "sigma-dev", not(feature = "sigma-step1")))]
-    if crate::surfaces::sigma_dev::is_agent_session(s, id) {
-        return crate::surfaces::sigma_dev::page(s, p, id, conversation(s, p, id));
+    if let Some(name) = crate::surfaces::sigma_dev::agent_name(s, id) {
+        return crate::surfaces::sigma_dev::page(s, p, id, name, conversation(s, p, id));
     }
     conversation(s, p, id)
 }
