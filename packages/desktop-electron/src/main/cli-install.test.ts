@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { NodeFileSystem, NodePath } from "@effect/platform-node"
+import { Effect, Layer } from "effect"
 
 import { cliInvocation, cliInstallPath } from "./cli-install"
+import { stageWindowsNative } from "./service/cli-stages"
 
 // Exercise the macOS /usr/bin/env invocation.
 test.skipIf(process.platform !== "darwin").each([
@@ -25,14 +31,31 @@ test.skipIf(process.platform !== "darwin").each([
   expect(JSON.parse(result.stdout.toString())).toEqual([serverChannel, server, "service", "status"])
 })
 
-test("runs the Windows native CLI directly with the staged server path in its environment", () => {
-  const server = "C:\\Users\\test user\\AppData\\Roaming\\SigmaAgents\\cli\\opencode2-v2.5.3-x64.exe"
-  const native = "C:\\Program Files\\SigmaAgents\\resources\\opencode-native.exe"
+test.each([
+  { channel: "dev", stage: "2.5.3-x64", serverChannel: "dev" },
+  { channel: "beta", stage: "2.5.3-x64-beta", serverChannel: "beta" },
+  { channel: "prod", stage: "2.5.3-x64-prod", serverChannel: "latest" },
+] as const)("Windows $channel launches both executables outside the installation directory", async (input) => {
+  const root = mkdtempSync(path.join(tmpdir(), "desktop cli "))
 
-  expect(cliInvocation(server, { path: native, channel: "dev" }, "win32")).toEqual({
-    command: [native],
-    env: { OPENCODE_CHANNEL: "dev", OPENCODE_TS_BIN: server },
-  })
+  try {
+    const source = path.join(root, "resources", "opencode-native.exe")
+    const server = path.join(root, "cli", `opencode2-v${input.stage}.exe`)
+    await Bun.write(source, "native")
+
+    const native = await Effect.runPromise(
+      stageWindowsNative(source, server).pipe(Effect.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer))),
+    )
+
+    rmSync(path.dirname(source), { recursive: true })
+    expect(await Bun.file(native).text()).toBe("native")
+    expect(cliInvocation(server, { path: native, channel: input.channel }, "win32")).toEqual({
+      command: [path.join(root, "cli", `opencode2-v${input.stage}-native.exe`)],
+      env: { OPENCODE_CHANNEL: input.serverChannel, OPENCODE_TS_BIN: server },
+    })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 test("stages the Windows CLI under the desktop application version", () => {
