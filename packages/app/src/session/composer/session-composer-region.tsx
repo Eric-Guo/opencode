@@ -1,6 +1,5 @@
 import { createMemo, Show, type JSX } from "solid-js"
 import { SessionElicitationDock } from "@/session/requests/session-elicitation-dock"
-import { SessionSecretDock } from "@/session/requests/session-secret-dock"
 import { SessionPermissionDock } from "@/session/requests/session-permission-dock"
 import { SessionQuestionDock } from "@/session/requests/session-question-dock"
 import { SessionWebSearchDock } from "@/session/requests/session-websearch-dock"
@@ -10,7 +9,6 @@ import { ComposerMorph, Grow } from "./spring-height"
 type SessionComposerRegionState = Pick<
   SessionComposerRegionController["state"],
   | "questionRequest"
-  | "secretRequest"
   | "elicitationRequest"
   | "websearch"
   | "permissionRequest"
@@ -35,12 +33,11 @@ export function SessionComposerRegion(props: {
   const face = createMemo(() => {
     const websearch = controller.state.websearch.request()
     const question = controller.state.questionRequest()
-    const secret = controller.state.secretRequest()
     const elicitation = controller.state.elicitationRequest()
     const permission = controller.state.permissionRequest()
     const composer = controller.showComposer() && !controller.child() && !controller.state.blocked()
 
-    return { key: composer ? "composer" : "docks", websearch, question, secret, elicitation, permission, composer }
+    return { key: composer ? "composer" : "docks", websearch, question, elicitation, permission, composer }
   })
 
   return (
@@ -69,9 +66,6 @@ export function SessionComposerRegion(props: {
                   {(request) => <SessionQuestionDock request={request} onSubmit={controller.onResponseSubmit} />}
                 </Grow>
 
-                <Grow when={current().secret} fade card class={controller.child() ? "mb-2" : undefined}>
-                  {(request) => <SessionSecretDock request={request} onSubmit={controller.onResponseSubmit} />}
-                </Grow>
 
                 <Grow when={current().elicitation} fade card class={controller.child() ? "mb-2" : undefined}>
                   {(request) => <SessionElicitationDock request={request} onSubmit={controller.onResponseSubmit} />}

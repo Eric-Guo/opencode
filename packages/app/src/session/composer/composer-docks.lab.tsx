@@ -124,7 +124,6 @@ function ComposerDocksPreview(props: DockArgs) {
     state: {
       questionRequest: () =>
         state.question ? { ...activeQuestionRequest, id: `${activeQuestionRequest.id}:${state.revision}` } : undefined,
-      secretRequest: () => undefined,
       websearch: {
         request: () => (state.websearch ? websearchRequest : undefined),
         options: () =>
