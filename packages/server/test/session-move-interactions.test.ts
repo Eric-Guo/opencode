@@ -3,7 +3,7 @@ import { Effect, Schedule } from "effect"
 import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { ServerFetch } from "../src/fetch"
-import { makeRequest, options, untilEmpty, waitForAskPermission } from "./fixture/interactions"
+import { createSession, makeRequest, options, untilEmpty } from "./fixture/interactions"
 
 // Forms and permission requests are in-memory per Location. A move leaves them behind in the
 // source Location while every session-scoped route resolves the destination, so the session's
@@ -18,10 +18,8 @@ it.live(
       const request = makeRequest(handler)
       const sourceHeaders = { "x-opencode-directory": encodeURIComponent(source.path) }
       const destinationHeaders = { "x-opencode-directory": encodeURIComponent(destination.path) }
-      yield* waitForAskPermission(request, sourceHeaders)
 
-      const created = yield* request("/api/session", { body: { location: { directory: source.path } } })
-      const sessionID = (created.body as { data: { id: string } }).data.id
+      const sessionID = yield* createSession(request, source.path)
       const form = yield* request(`/api/session/${sessionID}/form`, {
         body: { title: "Pick one", fields: [{ key: "answer", type: "string" }] },
       })
@@ -58,7 +56,6 @@ it.live(
       expect((yield* untilEmpty(request, "/api/permission/request", sourceHeaders)).body).toMatchObject({ data: [] })
 
       // The destination still answers interactions the Session creates there.
-      yield* waitForAskPermission(request, destinationHeaders)
       const destinationForm = yield* request(`/api/session/${sessionID}/form`, {
         body: { title: "Pick one", fields: [{ key: "answer", type: "string" }] },
         headers: destinationHeaders,
