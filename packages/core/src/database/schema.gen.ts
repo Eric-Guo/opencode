@@ -185,6 +185,13 @@ const schema: Omit<DatabaseMigration.Imperative, "id"> = {
         );
       `)
       yield* tx.run(`
+        CREATE TABLE \`session_stop\` (
+          \`id\` text PRIMARY KEY,
+          \`session_id\` text NOT NULL,
+          CONSTRAINT \`fk_session_stop_session_id_session_v2_id_fk\` FOREIGN KEY (\`session_id\`) REFERENCES \`session_v2\`(\`id\`) ON DELETE CASCADE
+        );
+      `)
+      yield* tx.run(`
         CREATE TABLE \`subagent_link\` (
           \`child_id\` text PRIMARY KEY,
           \`parent_id\` text NOT NULL,

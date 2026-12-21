@@ -22,7 +22,7 @@ import { Bus } from "./bus.js"
 import { Database } from "./database/database.js"
 import { JobList } from "./job/list.js"
 import { type Recovery, RecoverySchema } from "./job/recovery.js"
-import { JobTable, SubagentLinkTable } from "./job/sql.js"
+import { JobTable, SessionStopTable, SubagentLinkTable } from "./job/sql.js"
 import { SessionMessage } from "./session/message.js"
 import { SessionSchema } from "./session/schema.js"
 
@@ -123,6 +123,7 @@ type FinishResult = {
   generation?: Scope.Closeable
   listed?: Job.Info
   cancelled?: boolean
+  releaseStop?: Effect.Effect<void>
 }
 
 type BackgroundResult = {
@@ -212,6 +213,8 @@ export interface Interface {
   readonly backgroundAll: (input: BackgroundAllInput) => Effect.Effect<Info[]>
   /** With `quiet`, no completion notice follows and the job's outbox row is removed. */
   readonly cancel: (id: string, options?: { readonly quiet?: boolean }) => Effect.Effect<Info | undefined>
+  /** Record a quiet tree stop. Run the returned effect only after the tree is idle. */
+  readonly beginStop: (sessionID: SessionSchema.ID) => Effect.Effect<Effect.Effect<void>>
   /** With `quiet`, like a quiet `cancel` for each job: none of them sends a notice. */
   readonly cancelSession: (
     sessionID: SessionSchema.ID,
@@ -729,6 +732,15 @@ export const make = Effect.gen(function* () {
     return result.map((item) => item.info)
   })
 
+  const beginStop: Interface["beginStop"] = Effect.fn("Job.beginStop")(function* (sessionID) {
+    const id = SessionMessage.ID.create()
+    yield* db.run(sql`
+      INSERT INTO session_stop (id, session_id)
+      SELECT ${id}, id FROM session_v2 WHERE id = ${sessionID}
+    `).pipe(Effect.orDie)
+    return db.delete(SessionStopTable).where(eq(SessionStopTable.id, id)).run().pipe(Effect.orDie, Effect.asVoid)
+  })
+
   // "caller" saves a cancelled outbox row for its notice, "quiet" leaves no row and no entry because the caller
   // reports the cancel itself, and "teardown" (cancelSession) only stops the work.
   // Uninterruptible: once the entry says cancelled, the rest must run, or waiters hang and the work keeps going.
@@ -754,9 +766,21 @@ export const make = Effect.gen(function* () {
             ...(quiet ? { quiet: true as const } : {}),
           },
         }
+        const notificationID = job.info.notificationID
+        const recovery = job.recovery
+        // Once the outbox is gone, only this intent can distinguish a quiet stop
+        // from an ordinary interrupted execution on the next boot.
+        const releaseStop =
+          quiet && notificationID && recovery?.kind === "subagent"
+            ? yield* db
+                .transaction(() =>
+                  beginStop(recovery.childSessionID).pipe(Effect.tap(() => deleteBackgroundRow(notificationID))),
+                )
+                .pipe(Effect.orDie)
+            : undefined
+        if (quiet && notificationID && !releaseStop) yield* deleteBackgroundRow(notificationID)
         // Settling work owns its outbox row: the settlement commit writes or deletes it.
-        if (quiet && job.info.notificationID) yield* deleteBackgroundRow(job.info.notificationID)
-        else if (mode === "caller" && !job.settling) yield* persistBackground(next)
+        if (mode === "caller" && !job.settling) yield* persistBackground(next)
         return [
           {
             info: snapshot(next),
@@ -768,16 +792,18 @@ export const make = Effect.gen(function* () {
             held: job.held,
             listed: listed(next.info, job.recovery),
             cancelled: true,
+            releaseStop,
           },
           new Map(jobs).set(id, next),
         ]
       }),
     )
     // A failing hook must not keep the job from settling.
-    if (result.cancel) yield* Effect.ignoreCause(result.cancel)
+    const stopped = !result.cancel || Exit.isSuccess(yield* Effect.exit(result.cancel))
     if (result.info && result.done) yield* Deferred.succeed(result.done, result.info)
     if (result.done) yield* updated(result.listed)
     if (result.scope) yield* Scope.close(result.scope, Exit.void)
+    if (stopped && result.releaseStop) yield* result.releaseStop
     if (result.generation) yield* consume(id, result.generation)
     // Resolve acknowledgement only after closing the scope so active work is interrupted, not completed.
     if (result.acknowledged) yield* Deferred.succeed(result.acknowledged, undefined)
@@ -1152,6 +1178,7 @@ export const make = Effect.gen(function* () {
     backgroundAll,
     cancel,
     cancelSession,
+    beginStop,
     pendingBackground,
     runningBackground,
     unacknowledgedBackground,

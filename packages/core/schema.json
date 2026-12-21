@@ -1,8 +1,8 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "5d5a7e8f-7aec-4dde-9112-a4176f87c0b2",
-  "prevIds": ["84cdee43-fdf1-4e5d-a919-5e126244029f"],
+  "id": "b3804295-05ba-42b8-8572-f4ccf81455d6",
+  "prevIds": ["5d5a7e8f-7aec-4dde-9112-a4176f87c0b2"],
   "ddl": [
     {
       "name": "account_state",
@@ -58,6 +58,10 @@
     },
     {
       "name": "job",
+      "entityType": "tables"
+    },
+    {
+      "name": "session_stop",
       "entityType": "tables"
     },
     {
@@ -1309,6 +1313,26 @@
       "name": "time_updated",
       "entityType": "columns",
       "table": "job"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "id",
+      "entityType": "columns",
+      "table": "session_stop"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "session_id",
+      "entityType": "columns",
+      "table": "session_stop"
     },
     {
       "type": "text",
@@ -2976,6 +3000,17 @@
       "table": "event"
     },
     {
+      "columns": ["session_id"],
+      "tableTo": "session_v2",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "name": "fk_session_stop_session_id_session_v2_id_fk",
+      "entityType": "fks",
+      "table": "session_stop"
+    },
+    {
       "columns": ["child_id"],
       "tableTo": "session_v2",
       "columnsTo": ["id"],
@@ -3318,6 +3353,13 @@
       "nameExplicit": false,
       "name": "job_pk",
       "table": "job",
+      "entityType": "pks"
+    },
+    {
+      "columns": ["id"],
+      "nameExplicit": false,
+      "name": "session_stop_pk",
+      "table": "session_stop",
       "entityType": "pks"
     },
     {
