@@ -1907,7 +1907,7 @@ Earlier work
     ])
   })
 
-  test.each([Provider.ID.openai, Provider.ID.opencode])(
+  test.each([Provider.ID.openai, Provider.ID.opencode, Provider.ID.make("vipai")])(
     "maps %s persistent variant switches to disabled effort updates",
     (providerID) => {
       const highRef = Model.Ref.make({
