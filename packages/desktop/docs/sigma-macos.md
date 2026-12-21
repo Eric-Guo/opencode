@@ -51,3 +51,15 @@ On first launch, the issuer reads the bearer from the launch environment or an i
 Select **OpenCode → New conversation** and check that the employee model answers a short prompt. Choose **Exit without signing out**, reopen the app, and check the conversation and a follow-up reply. **End account session** stops the owned service and clears the saved credential. To switch employees, end the current account session before changing the login credential and reopening the app.
 
 Profile state is under `~/Library/Application Support/SigmaAgents Rune`. A locked window means admission failed. Check the login shell credential, network, Keychain access, and matching service version. Keep the profile and its service registration private.
+
+## Develop against an existing local service
+
+From `packages/desktop`, build and launch the OpenCode and 7777 sidebar against a running `eric_dev` service:
+
+```sh
+apps/desktop/scripts/dev.sh --sigma-dev
+```
+
+Rune reads the loopback URL and password from the registration at launch and uses them for its normal client connection. The dev build uses your service's existing sessions, agent configuration, and permissions. Click **7777** to open the most recent loaded 7777 conversation, or use its **New conversation** button to start a draft with 7777 selected. The server must advertise 7777 in the current location for a new conversation.
+
+The script installs `~/Applications/SigmaAgents Rune Dev.app` and gives it its own window and desktop preferences. Use the same command to relaunch it after the service restarts. The dev build leaves service startup and shutdown to the process that owns it.

@@ -412,7 +412,9 @@ fn contents(s: &App, p: &Pal, top: f32, peek_shown: bool, inputs: impl std::hash
         .children({
             #[cfg(feature = "sigma-step1")]
             { Some(crate::surfaces::sigma::rail(s, p)) }
-            #[cfg(not(feature = "sigma-step1"))]
+            #[cfg(all(target_os = "macos", feature = "sigma-dev", not(feature = "sigma-step1")))]
+            { crate::surfaces::sigma_dev::rail(p) }
+            #[cfg(not(any(feature = "sigma-step1", all(target_os = "macos", feature = "sigma-dev"))))]
             { None::<El> }
         })
         .children({

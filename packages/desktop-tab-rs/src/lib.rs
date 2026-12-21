@@ -37,6 +37,20 @@ pub const LOCKED: &str = "Locked · Sign in with a verified account";
 pub const SETTINGS: &str = "SigmaAgents settings";
 
 pub fn rail(p: &Pal, keep: bool, zh: bool, tabs: &[&str], bind: impl Fn(Intent, El) -> El) -> El {
+    rail_contents(p, Some(keep), zh, tabs, bind)
+}
+
+pub fn conversation_rail(p: &Pal, zh: bool, tabs: &[&str], bind: impl Fn(Intent, El) -> El) -> El {
+    rail_contents(p, None, zh, tabs, bind)
+}
+
+fn rail_contents(
+    p: &Pal,
+    managed_keep_running: Option<bool>,
+    zh: bool,
+    tabs: &[&str],
+    bind: impl Fn(Intent, El) -> El,
+) -> El {
     let name = |en: &'static str, cn: &'static str| if zh { cn } else { en };
     let entry = |key: &str, label: &str, action: Option<Intent>| {
         let item = row()
@@ -90,6 +104,9 @@ pub fn rail(p: &Pal, keep: bool, zh: bool, tabs: &[&str], bind: impl Fn(Intent, 
             ));
         }
     }
+    let Some(keep) = managed_keep_running else {
+        return rail;
+    };
     rail.child(entry(
         "sigma-desk",
         name(TITLE, "工作区笔记"),

@@ -524,9 +524,11 @@ impl session_view::TimelineHost for App {
     fn reply_link_help_version() -> Option<u64> {
         Some(crate::files::split::link_tip_version())
     }
-    #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+    #[cfg(all(target_os = "macos", any(feature = "sigma-dev", feature = "sigma-step1")))]
     fn code_preview(p: &palette::Pal, language: &str, source: &str) -> Option<rune::El> {
-        crate::surfaces::sigma::chart::render(p, language, source)
+        #[cfg(not(feature = "sigma-step1"))]
+        crate::surfaces::sigma_dev::server()?;
+        crate::surfaces::sigma_chart::render(p, language, source)
     }
     fn code_block_actions(p: &palette::Pal, language: Option<&str>, source: &str) -> Vec<rune::El> {
         plugin_host::code_block_actions(p, language, source)

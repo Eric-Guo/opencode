@@ -8,7 +8,7 @@ pub struct Status {
     pub messages: usize,
     pub cost: Option<f64>,
     pub busy: bool,
-    pub visits: u32,
+    pub visits: Option<u32>,
 }
 
 pub fn page(p: &Pal, live: Status, session: El, bind_focus: impl FnOnce(El) -> El) -> El {
@@ -23,10 +23,11 @@ pub fn page(p: &Pal, live: Status, session: El, bind_focus: impl FnOnce(El) -> E
         .hover(p.hover)
         .child(text("Focus composer").color(p.text));
     let status = if live.busy { "Working" } else { "Ready" };
-    let mut label = format!(
-        "{}  ·  {status}  ·  {} messages  ·  visit {}",
-        live.name, live.messages, live.visits
-    );
+    let mut label = format!("{}  ·  {status}  ·  {} messages", live.name, live.messages);
+    if let Some(visits) = live.visits {
+        use std::fmt::Write;
+        let _ = write!(label, "  ·  visit {visits}");
+    }
     if let Some(cost) = live.cost.filter(|cost| cost.is_finite() && *cost >= 0.0) {
         use std::fmt::Write;
         let _ = write!(label, "  ·  ${cost:.6}");

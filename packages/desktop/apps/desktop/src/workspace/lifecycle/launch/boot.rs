@@ -196,6 +196,10 @@ pub fn apply_app_icon() {
 /// Initial server target: `--server` if passed, otherwise `:4096` (plus `service.json` discovery
 /// immediately when `on_ready` won't run, such as `--live --snap`).
 pub fn initial_server() -> Server {
+    #[cfg(all(target_os = "macos", feature = "sigma-dev", not(feature = "sigma-step1")))]
+    if let Some(server) = crate::surfaces::sigma_dev::server() {
+        return server.clone();
+    }
     let explicit = crate::arg("--server");
     // This connection is also cloned by restore, prefetch and reconnect. Negotiating media
     // references can initialize a server location and count it as a project visit. A shared

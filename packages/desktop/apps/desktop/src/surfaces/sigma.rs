@@ -11,8 +11,6 @@ mod routes;
 #[cfg(target_os = "macos")]
 pub(crate) mod discovery;
 #[cfg(target_os = "macos")]
-pub(crate) mod chart;
-#[cfg(target_os = "macos")]
 pub(crate) mod recovery;
 #[cfg(target_os = "macos")]
 pub(crate) use recovery::{draft_in_scope, restore};
@@ -674,7 +672,7 @@ pub(crate) fn page(s: &App, p: &Pal, id: &str, render: impl FnOnce() -> El) -> E
         name: if is_bi { "Cybros BI" } else { "7777" },
         messages, cost: s.session(id).map(|row| row.cost),
         busy: s.session_executing(id),
-        visits,
+        visits: Some(visits),
     };
     opencode_agent_7777_rs::page(p, status, render(), |button| {
         button.on_press(move |s: &mut App, tx: &mut Tx| {
