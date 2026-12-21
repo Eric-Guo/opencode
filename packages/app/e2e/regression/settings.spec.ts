@@ -103,14 +103,14 @@ test("The settings shortcut opens settings as soon as the app loads", async ({ p
   await expect(page).toHaveURL("/settings")
 })
 
-test("Ctrl+Shift+, pops settings into its own window, which has no button for it", async ({ page }) => {
+test("the pop-out shortcut opens settings in its own window, which has no button for it", async ({ page }) => {
   await open(page)
   const settings = page.getByTestId("settings-screen")
   await expect(settings.getByRole("tab", { name: "Preferences", exact: true })).toBeVisible()
   await expect(page.locator('[data-action="settings-pop-out"]')).toHaveCount(0)
 
   const popup = page.waitForEvent("popup")
-  await page.keyboard.press("Control+Shift+,")
+  await page.keyboard.press("ControlOrMeta+Shift+,")
   const window = await popup
   await expect(window.getByTestId("settings-screen")).toBeVisible()
   await expect(page.getByTestId("settings-screen")).toHaveCount(0)
