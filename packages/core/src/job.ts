@@ -1,6 +1,6 @@
 export * as Job from "./job.js"
 
-import { asc, eq, or, sql } from "drizzle-orm"
+import { and, asc, eq, ne, or, sql } from "drizzle-orm"
 import {
   Array,
   Cause,
@@ -213,7 +213,10 @@ export interface Interface {
   /** With `quiet`, no completion notice follows and the job's outbox row is removed. */
   readonly cancel: (id: string, options?: { readonly quiet?: boolean }) => Effect.Effect<Info | undefined>
   /** With `quiet`, like a quiet `cancel` for each job: none of them sends a notice. */
-  readonly cancelSession: (sessionID: SessionSchema.ID, options?: { readonly quiet?: boolean }) => Effect.Effect<Info[]>
+  readonly cancelSession: (
+    sessionID: SessionSchema.ID,
+    options?: { readonly quiet?: boolean; readonly preserve?: SessionMessage.ID },
+  ) => Effect.Effect<Info[]>
   readonly pendingBackground: Effect.Effect<readonly Background[]>
   readonly runningBackground: Effect.Effect<readonly Recovery[]>
   /** Backgrounded jobs whose completion notification has not been acknowledged yet. */
@@ -817,9 +820,15 @@ export const make = Effect.gen(function* () {
       .filter((job) => job.info.status === "running" && matchesSession(job, sessionID))
       .map((job) => job.info.id)
     const cancelled = yield* Effect.forEach(ids, (id) => cancelInternal(id, options?.quiet ? "quiet" : "teardown"))
+    // Stopping a held child's tree must not delete the parent's pending cancellation report.
     yield* db
       .delete(JobTable)
-      .where(or(eq(JobTable.session_id, sessionID), eq(JobTable.child_session_id, sessionID)))
+      .where(
+        and(
+          or(eq(JobTable.session_id, sessionID), eq(JobTable.child_session_id, sessionID)),
+          options?.preserve ? ne(JobTable.notification_id, options.preserve) : undefined,
+        ),
+      )
       .run()
       .pipe(Effect.orDie)
     yield* SynchronizedRef.update(state.jobs, (jobs) => {
