@@ -101,7 +101,7 @@ enum Event<'a> {
 enum Effect {
     Verify(String, Weak<Slot>),
     Accept(Box<(routes::Verified, Value)>),
-    Scan(Weak<overflow::Filter>, std::sync::mpsc::SyncSender<String>),
+    Scan(overflow::Scan),
     Joined,
     None,
 }
@@ -322,7 +322,7 @@ impl Queue {
                 if matches!(self.recovered, Read::Idle) {
                     match self.overflow.step(overflow::Event::Poll) {
                         overflow::Effect::Found(id) => return self.step(Event::Recover(&id)),
-                        overflow::Effect::Scan(filter, send) => return Effect::Scan(filter, send),
+                        overflow::Effect::Scan(scan) => return Effect::Scan(scan),
                         overflow::Effect::None => (),
                     }
                 }
@@ -417,17 +417,17 @@ pub(super) fn deleted(s: &App, id: &str) {
 fn retry<T>(
     delays: impl IntoIterator<Item = u64>,
     mut attempt: impl FnMut() -> Result<Option<T>, ()>,
-) -> Option<T> {
+) -> Result<Option<T>, ()> {
     for delay in delays {
         std::thread::sleep(Duration::from_millis(delay));
         if !boundary::live() {
-            break;
+            return Ok(None);
         }
         if let Ok(result) = attempt() {
-            return result;
+            return Ok(result);
         }
     }
-    None
+    Err(())
 }
 
 fn verify(s: &App, id: String, pending: Weak<Slot>) {
@@ -439,12 +439,12 @@ fn verify(s: &App, id: String, pending: Weak<Slot>) {
         let result = match attempt {
             Attempt::Shared(_) if !boundary::live() => Ok(None),
             Attempt::Shared(_) => routes::discover(&id),
-            Attempt::Dedicated => Ok(retry(DELAYS, || {
+            Attempt::Dedicated => retry(DELAYS, || {
                 if pending.strong_count() == 0 {
                     return Ok(None);
                 }
                 routes::discover(&id)
-            })),
+            }),
         };
         if let Some(slot) = pending.upgrade()
             && slot.reply.set(result).is_ok()
@@ -482,8 +482,8 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
                 changed = true;
             }
             Effect::Verify(id, slot) => verify(s, id, slot),
-            Effect::Scan(filter, send) => {
-                std::thread::spawn(move || overflow::scan(filter, send));
+            Effect::Scan(scan) => {
+                std::thread::spawn(move || scan.run());
             }
             Effect::Joined => (),
             Effect::None => break,
