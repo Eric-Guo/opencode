@@ -16,6 +16,7 @@ import { Database } from "../src/database/database.js"
 import { EventTable } from "../src/event/sql.js"
 import { Image } from "../src/image.js"
 import { Instance } from "../src/instance/service.js"
+import { Job } from "../src/job.js"
 import { Location } from "../src/location.js"
 import { Mcp } from "../src/mcp/index.js"
 import { Plugin } from "../src/plugin.js"
@@ -48,6 +49,7 @@ const it = testEffect(
     LayerNode.group([
       Database.node,
       Bus.node,
+      Job.node,
       SessionProjector.node,
       SessionStore.node,
       SessionInbox.node,
@@ -176,6 +178,7 @@ const setup = Effect.fnUntraced(function* (options?: {
       | FSUtil.Service
       | SessionStore.Service
       | Instance.Service
+      | Job.Service
       | SessionExecution.Service
       | SessionInbox.Service
       | CodeModeRepl.Service
@@ -188,6 +191,26 @@ const setup = Effect.fnUntraced(function* (options?: {
 })
 
 describe("Session-owned handles", () => {
+  it.live("rejects child prompts until an unfinished quiet stop clears", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup()
+      const jobs = yield* Job.Service
+      yield* fixture.db
+        .update(SessionTable)
+        .set({ parent_id: otherID })
+        .where(eq(SessionTable.id, sessionID))
+        .run()
+        .pipe(Effect.orDie)
+      const child = fixture.sessions.forSession(sessionID)
+      const release = yield* jobs.beginStop(sessionID)
+      expect(yield* child.prompt({ text: "early" }).pipe(Effect.flip)).toMatchObject({ _tag: "Session.ClosedError" })
+      expect(yield* child.inbox()).toEqual([])
+      yield* release
+      yield* child.prompt({ text: "next", resume: false })
+      expect(yield* child.inbox()).toHaveLength(1)
+    }),
+  )
+
   it.live("owns state changes and message reads without caller services or Location acquisition", () =>
     Effect.gen(function* () {
       const fixture = yield* setup()
