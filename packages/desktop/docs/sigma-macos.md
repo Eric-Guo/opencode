@@ -50,6 +50,8 @@ On first launch, the issuer reads the bearer from the launch environment or an i
 
 Select **OpenCode → New conversation** and check that the employee model answers a short prompt. Choose **Exit without signing out**, reopen the app, and check the conversation and a follow-up reply. **End account session** stops the owned service and clears the saved credential. To switch employees, end the current account session before changing the login credential and reopening the app.
 
+After a denied renewal or an expired grant, relaunch with a valid credential for the same employee. Rune verifies the credential and retires the previous managed provider before starting a fresh one. An unverified or externally owned service is never stopped.
+
 Profile state is under `~/Library/Application Support/SigmaAgents Rune`. A locked window means admission failed. Check the login shell credential, network, Keychain access, and matching service version. Keep the profile and its service registration private.
 
 ## Develop against an existing local service

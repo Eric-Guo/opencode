@@ -138,8 +138,11 @@ fn same(file: &Path, stamp: &Stamp) -> bool {
     read(file).is_ok_and(|(i, hash)| i.pid == stamp.pid && hash == stamp.registration)
         && mac::born(stamp.pid) == Some(stamp.created)
 }
+pub(crate) fn ending() -> bool {
+    ENDING.load(Ordering::Acquire)
+}
 pub(crate) fn bound() -> bool {
-    ENDING.load(Ordering::Acquire) || ACTIVE.get().is_some_and(|b| same(&b.file, &b.stamp))
+    !ending() && ACTIVE.get().is_some_and(|b| same(&b.file, &b.stamp))
 }
 fn port(origin: &str) -> Check<u16> {
     let addr = origin
@@ -468,18 +471,27 @@ pub(crate) fn connect(g: &Grant) -> Check<()> {
         }
     }
 }
-fn stop(b: &Bound, policy: Policy) -> Check<()> {
+fn stop(b: &Bound, policy: Policy, grant: &Grant) -> Check<()> {
     let _lock = lock(&b.root)?;
+    let authorized = || {
+        crate::surfaces::sigma::boundary::matches(grant)
+            && match policy {
+                Policy::Clear => grant.owns_profile(),
+                Policy::Handoff => grant.current(),
+            }
+    };
     let file = &b.file;
-    let (info, _) = read(file)?;
+    let (info, hash) = read(file)?;
+    if hash != b.stamp.registration || !authorized() {
+        return Err(OWNER);
+    }
     let db = b.root.join("data/opencode").join(DB);
     let port = port(&b.origin)?;
-    let grant = account::current().ok_or(BIND)?;
     if matches!(policy, Policy::Handoff) {
         stage::prepare(grant, &b.root, file)?;
     }
     let verify = || -> Check<()> {
-        if !grant.current()
+        if !authorized()
             || !owns(&b.root, &b.stamp)
             || !same(file, &b.stamp)
             || info.url != b.origin
@@ -523,7 +535,7 @@ fn stop(b: &Bound, policy: Policy) -> Check<()> {
         }
     }
     verify()?;
-    if !grant.current()
+    if !authorized()
         || !owns(&b.root, &b.stamp)
         || !same(file, &b.stamp)
         || !process::terminate_graceful(info.pid)
@@ -539,7 +551,7 @@ fn stop(b: &Bound, policy: Policy) -> Check<()> {
     }
     mac::vacant(&db, port)?;
     if file.try_exists().map_err(|_| OWNER)? {
-        if !grant.current()
+        if !authorized()
             || read(file)?.1 != b.stamp.registration
             || !owns(&b.root, &b.stamp)
             || process::is_alive(info.pid)
@@ -548,7 +560,7 @@ fn stop(b: &Bound, policy: Policy) -> Check<()> {
         }
         fs::remove_file(file).map_err(|_| OWNER)?;
     }
-    if !grant.current()
+    if !authorized()
         || !owns(&b.root, &b.stamp)
         || process::is_alive(info.pid)
         || file.try_exists().map_err(|_| OWNER)?
@@ -560,7 +572,7 @@ fn stop(b: &Bound, policy: Policy) -> Check<()> {
     if file.try_exists().map_err(|_| OWNER)?
         || lease(&b.root).try_exists().map_err(|_| OWNER)?
         || process::is_alive(info.pid)
-        || !grant.current()
+        || !authorized()
     {
         return Err(OWNER);
     }
@@ -624,7 +636,7 @@ pub(crate) fn quit(exit: Exit) -> Outcome {
         trace(&b.root, "preserved-external");
         return Outcome::Preserved;
     }
-    if stop(b, policy).is_err() {
+    if account::retiring().is_none_or(|g| stop(b, policy, g).is_err()) {
         trace(&b.root, "stop-refused");
         return Outcome::Refused;
     }
@@ -634,8 +646,8 @@ pub(crate) fn quit(exit: Exit) -> Outcome {
 /// Authenticated metadata only. This must not re-enter the client's routing policy.
 pub(crate) fn history(path: &str) -> Option<Value> {
     let b = ACTIVE.get()?;
-    let (info, _) = read(&b.file).ok()?;
-    if info.url != b.origin || !same(&b.file, &b.stamp) || !crate::surfaces::sigma::boundary::permitted() {
+    let (info, hash) = read(&b.file).ok()?;
+    if hash != b.stamp.registration || info.url != b.origin || !same(&b.file, &b.stamp) || !crate::surfaces::sigma::boundary::permitted() {
         return None;
     }
     let reply = get(&info, path).ok()?;
@@ -645,10 +657,10 @@ pub(crate) fn history(path: &str) -> Option<Value> {
 /// Re-resolve the selected agent before any delayed mutation, including inbox replay.
 pub(crate) fn verify_target(id: &str, agent: &str, directory: &Path) -> bool {
     let Some(b) = ACTIVE.get() else { return false };
-    let Ok((info, _)) = read(&b.file) else {
+    let Ok((info, hash)) = read(&b.file) else {
         return false;
     };
-    if !same(&b.file, &b.stamp) || info.url != b.origin || !identity::authorized(agent) || !crate::surfaces::sigma::boundary::live() {
+    if hash != b.stamp.registration || !same(&b.file, &b.stamp) || info.url != b.origin || !identity::authorized(agent) || !crate::surfaces::sigma::boundary::live() {
         return false;
     }
     let Ok(reply) = get(&info, &format!("/api/session/{id}")) else {
@@ -659,6 +671,7 @@ pub(crate) fn verify_target(id: &str, agent: &str, directory: &Path) -> bool {
         && row["agent"] == agent
         && row["location"]["directory"].as_str() == directory.to_str()
         && same(&b.file, &b.stamp)
+        && crate::surfaces::sigma::boundary::live()
 }
 
 pub(crate) fn managed() -> bool {
@@ -701,5 +714,6 @@ pub(crate) fn retire(g: &Grant) -> Check<()> {
             owned: true,
         },
         Policy::Clear,
+        g,
     )
 }

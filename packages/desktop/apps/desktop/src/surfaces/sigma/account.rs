@@ -27,17 +27,19 @@ static ACTIVE: OnceLock<Grant> = OnceLock::new();
 
 impl Grant {
     pub(crate) fn current(&self) -> bool {
+        SystemTime::now().duration_since(UNIX_EPOCH)
+            .is_ok_and(|now| self.expires > now.as_secs()) && self.owns_profile()
+    }
+
+    // Expiry withdraws all access. The same issuer can still shut down its
+    // exact election until the active record or either profile owner changes.
+    pub(crate) fn owns_profile(&self) -> bool {
         let Some(parent) = self.scope.parent() else {
             return false;
         };
-        let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) else {
-            return false;
-        };
-        if self.expires <= now.as_secs()
-            || ["r/rune/owner", "e/owner"].iter().any(|name| {
-                fs::read_to_string(self.scope.join(name)).as_ref().ok() != Some(&self.subject)
-            })
-        {
+        if ["r/rune/owner", "e/owner"].iter().any(|name| {
+            fs::read_to_string(self.scope.join(name)).as_ref().ok() != Some(&self.subject)
+        }) {
             return false;
         }
         fs::read(parent.join("active.json"))
@@ -175,11 +177,22 @@ fn admit() -> Result<Grant, &'static str> {
             return Err(locked);
         }
         let tabs = super::routes::policy()?;
+        let pinned = crate::flag("--sigma-managed") && super::boundary::matches(&grant);
         sigma::identity::start(&grant)?;
-        super::boundary::claim(&grant).ok_or(opencode_desktop_tab_rs::LOCKED)?;
-        sigma::connect(&grant)?;
-        super::routes::initialize(&grant, tabs)?;
-        sigma::identity::commit(&grant)?;
+        super::boundary::claim(&grant).ok_or(locked)?;
+        // The managed provider reads its credential only at launch. Never give
+        // a reauthenticated window an old provider, even for the same subject.
+        if pinned && sigma::identity::replacing() {
+            sigma::retire(&grant)?;
+        }
+        sigma::connect(&grant)
+            .and_then(|()| super::routes::initialize(&grant, tabs))
+            .and_then(|()| sigma::identity::commit(&grant))
+            .inspect_err(|_| {
+                if crate::flag("--sigma-managed") && grant.scope.join("renewal.pending").exists() {
+                    let _ = sigma::retire(&grant);
+                }
+            })?;
         if !super::boundary::install() {
             return Err(opencode_desktop_tab_rs::LOCKED);
         }
@@ -192,6 +205,11 @@ fn admit() -> Result<Grant, &'static str> {
 #[cfg(target_os = "macos")]
 pub(crate) fn current() -> Option<&'static Grant> {
     ACTIVE.get().filter(|g| g.current())
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn retiring() -> Option<&'static Grant> {
+    ACTIVE.get().filter(|g| g.owns_profile() && super::boundary::matches(g))
 }
 
 // An independent deadline fences dispatch even if Security.framework stops responding.
@@ -257,7 +275,9 @@ pub(crate) fn enter() -> bool {
                     _ => break,
                 }
             }
-            #[cfg(target_os = "macos")]
+            if sigma::ending() {
+                return;
+            }
             if !sigma::bound() {
                 break;
             }

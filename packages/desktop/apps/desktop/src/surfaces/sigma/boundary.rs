@@ -175,17 +175,26 @@ pub(crate) fn withdraw() {
     }
 }
 
+// A window quit may race the monitor. Wait for the same verified retirement
+// before either path exits, leaving externally owned services alone.
+fn stop_withdrawn() {
+    static STOP: OnceLock<()> = OnceLock::new();
+    STOP.get_or_init(|| {
+        if sigma::managed() {
+            let _ = sigma::quit(sigma::Exit::End);
+        }
+    });
+}
+
 pub(super) fn revoke() {
-    if move_from_live(State::Revoked)
-        || STATE
-            .compare_exchange(
-                State::Withdrawn as u8,
-                State::Revoked as u8,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            )
-            .is_ok()
-    {
+    withdraw();
+    if STATE.compare_exchange(
+        State::Withdrawn as u8,
+        State::Revoked as u8,
+        Ordering::AcqRel,
+        Ordering::Acquire,
+    ).is_ok() {
+        stop_withdrawn();
         if let Some(h) = WINDOWS.lock().unwrap().first().cloned() {
             h.quit();
         }
@@ -218,6 +227,7 @@ pub(crate) fn before_service_quit() {
     match STATE.load(Ordering::Acquire) {
         a if a == State::Ending as u8 => account::end(),
         a if a == State::Withdrawn as u8 || a == State::Revoked as u8 => {
+            stop_withdrawn();
             crate::storage::flush(opencode_storage::FlushReason::SessionEnd, true);
             std::process::exit(43)
         }

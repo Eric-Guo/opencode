@@ -145,8 +145,7 @@ fn verify(g: &Grant, token: &Wiped) -> Check<Vec<String>> {
     match serde_json::from_slice(&out.stdout).map_err(|_| NETWORK)? {
         Reply::Verified { subject, hidden } if subject == g.subject => Ok(hidden),
         Reply::Unavailable => Err(NETWORK),
-        Reply::Rejected | Reply::Denied => Err(DENIED),
-        _ => Err(BIND),
+        Reply::Rejected | Reply::Denied | Reply::Verified { .. } => Err(DENIED),
     }
 }
 
@@ -168,26 +167,36 @@ pub(crate) fn start(g: &Grant) -> Check<()> {
                 return Err(BIND);
             }
             let barrier = g.scope.join("renewal.pending");
-            let prior = if barrier.try_exists().map_err(|_| KEYCHAIN)? {
-                if !crate::flag("--sigma-reauth") || input.0.is_empty() {
-                    return Err(DENIED);
+            let pending = barrier.try_exists().map_err(|_| KEYCHAIN)?;
+            let retire_denied = || {
+                if crate::flag("--sigma-managed") && boundary::matches(g) {
+                    let _ = super::retire(g);
+                }
+            };
+            let prior = if crate::flag("--sigma-reauth") && !input.0.is_empty() {
+                // Never reuse the old provider key after an expired or denied grant.
+                // Commit clears this only after independent verification and election.
+                if !pending {
+                    arm(&barrier)?;
                 }
                 None
+            } else if pending {
+                retire_denied();
+                return Err(DENIED);
             } else {
                 saved(&key)?
             };
-            let token = match &prior {
-                Some(v) if v.0 == "revoked" && crate::flag("--sigma-reauth") => &input,
-                Some(v) => v,
-                None => &input,
-            };
+            let token = prior.as_ref().unwrap_or(&input);
             let hidden = verify(g, token).inspect_err(|e| {
                 if *e == DENIED && g.current() {
-                    let _ = arm(&barrier);
+                    if !pending {
+                        let _ = arm(&barrier);
+                    }
+                    retire_denied();
                     let _ = reject(&key);
                 }
             })?;
-            if std::ptr::eq(token, &input) {
+            if prior.is_none() {
                 *PENDING.lock().map_err(|_| BIND)? = Some(input);
             }
             Source::Thape {
@@ -199,6 +208,10 @@ pub(crate) fn start(g: &Grant) -> Check<()> {
         _ => return Err(BIND),
     };
     SOURCE.set(source).map_err(|_| BIND)
+}
+
+pub(crate) fn replacing() -> bool {
+    PENDING.lock().is_ok_and(|token| token.is_some())
 }
 
 pub(super) fn fixture() -> bool {

@@ -1,4 +1,5 @@
 """Issue the dev profile grant consumed by Rune's sigma::account::enter."""
+import fcntl
 import hashlib
 import json
 import os
@@ -100,6 +101,15 @@ def create_grant(subject, version):
 
 def admit(env):
     ROOT.mkdir(parents=True, exist_ok=True)
+    # Coordinate with Rune's renewal worker. A pending renewal only implies
+    # reauthentication once the worker has released the issuer lock.
+    fd = os.open(ROOT / "issuer.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "r+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return issue(env)
+
+
+def issue(env):
     pins = json.loads((RESOURCES / "service.json").read_text())
     if (ROOT / "service.binding").exists():
         grant = json.loads(ACTIVE.read_text())
@@ -108,12 +118,22 @@ def admit(env):
             raise ValueError("Invalid account scope")
         if grant["version"] != pins["VERSION"]:
             raise ValueError("End the previous account session before upgrading")
-        if grant["expires"] > time.time():
+        barrier = scope / "renewal.pending"
+        if grant["expires"] > time.time() and not barrier.exists():
             # Rune verifies the saved Keychain item again before reusing the service.
             return grant, b""
         subject, token = verify(env, pins)
         if subject != grant["subject"]:
             raise ValueError("End the previous account session before switching")
+        # If launch fails after publishing the new expiry, the next launch
+        # must still reauthenticate instead of reading the old Keychain item.
+        if not barrier.exists():
+            barrier.touch(mode=0o600, exist_ok=False)
+            fd = os.open(scope, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
     else:
         subject, token = verify(env, pins)
         grant = create_grant(subject, pins["VERSION"])
@@ -136,6 +156,8 @@ def launch():
         # Without an issuer frame the real app displays its locked surface.
         os.execve(app, [app, *args], env)
 
+    if token:
+        args.append("--sigma-reauth")
     scope = Path(grant["scope"])
     ui = scope / "r"
     env.update(
