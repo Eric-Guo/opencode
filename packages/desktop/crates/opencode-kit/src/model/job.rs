@@ -501,6 +501,20 @@ impl JobTracker {
         self.working_version
     }
 
+    /// Drop both the visible row and buffered updates that could restore it
+    /// when a list already in flight lands after session deletion.
+    pub fn forget_session(&mut self, id: &str) -> bool {
+        let keep = |job: &JobInfo| job.session_id != id && job.owner() != id;
+        if let JobLoadPhase::Loading { updates, .. } = &mut self.phase {
+            updates.retain(|_, job| keep(job));
+        }
+        let before = self.running.len();
+        self.running.retain(|_, job| keep(job));
+        if self.running.len() == before { return false; }
+        self.working_version = self.working_version.wrapping_add(1);
+        true
+    }
+
     fn clear_running(&mut self) {
         if self.running.values().any(|j| j.working_key().is_some()) {
             self.working_version = self.working_version.wrapping_add(1);

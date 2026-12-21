@@ -541,7 +541,7 @@ pub(super) fn family(id: &str) -> Option<&'static str> {
     }
 }
 
-pub(super) fn job_event(row: &Value) -> bool {
+pub(crate) fn job_event(row: &Value) -> bool {
     ROUTES.get().is_some_and(|b| jobs::visible(b, row))
 }
 

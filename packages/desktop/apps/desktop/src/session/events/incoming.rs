@@ -58,7 +58,7 @@ fn react_heard(s: &mut App, h: &crate::events::Heard, motion_wanted: bool, need_
     changed |= match h {
         crate::events::Heard::Event(e) => {
             #[cfg(all(feature="sigma-step1",target_os="macos"))]
-            crate::surfaces::sigma::delivered(&e.ty,&e.data);
+            crate::surfaces::sigma::delivered(s, &e.ty, &e.data);
             if motion_wanted { s.diag.motion_events.note(&e.ty); }
             let deleted = (e.ty == "session.deleted")
                 .then(|| e.data["sessionID"].as_str().filter(|sid| !sid.is_empty()))
@@ -274,6 +274,12 @@ fn settled(s: &mut App, ticket: Ticket, result: Result<Option<SessionInfo>, open
 
 /// One reply to this window's own reads and writes.
 pub(crate) fn reply(s: &mut App, m: Incoming, tx: &mut Tx) -> bool {
+    #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
+    let m = {
+        let mut m = m;
+        if !crate::surfaces::sigma::replies::filter(&mut m) { return false; }
+        m
+    };
     let link_changed = !matches!(m, Incoming::Status(_) | Incoming::Failed(_) | Incoming::Inbox { result: Err(_), .. } | Incoming::ProjectOpenFailed { .. } | Incoming::WorktreesFailed { .. } | Incoming::ActiveFailed(_) | Incoming::StreamDown(_) | Incoming::Unanswered(_) | Incoming::SendFailed { .. })
         && !matches!(&m, Incoming::DefaultDirectory(_, d) if d.is_empty())
         && reconnect::heard(s);
@@ -569,7 +575,7 @@ pub(crate) fn reply(s: &mut App, m: Incoming, tx: &mut Tx) -> bool {
         Incoming::Event { ty, data } => {
             if crate::motion_log::wanted() { s.diag.motion_events.note(&ty); }
             #[cfg(all(feature="sigma-step1",target_os="macos"))]
-            crate::surfaces::sigma::delivered(&ty,&data);
+            crate::surfaces::sigma::delivered(s, &ty, &data);
             return s.live_event(ty, data, tx);
         }
         m @ (Incoming::Delta(_)

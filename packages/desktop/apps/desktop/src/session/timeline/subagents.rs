@@ -294,6 +294,8 @@ pub mod jobs {
     }
 
     pub fn event(s: &mut App, ty: &str, data: &Value) -> bool {
+        #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+        if ty == "experimental.job.updated" && !crate::surfaces::sigma::job_event(&data["info"]) { return false; }
         #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
         { (split::eager_module().jobs_event)(s, ty, data) }
         #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
@@ -457,6 +459,8 @@ impl SubagentsHost for App {
             if let Source::Live { server, .. } = &*self.source {
                 let srv = server.clone();
                 let reply = opencode_kit::async_task::block_on_fast(execute_request(&srv, request));
+                #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+                let reply = crate::surfaces::sigma::replies::jobs(reply);
                 apply_reply(self, reply);
             }
             return;
@@ -474,7 +478,11 @@ impl SubagentsHost for App {
             let reply = execute_request(&srv, request).await;
             #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
             if let Some(wake) = stop { wake(); }
-            Box::new(move |s: &mut App, _tx: &mut Tx| apply_reply(s, reply)) as Apply
+            Box::new(move |s: &mut App, _tx: &mut Tx| {
+                #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+                let reply = crate::surfaces::sigma::replies::jobs(reply);
+                apply_reply(s, reply);
+            }) as Apply
         });
     }
     #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
@@ -550,9 +558,10 @@ impl App {
                 && self.checkout.active_untracked().is_sidecar()
                 && self.session_untracked(&job.session_id).is_some_and(|i| matches!(i.agent.as_str(), "7777" | "cybros-bi"))
         }
-        // Managed Job lists and SSE already require a verified 7777 or Cybros BI owner.
-        #[cfg(not(all(target_os = "macos", feature = "sigma-dev", not(feature = "sigma-step1"))))]
-        { cfg!(all(target_os = "macos", feature = "sigma-step1")) }
+        #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+        { crate::surfaces::sigma::replies::current(job) }
+        #[cfg(not(all(target_os = "macos", any(feature = "sigma-step1", feature = "sigma-dev"))))]
+        { false }
     }
 
     pub(crate) fn working_jobs_on(&self, server: &ServerKey) -> impl Iterator<Item = &JobInfo> {

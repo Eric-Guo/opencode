@@ -617,6 +617,8 @@ impl crate::App {
     pub(crate) fn show_page(&mut self, page: &Page, tx: &mut rune::Tx) { self.show_page_with(page, None, false, tx); }
 
     fn show_page_with(&mut self, page: &Page, owned: Option<OwnedMessages>, from_cache: bool, tx: &mut rune::Tx) {
+        #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
+        if !crate::surfaces::sigma::known(&page.key.id) { return; }
         self.tail_page(&page.key.id);
         let shown = Instant::now();
         self.merge_page(page, owned, from_cache, tx);

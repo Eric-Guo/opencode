@@ -9,6 +9,10 @@ pub(crate) mod preferences;
 #[cfg(target_os = "macos")]
 mod routes;
 #[cfg(target_os = "macos")]
+pub(crate) mod replies;
+#[cfg(target_os = "macos")]
+pub(crate) use routes::job_event;
+#[cfg(target_os = "macos")]
 pub(crate) mod discovery;
 #[cfg(target_os = "macos")]
 mod navigation;
@@ -689,7 +693,8 @@ pub(crate) fn event_allowed(s: &mut App, m: &opencode_kit::client::Incoming) -> 
                 // Fence pending proofs even when the target hasn't been adopted yet.
                 let bound = known(id);
                 routes::remove(id);
-                return bound || s.session(id).is_some() || s.transcripts.contains_key(id) || s.queue.starts.has(id);
+                return bound || s.session(id).is_some() || s.transcripts.contains_key(id)
+                    || s.queue.starts.has(id) || s.running_jobs_untracked().any(|j| j.session_id == id || j.owner() == id);
             }
             if ty == "experimental.job.updated" {
                 let job = &data["info"];
@@ -725,7 +730,10 @@ pub(crate) fn known(id: &str) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn delivered(ty: &str, _data: &serde_json::Value) {
+pub(crate) fn delivered(s: &mut App, ty: &str, data: &serde_json::Value) {
+    if ty == "session.deleted" && let Some(id) = data["sessionID"].as_str() {
+        replies::forget(s, id);
+    }
     if matches!(
         ty,
         "config.updated"

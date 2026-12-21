@@ -353,6 +353,17 @@ impl crate::App {
                     started = Some(Instant::now());
                 }
                 seen += 1;
+                #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
+                {
+                    let key = match &outcome {
+                        DeliveredOutcome::Ready { key, .. } | DeliveredOutcome::Err((key, ..)) => key,
+                        DeliveredOutcome::Direct(owned) => &owned.page.key,
+                    };
+                    if !crate::surfaces::sigma::known(&key.id) {
+                        self.pages.forget(&key.id);
+                        continue;
+                    }
+                }
                 if epoch != current_epoch {
                     changed |= self.discard_obsolete_delivered(outcome, tx);
                     continue;
