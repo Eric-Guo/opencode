@@ -1,9 +1,10 @@
 //! An external link can precede session metadata, the page pool or a saved
 //! draft. A later selection, including a round trip to the same route, wins.
-use super::discovery::Open;
+use super::discovery::{Open, Target};
 use super::{WINDOW, boundary, discovery, recovery, routes};
 use crate::App;
 use rune::{Tracked, Tx};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 #[derive(PartialEq, Eq)]
@@ -31,8 +32,7 @@ pub(super) enum Navigation {
 }
 
 pub(super) struct Request {
-    id: String,
-    parent: Option<String>,
+    target: Rc<Target>,
     origin: Origin,
     expires: Instant,
     stage: Open,
@@ -50,7 +50,7 @@ enum Event<'a> {
 enum Effect {
     None,
     Wake,
-    Check(String, Option<String>, Open),
+    Check(Rc<Target>, Open),
     Navigate(String),
     Unavailable,
 }
@@ -64,7 +64,7 @@ impl Navigation {
             }
             Event::Cancel => *self = Self::Idle,
             Event::Close(id) => {
-                if matches!(self, Self::Pending(req) if req.id == id || req.parent.as_deref() == Some(id))
+                if matches!(self, Self::Pending(req) if req.target.id == id || req.target.parent.as_deref() == Some(id))
                 {
                     *self = Self::Idle;
                 }
@@ -76,13 +76,13 @@ impl Navigation {
                     if req.origin.peer == 0 {
                         req.origin.peer = origin.peer;
                     }
-                    if req.origin != origin {
+                    if req.origin != origin || req.target.deleted() {
                         *self = Self::Idle;
                     } else if now >= req.expires {
                         *self = Self::Idle;
                         return Effect::Unavailable;
                     } else {
-                        return Effect::Check(req.id.clone(), req.parent.clone(), req.stage);
+                        return Effect::Check(req.target.clone(), req.stage);
                     }
                 }
             }
@@ -94,7 +94,7 @@ impl Navigation {
             }
             Event::Ready => {
                 if let Self::Pending(req) = std::mem::take(self) {
-                    return Effect::Navigate(req.id);
+                    return Effect::Navigate(req.target.id.clone());
                 }
             }
         }
@@ -130,9 +130,11 @@ fn begin(s: &mut App, id: String, parent: Option<String>, tx: &mut Tx) {
     if !boundary::live() || !discovery::valid(&id) || s.composer.is_composing() {
         return;
     }
+    let parent = parent.or_else(|| routes::parent(&id));
+    let target = Target::new(id, parent);
+    discovery::watch(s, &target);
     let req = Request {
-        id,
-        parent,
+        target,
         origin: Origin::of(s),
         // A child proof needs three independent two-second reads; transient
         // failures can exhaust the old six-second window on the first attempt.
@@ -168,15 +170,15 @@ pub(super) fn poll_open(s: &mut App, tx: &mut Tx) -> bool {
         Event::Poll(Origin::of(s), Instant::now())
     };
     let mut effect = s.kernel.slots.get_mut(&WINDOW).pending.step(event);
-    if let Effect::Check(id, parent, mut stage) = effect {
-        let event = if let Some(parent) = parent
-            && super::known(&id)
-            && (routes::parent(&id).as_deref() != Some(parent.as_str())
-                || s.session(&id)
+    if let Effect::Check(target, mut stage) = effect {
+        let event = if let Some(parent) = &target.parent
+            && super::known(&target.id)
+            && (routes::parent(&target.id).as_deref() != Some(parent.as_str())
+                || s.session(&target.id)
                     .is_some_and(|row| row.parent.as_deref() != Some(parent.as_str())))
         {
             Event::Cancel
-        } else if stage.ready(s, &id) {
+        } else if stage.ready(s, &target) {
             Event::Ready
         } else {
             Event::Waiting(stage)

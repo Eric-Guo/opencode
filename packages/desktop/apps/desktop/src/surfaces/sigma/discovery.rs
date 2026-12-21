@@ -8,7 +8,9 @@ use crate::App;
 use opencode_kit::client::Incoming;
 use rune::Tx;
 use serde_json::Value;
+use std::cell::Cell;
 use std::collections::VecDeque;
+use std::rc::Rc;
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
@@ -29,12 +31,42 @@ enum Read {
 
 enum Revision {
     Current,
+    Promoted,
     Updated,
+}
+
+// Only the window owns the lifetime of a delayed open. Peers retain weak
+// references to invalidate every waiting window on a shared deletion.
+pub(super) struct Target {
+    pub(super) id: String,
+    pub(super) parent: Option<String>,
+    state: Cell<TargetState>,
+}
+
+#[derive(Clone, Copy)]
+enum TargetState {
+    Live,
+    Deleted,
+}
+
+impl Target {
+    pub(super) fn new(id: String, parent: Option<String>) -> Rc<Self> {
+        Rc::new(Self {
+            id,
+            parent,
+            state: Cell::new(TargetState::Live),
+        })
+    }
+
+    pub(super) fn deleted(&self) -> bool {
+        matches!(self.state.get(), TargetState::Deleted)
+    }
 }
 
 #[derive(Default)]
 pub(crate) struct Queue {
-    foreground: Read,
+    targets: Vec<std::rc::Weak<Target>>,
+    foreground: Vec<Read>,
     events: [Read; 2],
     recovered: Read,
     waiting: VecDeque<String>,
@@ -45,6 +77,7 @@ enum Event<'a> {
     Notice(&'a str),
     Recover(&'a str),
     Delete(&'a str),
+    Watch(&'a Rc<Target>),
     Open(&'a str),
     Poll,
 }
@@ -77,7 +110,8 @@ impl Queue {
     }
 
     fn reads(&mut self) -> impl Iterator<Item = &mut Read> {
-        std::iter::once(&mut self.foreground)
+        self.foreground
+            .iter_mut()
             .chain(&mut self.events)
             .chain(std::iter::once(&mut self.recovered))
     }
@@ -93,8 +127,49 @@ impl Queue {
         self.waiting.push_back(id.into());
     }
 
+    fn invalidate(&self, id: &str) {
+        for target in self.targets.iter().filter_map(std::rc::Weak::upgrade) {
+            if target.id == id || target.parent.as_deref() == Some(id) {
+                target.state.set(TargetState::Deleted);
+            }
+        }
+    }
+
+    fn release(&mut self) {
+        self.targets.retain(|t| t.strong_count() > 0);
+        let mut restore = Vec::new();
+        self.foreground.retain(|read| {
+            let Read::Pending { id, revision, .. } = read else {
+                return false;
+            };
+            if self
+                .targets
+                .iter()
+                .any(|t| t.upgrade().is_some_and(|t| t.id == *id && !t.deleted()))
+            {
+                return true;
+            }
+            // The link may have promoted an unsolicited creation notice.
+            // Return that work to the peer when its last window moves on.
+            if !matches!(revision, Revision::Current) {
+                restore.push(id.clone());
+            }
+            false
+        });
+        for id in restore {
+            self.push(&id);
+        }
+    }
+
     fn step(&mut self, event: Event<'_>) -> Effect {
         match event {
+            Event::Watch(target) => {
+                self.release();
+                let weak = Rc::downgrade(target);
+                if !self.targets.iter().any(|t| t.ptr_eq(&weak)) {
+                    self.targets.push(weak);
+                }
+            }
             Event::Open(id) | Event::Notice(id) | Event::Recover(id) => {
                 for read in self.reads() {
                     if let Read::Pending {
@@ -115,12 +190,21 @@ impl Queue {
                 } else if matches!(event, Event::Recover(_)) {
                     self.waiting.retain(|v| v != id);
                     return self.recovered.start(id.into());
-                } else if matches!(self.foreground, Read::Idle) {
-                    self.waiting.retain(|v| v != id);
-                    return self.foreground.start(id.into());
+                } else {
+                    let mut read = Read::Idle;
+                    let effect = read.start(id.into());
+                    if let Some(index) = self.waiting.iter().position(|v| v == id)
+                        && let Read::Pending { revision, .. } = &mut read
+                    {
+                        self.waiting.remove(index);
+                        *revision = Revision::Promoted;
+                    }
+                    self.foreground.push(read);
+                    return effect;
                 }
             }
             Event::Delete(id) => {
+                self.invalidate(id);
                 self.waiting.retain(|v| v != id);
                 let mut refresh = Vec::new();
                 for read in self.reads() {
@@ -149,18 +233,28 @@ impl Queue {
                 }
             }
             Event::Poll => {
+                self.release();
                 // Harvest every lane before scheduling more work. A failed
                 // lookup with a newer notice rejoins the tail, behind older IDs.
                 let mut retry = None;
+                let mut invalidated = None;
                 for read in self.reads() {
-                    let Read::Pending { slot, deleted, .. } = read else {
+                    let Read::Pending {
+                        id, slot, deleted, ..
+                    } = read
+                    else {
                         continue;
                     };
                     let Some(reply) = Arc::get_mut(slot).and_then(OnceLock::take) else {
                         continue;
                     };
-                    let reply =
-                        reply.filter(|(proof, _)| !deleted.iter().any(|id| proof.depends_on(id)));
+                    if let Some((proof, _)) = &reply
+                        && deleted.iter().any(|id| proof.depends_on(id))
+                    {
+                        invalidated = Some(std::mem::take(id));
+                        *read = Read::Idle;
+                        break;
+                    }
                     let previous = std::mem::take(read);
                     if let Some(row) = reply {
                         return Effect::Accept(Box::new(row));
@@ -174,6 +268,10 @@ impl Queue {
                         retry = Some(id);
                         break;
                     }
+                }
+                if let Some(id) = invalidated {
+                    self.invalidate(&id);
+                    return Effect::Joined;
                 }
                 if let Some(id) = retry {
                     self.push(&id);
@@ -200,7 +298,7 @@ impl Queue {
 
     fn busy(&self) -> bool {
         !self.waiting.is_empty()
-            || !matches!(self.foreground, Read::Idle)
+            || !self.foreground.is_empty()
             || !matches!(self.recovered, Read::Idle)
             || self.events.iter().any(|r| !matches!(r, Read::Idle))
             || !matches!(self.overflow, overflow::Overflow::Idle)
@@ -215,7 +313,11 @@ pub(super) enum Open {
 }
 
 impl Open {
-    pub(super) fn ready(&mut self, s: &mut App, id: &str) -> bool {
+    pub(super) fn ready(&mut self, s: &mut App, target: &Rc<Target>) -> bool {
+        let id = target.id.as_str();
+        if matches!(self, Self::Waiting) {
+            watch(s, target);
+        }
         if !s.pages.has_pool() {
             return false;
         }
@@ -250,6 +352,10 @@ impl Open {
 fn queue(s: &App) -> &std::cell::RefCell<Queue> {
     crate::windows::peer::discovery(s)
         .unwrap_or_else(|| &s.kernel.slots.untracked(&WINDOW).discovery)
+}
+
+pub(super) fn watch(s: &App, target: &Rc<Target>) {
+    queue(s).borrow_mut().step(Event::Watch(target));
 }
 
 pub(super) fn valid(id: &str) -> bool {
