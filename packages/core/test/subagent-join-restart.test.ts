@@ -247,6 +247,53 @@ describe("subagent_join held subagent restart recovery", () => {
     recoverReport("completed"),
   )
 
+  for (const flags of ["subagent_join", "-subagent_join"]) {
+    it.effect(`keeps an exhausted child's error across a failed admission with ${flags}`, () =>
+      Effect.gen(function* () {
+        const database = yield* Database.Service
+        const store = yield* SessionStore.Service
+        const parent = sessionID("ses_restart_exhausted_parent")
+        const child = sessionID("ses_restart_exhausted_child")
+        yield* seedSessions(database, [parent])
+        yield* seedSessions(database, [child], { parent_id: parent, agent: "explore", time_suspended: 1 })
+        yield* database.db.update(SessionTable).set({ resume_attempts: 10 }).where(eq(SessionTable.id, child)).run()
+        const notificationID = SessionMessage.ID.create()
+        yield* seedSubagentRow(database, {
+          parent,
+          child,
+          notificationID,
+          status: "running",
+          description: "Exhausted child",
+          timeCreated: 2,
+        })
+        // Fail the first delivery after the terminal event commits, leaving only SQLite for the next boot.
+        yield* database.db.run(sql`CREATE TRIGGER interrupt_report BEFORE INSERT ON session_inbox
+          BEGIN SELECT RAISE(ABORT, 'interrupted'); END`)
+        const drains: SessionID[] = []
+        const boot = Effect.scoped(
+          Effect.gen(function* () {
+            const scope = yield* Scope.make()
+            yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
+            const context = yield* buildRestart(scope, () => Effect.void, drains, flags)
+            yield* Context.get(context, SessionRestart.Service).resumeSuspendedSessions
+            yield* Context.get(context, SessionExecution.Service).awaitIdle(parent)
+          }),
+        )
+        yield* boot
+        expect(yield* claimValue(database, child)).toBeNull()
+        expect(yield* jobRows(database, child)).toMatchObject([{ notification_id: notificationID, status: "error" }])
+        yield* database.db.run(sql`DROP TRIGGER interrupt_report`)
+        yield* boot
+        yield* boot
+        expect(drains).toEqual([parent])
+        expect(yield* store.messages({ sessionID: parent, type: "synthetic" })).toMatchObject([
+          { id: notificationID, metadata: { source: "subagent", state: "error", childID: child } },
+        ])
+        expect(yield* jobRows(database, child)).toEqual([])
+      }),
+    )
+  }
+
   it.effect("rolls back link preservation if consuming an old running Job is interrupted", () =>
     Effect.gen(function* () {
       const database = yield* Database.Service
@@ -726,13 +773,16 @@ describe("subagent_join held subagent restart recovery", () => {
     }),
   )
 
-  it.effect("abandons a cancelled suspended child on restart", () =>
+  it.effect("terminalizes a cancelled suspended child once on restart", () =>
     Effect.gen(function* () {
       const database = yield* Database.Service
       const parent = sessionID("ses_restart_cancel_parent")
       const child = sessionID("ses_restart_cancel_child")
       yield* seedSessions(database, [parent])
       yield* seedSessions(database, [child], { parent_id: parent, agent: "explore", time_suspended: Date.now() })
+      const bus = yield* Bus.Service
+      const store = yield* SessionStore.Service
+      yield* bus.publish(SessionEvent.Execution.Started, { sessionID: child })
       yield* seedSubagentRow(database, {
         parent,
         child,
@@ -748,6 +798,13 @@ describe("subagent_join held subagent restart recovery", () => {
       const execution = Context.get(context, SessionExecution.Service)
       yield* Context.get(context, SessionRestart.Service).resumeSuspendedSessions
       yield* execution.awaitIdle(child)
+      yield* execution.awaitIdle(parent)
+      yield* Context.get(context, SessionRestart.Service).resumeSuspendedSessions
+      expect((yield* store.get(child))?.outcome).toBe("interrupted")
+      expect(yield* store.messages({ sessionID: child, type: "idle" })).toHaveLength(1)
+      expect(yield* store.messages({ sessionID: parent, type: "synthetic" })).toMatchObject([
+        { metadata: { source: "subagent", state: "cancelled", childID: child } },
+      ])
       expect(drains).not.toContain(child)
       expect(yield* claimValue(database, child)).toBeNull()
       expect(yield* jobRows(database, child)).toEqual([])
