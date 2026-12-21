@@ -80,13 +80,29 @@ pub(super) fn allow(
         {
             let mut response: Value = serde_json::from_slice(bytes).ok()?;
             let items = response["data"].as_array_mut()?;
-            for job in items.iter() {
-                b.resolve(job["sessionID"].as_str()?).ok()?;
+            let grant = super::super::account::current()?;
+            // Only one follow-up may remain after coalescing several trees.
+            // Retry a failed proof in isolation. Never turn a previously
+            // visible Job idle on an inconclusive metadata read.
+            let verify = |job: &Value| -> Result<bool, ()> {
+                let owner = job["sessionID"].as_str().ok_or(())?;
+                if b.lookup(owner, grant)?.is_none() { return Ok(false); }
                 if job["kind"] == "subagent" {
-                    b.refresh(job["childSessionID"].as_str()?, super::super::account::current()?).ok()?;
+                    let child = job["childSessionID"].as_str().ok_or(())?;
+                    if b.refresh(child, grant)?.is_none() { return Ok(false); }
+                }
+                Ok(visible(b, job))
+            };
+            let mut allowed = Vec::new();
+            for job in std::mem::take(items) {
+                match verify(&job).or_else(|_| verify(&job)) {
+                    Ok(true) => allowed.push(job),
+                    Err(()) if visible(b, &job) => return None,
+                    _ => (),
                 }
             }
-            items.retain(|job| visible(b, job));
+            allowed.retain(|job| visible(b, job));
+            *items = allowed;
             *bytes = serde_json::to_vec(&response).ok()?;
         }
         return Some(());
