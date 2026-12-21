@@ -26,16 +26,17 @@ await $`bun ./script/copy-icons.ts ${channel}`
 await $`bun ./script/copy-metainfo.ts ${channel}`
 
 if (process.env.OPENCODE_CLI_DIST) await copyBuiltCliToResources(process.env.OPENCODE_CLI_DIST)
-else if (channel === "dev") await buildCliToResources()
+
+const version = channel === "dev" && !process.env.OPENCODE_CLI_DIST ? await buildCliToResources() : undefined
 
 await $`bunx electron-vite build`.env({ ...process.env, NODE_OPTIONS: "--max-old-space-size=16384" })
 
 await verifyBundles(path.join(dir, "out"))
 
-if (channel === "dev" && !process.env.OPENCODE_CLI_DIST) {
+if (version) {
   const { indexCliAssets } = await import("./cli-assets")
   const archive = Buffer.from(await Bun.file("../cli/dist-node/assets/app-archive.bin").arrayBuffer())
   const index = await indexCliAssets(getCliResourcePath(), archive, "out/renderer")
 
-  await Bun.write("out/main/cli-assets.json", JSON.stringify(index))
+  await Bun.write("out/main/cli-assets.json", JSON.stringify({ ...index, version }))
 }
