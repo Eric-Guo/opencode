@@ -21,8 +21,8 @@ export const interruptOnCancel = (
   )
 
 type Sessions = Pick<Session.Interface, "active" | "inbox" | "cancelInbox" | "interrupt" | "wait"> & {
-  readonly list: (input: { parentID: SessionSchema.ID; limit: number }) => Effect.Effect<
-    { data: SessionSchema.Info[] },
+  readonly list: (input: { parentID: SessionSchema.ID; limit: number; cursor?: Session.ListCursor }) => Effect.Effect<
+    { data: SessionSchema.Info[]; cursor?: { next?: Session.ListCursor } },
     Session.InvalidListCursorError
   >
 }
@@ -38,6 +38,19 @@ export const make = (sessions: Sessions, jobs: Job.Interface) => {
       )
     })
 
+  // Collect IDs before modifying the tree. Interrupting a child can change
+  // its position in Session.list, which orders siblings by update time.
+  const children = Effect.fnUntraced(function* (parentID: SessionSchema.ID) {
+    const ids = new Set<SessionSchema.ID>()
+    let cursor: Session.ListCursor | undefined
+    do {
+      const page = yield* sessions.list({ parentID, limit: 1000, cursor }).pipe(Effect.orDie)
+      for (const item of page.data) ids.add(item.id)
+      cursor = page.data.length === 1000 ? page.cursor?.next : undefined
+    } while (cursor)
+    return ids
+  })
+
   // Stops and joins everything a worker owns: queued inbox items, background jobs, its active execution, and any
   // descendants. Marks children stopping before cancelling their jobs so no late settlement reports to a parent, and
   // cancels jobs quietly so a notifier that runs after the marks are gone still sends nothing.
@@ -51,29 +64,27 @@ export const make = (sessions: Sessions, jobs: Job.Interface) => {
         const stoppedChildren = new Set<SessionSchema.ID>()
         while (true) {
           yield* cancelPendingInbox(sessionID)
-          const knownChildren = yield* sessions.list({ parentID: sessionID, limit: 1000 }).pipe(Effect.orDie)
-          for (const item of knownChildren.data) CodeModeAgents.markStopping(item.id)
+          const knownChildren = yield* children(sessionID)
+          for (const id of knownChildren) CodeModeAgents.markStopping(id)
           yield* Effect.gen(function* () {
             yield* jobs.cancelSession(sessionID, { quiet: true, preserve })
             yield* sessions.interrupt(sessionID)
             yield* sessions.wait(sessionID).pipe(Effect.catchTag("Session.NotFoundError", () => Effect.void))
             yield* jobs.cancelSession(sessionID, { quiet: true, preserve })
-            const children = yield* sessions.list({ parentID: sessionID, limit: 1000 }).pipe(Effect.orDie)
-            for (const item of children.data) {
-              stoppedChildren.add(item.id)
-              yield* visit(item.id, false)
+            for (const id of yield* children(sessionID)) {
+              stoppedChildren.add(id)
+              yield* visit(id, false)
             }
           }).pipe(
             Effect.ensuring(
               Effect.sync(() => {
-                for (const item of knownChildren.data) CodeModeAgents.unmarkStopping(item.id)
+                for (const id of knownChildren) CodeModeAgents.unmarkStopping(id)
               }),
             ),
           )
           const remainingInbox = yield* sessions.inbox(sessionID).pipe(Effect.orElseSucceed(() => []))
           const stillActive = (yield* sessions.active).has(sessionID)
-          const nextChildren = yield* sessions.list({ parentID: sessionID, limit: 1000 }).pipe(Effect.orDie)
-          const hasNewChild = nextChildren.data.some((item) => !stoppedChildren.has(item.id))
+          const hasNewChild = [...(yield* children(sessionID))].some((id) => !stoppedChildren.has(id))
           if (remainingInbox.length === 0 && !stillActive && !hasNewChild) return yield* release
         }
       }).pipe(Effect.ensuring(Effect.sync(() => CodeModeAgents.unmarkStopping(sessionID))))
