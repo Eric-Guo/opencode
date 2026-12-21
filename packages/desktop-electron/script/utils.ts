@@ -169,17 +169,18 @@ export async function buildCliToResources(dest?: string, stateHome?: string) {
       if (exitCode !== 0) throw new Error(`Failed to stop development service: ${exitCode}`)
     }
 
-    await copyFile(
-      join(directory, `cli-node-${cli.target}`, "bin", cli.os === "win32" ? "opencode2-node.exe" : "opencode2-node"),
+    const output = join(directory, `cli-node-${cli.target}`)
+    await copyCliToResources(
+      join(output, "bin", cli.os === "win32" ? "opencode2-node.exe" : "opencode2-node"),
       resource,
     )
+    console.log(`Built Node ${cli.target} CLI at ${resource}`)
+    const pkg: { version: string } = await Bun.file(join(output, "package.json")).json()
+
+    return pkg.version
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
-
-  await prepareCli(resource)
-
-  console.log(`Built Node ${cli.target} CLI at ${resource}`)
 }
 
 async function prepareCli(dest: string) {
