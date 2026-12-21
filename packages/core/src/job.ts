@@ -217,6 +217,8 @@ export interface Interface {
   readonly cancel: (id: string, options?: { readonly quiet?: boolean }) => Effect.Effect<Info | undefined>
   /** Wait to admit a follow-up until an earlier quiet cancellation has finished. */
   readonly awaitStop: (sessionID: SessionSchema.ID) => Effect.Effect<void, ClosedError>
+  /** Pure SQL for the interruption settlement transaction. */
+  readonly pendingStop: (sessionID: SessionSchema.ID) => Effect.Effect<boolean>
   /** Record a quiet tree stop. Run the returned effect only after the tree is idle. */
   readonly beginStop: (sessionID: SessionSchema.ID) => Effect.Effect<Effect.Effect<void>>
   /** With `quiet`, like a quiet `cancel` for each job: none of them sends a notice. */
@@ -359,8 +361,13 @@ export const make = Effect.gen(function* () {
   const admissions = KeyedMutex.makeUnsafe<string>()
   // Failed stop hooks leave the token for restart. Reject new work while it
   // exists, even after the process-local cancellation lock has been released.
-  const pendingStop = (sessionID: SessionSchema.ID) =>
-    db.select().from(SessionStopTable).where(eq(SessionStopTable.session_id, sessionID)).get().pipe(Effect.orDie)
+  const pendingStop: Interface["pendingStop"] = (sessionID) =>
+    db
+      .select()
+      .from(SessionStopTable)
+      .where(eq(SessionStopTable.session_id, sessionID))
+      .get()
+      .pipe(Effect.orDie, Effect.map(Boolean))
   const settledListeners = new Set<(info: Info) => Effect.Effect<void>>()
 
   // Clients follow listed jobs through this instead of polling the list.
@@ -1203,6 +1210,7 @@ export const make = Effect.gen(function* () {
     cancel,
     cancelSession,
     beginStop,
+    pendingStop,
     awaitStop: (sessionID) =>
       admissions.withLock(sessionID)(
         pendingStop(sessionID).pipe(Effect.flatMap((stop) => (stop ? new ClosedError({ sessionID }) : Effect.void))),
