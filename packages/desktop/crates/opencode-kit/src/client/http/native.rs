@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use rune_core::time::Instant;
 
-use super::super::Server;
+use super::super::{Server, access};
 use super::super::etag_cache::{has_no_store, is_cacheable_path};
 use super::super::flight::{Enter, FlightKey, RequestKey, WaitOutcome};
 use super::super::output_head;
@@ -65,10 +65,7 @@ impl Server {
                 WaitOutcome::Answer(answer) => Ok(answer),
                 WaitOutcome::TimedOut => Err(WireError::new("GET", path, WireKind::TimedOut)),
                 WaitOutcome::Retry => {
-                    let remaining = timeout.map(|t| t.saturating_sub(started.elapsed()));
-                    if remaining == Some(Duration::ZERO) {
-                        return Err(WireError::new("GET", path, WireKind::TimedOut));
-                    }
+                    let remaining = self.retry_get(path, headers, started, timeout)?;
                     self.exchange_get_cached_sync(path, url, remaining, headers, limit, cache_key.as_ref())
                 }
             },
@@ -96,13 +93,28 @@ impl Server {
             self.exchange_once_sync("GET", path, url, None, timeout, headers, limit, cache_key.map(|k| (k, None)))?
         };
         if answer.status == 304 && cached_etag.is_some() {
-            let remaining = timeout.map(|t| t.saturating_sub(started.elapsed()));
-            if remaining == Some(Duration::ZERO) {
-                return Err(WireError::new("GET", path, WireKind::TimedOut));
-            }
+            let remaining = self.retry_get(path, headers, started, timeout)?;
             return self.exchange_once_sync("GET", path, url, None, remaining, headers, limit, cache_key.map(|k| (k, None)));
         }
         Ok(answer)
+    }
+
+    // Waiting on a leader or a validator can outlive the caller's grant. A new
+    // wire request needs its own authorization, within the original deadline.
+    fn retry_get(
+        &self,
+        path: &str,
+        headers: &[(&str, &str)],
+        started: Instant,
+        timeout: Option<Duration>,
+    ) -> Result<Option<Duration>, WireError> {
+        access::check(self, "GET", path)?;
+        access::dispatch(self, "GET", path, None, headers)?;
+        let remaining = timeout.map(|t| t.saturating_sub(started.elapsed()));
+        if remaining == Some(Duration::ZERO) {
+            return Err(WireError::new("GET", path, WireKind::TimedOut));
+        }
+        Ok(remaining)
     }
 
     #[inline(never)]
