@@ -78,6 +78,19 @@ impl Call {
         self.op == Op::Bootstrap
     }
 
+    pub(super) fn save(&self) -> bool {
+        self.op == Op::Save
+    }
+
+    // Keep capacity for the interrupt and its successor while cancelled reads unwind.
+    pub(super) fn capacity(&self) -> usize {
+        match self.op {
+            Op::Stop => 8,
+            Op::Send | Op::Bootstrap | Op::Save => 7,
+            _ => 6,
+        }
+    }
+
     fn route(&self, lease: &Lease) -> Option<(&'static str, String)> {
         use Op::*;
         let id = self.session.as_deref().unwrap_or_default();
@@ -217,8 +230,48 @@ pub(super) fn run(
         return None;
     }
     if matches!(call.op, Bootstrap | Save) {
-        let result = persistence::access(lease, &call, current)?;
+        let Some(result) = persistence::access(lease, &call, current) else {
+            if call.save() && current() {
+                return send(500, br#"{"error":"Draft not saved"}"#, false, None);
+            }
+            return None;
+        };
         return send(200, &serde_json::to_vec(&result).ok()?, false, None);
+    }
+    if call.op == Open {
+        let id = call.session.as_deref().filter(|id| routes::valid_id(id))?;
+        if let Some(agent) = routes::removed(id) {
+            return if agent == lease.agent {
+                missing(send, id)
+            } else {
+                None
+            };
+        }
+        // On restart a deleted selection cannot be admitted into the live index.
+        // Only reconcile the bound snapshot, and only on an exact service error.
+        if !owned(lease, id) {
+            let saved = persistence::access(lease, &call, current)?;
+            if saved["entries"][routes::selection(lease.agent)] != id || !current() {
+                return None;
+            }
+            let Some((status, result)) = sigma::lookup(&format!("/api/session/{id}")) else {
+                return send(503, br#"{"error":"Service unavailable"}"#, false, None);
+            };
+            if !current() {
+                return None;
+            }
+            if status == 404
+                && result["_tag"] == "SessionNotFoundError"
+                && result["sessionID"] == id
+            {
+                routes::retire_saved(lease.agent, id)?;
+                return missing(send, id);
+            }
+            if status >= 500 {
+                return send(503, br#"{"error":"Service unavailable"}"#, false, None);
+            }
+            return None;
+        }
     }
     let (method, mut path) = call.route(lease)?;
     let mut query = url::form_urlencoded::Serializer::new(String::new());
@@ -284,8 +337,21 @@ pub(super) fn run(
         _ => return None,
     };
     let body = payload.as_deref();
-    if !routes::allows_request(method, &path, Phase::Dispatch(body, Some(&directory))) || !current()
-    {
+    let dispatch = Phase::Dispatch(body, Some(&directory));
+    if !current() {
+        return None;
+    }
+    if matches!(call.op, Answer | Dismiss) && call.session.as_deref() == Some("global") {
+        let state = routes::global_form(method, &path, dispatch)?;
+        if !current() {
+            return None;
+        }
+        match state {
+            routes::Form::Pending => (),
+            routes::Form::Missing => return form_error(send, 404, call.item.as_deref()?),
+            routes::Form::Settled => return form_error(send, 409, call.item.as_deref()?),
+        }
+    } else if !routes::allows_request(method, &path, dispatch) {
         return None;
     }
     let (origin, auth) = sigma::web_service()?;
@@ -318,7 +384,9 @@ pub(super) fn run(
     if !current() {
         return None;
     }
-    let mut response = http.run(request).ok()?;
+    let Ok(mut response) = http.run(request) else {
+        return send(503, br#"{"error":"Service unavailable"}"#, false, None);
+    };
     let status = response.status().as_u16();
     if status == 200 && call.op == Stream {
         return stream(lease, response.body_mut().as_reader(), current, send);
@@ -329,20 +397,29 @@ pub(super) fn run(
             &net_trust::read_body_bytes_limited(response.body_mut(), 65536).ok()?,
         )
         .ok()?;
-        if matches!(
-            failure["_tag"].as_str(),
-            Some("FormAlreadySettledError" | "FormNotFoundError")
-        ) {
-            let safe = json!({"_tag":failure["_tag"],"formID":call.item,"message":"Form closed"});
-            return send(status, &serde_json::to_vec(&safe).ok()?, false, None);
+        let id = call.item.as_deref()?;
+        if failure["id"] == id
+            && current()
+            && matches!(
+                (status, failure["_tag"].as_str()),
+                (404, Some("FormNotFoundError")) | (409, Some("FormAlreadySettledError"))
+            )
+        {
+            return form_error(send, status, id);
         }
+        return None;
     }
     if status == 404 && call.op == Open {
         let id = call.session.as_ref()?;
+        let error: Value = serde_json::from_slice(
+            &net_trust::read_body_bytes_limited(response.body_mut(), 65536).ok()?,
+        )
+        .ok()?;
+        if error["_tag"] != "SessionNotFoundError" || error["sessionID"] != *id || !current() {
+            return None;
+        }
         routes::remove(id);
-        let error =
-            json!({"_tag":"SessionNotFoundError","sessionID":id,"message":"Session unavailable"});
-        return send(status, &serde_json::to_vec(&error).ok()?, false, None);
+        return missing(send, id);
     }
     if !(200..300).contains(&status) {
         return send(status, br#"{"error":"Request failed"}"#, false, None);
@@ -376,9 +453,11 @@ pub(super) fn run(
             Active => data
                 .as_object_mut()?
                 .retain(|id, _| routes::family(id) == Some(lease.agent)),
-            Permissions | Jobs | GlobalForms => data
-                .as_array_mut()?
-                .retain(|v| v["sessionID"].as_str().is_some_and(|id| (id == "global" && call.op == GlobalForms) || owned(lease, id))),
+            Permissions | Jobs | GlobalForms => data.as_array_mut()?.retain(|v| {
+                v["sessionID"].as_str().is_some_and(|id| {
+                    (id == "global" && call.op == GlobalForms) || owned(lease, id)
+                })
+            }),
             Agents => {
                 data.as_array_mut()?.retain(|v| v["id"] == lease.agent);
                 for agent in data.as_array_mut()? {
@@ -398,6 +477,22 @@ pub(super) fn run(
         return None;
     }
     send(status, &bytes, false, target.as_deref())
+}
+
+fn missing(send: &mut SendFrame<'_>, id: &str) -> Option<()> {
+    let error =
+        json!({"_tag":"SessionNotFoundError","sessionID":id,"message":"Session unavailable"});
+    send(404, &serde_json::to_vec(&error).ok()?, false, None)
+}
+
+fn form_error(send: &mut SendFrame<'_>, status: u16, id: &str) -> Option<()> {
+    let tag = if status == 404 {
+        "FormNotFoundError"
+    } else {
+        "FormAlreadySettledError"
+    };
+    let safe = json!({"_tag":tag,"id":id,"message":"Form closed"});
+    send(status, &serde_json::to_vec(&safe).ok()?, false, None)
 }
 
 fn strip_settings(v: &mut Value) {
@@ -497,7 +592,6 @@ fn stream(
             && let Some(id) = target
         {
             routes::remove(id);
-            send(200, line.as_bytes(), true, None)?;
         } else {
             send(200, line.as_bytes(), true, target)?;
         }
