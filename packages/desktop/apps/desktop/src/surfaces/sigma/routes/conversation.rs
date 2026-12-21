@@ -41,9 +41,38 @@ fn imported(b: &Binding, body: &Value) -> Option<Target> {
     Some(target)
 }
 
+// A deleted ID can still occur in queued pages, proofs and window replies.
+// Keep it retired. Only rewrite session references after validating the
+// original transcript, so a foreign reference cannot be laundered by import.
+fn rekey(value: &mut Value, id: &Value) {
+    match value {
+        Value::Object(map) => {
+            for (key, v) in map {
+                match key.as_str() {
+                    "sessionID" | "sessionId" => *v = id.clone(),
+                    _ => rekey(v, id),
+                }
+            }
+        }
+        Value::Array(list) => list.iter_mut().for_each(|v| rekey(v, id)),
+        _ => (),
+    }
+}
+
 pub(super) fn transfer(b: &Binding, source: Option<&str>, phase: Phase<'_>) -> Option<()> {
     let (bytes, response) = match phase {
         Phase::Request => return Some(()),
+        Phase::PrepareImport(body) => {
+            if source.is_some() { return None; }
+            let id = body["info"]["id"].as_str()?;
+            if b.targets.read().ok()?.removed.contains(id) {
+                imported(b, body)?;
+                let fresh = Value::String(opencode_kit::client::session_id());
+                rekey(body, &fresh);
+                body["info"]["id"] = fresh;
+            }
+            return Some(());
+        }
         Phase::Choice(_) => return None,
         Phase::Dispatch(bytes, _) => (bytes?, None),
         Phase::Response {
@@ -69,7 +98,7 @@ pub(super) fn transfer(b: &Binding, source: Option<&str>, phase: Phase<'_>) -> O
                 return None;
             }
             b.adopt(row)?;
-        } else if b.get(&expected.session).is_some() {
+        } else if !b.available(&expected.session) {
             return None;
         }
         return Some(());

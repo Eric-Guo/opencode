@@ -521,7 +521,7 @@ impl Server {
 
     /// `write`, waiting up to `timeout` for the reply.
     pub(crate) async fn write_within(&self, method: &'static str, path: &str, body: Option<Value>, timeout: Duration) -> Result<Value, WireError> {
-        self.write_raw(method, path, body.map(|b| b.to_string().into_bytes()), Some(timeout)).await
+        self.write_raw(method, path, access::encode(self, method, path, body)?, Some(timeout)).await
     }
 
     /// A write that counts only when OpenCode answers it: never a redirect followed to a sign-in

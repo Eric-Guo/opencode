@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 
 pub enum Phase<'a> {
     Request,
+    PrepareImport(&'a mut serde_json::Value),
     Choice(Option<&'a str>),
     Dispatch(Option<&'a [u8]>, Option<&'a str>),
     Response {
@@ -61,6 +62,21 @@ pub(crate) fn choice(
         )?;
     }
     Ok(())
+}
+
+// Prepare an import before serialization so the dispatch and receipt checks
+// both see exactly the bytes sent to the server.
+pub(super) fn encode(
+    server: &Server,
+    method: &'static str,
+    path: &str,
+    body: Option<serde_json::Value>,
+) -> Result<Option<Vec<u8>>, WireError> {
+    let Some(mut value) = body else { return Ok(None) };
+    if installed() && method == "POST" && path == "/api/experimental/session/import" {
+        authorize(server, method, path, Phase::PrepareImport(&mut value))?;
+    }
+    Ok(Some(value.to_string().into_bytes()))
 }
 
 pub(super) fn dispatch(

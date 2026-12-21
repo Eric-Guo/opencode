@@ -52,7 +52,7 @@ impl Verified {
         ROUTES.get().is_none_or(|b| b.targets.read().map_or(true, |index| index.deleted(&self.target)))
     }
 }
-// IDs are immutable within this service profile. A successful delete must
+// Never reuse an ID within this process. A successful delete must
 // outlive every outstanding read, including proofs waiting in other windows.
 #[derive(Default)]
 struct Index {
@@ -483,6 +483,11 @@ impl Binding {
             .find(|t| t.session == id)
             .cloned()
     }
+    fn available(&self, id: &str) -> bool {
+        self.targets.read().is_ok_and(|index| {
+            !index.removed.contains(id) && !index.active.iter().any(|t| t.session == id)
+        })
+    }
     fn creating(&self, body: &Value) -> bool {
         let Some(path) = body["location"]["directory"].as_str() else {
             return false;
@@ -494,7 +499,7 @@ impl Binding {
         if body.get("id").is_some()
             && body["id"]
                 .as_str()
-                .is_none_or(|s| !valid_id(s) || self.get(s).is_some())
+                .is_none_or(|s| !valid_id(s) || !self.available(s))
         {
             return false;
         }
