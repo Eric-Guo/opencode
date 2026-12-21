@@ -332,6 +332,7 @@ fn notice_has_session_ref(n: &Notice, id: &str) -> bool {
 fn assistant_has_session_ref(a: &Assistant, id: &str) -> bool {
     let need = |may_have: bool| may_have || !id.starts_with("ses_");
     a.parts.iter().any(|part| match part {
+        Part::File { .. } => false,
         Part::Text { text } => need(text.may_have_session_id()) && markdown_has_session_ref(&text.as_cow(), id),
         Part::Reasoning { text, .. } => need(text.may_have_session_id()) && markdown_has_session_ref(&text.as_cow(), id),
         Part::Tool(tool) => {

@@ -217,7 +217,7 @@ pub(crate) fn parse_attachment_fields(f: &WireFileFields<'_>) -> Option<Attachme
 static GENERATED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
 
 pub fn enable_generated_files() {
-    let _ = GENERATED.set(());
+    GENERATED.get_or_init(|| ());
 }
 
 pub(super) fn generated_files() -> bool {
