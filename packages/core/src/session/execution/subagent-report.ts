@@ -9,6 +9,7 @@ import { NotFoundError } from "../error.js"
 import { SessionInbox } from "../inbox.js"
 import { SessionMessage } from "../message.js"
 import type { SessionSchema } from "../schema.js"
+import { SessionStopTree } from "../stop-tree.js"
 import type { SessionStore } from "../store.js"
 import { SubagentCompletion } from "../subagent-completion.js"
 
@@ -36,6 +37,8 @@ export type Deps = {
   readonly active?: Effect.Effect<ReadonlySet<SessionSchema.ID>>
   /** Whether this process still owns an execution (including settlement) for the Session. */
   readonly isActive: (sessionID: SessionSchema.ID) => Effect.Effect<boolean>
+  readonly stopTree?: SessionStopTree.Stop
+  readonly interrupt?: (sessionID: SessionSchema.ID) => Effect.Effect<boolean>
   /** Resolves once this process owns no active execution for the Session. */
   readonly awaitIdle?: (sessionID: SessionSchema.ID) => Effect.Effect<void>
   /** Pending promotable inbox prompts in a Session's subtree; omitted in tests defaults to empty. */
@@ -355,16 +358,27 @@ export const make = (deps: Deps) => {
     held.set(sessionID, { startedSeq: afterSeq, boundGeneration: undefined, outcome: { type: "succeeded" } })
   })
 
-  const cancelIdle = Effect.fnUntraced(function* (
-    sessionID: SessionSchema.ID,
-    stop: Effect.Effect<void>,
-    report: boolean,
-  ) {
+  const cancelIdle = Effect.fnUntraced(function* (sessionID: SessionSchema.ID, stop?: SessionStopTree.Stop) {
+    const cleanup = stop ?? deps.stopTree
+    const info = yield* deps.jobs.get(sessionID)
+    if (yield* deps.isActive(sessionID)) {
+      // Regular cancellations report via the execution's interruption path. A quiet
+      // cancellation must keep the tree marked stopping until settlement finishes.
+      if (info?.quiet && cleanup && !CodeModeAgents.isStopping(sessionID)) yield* cleanup(sessionID)
+      return
+    }
     const record = held.get(sessionID)
     if (!record) return
     // Remove held state before stopping the tree so settlement listeners cannot report success.
     held.delete(sessionID)
-    const stopTree = stop.pipe(
+    const report = !info?.quiet && (yield* deps.jobs.isCancelled(sessionID))
+    const preserve = report ? info?.notificationID : undefined
+    const teardown = CodeModeAgents.isStopping(sessionID)
+      ? Effect.void
+      : cleanup
+        ? cleanup(sessionID, preserve)
+        : deps.jobs.cancelSession(sessionID, { quiet: true, preserve }).pipe(Effect.asVoid)
+    const stopTree = teardown.pipe(
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)
           ? Effect.failCause(cause)
@@ -423,7 +437,11 @@ export const make = (deps: Deps) => {
               recovery,
               background: true,
               held: true,
-              run: deps.jobs.awaitHeld(sessionID).pipe(Effect.as("")),
+              run: deps.jobs.awaitHeld(sessionID).pipe(
+                SessionStopTree.interruptOnCancel(deps.jobs, sessionID, deps.interrupt),
+                Effect.as(""),
+              ),
+              cancel: cancelIdle(sessionID),
             })
           }
           provisioned = true
