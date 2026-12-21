@@ -26,6 +26,10 @@ async function fixture(failure = false) {
         devDependencies: { electron: pkg.devDependencies.electron },
       }),
     ),
+    Bun.write(
+      join(directory, "desktop/src/main/service/cli-version.ts"),
+      Bun.file(new URL("../src/main/service/cli-version.ts", import.meta.url)),
+    ),
     Bun.write(join(directory, "desktop/icons/prod/icon.txt"), "icon fixture"),
     Bun.write(join(directory, "desktop/resources/fixture.txt"), "resources"),
     Bun.write(join(directory, "desktop/index.html"), '<!doctype html><script type="module" src="./entry.ts"></script>'),

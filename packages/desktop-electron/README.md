@@ -23,11 +23,11 @@ resources="$app/Contents/Resources"
 OPENCODE_CHANNEL=dev OPENCODE_TS_BIN="$resources/opencode-cli" "$resources/opencode-native" service status
 ```
 
-Use `session list` in place of `service status` to compare the terminal and desktop histories, or omit the subcommand to open the Rust TUI. Use `OPENCODE_CHANNEL=latest` for a production package or `OPENCODE_CHANNEL=beta` for a beta package. For a Node-only comparison, run `OPENCODE_DESKTOP_CLI=node bun run pack` against the same build. Cross-packages, supplied CLI distributions (`OPENCODE_CLI_DIST`), and `bun dev` retain their existing launch paths.
+Use `session list` in place of `service status` to compare the terminal and desktop histories, or omit the subcommand to open the Rust TUI. Use `OPENCODE_CHANNEL=latest` for a production package or `OPENCODE_CHANNEL=beta` for a beta package. For a Node-only comparison, run `OPENCODE_DESKTOP_CLI=node bun run pack` against the same build. Cross-packaged macOS builds, supplied CLI distributions (`OPENCODE_CLI_DIST`), and `bun dev` retain their existing launch paths.
 
 ## Testing the native CLI on Windows x64
 
-On `eric_dev`, run the usual `bun run build` and `bun run pack` from `packages/desktop-electron` on a Windows x64 host with the Rust and MSVC toolchains installed. The unpacked app and the installer made from it include `opencode-native.exe` alongside the Node server. Other architectures are unchanged.
+On `eric_dev`, run `bun run build`, `bun run build:windows-cli`, then `bun run pack` from `packages/desktop-electron` on a Windows x64 host with the Rust and MSVC toolchains installed. The unpacked app and the installer made from it include `opencode-native.exe` alongside the Node server. Other architectures are unchanged.
 
 From `packages/desktop-electron` in PowerShell, run:
 
@@ -38,7 +38,19 @@ $env:OPENCODE_TS_BIN = "$resources\opencode-cli.exe"
 & "$resources\opencode-native.exe" service status
 ```
 
-Omit `service status` to open the Rust TUI. If cross-packaging with `OPENCODE_TARGET=windows-x64`, set `OPENCODE_DESKTOP_NATIVE_CLI` to the absolute path of a prebuilt `opencode-native.exe` and install Wine so `pack` can check both versions. Stamp the prebuilt Rust CLI and both desktop build commands with the same `OPENCODE_VERSION`. Cross-packaging without a prebuilt stays on Node. Use `OPENCODE_DESKTOP_CLI=node` to skip the Rust executable on a Windows host too.
+Omit `service status` to open the Rust TUI.
+
+On macOS, install LLVM and cargo-xwin once, then add the MSVC target to the Rust toolchain pinned by the CLI workspace. Run these commands from `packages/desktop-electron` with rustup installed and Cargo's bin directory on PATH.
+
+```bash
+brew install llvm
+cargo install --locked cargo-xwin
+(cd ../cli-rs && rustup target add x86_64-pc-windows-msvc)
+```
+
+On `eric_dev`, `OPENCODE_TARGET=windows-x64 bun run build:windows-cli` cross-compiles the Rust CLI with the Node server's build version and the Windows OpenTUI library. The first build downloads the Windows SDK and MSVC runtime. Run this step after each desktop build or Rust CLI change. Both Windows pack commands reuse the built files without invoking Cargo. The NSIS step checks both x64 executables in the supplied app before packaging it.
+
+To supply a prebuilt binary instead, set `OPENCODE_DESKTOP_NATIVE_CLI` to its absolute path for `build:windows-cli` and install Wine for the version check. Use the same `OPENCODE_VERSION` for the prebuilt binary and desktop build. For a Node-only package, set `OPENCODE_DESKTOP_CLI=node` for the CLI build and both pack commands.
 
 ## Development
 
@@ -78,13 +90,15 @@ Desktop Tab's `rendererConfig` adds the rail, 7777, PLM Meeting and Nexus UI to 
 Vite compiles their source entries together and shares chunks and assets. Development also prepares the
 combined renderer for local tabs that have no development server. No separate agent build is required.
 
-With the extension exported in your shell, the Windows x64 build steps remain:
+Build the Windows x64 installer on `eric_dev` from the repository root.
 
 ```bash
 export OPENCODE_DESKTOP_EXTENSION="<repo-root>/packages/desktop-tab"
 cd "<repo-root>/packages/desktop-electron"
 OPENCODE_TARGET=windows-x64 bun run build && \
-OPENCODE_TARGET=windows-x64 bun run pack
+OPENCODE_TARGET=windows-x64 bun run build:windows-cli && \
+OPENCODE_TARGET=windows-x64 bun run pack && \
+OPENCODE_TARGET=windows-x64 OPENCODE_DESKTOP_APP="$PWD/../../dist/desktop/app" bun run pack
 ```
 
 See [Adding another Sigma agent](../desktop-tab/README.md#adding-another-sigma-agent) for shared build registration,

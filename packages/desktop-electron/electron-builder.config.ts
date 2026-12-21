@@ -29,6 +29,7 @@ const appFiles = [
   "resources/**/*",
   // Keep source maps in the build output for diagnostics, outside the shipped application.
   "!out/**/*.map",
+  "!out/main/windows-cli/**",
   "!resources/opencode-cli*",
   "!resources/thape-config/**",
   "!resources/icons/**",
