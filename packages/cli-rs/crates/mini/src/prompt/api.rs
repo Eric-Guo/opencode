@@ -151,6 +151,7 @@ pub async fn admit(
                 body.insert("id".into(), id.clone().into());
             }
             body.insert("text".into(), prompt.text.clone().into());
+            body.insert("metadata".into(), json!({ "client": "opencode-native" }));
             Client::session_prompt_call(&SessionPromptInput { session_id, ..Default::default() })
         }
     }

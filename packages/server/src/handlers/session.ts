@@ -376,6 +376,17 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                 ),
                 Effect.catchTags(promptErrors),
                 locationErrors,
+                Effect.tap((data) => {
+                  // A retry reports the client of the original admission.
+                  const client = data.payload.metadata?.client
+
+                  if (client !== "opencode-native" && client !== "opencode-ts" && client !== "opencode-app")
+                    return Effect.void
+
+                  return Effect.logInfo("Session prompt accepted").pipe(
+                    Effect.annotateLogs({ sessionID: data.sessionID, messageID: data.id, promptClient: client }),
+                  )
+                }),
               ),
           }
         }),

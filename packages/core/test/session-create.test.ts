@@ -1492,6 +1492,48 @@ describe("Session.create", () => {
 })
 
 describe("SessionTransfer", () => {
+  it.effect("exports each prompt's original client in a shared session", () =>
+    Effect.gen(function* () {
+      const session = yield* Session.Service
+      const transfer = yield* SessionTransfer.Service
+      const bus = yield* Bus.Service
+      const { db } = yield* Database.Service
+      const source = yield* session.create({ location })
+      const original = yield* session.prompt({
+        sessionID: source.id,
+        text: "From Rust",
+        metadata: { client: "opencode-native" },
+        resume: false,
+      })
+      yield* SessionInbox.promote(db, bus, source.id, "steer")
+      yield* session.prompt({
+        id: original.id,
+        sessionID: source.id,
+        text: "From a retried request",
+        metadata: { client: "opencode-ts" },
+        resume: false,
+      })
+      yield* session.prompt({
+        sessionID: source.id,
+        text: "From TypeScript",
+        metadata: { client: "opencode-ts" },
+        resume: false,
+      })
+      yield* SessionInbox.promote(db, bus, source.id, "steer")
+      yield* session.prompt({ sessionID: source.id, text: "From an older client", resume: false })
+      yield* SessionInbox.promote(db, bus, source.id, "steer")
+
+      const exported = yield* transfer.export({ sessionID: source.id })
+      expect(exported.messages.map((message) => message.metadata?.client)).toEqual([
+        "opencode-native",
+        "opencode-ts",
+        undefined,
+      ])
+      const sanitized = yield* transfer.export({ sessionID: source.id, sanitize: true })
+      expect(sanitized.messages.every((message) => message.metadata?.client === undefined)).toBe(true)
+    }),
+  )
+
   it.effect("exports only settled projected messages", () =>
     Effect.gen(function* () {
       const session = yield* Session.Service

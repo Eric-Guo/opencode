@@ -1828,6 +1828,7 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
           files: attachments.files.length ? attachments.files : undefined,
           agents: agents.length ? agents : undefined,
           skills: skills.length ? skills : undefined,
+          metadata: { client: "opencode-ts" },
           delivery,
         },
         { signal: next.signal },

@@ -318,6 +318,7 @@ impl Run {
             id: Some(Some(SessionMessageID(self.input.message_id.clone()))),
             text,
             files: Some(files),
+            metadata: Some([("client".into(), "opencode-native".into())].into()),
             delivery: Some(Some(SessionInboxDelivery::Steer)),
             ..Default::default()
         };
@@ -1565,6 +1566,23 @@ mod tests {
             Route::json("GET", "/api/session/active", 200, &json!({ "data": {} })),
             quiet_cancel_route(),
         ]
+    }
+
+    #[tokio::test]
+    async fn run_attributes_its_prompt_to_the_native_client() {
+        use std::sync::Arc;
+
+        use opencode_api::memory::Memory;
+
+        let memory = Memory::new(settle_routes(json!([])));
+        let client = Client::with_transport("http://opencode.local", Arc::new(memory.clone())).unwrap();
+        let (_tx, signal) = watch::channel(false);
+        let run = test_run(client, "ses_1", "msg_1", Admission::Admitted(1.0), signal);
+        run.admit().await.unwrap();
+
+        let requests = memory.requests();
+        let request = requests.iter().find(|request| request.path == "/api/session/ses_1/prompt").unwrap();
+        assert_eq!(request.body.as_ref().unwrap()["metadata"]["client"], "opencode-native");
     }
 
     #[test]

@@ -18,6 +18,7 @@ export const { use: useData, provider: DataProvider, context: DataContext } = cr
     const data = createData({
       // Only the transcript store reads stored media as `media:<hash>` refs; plugins and other callers keep inline bytes.
       api: () => withMediaRefs(client.api),
+      promptClient: "opencode-ts",
       event: client.event,
       connection: client.connection,
       directory: props.directory,
