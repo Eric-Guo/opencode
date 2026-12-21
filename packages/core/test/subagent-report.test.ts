@@ -10,7 +10,7 @@ import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Flag } from "@opencode/core/flag"
 import { Instance } from "@opencode/core/instance/service"
 import { Job } from "@opencode/core/job"
-import { JobTable } from "@opencode/core/job/sql"
+import { JobTable, SessionStopTable } from "@opencode/core/job/sql"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { makeLocationServiceMap } from "./fixture/location-service-map"
 import type { LocationServices } from "@opencode/core/location-services"
@@ -773,6 +773,44 @@ describe("SubagentReport under subagent_join", () => {
       const pending = (yield* jobs.pendingBackground).find((item) => item.id === child)
       expect(pending).toMatchObject({ status: "cancelled", notificationID: job.notificationID })
       expect(pending?.error).toBeUndefined()
+    }),
+  )
+
+  it.effect("serializes same-child registration with a pending quiet stop", () =>
+    Effect.gen(function* () {
+      const database = yield* Database.Service
+      const jobs = yield* Job.Service
+      const parent = sessionID("ses_parent_generation")
+      const child = sessionID("ses_child_generation")
+      yield* seedSessions(database, [parent])
+      yield* seedSessions(database, [child], { parent_id: parent, agent: "explore" })
+      const paused = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const input = {
+        id: child,
+        type: "subagent",
+        background: true,
+        recovery: recoveryFor(parent, child),
+        run: Effect.never,
+      }
+      const original = yield* jobs.start({
+        ...input,
+        cancel: Deferred.succeed(paused, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      })
+      const stop = yield* jobs.cancel(child, { quiet: true }).pipe(Effect.forkChild({ startImmediately: true }))
+      yield* Deferred.await(paused)
+      const next = yield* jobs.start(input).pipe(Effect.forkChild({ startImmediately: true }))
+      expect(yield* database.db.select().from(SessionStopTable).all()).toHaveLength(1)
+      expect(yield* jobs.pendingBackground).toEqual([])
+      yield* Deferred.succeed(release, undefined)
+      yield* Fiber.join(stop)
+      const successor = yield* Fiber.join(next)
+      expect(successor.notificationID).not.toBe(original.notificationID)
+      expect(yield* database.db.select().from(SessionStopTable).all()).toEqual([])
+      expect(yield* jobs.pendingBackground).toMatchObject([
+        { notificationID: successor.notificationID, status: "running" },
+      ])
+      yield* jobs.cancel(child, { quiet: true })
     }),
   )
 
