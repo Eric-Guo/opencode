@@ -15,7 +15,11 @@ const asset = Schema.Struct({ start: Schema.Number, length: Schema.Number, size:
 export type CliAsset = typeof asset.Type
 
 const manifest = Schema.fromJsonString(
-  Schema.Struct({ sha256: Schema.String, files: Schema.Record(Schema.String, asset) }),
+  Schema.Struct({
+    sha256: Schema.String,
+    version: Schema.optional(Schema.String),
+    files: Schema.Record(Schema.String, asset),
+  }),
 )
 
 export function readCliAssets(main: string) {
