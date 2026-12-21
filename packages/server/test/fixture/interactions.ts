@@ -3,7 +3,6 @@ import { Effect, Schedule } from "effect"
 export const options = {
   app: { version: "test" },
   database: { path: ":memory:" },
-  config: { content: JSON.stringify({ permissions: [{ action: "shell", resource: "*", effect: "ask" }] }) },
   fs: { filewatcher: false },
   models: { fetch: false },
 } as const
@@ -36,23 +35,14 @@ export const makeRequest = (handler: (request: Request) => Promise<Response>): I
     })
 }
 
-// Plugin activation installs the config's agent permissions; asking before then auto-allows.
-export const waitForAskPermission = (request: InteractionRequest, headers: Record<string, string>) =>
-  request("/api/agent", { headers }).pipe(
-    Effect.map((response) =>
-      (
-        response.body as {
-          data: Array<{ id: string; permissions: Array<{ action: string; resource: string; effect: string }> }>
-        }
-      ).data.some(
-        (agent) =>
-          agent.id === "build" &&
-          agent.permissions.some((rule) => rule.action === "shell" && rule.resource === "*" && rule.effect === "ask"),
-      ),
-    ),
-    Effect.repeat({ schedule: Schedule.spaced("10 millis"), until: (ready) => ready }),
-    Effect.timeout("5 seconds"),
-  )
+// Session rules apply in both Locations without waiting for agent plugin activation.
+export const createSession = (request: InteractionRequest, directory: string) =>
+  request("/api/session", {
+    body: {
+      location: { directory },
+      permissions: [{ action: "shell", resource: "*", effect: "ask" }],
+    },
+  }).pipe(Effect.map((response) => (response.body as { data: { id: string } }).data.id))
 
 export const untilEmpty = (request: InteractionRequest, path: string, headers: Record<string, string>) =>
   request(path, { headers }).pipe(
