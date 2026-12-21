@@ -222,7 +222,9 @@ pub(super) fn initialize(g: &Grant, tabs: Vec<Tab>) -> Result<(), &'static str> 
         };
         let rows = list["data"].as_array().ok_or(SCOPE)?;
         for row in rows {
-            b.adopt(row);
+            if row["time"]["archived"].is_null() {
+                b.adopt(row);
+            }
         }
         if !b.targets.read().map_err(|_| SCOPE)?.is_empty() || Instant::now() >= deadline {
             break;

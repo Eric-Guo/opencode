@@ -6,10 +6,7 @@ use opencode_kit::servers::TabKey;
 use opencode_servers::tabs::SessionTab;
 use serde_json::Value;
 
-pub(crate) fn owner(id: &str) -> Option<&str> {
-    let (name, nonce) = id.strip_prefix("draft_sigma_")?.split_once('_')?;
-    (matches!(name, "build" | "7777" | "cybros-bi") && !nonce.is_empty()).then_some(name)
-}
+pub(crate) use crate::surfaces::draft_owner as owner;
 
 pub(crate) fn draft_in_scope(id: &str, directory: &str) -> bool {
     local(id) || owner(id).is_some_and(|name| routes::draft_allowed(name, directory))
@@ -133,6 +130,16 @@ pub(crate) fn restore(doc: &mut opencode_servers::tabs::WindowDoc) {
     }
 }
 
+pub(super) fn latest(s: &App, agent: &str) -> Option<(String, String)> {
+    let find = |sessions: &[opencode_kit::model::SessionInfo]| {
+        sessions.iter()
+            .filter(|row| row.agent.as_str() == agent && row.parent.is_none() && !row.is_archived())
+            .max_by_key(|row| row.updated)
+            .map(|row| (row.id.to_string(), row.title.to_string()))
+    };
+    find(&s.sessions).or_else(|| s.store.with_server_data(|sessions, _| find(sessions)).flatten())
+}
+
 pub(super) fn recent(s: &App, p: &opencode_ui::palette::Pal) -> Vec<rune::El> {
     [
         ("7777", "7777", "sigma-recent-agent"),
@@ -140,23 +147,8 @@ pub(super) fn recent(s: &App, p: &opencode_ui::palette::Pal) -> Vec<rune::El> {
     ]
     .into_iter()
     .filter_map(|(agent, name, key)| {
-        let latest = |sessions: &[opencode_kit::model::SessionInfo]| {
-            sessions
-                .iter()
-                .filter(|row| {
-                    row.agent.as_str() == agent
-                        && row.parent.is_none()
-                        && row.archived().is_none()
-                        && !row.title.is_empty()
-                })
-                .max_by_key(|row| row.updated)
-                .map(|row| (row.id.to_string(), row.title.to_string()))
-        };
-        let (id, title) = latest(&s.sessions).or_else(|| {
-            s.store
-                .with_server_data(|sessions, _| latest(sessions))
-                .flatten()
-        })?;
+        let (id, title) = latest(s, agent)?;
+        if title.is_empty() { return None; }
         if super::scope(s, &id).is_err() {
             return None;
         }

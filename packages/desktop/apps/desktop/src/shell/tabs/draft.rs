@@ -60,9 +60,12 @@ impl App {
                     .iter()
                     .find(|t| t.is_draft() && t.id == *id && t.server == here)
                     .filter(|_| {
-                        #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
-                        return crate::surfaces::sigma::recovery::owner(id) == Some(_agent);
-                        #[cfg(not(all(target_os = "macos", feature = "sigma-step1")))]
+                        #[cfg(all(target_os = "macos", any(feature = "sigma-step1", feature = "sigma-dev")))]
+                        return crate::surfaces::draft_owner(id).map_or(
+                            !cfg!(feature = "sigma-step1") && _agent == "build",
+                            |agent| agent == _agent,
+                        );
+                        #[cfg(not(all(target_os = "macos", any(feature = "sigma-step1", feature = "sigma-dev"))))]
                         true
                     })
                     .map(|t| t.id.clone()),
@@ -80,8 +83,12 @@ impl App {
         };
         if !reused {
             let id = crate::tabs::draft_id();
-            #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
-            let id = format!("draft_sigma_{_agent}_{id}");
+            #[cfg(all(target_os = "macos", any(feature = "sigma-step1", feature = "sigma-dev")))]
+            let id = if cfg!(feature = "sigma-step1") || matches!(_agent, "7777" | "cybros-bi") {
+                format!("draft_sigma_{_agent}_{id}")
+            } else {
+                id
+            };
             self.tabs.push(Tab::draft(id.clone(), dir.clone()));
             *self.route = Route::Draft(id);
         }
@@ -90,9 +97,7 @@ impl App {
         #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
         {
             use crate::pickers::PickerHost as _;
-            let mut pick = self.selection();
-            pick.agent = _agent.into();
-            self.commit_selection(pick, crate::pickers::Kind::Agent);
+            self.commit_selection(self.selection(), crate::pickers::Kind::Agent);
         }
         // Official's `LocationProvider` (`workspaces/location.tsx:63-64`) resolves the draft's
         // directory on mount, bumping the project's `time.active` above untouched projects.

@@ -63,6 +63,15 @@ impl PickerHost for App {
         !matches!(*rune::Tracked::untracked(&self.route), Route::Session { .. })
     }
     fn picker_running(&self) -> Option<Selection> {
+        // Sigma draft ownership outlives the bounded list of saved model picks.
+        #[cfg(all(target_os = "macos", any(feature = "sigma-step1", feature = "sigma-dev")))]
+        if let Route::Draft(id) = rune::Tracked::untracked(&self.route) {
+            return crate::surfaces::draft_owner(id).map(|agent| Selection {
+                agent: agent.to_owned(),
+                model: ModelRef::default(),
+                effort: Effort::Inherited,
+            });
+        }
         let Route::Session { id, .. } = rune::Tracked::untracked(&self.route) else { return None };
         self.session_untracked(id).map(|i| Selection {
             model: i.model.as_deref().cloned().unwrap_or_default(),
@@ -333,6 +342,8 @@ impl App {
             _ => None,
         };
         let running_agent = running.map_or("", |i| i.agent.as_str());
+        #[cfg(all(target_os = "macos", any(feature = "sigma-step1", feature = "sigma-dev")))]
+        let running_agent = crate::surfaces::draft_owner(scope).unwrap_or(running_agent);
         let agent = pk.effective_agent(running_agent, self.picker_agent_enabled());
         if let Some(model) = running.and_then(|i| i.model.as_deref()).filter(|m| !m.id.is_empty()) {
             let variant = pk.resolve_variant_ref(

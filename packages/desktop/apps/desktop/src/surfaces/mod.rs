@@ -14,6 +14,14 @@ pub(crate) mod sigma;
 #[path = "sigma/chart.rs"]
 pub(crate) mod sigma_chart;
 
+#[cfg(all(target_os = "macos", any(feature = "sigma-step1", feature = "sigma-dev")))]
+pub(crate) fn draft_owner(id: &str) -> Option<&str> {
+    #[cfg(not(feature = "sigma-step1"))]
+    sigma_dev::server()?;
+    let (name, nonce) = id.strip_prefix("draft_sigma_")?.split_once('_')?;
+    (matches!(name, "build" | "7777" | "cybros-bi") && !nonce.is_empty()).then_some(name)
+}
+
 #[cfg(all(target_os = "macos", any(feature = "sigma-dev", feature = "sigma-step1")))]
 pub(crate) fn conversation_details(s: &crate::App, id: &str) -> bool {
     #[cfg(feature = "sigma-step1")]

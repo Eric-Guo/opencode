@@ -343,7 +343,8 @@ pub trait PickerHost: Sized + 'static {
             // Omit the client fallback before `/api/agent` lands so the server applies its
             // configured `default_agent` instead of pinning `build`
             // (`packages/app/src/providers/models/agent.ts:5-7`).
-            let agent = (!picked.agent.is_empty() && (has_override || !pk.catalog.agents.is_empty())).then(|| picked.agent.clone());
+            // A host-bound draft already has an explicit agent before catalogs arrive.
+            let agent = (!picked.agent.is_empty() && (has_override || !pk.catalog.agents.is_empty() || self.picker_running().is_some())).then(|| picked.agent.clone());
             let model = (!picked.model.id.is_empty()).then(|| picked.model.clone());
             return (agent, model);
         }

@@ -107,7 +107,9 @@ fn new_conversation(s: &mut App, tx: &mut Tx, agent: &str) {
         return;
     }
     s.close_settings();
-    s.new_draft_tab(tx);
+    *s.opening = None;
+    s.open_draft_for(agent);
+    crate::view::sidebar::rows::start_at_top(s, tx);
     if s.apply_selection_for(Kind::Agent, agent) {
         s.focus_composer(tx);
     }

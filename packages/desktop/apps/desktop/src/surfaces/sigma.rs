@@ -476,7 +476,15 @@ pub(crate) fn dispatch(s: &mut App, tx: &mut Tx, intent: Intent) {
                 } else {
                     ("7777", &b.session)
                 };
-                if let Some(id) = routes::first(name, hint) {
+                let latest = recovery::latest(s, name);
+                let prefer = if hint.is_empty() {
+                    latest.as_ref().map_or("", |row| row.0.as_str())
+                } else {
+                    hint
+                };
+                if let Some(id) = routes::first(name, prefer)
+                    && !s.session(&id).is_some_and(|row| row.is_archived())
+                {
                     open_link(s, id, tx);
                     poll_open(s, tx);
                 } else if routes::draft(name).is_some() {
