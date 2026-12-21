@@ -79,6 +79,10 @@ function normalize(value: JsonValue, resource = false): JsonValue {
         tooltip.renderMode = "richText"
         delete tooltip.extraCssText
         delete tooltip.appendTo
+
+        if (Predicate.isString(tooltip.formatter)) {
+          tooltip.formatter = tooltip.formatter.replace(/<br(?: ?\/)?>/gi, "\n")
+        }
       }
     }
 

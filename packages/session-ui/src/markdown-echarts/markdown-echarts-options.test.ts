@@ -2,6 +2,38 @@ import { describe, expect, test } from "bun:test"
 import { parseChartOptions } from "./markdown-echarts-options"
 
 describe("chart option recognition", () => {
+  test("converts only bare tooltip breaks for rich text and preserves templates and other fields", () => {
+    const formatter = "{b}<br>{a}<br/>{c} 万元<br />{c0}"
+    const title = { text: "设计合同金额<br>季度" }
+
+    const series = {
+      type: "bar",
+      data: [1200, 1800, 1500, 2300],
+      label: { formatter },
+      tooltip: { formatter: "{b}: {c} 万元" },
+    }
+
+    const literal = '<br class="line"> <b>{a}</b> &lt;br&gt;\n{c}'
+
+    const source = JSON.stringify({
+      title,
+      series,
+      tooltip: [{ formatter, renderMode: "html", extraCssText: "color:red" }, { formatter: literal }],
+    })
+
+    expect<unknown>(parseChartOptions(source, "echarts")).toEqual({
+      kind: "chart",
+      option: {
+        title,
+        series: { ...series, tooltip: { ...series.tooltip, renderMode: "richText" } },
+        tooltip: [
+          { formatter: "{b}\n{a}\n{c} 万元\n{c0}", renderMode: "richText" },
+          { formatter: literal, renderMode: "richText" },
+        ],
+      },
+    })
+  })
+
   test("recognizes explicit charts and conservatively detects JSON data sources", () => {
     for (const option of [
       { series: { type: "pie", data: [{ name: "A", value: 2 }] } },
