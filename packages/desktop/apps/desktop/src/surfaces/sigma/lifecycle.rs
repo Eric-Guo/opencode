@@ -42,6 +42,14 @@ impl Departure {
 
     fn step(&mut self, event: Event) -> Option<u64> {
         use Departure::*;
+        // Close takes over the existing decision, including a reply that
+        // arrived before the shell processed the pending navigation.
+        if let Event::Leave(Reason::Close) = event
+            && let Saving { why, .. } | Recover { why, .. } | Finished(why) = self
+        {
+            *why = Reason::Close;
+            return Option::None;
+        }
         let (why, attempt) = match (*self, event) {
             (None, Event::Leave(why)) => (why, 1),
             (Recover { why, attempt }, Event::Retry) => (why, attempt + 1),
@@ -103,8 +111,9 @@ pub(super) fn recover(s: &mut App, tx: &mut Tx, retry: bool) {
 }
 
 pub(crate) fn defer_close(s: &mut App, tx: &mut Tx) -> bool {
-    let Window::Active(m) = s.kernel.slots.untracked(&WINDOW) else {
-        return false;
+    let w = s.kernel.slots.untracked(&WINDOW);
+    let Window::Active(m) = w else {
+        return matches!(w, Window::Closing);
     };
     if !m.ready() || !m.lease.live() || !m.attached(s) {
         return false;
@@ -116,6 +125,9 @@ pub(crate) fn defer_close(s: &mut App, tx: &mut Tx) -> bool {
 pub(super) fn route(s: &mut App, tx: &mut Tx) -> bool {
     let next = destination(s);
     let w = s.kernel.slots.untracked(&WINDOW);
+    if matches!(w, Window::Closing) {
+        return false;
+    }
     let mut close = false;
     let mut failed = false;
     let mut old = None;
@@ -143,16 +155,27 @@ pub(super) fn route(s: &mut App, tx: &mut Tx) -> bool {
                     return true;
                 }
                 Departure::Recover { .. } => return false,
-                Departure::Finished(reason) => close = matches!(reason, Reason::Close),
-                Departure::None => (),
+                Departure::Finished(_) | Departure::None => (),
             }
         }
+        // Losing the lease bypasses the save, but still honors a pending Close.
+        close = match m.departure {
+            Departure::Saving { why, .. }
+            | Departure::Recover { why, .. }
+            | Departure::Finished(why) => {
+                matches!(why, Reason::Close)
+            }
+            Departure::None => false,
+        };
         failed = same && !live;
         old = m.embed().map(str::to_owned);
     } else if w.name() == next {
         return false;
     }
-    s.kernel.slots.get_mut(&WINDOW).step(None);
+    s.kernel
+        .slots
+        .get_mut(&WINDOW)
+        .step(close.then_some(Window::Closing));
     if let Some(id) = old
         && s.kernel
             .slots
