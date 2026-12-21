@@ -404,9 +404,9 @@ fn contents(s: &App, p: &Pal, top: f32, peek_shown: bool, inputs: impl std::hash
         }))
         .children(actions_el)
         .children({
-            #[cfg(feature = "sigma-step1")]
+            #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
             { Some(crate::surfaces::sigma::rail(p, s.settings.keep_service_running)) }
-            #[cfg(not(feature = "sigma-step1"))]
+            #[cfg(not(all(feature = "sigma-step1", target_os = "macos")))]
             { None::<El> }
         })
         .children({

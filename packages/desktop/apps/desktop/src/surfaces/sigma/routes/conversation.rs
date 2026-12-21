@@ -190,6 +190,10 @@ pub(super) fn list(b: &Binding, path: &str, phase: Phase<'_>) -> Option<()> {
             return None;
         }
         response["data"].as_array_mut()?.retain(|v| {
+            if let Some(id) = v["sessionID"].as_str().filter(|id| valid_id(id)) {
+                return b.resolve(id).ok().flatten().is_some_and(|t|
+                    t.directory == Path::new(dir.as_ref()) && same_location(v, &dir));
+            }
             v["sessionID"] == "global"
                 && v["metadata"]["kind"] == "mcp-elicitation"
                 && v["id"].as_str().is_some_and(|id| identifier(id, "frm_"))

@@ -79,8 +79,8 @@ impl App {
     }
 
     pub(crate) fn submit_mode_from(&mut self, mode: SubmitMode, origin: PromptOrigin<'_>, tx: &mut Tx) {
-        #[cfg(feature = "sigma-step1")]
-        if matches!(&*self.route, Route::Draft(id) if id == crate::surfaces::sigma::NOTES) { return; }
+        #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
+        if crate::surfaces::sigma::desk_open(self) { return; }
         // Finish before capturing a draft or confirming a queue edit. Dictation
         // resumes here with the original delivery mode and optional preview.
         if matches!(origin, PromptOrigin::Editor | PromptOrigin::Deferred)

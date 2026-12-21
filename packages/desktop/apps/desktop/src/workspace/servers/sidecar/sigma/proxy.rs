@@ -62,7 +62,7 @@ fn save(root: &Path, key: &str, value: &str) -> Check<()> {
         .and_then(|_| fs::rename(tmp, root.join(key)))
         .map_err(|_| ENV)
 }
-pub(crate) fn select(root: &Path, choice: &str) -> Check<()> {
+fn select(root: &Path, choice: &str) -> Check<()> {
     if !managed() {
         return Err(ENV);
     }
@@ -90,7 +90,7 @@ fn mode(root: &Path) -> Check<&'static str> {
         _ => Err(ENV),
     }
 }
-pub(crate) fn settings(root: &Path) -> (&'static str, Vec<String>) {
+fn settings(root: &Path) -> (&'static str, Vec<String>) {
     let mut options = vec!["Default".into(), "Direct".into()];
     if manual(root).is_ok() {
         options.push("Manual".into())
@@ -153,7 +153,7 @@ pub(super) fn publish(root: &Path, stamp: &Stamp) -> Check<()> {
     }
     save(root, "proxy-mode", &candidate)
 }
-pub(crate) fn effective() -> &'static str {
+fn effective() -> &'static str {
     let Some(b) = ACTIVE.get().filter(|b| b.owned) else {
         return "External";
     };
@@ -164,4 +164,24 @@ pub(crate) fn effective() -> &'static str {
         .into_iter()
         .find(|m| receipt(&b.stamp, m) == value)
         .unwrap_or("Unknown")
+}
+
+// Only show modes. Proxy URLs and credentials remain private to the service.
+static LABEL: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+pub(crate) fn label() -> String {
+    let mut cached = LABEL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    cached.get_or_insert_with(|| {
+        let next = ACTIVE.get().map_or("Unknown", |b| settings(&b.root).0);
+        format!("Proxy · {} · Next launch {next}", effective())
+    }).clone()
+}
+
+pub(crate) fn cycle() {
+    let Some(bound) = ACTIVE.get().filter(|b| b.owned) else { return };
+    let (current, choices) = settings(&bound.root);
+    let next = choices.iter().position(|choice| choice == current).map_or(0, |i| (i + 1) % choices.len());
+    let result = select(&bound.root, &choices[next]);
+    let mut cached = LABEL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    *cached = result.err().map(|_| "Proxy · Could not save".into());
 }

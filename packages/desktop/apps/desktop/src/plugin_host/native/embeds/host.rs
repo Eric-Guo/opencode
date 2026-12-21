@@ -69,6 +69,8 @@ pub(super) trait EmbedsHost {
 
     // --- Plugins, theme, media, & scheduling ---
 
+    #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
+    fn sigma_document(&self, url: &str) -> bool;
     fn has_vm_live(&self, plugin_id: &str, vm_id: Option<u64>) -> bool;
     fn plugin_display_name(&self, plugin_id: &str) -> String;
     fn dark_palette(&self) -> bool;
