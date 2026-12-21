@@ -19,15 +19,14 @@ module.exports = plugin.defineWindow((ctx) => {
             if (!url || state.kind === "disposed") return null
             if (!embeds.Available()) return ui.text(fallback)
             if (state.url !== url) {
-                const previous = state
+                // Native allocation owns the ID before this promise settles and closes it on departure.
                 const opening = { kind: "opening", url }
                 state = opening
                 task.spawn(async () => {
-                    if (previous.kind === "open" && embeds.State(previous.id)?.status !== "closed") embeds.Close(previous.id)
                     if (state !== opening) return
                     try {
                         const id = await embeds.CreateAsync({ url, title: "SigmaAgents" })
-                        if (state !== opening) return embeds.Close(id)
+                        if (state !== opening) return
                         state = { kind: "open", url, id }
                     } catch {
                         if (state !== opening) return
