@@ -48,14 +48,44 @@ pub(super) struct Verified {
     owner: Option<Target>,
 }
 impl Verified {
+    pub(super) fn deleted(&self) -> bool {
+        ROUTES.get().is_none_or(|b| b.targets.read().map_or(true, |index| index.deleted(&self.target)))
+    }
+
     pub(super) fn depends_on(&self, id: &str) -> bool {
         self.target.session == id || self.target.parent.as_deref() == Some(id)
     }
 }
+// IDs are immutable within this service profile. A successful delete must
+// outlive every outstanding read, including proofs waiting in other windows.
+#[derive(Default)]
+struct Index {
+    active: Vec<Target>,
+    removed: std::collections::HashSet<Box<str>>,
+}
+
+impl Index {
+    fn deleted(&self, t: &Target) -> bool {
+        self.removed.contains(t.session.as_str())
+            || t.parent.as_deref().is_some_and(|id| self.removed.contains(id))
+    }
+
+    fn remove(&mut self, id: &str) {
+        self.removed.insert(id.into());
+        self.active.retain(|t| {
+            if t.parent.as_deref() == Some(id) {
+                self.removed.insert(t.session.as_str().into());
+                return false;
+            }
+            t.session != id
+        });
+    }
+}
+
 struct Binding {
     tabs: Vec<Tab>,
     root: PathBuf,
-    targets: std::sync::RwLock<Vec<Target>>,
+    targets: std::sync::RwLock<Index>,
 }
 static ROUTES: OnceLock<Binding> = OnceLock::new();
 
@@ -226,7 +256,7 @@ pub(super) fn initialize(g: &Grant, tabs: Vec<Tab>) -> Result<(), &'static str> 
                 b.adopt(row);
             }
         }
-        if !b.targets.read().map_err(|_| SCOPE)?.is_empty() || Instant::now() >= deadline {
+        if !b.targets.read().map_err(|_| SCOPE)?.active.is_empty() || Instant::now() >= deadline {
             break;
         }
         let Some(cursor) = list["cursor"]["next"].as_str().filter(|v| !v.is_empty()) else {
@@ -368,7 +398,9 @@ impl Binding {
         self.install(Verified { target, owner: None })
     }
     fn install(&self, verified: Verified) -> Option<Target> {
-        let mut rows = self.targets.write().ok()?;
+        let mut index = self.targets.write().ok()?;
+        if index.deleted(&verified.target) { return None; }
+        let rows = &mut index.active;
         let target = verified.target;
         if let Some(owner) = verified.owner {
             if let Some(old) = rows.iter().find(|t| t.session == owner.session) {
@@ -410,12 +442,13 @@ impl Binding {
         if !valid_id(id) {
             return Err(());
         }
+        if self.targets.read().map_err(|_| ())?.removed.contains(id) { return Ok(None); }
         let row = self.metadata(id, grant)?;
         let proof = self.check(&row, grant)?;
         if !grant.current() || !boundary::matches(grant) || !boundary::permitted() { return Err(()); }
         let target = proof.map(|p| self.install(p).ok_or(())).transpose()?;
         if target.is_none() {
-            self.targets.write().map_err(|_| ())?.retain(|v| v.session != id && v.parent.as_deref() != Some(id));
+            self.targets.write().map_err(|_| ())?.active.retain(|v| v.session != id && v.parent.as_deref() != Some(id));
         }
         Ok(target)
     }
@@ -450,7 +483,7 @@ impl Binding {
         self.targets
             .read()
             .ok()?
-            .iter()
+            .active.iter()
             .find(|t| t.session == id)
             .cloned()
     }
@@ -494,7 +527,7 @@ pub(super) fn first(name: &str, prefer: &str) -> Option<String> {
     {
         return Some(t.session);
     }
-    b.targets.read().ok()?.iter().find(|t| t.agent == name).map(|t| t.session.clone())
+    b.targets.read().ok()?.active.iter().find(|t| t.agent == name).map(|t| t.session.clone())
 }
 pub(super) fn target(id: &str) -> Option<(&'static str, String)> {
     let t = ROUTES.get()?.get(id)?;
@@ -550,7 +583,9 @@ fn observe(
         {
             return None;
         }
-        let mut rows = b.targets.write().ok()?;
+        let mut index = b.targets.write().ok()?;
+        if index.deleted(&t) { return None; }
+        let rows = &mut index.active;
         if let Some(old) = rows.iter().find(|v| v.session == t.session) {
             return (*old == t).then_some(());
         }
@@ -573,13 +608,16 @@ fn observe(
         *bytes = serde_json::to_vec(&response).ok()?;
         return Some(());
     }
-    if method == "GET"
-        && let Some(id) = route.strip_prefix("/api/session/")
-        && valid_id(id)
+    if method == "GET" && let Some((_, rest)) = route.split_once("/session/")
+        && let Some(id) = rest.split('/').next().filter(|id| valid_id(id))
     {
+        // Nested reads (especially message pages) can finish after the
+        // session or its parent was removed. Never resolve again on receipt.
+        let bound = b.get(id)?;
+        if rest != id { return Some(()); }
         let response: Value = serde_json::from_slice(bytes).ok()?;
         let observed = b.check(&response["data"], super::account::current()?).ok()??.target;
-        if b.get(id).as_ref() != Some(&observed) {
+        if observed != bound || b.get(id).as_ref() != Some(&observed) {
             return None;
         }
     }
@@ -600,7 +638,7 @@ fn observe(
         && let Some(id) = route.strip_prefix("/api/session/")
         && valid_id(id)
     {
-        b.targets.write().ok()?.retain(|v| v.session != id && v.parent.as_deref() != Some(id));
+        b.targets.write().ok()?.remove(id);
     }
     Some(())
 }
@@ -710,10 +748,10 @@ pub(super) fn accept(proof: Verified) -> bool {
 }
 
 pub(super) fn remove(id: &str) {
-    if let Some(b) = ROUTES.get()
-        && let Ok(mut rows) = b.targets.write()
+    if valid_id(id) && let Some(b) = ROUTES.get()
+        && let Ok(mut index) = b.targets.write()
     {
-        rows.retain(|t| t.session != id && t.parent.as_deref() != Some(id))
+        index.remove(id);
     }
 }
 

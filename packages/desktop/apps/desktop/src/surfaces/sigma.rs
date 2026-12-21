@@ -686,9 +686,10 @@ pub(crate) fn event_allowed(s: &mut App, m: &opencode_kit::client::Incoming) -> 
             let id = data["sessionID"].as_str().or_else(|| data["form"]["sessionID"].as_str());
             if ty == "session.deleted" && let Some(id) = id {
                 discovery::deleted(s, id);
-                // A DELETE response or another window can already have removed
-                // the shared binding. Each window must still drop its own copy.
-                return known(id) || s.session(id).is_some() || s.transcripts.contains_key(id) || s.queue.starts.has(id);
+                // Fence pending proofs even when the target hasn't been adopted yet.
+                let bound = known(id);
+                routes::remove(id);
+                return bound || s.session(id).is_some() || s.transcripts.contains_key(id) || s.queue.starts.has(id);
             }
             if ty == "experimental.job.updated" {
                 let job = &data["info"];
@@ -724,7 +725,7 @@ pub(crate) fn known(id: &str) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn delivered(ty: &str, data: &serde_json::Value) {
+pub(crate) fn delivered(ty: &str, _data: &serde_json::Value) {
     if matches!(
         ty,
         "config.updated"
@@ -735,10 +736,5 @@ pub(crate) fn delivered(ty: &str, data: &serde_json::Value) {
             | "nexus.updated"
     ) {
         preferences::invalidate()
-    }
-    if ty == "session.deleted"
-        && let Some(id) = data["sessionID"].as_str()
-    {
-        routes::remove(id)
     }
 }
