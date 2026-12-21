@@ -747,6 +747,35 @@ describe("SubagentReport under subagent_join", () => {
     }),
   )
 
+  it.effect("keeps a failed held cancellation pending until its descendants can be stopped", () =>
+    Effect.gen(function* () {
+      const database = yield* Database.Service
+      const jobs = yield* Job.Service
+      const parent = sessionID("ses_parent_pending_stop")
+      const child = sessionID("ses_child_pending_stop")
+      yield* seedSessions(database, [parent])
+      yield* seedSessions(database, [child], { parent_id: parent, agent: "explore" })
+      const context = yield* buildExecution(yield* Scope.Scope, replies(database, child, "Held"), { join: true })
+      const execution = Context.get(context, SessionExecution.Service)
+      yield* jobs.start({
+        id: "sh_pending_stop",
+        type: "shell",
+        recovery: { kind: "shell", sessionID: child, shellID: "sh_pending_stop", command: "test" },
+        background: true,
+        run: Effect.never,
+      })
+      const job = yield* SubagentJob.start(jobs, execution, recoveryFor(parent, child), {
+        stopTree: () => Effect.die(new Error("Failed to list descendants")),
+      })
+      yield* execution.awaitIdle(child)
+      yield* jobs.cancel(child)
+      expect(yield* SessionInbox.list(database.db, parent)).toEqual([])
+      const pending = (yield* jobs.pendingBackground).find((item) => item.id === child)
+      expect(pending).toMatchObject({ status: "cancelled", notificationID: job.notificationID })
+      expect(pending?.error).toBeUndefined()
+    }),
+  )
+
   it.effect("cancelling an idle held subagent via Job.cancel stops its work and settles the cancelled report", () =>
     Effect.gen(function* () {
       const database = yield* Database.Service

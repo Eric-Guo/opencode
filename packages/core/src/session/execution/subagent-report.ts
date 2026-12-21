@@ -415,18 +415,13 @@ export const make = (deps: Deps) => {
     held.delete(sessionID)
     const report = !info?.quiet && (yield* deps.jobs.isCancelled(sessionID))
     const preserve = report ? info?.notificationID : undefined
-    const teardown = CodeModeAgents.isStopping(sessionID)
+    // A failed traversal must leave the cancelled outbox unsettled. Restart
+    // needs it to finish stopping descendants before notifying the caller.
+    const stopTree = CodeModeAgents.isStopping(sessionID)
       ? Effect.void
       : cleanup
         ? cleanup(sessionID, preserve)
         : deps.jobs.cancelSession(sessionID, { quiet: true, preserve }).pipe(Effect.asVoid)
-    const stopTree = teardown.pipe(
-      Effect.catchCause((cause) =>
-        Cause.hasInterruptsOnly(cause)
-          ? Effect.failCause(cause)
-          : Effect.logWarning("Failed to stop held subagent tree", { sessionID, cause }).pipe(Effect.asVoid),
-      ),
-    )
     if (!report) {
       yield* stopTree
       return

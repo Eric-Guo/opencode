@@ -355,7 +355,8 @@ export const layer = Layer.effect(
         cancelInbox: (item) => inbox.cancel({ sessionID: item.sessionID, id: item.inboxID }).pipe(Effect.ignore),
         interrupt: (id) => stop(id, "user"),
         wait: coordinator.awaitIdle,
-        list: (input) => store.list(input).pipe(Effect.map((data) => ({ data }))),
+        // The store has no public cursor and returns every row when the limit is omitted.
+        list: (input) => store.list({ parentID: input.parentID }).pipe(Effect.map((data) => ({ data }))),
       },
       jobs,
     )
@@ -405,10 +406,10 @@ export const layer = Layer.effect(
         subagentReport
           .cancelIdle(sessionID, stopTree)
           .pipe(
-            Effect.catchCause((cause) =>
+            Effect.tapCause((cause) =>
               Cause.hasInterruptsOnly(cause)
-                ? Effect.failCause(cause)
-                : Effect.logWarning("Failed to cancel held subagent", { sessionID, cause }).pipe(Effect.asVoid),
+                ? Effect.void
+                : Effect.logWarning("Failed to cancel held subagent", { sessionID, cause }),
             ),
           ),
     })
