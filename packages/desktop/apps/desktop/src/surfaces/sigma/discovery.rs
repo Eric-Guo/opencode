@@ -25,7 +25,6 @@ enum Read {
         id: String,
         slot: Arc<Slot>,
         revision: Revision,
-        deleted: Vec<String>,
     },
 }
 
@@ -98,7 +97,6 @@ impl Read {
             id,
             slot,
             revision: Revision::Current,
-            deleted: Vec::new(),
         };
         effect
     }
@@ -206,30 +204,13 @@ impl Queue {
             Event::Delete(id) => {
                 self.invalidate(id);
                 self.waiting.retain(|v| v != id);
-                let mut refresh = Vec::new();
+                // An unknown parent is checked against the shared deletion
+                // record when its proof arrives. Unrelated deletions must
+                // never demote a direct read behind the event FIFO.
                 for read in self.reads() {
-                    let Read::Pending {
-                        id: active,
-                        deleted,
-                        ..
-                    } = read
-                    else {
-                        continue;
-                    };
-                    if active == id {
+                    if matches!(read, Read::Pending { id: active, .. } if active == id) {
                         *read = Read::Idle;
-                    } else if !deleted.iter().any(|v| v == id) {
-                        if deleted.len() == 64 {
-                            // We cannot safely adopt a child whose parent might have been deleted.
-                            refresh.push(std::mem::take(active));
-                            *read = Read::Idle;
-                        } else {
-                            deleted.push(id.into());
-                        }
                     }
-                }
-                for id in refresh {
-                    self.push(&id);
                 }
             }
             Event::Poll => {
@@ -239,17 +220,14 @@ impl Queue {
                 let mut retry = None;
                 let mut invalidated = None;
                 for read in self.reads() {
-                    let Read::Pending {
-                        id, slot, deleted, ..
-                    } = read
-                    else {
+                    let Read::Pending { id, slot, .. } = read else {
                         continue;
                     };
                     let Some(reply) = Arc::get_mut(slot).and_then(OnceLock::take) else {
                         continue;
                     };
                     if let Some((proof, _)) = &reply
-                        && deleted.iter().any(|id| proof.depends_on(id))
+                        && proof.deleted()
                     {
                         invalidated = Some(std::mem::take(id));
                         *read = Read::Idle;

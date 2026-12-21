@@ -51,10 +51,6 @@ impl Verified {
     pub(super) fn deleted(&self) -> bool {
         ROUTES.get().is_none_or(|b| b.targets.read().map_or(true, |index| index.deleted(&self.target)))
     }
-
-    pub(super) fn depends_on(&self, id: &str) -> bool {
-        self.target.session == id || self.target.parent.as_deref() == Some(id)
-    }
 }
 // IDs are immutable within this service profile. A successful delete must
 // outlive every outstanding read, including proofs waiting in other windows.
