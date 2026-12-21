@@ -13,7 +13,7 @@ const item: SessionInboxItem = {
   payload: { text: "Check the remote preview" },
 }
 
-function fixture(fetch: (request: Request) => Promise<Response>) {
+function fixture(fetch: (request: Request) => Promise<Response>, promptClient?: CreateDataInput["promptClient"]) {
   const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
   const api = OpenCode.make({
     baseUrl: "http://opencode.local",
@@ -23,6 +23,7 @@ function fixture(fetch: (request: Request) => Promise<Response>) {
     data: createData({
       api: () => api,
       directory: "/project",
+      promptClient,
       event: {
         on: () => () => {},
         listen(handler) {
@@ -47,6 +48,23 @@ const enqueued: OpenCodeEvent = {
     item: { type: item.type, delivery: item.delivery, payload: item.payload },
   },
 }
+
+test.each([
+  { metadata: { displayText: "Preview" }, expected: { displayText: "Preview", client: "opencode-app" } },
+  { metadata: { client: "opencode-native" }, expected: { client: "opencode-native" } },
+])("sends the prompt's attributed metadata with the admission", async ({ metadata, expected }) => {
+  const setup = fixture(async (request) => {
+    expect(await request.json()).toMatchObject({ metadata: expected })
+
+    return Response.json({ data: item })
+  }, "opencode-app")
+  try {
+    await setup.data.session.prompt({ sessionID: item.sessionID, id: item.id, text: item.payload.text, metadata })
+    expect(setup.data.session.pending.list(item.sessionID)[0]).toMatchObject({ payload: { metadata: expected } })
+  } finally {
+    setup.dispose()
+  }
+})
 
 test.each(["delivered", "cancelled"] as const)(
   "a delayed inbox snapshot cannot resurrect a %s prompt",

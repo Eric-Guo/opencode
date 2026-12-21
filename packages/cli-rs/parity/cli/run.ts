@@ -134,7 +134,7 @@ export async function runCli(side: Side, value: CliCase, raw?: string) {
   const context = { server: server?.url, root: box.root }
   const mask = (text: string) =>
     (value.masks ?? []).reduce((current, item) => current.replace(item.pattern, item.replacement), text)
-  const requests = requestLog(server?.requests ?? [], context)
+  const requests = requestLog(server?.requests ?? [], context, side)
   return {
     exit,
     ...(proc.signalCode ? { signal: proc.signalCode } : {}),
@@ -155,19 +155,32 @@ export async function runCli(side: Side, value: CliCase, raw?: string) {
 const spinnerFrame = /(?:\x1b\[[0-9;]*m)?[◒◐◓◑](?:\x1b\[[0-9;]*m)?  [^\n\x1b]*\x1b\[999D(?:\x1b\[J)+/g
 
 // Plan 7.1 P-REQ: mutating requests in order, reads as a sorted set.
-export function requestLog(requests: Logged[], context: Context) {
+export function requestLog(requests: Logged[], context: Context, side?: Side) {
   const line = (entry: Logged) => {
     // Decoded, so the normalizers see paths and IDs inside query values.
     const query = Object.entries(entry.query)
       .flatMap(([key, values]) => values.map((value) => `${key}=${value}`))
       .join("&")
     const target = `${entry.method} ${entry.path}${query ? `?${query}` : ""}${entry.unmatched ? " (unmatched)" : ""}`
-    return normalize(entry.body === undefined ? target : `${target} ${JSON.stringify(entry.body)}`, context)
+    const body =
+      side && entry.method === "POST" && /^\/api\/session\/[^/]+\/prompt$/.test(entry.path)
+        ? promptBody(entry.body, side)
+        : entry.body
+    return normalize(body === undefined ? target : `${target} ${JSON.stringify(body)}`, context)
   }
   return {
     reads: [...new Set(requests.filter((entry) => entry.method === "GET").map(line))].toSorted(),
     writes: requests.filter((entry) => entry.method !== "GET").map(line),
   }
+}
+
+// Each CLI identifies itself on admission. Keep unexpected identities visible in the diff.
+function promptBody(body: unknown, side: Side) {
+  if (!body || typeof body !== "object" || !("metadata" in body)) return body
+  const metadata = body.metadata
+  if (!metadata || typeof metadata !== "object" || !("client" in metadata)) return body
+  if (metadata.client !== (side === "ts" ? "opencode-ts" : "opencode-native")) return body
+  return { ...body, metadata: { ...metadata, client: "<client>" } }
 }
 
 if (import.meta.main) {
