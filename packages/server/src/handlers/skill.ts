@@ -1,5 +1,7 @@
+import { Agent } from "@opencode/core/agent"
+import { Permission } from "@opencode/core/permission"
 import { Skill } from "@opencode/core/skill"
-import { FileNotFoundError, SkillLoadError, SkillNotFoundError } from "@opencode/protocol/errors"
+import { AgentNotFoundError, FileNotFoundError, SkillLoadError, SkillNotFoundError } from "@opencode/protocol/errors"
 import { Effect } from "effect"
 import { HttpApiBuilder } from "effect/http-api"
 import { Api } from "../api"
@@ -8,6 +10,22 @@ import { response } from "../location"
 export const SkillHandler = HttpApiBuilder.group(Api, "server.skill", (handlers) =>
   handlers
     .handle("skill.list", () => response(Skill.Service.use((skill) => skill.list())))
+    .handle("experimental.skill.forAgent", (ctx) =>
+      Effect.gen(function* () {
+        const agents = yield* Agent.Service
+        const agent = yield* agents.get(ctx.params.agentID)
+        if (!agent)
+          return yield* new AgentNotFoundError({
+            agentID: ctx.params.agentID,
+            message: `Agent not found: ${ctx.params.agentID}`,
+          })
+        const skills = yield* Skill.Service
+        const allowed = (yield* skills.list())
+          .filter((skill) => Permission.evaluate("skill", skill.id, agent.permissions).effect === "allow")
+          .map((skill) => ({ id: skill.id, name: skill.name }))
+        return yield* response(Effect.succeed(allowed))
+      }),
+    )
     .handle("skill.file", (ctx) =>
       Effect.gen(function* () {
         const skills = yield* Skill.Service

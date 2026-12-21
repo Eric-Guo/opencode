@@ -91,9 +91,11 @@ test("exposes every standard HTTP API group", () => {
     "contextUsage",
     "contextRaw",
     "asset",
+    "stopPrompt",
     "instructions",
     "log",
   ])
+  expect(Object.keys(client.experimental.skill)).toEqual(["forAgent", "file"])
   expect(Object.keys(client.experimental.voice)).toEqual(["models", "session"])
   expect(Object.keys(client.experimental.usage)).toEqual(["limits"])
   expect(Object.keys(client.experimental.mcp)).toEqual(["add", "remove", "connect", "disconnect", "app", "client"])

@@ -743,6 +743,22 @@ const makeSessionAuxiliaryGroup = <
       ),
     )
     .add(
+      HttpApiEndpoint.post("session.stopPrompt", "/api/experimental/session/:sessionID/inbox/:inboxID/stop", {
+        params: { sessionID: Session.ID, inboxID: SessionMessage.ID },
+        success: Schema.Struct({
+          status: Schema.Literals(["withdrawn", "interrupted", "shared", "inactive", "unknown"]),
+        }),
+        error: SessionNotFoundError,
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "experimental.session.stopPrompt",
+          summary: "Stop one submitted prompt",
+          description:
+            "Withdraw a pending user prompt or interrupt its exclusive local execution. Shared, inactive or unknown ownership has no effect. Experimental: may change without compatibility guarantees.",
+        }),
+      ),
+    )
+    .add(
       HttpApiEndpoint.patch("session.inbox.update", "/api/session/:sessionID/inbox/:inboxID", {
         params: { sessionID: Session.ID, inboxID: SessionMessage.ID },
         payload: Schema.Struct({ delivery: SessionInbox.Delivery }),

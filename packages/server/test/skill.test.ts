@@ -19,6 +19,15 @@ it.live("lists configured skills and reads their files", () =>
     yield* Effect.promise(() =>
       fs.writeFile(path.join(tmp.path, "opencode.json"), JSON.stringify({ skills: [path.join(tmp.path, "skills")] })),
     )
+    yield* Effect.promise(() => fs.mkdir(path.join(tmp.path, "agents"), { recursive: true }))
+    for (const effect of ["allow", "deny"]) {
+      yield* Effect.promise(() =>
+        fs.writeFile(
+          path.join(tmp.path, "agents", `fixture-${effect}.md`),
+          `---\npermissions:\n  - { action: "skill", resource: "demo", effect: ${effect} }\n---\nFixture\n`,
+        ),
+      )
+    }
     const server = yield* serveRoutes({
       database: { path: ":memory:" },
       config: { directory: tmp.path },
@@ -34,6 +43,18 @@ it.live("lists configured skills and reads their files", () =>
     const body: unknown = yield* Effect.promise(() => response.json())
     if (!isRecord(body) || !Array.isArray(body["data"])) throw new Error("Expected a skill list response")
     expect(body["data"].some((skill) => isRecord(skill) && skill["name"] === "demo")).toBeTrue()
+
+    for (const effect of ["allow", "deny", "missing"]) {
+      url.pathname = `/api/experimental/skill/agent/fixture-${effect}`
+      const catalog = yield* Effect.promise(() => server.fetch(url))
+      expect(catalog.status).toBe(effect === "missing" ? 404 : 200)
+      if (effect === "missing") continue
+      const result: unknown = yield* Effect.promise(() => catalog.json())
+      if (!isRecord(result) || !Array.isArray(result["data"])) throw new Error("Expected a scoped catalog")
+      expect(result["data"].filter((skill) => isRecord(skill) && skill["id"] === "demo")).toEqual(
+        effect === "allow" ? [{ id: "demo", name: "demo" }] : [],
+      )
+    }
 
     const file = (id: string, name: string) => {
       const url = new URL(`/api/experimental/skill/${id}/file/${name}`, "http://opencode.local")

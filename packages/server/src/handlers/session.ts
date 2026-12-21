@@ -664,6 +664,13 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         }),
       )
       .handle(
+        "session.stopPrompt",
+        Effect.fnUntraced(function* (ctx) {
+          yield* requireSession(ctx.params.sessionID)
+          return { status: yield* session.stopPrompt(ctx.params) }
+        }),
+      )
+      .handle(
         "session.inbox.update",
         Effect.fnUntraced(function* (ctx) {
           return yield* pendingMutation(
