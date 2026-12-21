@@ -281,6 +281,7 @@ export interface Interface {
   readonly resume: (
     sessionID: SessionSchema.ID,
   ) => Effect.Effect<void, NotFoundError | ClosedError | SessionRunner.RunError>
+  readonly stopPrompt: (input: InboxItemRef) => Effect.Effect<SessionExecution.PromptStop>
   readonly interrupt: (sessionID: SessionSchema.ID, options?: { readonly resume?: boolean }) => Effect.Effect<boolean>
   readonly synthetic: (
     input: Parameters<Session.Handle["synthetic"]>[0] & { sessionID: SessionSchema.ID },
@@ -734,6 +735,8 @@ const layer = (options?: Options) =>
         }),
         resume: sessions.operations.resume,
         synthetic: (input) => sessions.operations.synthetic(input.sessionID, input),
+        stopPrompt: ({ sessionID, inboxID }) =>
+          execution.stopPrompt?.(sessionID, inboxID) ?? Effect.succeed("unknown" as const),
         interrupt: sessions.operations.interrupt,
         revert: {
           stage: (input) =>

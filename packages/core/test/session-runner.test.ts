@@ -5456,6 +5456,27 @@ describe("SessionRunnerLLM", () => {
     expect(userTexts(s.requests[2])).toEqual(["Start working", "Wait until continuation ends"])
   })
 
+  scenario("a targeted withdrawal during preparation never starts a step from stale history", function* (s) {
+    const runner = yield* SessionRunner.Service
+    const pending = yield* s.admit("withdraw before promotion")
+    let withdrawals = 0
+    s.systemLoadHook = Effect.gen(function* () {
+      s.systemLoadHook = Effect.void
+      const status = yield* s.sessionInbox.stopPrompt(
+        { sessionID, id: pending.id },
+        () => {
+          withdrawals++
+        },
+        Effect.die("A pending prompt has no active execution"),
+      )
+      expect(status).toBe("withdrawn")
+    })
+    yield* runner.drain({ sessionID, withdrawals: () => withdrawals })
+    expect(s.requests).toEqual([])
+    expect(yield* s.inbox).toEqual([])
+    expect((yield* s.messages).some((message) => message.id === pending.id)).toBe(false)
+  })
+
   scenario("keeps queued input parked when a steer is cancelled during preparation", function* (s) {
     const runner = yield* SessionRunner.Service
     yield* s.admit("A")

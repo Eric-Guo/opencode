@@ -4,7 +4,7 @@ import type { FileSystem } from "../../filesystem.js"
 import type { AIError } from "@opencode/ai/effect"
 import { Context, Data, Effect } from "effect"
 import { SessionSchema } from "../schema.js"
-import type { Promotable, Reach } from "../inbox.js"
+import type { DeliveryObserver, Promotable, Reach } from "../inbox.js"
 import type { AgentNotFoundError, MessageDecodeError, StepFailedError } from "../error.js"
 import { SessionRunnerModel } from "./model.js"
 import type { Instructions } from "../../instructions/index.js"
@@ -47,17 +47,17 @@ export const reach = (at: Position, entering: boolean, promotable: Promotable): 
 /** Runs one local continuation from already-recorded Session history. */
 export interface Interface {
   /** Drains eligible durable work, returning transient state when execution must continue at a new Location. */
-  readonly drain: (input: {
-    readonly sessionID: SessionSchema.ID
-    /** Where this drain picks up; defaults to unforced fresh work. */
-    readonly at?: Position
-    /** "steer" settles the active intent without promoting queued next-turn work. */
-    readonly promotable?: Promotable
-    /** Why the execution is being interrupted, once it is: `"user"` when someone stopped it. */
-    readonly interruption?: () => "user" | "shutdown" | undefined
-    /** Records that the drain is about to stop itself deliberately, e.g. because the user declined a tool call. */
-    readonly stopReason?: (reason: "user") => Effect.Effect<void>
-  }) => Effect.Effect<DrainResult, RunError>
+  readonly drain: (
+    input: DeliveryObserver & {
+      readonly sessionID: SessionSchema.ID
+      /** Where this drain picks up; defaults to unforced fresh work. */
+      readonly at?: Position
+      /** "steer" settles the active intent without promoting queued next-turn work. */
+      readonly promotable?: Promotable
+      /** Records that the drain is about to stop itself deliberately, e.g. because the user declined a tool call. */
+      readonly stopReason?: (reason: "user") => Effect.Effect<void>
+    },
+  ) => Effect.Effect<DrainResult, RunError>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/SessionRunner") {}
