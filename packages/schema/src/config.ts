@@ -137,7 +137,6 @@ const AgentPatch = Schema.Struct({
 
 export const ExperimentalPatch = Schema.Struct({
   mcp_apps: Schema.NullOr(Schema.Boolean).pipe(optional),
-  env_secrets: Schema.NullOr(Schema.Boolean).pipe(optional),
   webfetch: Schema.NullOr(ConfigExperimental.Info.fields.webfetch).pipe(optional),
   image_generate: Schema.NullOr(ConfigExperimental.Info.fields.image_generate).pipe(optional),
 }).annotate({ identifier: "Config.ExperimentalPatch" })
@@ -148,9 +147,6 @@ export const Patch = Schema.Struct({
   shell: Schema.NullOr(Schema.String).pipe(optional),
   agents: Schema.Record(Schema.NonEmptyString, AgentPatch).pipe(optional),
   websearch: Schema.NullOr(ConfigWebSearch.Selection).pipe(optional),
-  experimental: Schema.Struct({
-    mcp_apps: Schema.NullOr(Schema.Boolean).pipe(optional),
-  }).pipe(optional),
 }).annotate({ identifier: "Config.Patch" })
 export interface Patch extends Schema.Schema.Type<typeof Patch> {}
 
