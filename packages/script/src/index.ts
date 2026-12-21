@@ -1,6 +1,7 @@
 import { $ } from "bun"
 import semver from "semver"
 import path from "path"
+import { resolveBuildBranch } from "./branch"
 
 const rootPkgPath = path.resolve(import.meta.dir, "../../../package.json")
 const rootPkg = await Bun.file(rootPkgPath).json()
@@ -25,13 +26,7 @@ const checkoutBranch = (
   await $`git branch --show-current`.cwd(path.dirname(rootPkgPath)).quiet().nothrow().text()
 ).trim()
 // CI often checks out a detached commit; a tag build can supply its source branch explicitly.
-const branch =
-  process.env.OPENCODE_BUILD_BRANCH ||
-  process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME ||
-  process.env.CI_COMMIT_BRANCH ||
-  process.env.GITHUB_HEAD_REF ||
-  (process.env.GITHUB_REF_TYPE === "branch" && process.env.GITHUB_REF_NAME) ||
-  checkoutBranch
+const branch = resolveBuildBranch(checkoutBranch)
 const CHANNEL = (() => {
   if (env.OPENCODE_CHANNEL) return env.OPENCODE_CHANNEL
   if (env.OPENCODE_VERSION && !env.OPENCODE_VERSION.startsWith("0.0.0-")) return "latest"
