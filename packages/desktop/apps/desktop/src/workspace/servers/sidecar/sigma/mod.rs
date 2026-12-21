@@ -1,6 +1,8 @@
 //! Apple Silicon dev foundation. Only a verified election gives stop authority.
 //! The rest of the app uses the ordinary explicit URL transport and existing SSE hub.
+pub(crate) mod identity;
 mod mac;
+pub(crate) mod proxy;
 mod recovery;
 mod stage;
 use super::{probe, process, pty_handoff};
@@ -15,10 +17,7 @@ use std::{
     io::Write,
     net::SocketAddr,
     path::{Path, PathBuf},
-    sync::{
-        OnceLock,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{OnceLock, RwLock},
     thread,
     time::{Duration, Instant},
 };
@@ -36,7 +35,7 @@ const FILE: &str = "service-eric_dev.json";
 const DB: &str = "opencode-eric_dev.db";
 const WAIT: Duration = Duration::from_millis(75);
 static ACTIVE: OnceLock<Bound> = OnceLock::new();
-static ENDING: AtomicBool = AtomicBool::new(false);
+static QUIT: RwLock<Quit> = RwLock::new(Quit::Running);
 #[derive(Serialize, Deserialize, PartialEq)]
 struct Stamp {
     origin: String,
@@ -136,8 +135,13 @@ fn same(file: &Path, stamp: &Stamp) -> bool {
     read(file).is_ok_and(|(i, hash)| i.pid == stamp.pid && hash == stamp.registration)
         && mac::born(stamp.pid) == Some(stamp.created)
 }
+pub(crate) fn ending() -> bool {
+    !QUIT
+        .try_read()
+        .is_ok_and(|state| matches!(*state, Quit::Running | Quit::Handoff))
+}
 pub(crate) fn bound() -> bool {
-    ENDING.load(Ordering::Acquire) || ACTIVE.get().is_some_and(|b| same(&b.file, &b.stamp))
+    !ending() && ACTIVE.get().is_some_and(|b| same(&b.file, &b.stamp))
 }
 fn port(origin: &str) -> Check<u16> {
     let addr = origin
@@ -153,10 +157,13 @@ fn port(origin: &str) -> Check<u16> {
     Ok(addr.port())
 }
 fn get(info: &probe::Info, path: &str) -> Check<Value> {
+    get_with_timeout(info, path, Duration::from_secs(2))
+}
+fn get_with_timeout(info: &probe::Info, path: &str, timeout: Duration) -> Check<Value> {
     let http = net_trust::build_agent(
         net_trust::agent_config_for(&info.url)
             .proxy(None)
-            .timeout_global(Some(Duration::from_secs(2)))
+            .timeout_global(Some(timeout))
             .max_redirects(0)
             .build(),
     );
@@ -191,6 +198,9 @@ fn capabilities(
     stamp: &Stamp,
     file: &Path,
 ) -> Check<()> {
+    if !identity::authorized("7777") {
+        return Ok(());
+    }
     let loc = root.join("work/7777");
     directory(&loc)?;
     let query = url::form_urlencoded::Serializer::new(String::new())
@@ -389,7 +399,18 @@ fn connect_inner(g: &Grant, root: &Path) -> Check<Bound> {
     }
     authenticated(&info)?;
     trace(root, "verified-http");
-    if get(&info, "/global/config")?["clerk_code"] != g.subject
+    // Cold location activation can outlast HTTP readiness under disk contention.
+    // Keep the shorter deadline on every subsequent verification and retirement.
+    let seconds = if launched.is_some() { 6 } else { 2 };
+    let global = get_with_timeout(&info, "/global/config", Duration::from_secs(seconds))?;
+    if global["clerk_code"] != g.subject
+        || (!identity::fixture() && !ours)
+        || ["7777", "cybros-bi"].iter().any(|agent| {
+            let hidden = global["hide_agents"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|v| v == *agent));
+            hidden == identity::authorized(agent)
+        })
         || !g.current()
         || !same(&file, &stamp)
     {
@@ -414,6 +435,13 @@ fn connect_inner(g: &Grant, root: &Path) -> Check<Bound> {
     capabilities(g, root, &info, &stamp, &file)?;
     if !g.current() || !same(&file, &stamp) {
         return Err(BIND);
+    }
+    if owned {
+        let _guard = lock(root)?;
+        if !g.current() || !owns(root, &stamp) || !same(&file, &stamp) {
+            return Err(OWNER);
+        }
+        proxy::publish(root, &stamp)?;
     }
     trace(root, "ready");
     Ok(Bound {
@@ -442,18 +470,27 @@ pub(crate) fn connect(g: &Grant) -> Check<()> {
         }
     }
 }
-fn stop(b: &Bound, policy: Policy) -> Check<()> {
+fn stop(b: &Bound, policy: Policy, grant: &Grant) -> Check<()> {
     let _lock = lock(&b.root)?;
+    let authorized = || {
+        crate::surfaces::sigma::boundary::matches(grant)
+            && match policy {
+                Policy::Clear => grant.owns_profile(),
+                Policy::Handoff => grant.current(),
+            }
+    };
     let file = &b.file;
-    let (info, _) = read(file)?;
+    let (info, hash) = read(file)?;
+    if hash != b.stamp.registration || !authorized() {
+        return Err(OWNER);
+    }
     let db = b.root.join("data/opencode").join(DB);
     let port = port(&b.origin)?;
-    let grant = account::current().ok_or(BIND)?;
     if matches!(policy, Policy::Handoff) {
         stage::prepare(grant, &b.root, file)?;
     }
     let verify = || -> Check<()> {
-        if !grant.current()
+        if !authorized()
             || !owns(&b.root, &b.stamp)
             || !same(file, &b.stamp)
             || info.url != b.origin
@@ -497,7 +534,7 @@ fn stop(b: &Bound, policy: Policy) -> Check<()> {
         }
     }
     verify()?;
-    if !grant.current()
+    if !authorized()
         || !owns(&b.root, &b.stamp)
         || !same(file, &b.stamp)
         || !process::terminate_graceful(info.pid)
@@ -513,7 +550,7 @@ fn stop(b: &Bound, policy: Policy) -> Check<()> {
     }
     mac::vacant(&db, port)?;
     if file.try_exists().map_err(|_| OWNER)? {
-        if !grant.current()
+        if !authorized()
             || read(file)?.1 != b.stamp.registration
             || !owns(&b.root, &b.stamp)
             || process::is_alive(info.pid)
@@ -522,7 +559,7 @@ fn stop(b: &Bound, policy: Policy) -> Check<()> {
         }
         fs::remove_file(file).map_err(|_| OWNER)?;
     }
-    if !grant.current()
+    if !authorized()
         || !owns(&b.root, &b.stamp)
         || process::is_alive(info.pid)
         || file.try_exists().map_err(|_| OWNER)?
@@ -534,7 +571,7 @@ fn stop(b: &Bound, policy: Policy) -> Check<()> {
     if file.try_exists().map_err(|_| OWNER)?
         || lease(&b.root).try_exists().map_err(|_| OWNER)?
         || process::is_alive(info.pid)
-        || !grant.current()
+        || !authorized()
     {
         return Err(OWNER);
     }
@@ -560,28 +597,75 @@ pub(crate) enum Exit {
     End,
 }
 
-// Explicit maintenance action only. The ordinary window quit hooks must save tabs and drafts
-// before the last-window shutdown hook prepares the terminal ticket.
-static HANDOFF: AtomicBool = AtomicBool::new(false);
+// Keep-running closes the host, but must not consume a concurrent
+// withdrawal's right to clear the same verified provider.
+enum Quit {
+    Running,
+    Handoff,
+    Preserved,
+    Closed,
+}
+
+enum Request {
+    Handoff,
+    Preserve,
+    Relaunch,
+    Stop,
+    Revoke,
+}
+
+impl Quit {
+    fn step(&mut self, request: Request) -> Option<Policy> {
+        match (&*self, request) {
+            (Self::Closed, _) => return None,
+            (_, Request::Revoke) => (),
+            (Self::Preserved, _) => return None,
+            (_, Request::Handoff) => {
+                *self = Self::Handoff;
+                return None;
+            }
+            (Self::Handoff, Request::Stop | Request::Preserve) => {
+                *self = Self::Closed;
+                return Some(Policy::Handoff);
+            }
+            (_, Request::Preserve | Request::Relaunch) => {
+                *self = Self::Preserved;
+                return None;
+            }
+            (_, Request::Stop) => (),
+        }
+        *self = Self::Closed;
+        Some(Policy::Clear)
+    }
+}
 
 pub(crate) fn request_handoff() {
-    HANDOFF.store(true, Ordering::Release);
+    if let Ok(mut state) = QUIT.write() {
+        let effect = state.step(Request::Handoff);
+        debug_assert!(effect.is_none());
+    }
 }
 
 pub(crate) fn quit(exit: Exit) -> Outcome {
     let Some(b) = ACTIVE.get() else {
         return Outcome::Refused;
     };
-    if ENDING.swap(true, Ordering::AcqRel) {
+    // Wait outside the write lock so the verifier can check bound().
+    let keep = matches!(exit, Exit::Host { .. }) && account::finish_renewal();
+    let Ok(mut state) = QUIT.write() else {
         return Outcome::Refused;
-    }
-    let policy = match exit {
-        Exit::Host { .. }
-            if crate::background_notice::ends_app() && HANDOFF.swap(false, Ordering::AcqRel) =>
-        {
-            Policy::Handoff
-        }
-        Exit::Host { stop_service } if !crate::background_notice::ends_app() || !stop_service => {
+    };
+    let request = match exit {
+        Exit::End => Request::Revoke,
+        _ if !keep || !crate::surfaces::sigma::boundary::permitted() => Request::Revoke,
+        Exit::Host { .. } if !crate::background_notice::ends_app() => Request::Relaunch,
+        Exit::Host {
+            stop_service: false,
+        } => Request::Preserve,
+        Exit::Host { .. } => Request::Stop,
+    };
+    let Some(policy) = state.step(request) else {
+        if matches!(*state, Quit::Preserved) {
             trace(
                 &b.root,
                 if crate::background_notice::ends_app() {
@@ -592,15 +676,114 @@ pub(crate) fn quit(exit: Exit) -> Outcome {
             );
             return Outcome::Preserved;
         }
-        Exit::Host { .. } | Exit::End => Policy::Clear,
+        return Outcome::Refused;
     };
     if !b.owned {
         trace(&b.root, "preserved-external");
         return Outcome::Preserved;
     }
-    if stop(b, policy).is_err() {
+    if account::retiring().is_none_or(|g| stop(b, policy, g).is_err()) {
         trace(&b.root, "stop-refused");
         return Outcome::Refused;
     }
     Outcome::Stopped
+}
+
+/// Authenticated metadata only. This must not re-enter the client's routing policy.
+pub(crate) fn history(path: &str) -> Option<Value> {
+    let b = ACTIVE.get()?;
+    let (info, hash) = read(&b.file).ok()?;
+    if hash != b.stamp.registration || info.url != b.origin || !same(&b.file, &b.stamp) || !crate::surfaces::sigma::boundary::permitted() {
+        return None;
+    }
+    let reply = get(&info, path).ok()?;
+    (crate::surfaces::sigma::boundary::permitted() && same(&b.file, &b.stamp)).then_some(reply)
+}
+
+/// Re-resolve the selected agent before any delayed mutation, including inbox replay.
+pub(crate) fn verify_target(id: &str, agent: &str, directory: &Path) -> bool {
+    let Some(b) = ACTIVE.get() else { return false };
+    let Ok((info, hash)) = read(&b.file) else {
+        return false;
+    };
+    if hash != b.stamp.registration || !same(&b.file, &b.stamp) || info.url != b.origin || !identity::authorized(agent) || !crate::surfaces::sigma::boundary::live() {
+        return false;
+    }
+    let Ok(reply) = get(&info, &format!("/api/session/{id}")) else {
+        return false;
+    };
+    let row = &reply["data"];
+    row["id"] == id
+        && row["agent"] == agent
+        && row["location"]["directory"].as_str() == directory.to_str()
+        && same(&b.file, &b.stamp)
+        && crate::surfaces::sigma::boundary::live()
+}
+
+pub(crate) fn managed() -> bool {
+    ACTIVE.get().is_some_and(|v| v.owned)
+}
+// Retirement-only entry point. Never start or attach a service here.
+// Accept only the issuer's current grant for the pinned generation and its exact election.
+pub(crate) fn retire(g: &Grant) -> Check<()> {
+    if !g.current()
+        || g.version != stage::VERSION
+        || g.pid != 0
+        || !g.registration.is_empty()
+        || !crate::surfaces::sigma::boundary::matches(g)
+    {
+        return Err(BIND);
+    }
+    let root = g.scope.join("e");
+    directory(&root)?;
+    let file = root.join("state/opencode").join(FILE);
+    let db = root.join("data/opencode").join(DB);
+    let guard = lock(&root)?;
+    if pending(&root).try_exists().map_err(|_| OWNER)? {
+        return Err(OWNER);
+    }
+    let launch = recovery::resume(g, &root, &file, &db)?;
+    if let Some(launch) = &launch {
+        // A fresh credential cannot attach to the previous provider. Finish the
+        // interrupted election solely to verify ownership before stopping it.
+        recovery::wait(g, &file, &db, launch)?;
+    }
+    if !file.try_exists().map_err(|_| OWNER)? && !lease(&root).try_exists().map_err(|_| OWNER)? {
+        return mac::vacant(&db, port(&g.origin)?);
+    }
+    let (info, registration) = read(&file)?;
+    if info.url != g.origin {
+        return Err(OWNER);
+    }
+    let (created, node) = mac::inspect(&info, &db, port(&g.origin)?)?;
+    let stamp = Stamp::new(g, info.pid, created, registration);
+    if let Some(launch) = &launch {
+        if info.pid != launch.pid
+            || created != launch.created
+            || node != stage::path(&root).join("opencode-cli")
+        {
+            return Err(OWNER);
+        }
+        mac::binary(&node, stage::NODE)?;
+        authenticated(&info)?;
+        if get(&info, "/global/config")?["clerk_code"] != g.subject {
+            return Err(BIND);
+        }
+        recovery::publish(g, &root, &file, launch, &stamp)?;
+    }
+    if !owns(&root, &stamp) {
+        return Err(OWNER);
+    }
+    drop(guard);
+    stop(
+        &Bound {
+            root,
+            file,
+            stamp,
+            origin: g.origin.clone(),
+            owned: true,
+        },
+        Policy::Clear,
+        g,
+    )
 }

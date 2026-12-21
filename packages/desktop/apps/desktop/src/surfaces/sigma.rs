@@ -2,6 +2,10 @@
 //! An explicit synthetic binding is not evidence of an authenticated employee.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod account;
+#[cfg(target_os = "macos")]
+pub(crate) mod boundary;
+#[cfg(target_os = "macos")]
+mod routes;
 use crate::{App, Route, Source};
 use opencode_desktop_tab_rs::{Intent, Retention};
 use opencode_kernel::{Feature, KernelBuilder, Slot};
@@ -271,11 +275,8 @@ pub(crate) fn rail(p: &Pal, keep: bool) -> El {
                 }
             }
             Intent::End => {
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    s.save_on_quit();
-                    account::end();
-                }
+                #[cfg(target_os = "macos")]
+                boundary::request_end(tx);
                 #[cfg(target_arch = "wasm32")]
                 {
                     *s.diag.status = "Native account required".into();
