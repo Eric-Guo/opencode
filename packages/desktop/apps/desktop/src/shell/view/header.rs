@@ -162,7 +162,7 @@ fn header_info_hash(s: &App, i: &SessionInfo) -> u64 {
         (
             crate::session_cost::sessions_structural_version(s),
             crate::session_cost::projects_structural_version(s),
-            i.parent.is_some().then(|| (rune::Tracked::id(&s.running), rune::Tracked::version(&s.running))),
+            i.parent.is_some().then(|| (rune::Tracked::id(&s.running), rune::Tracked::version(&s.running), s.child_job(&i.id).is_some())),
             (rune::Tracked::id(&s.queue.starts), rune::Tracked::version(&s.queue.starts)),
             (
                 s.kernel.slots.cell_id(&crate::session_menu::MENUS),
@@ -199,7 +199,7 @@ fn header_info_hash(s: &App, i: &SessionInfo) -> u64 {
     let generating = s.kernel.slots.get(&crate::session_menu::MENUS).generating(server, &i.id);
     let listed = listed_row.is_some();
     let proj_id = crate::plugin_host::services::session::session_project_id(s, i);
-    let subagent_running = i.parent.is_some() && s.subtree_running(&i.id);
+    let subagent_running = i.parent.is_some() && s.child_working(&i.id);
     (
         i.id.as_str(),
         i.parent.as_deref(),
@@ -374,7 +374,7 @@ fn header_in_with_toggle(
             // A running subagent's header spins beside its title (`SessionWorkingIndicator`): the
             // 16 px session progress indicator in a 16 px box, 4 after the crumbs and 2 before the
             // title on top of the gap (`ms-1 me-0.5 h-4 w-4`).
-            if info.parent.is_some() && s.subtree_running(&info.id) {
+            if info.parent.is_some() && s.child_working(&info.id) {
                 title_box = title_box.child(row().key("working").size(16.0, 16.0).ml(4.0).mr(2.0).center().child(activity_ring_sized(p, 16.0)));
             }
             title_box = title_box.children(header_title(s, p, info, launch, slash_beat + 1));
@@ -566,8 +566,8 @@ fn fit(
 ) -> HeaderFit {
     let Some(info) = info else { return HeaderFit::Full };
     let is_subagent = info.parent.is_some();
-    // Preserve the tracked `subtree_running` read even when cached widths hit.
-    let subagent_running = is_subagent && s.subtree_running(&info.id);
+    // Preserve the tracked `child_working` read even when cached widths hit.
+    let subagent_running = is_subagent && s.child_working(&info.id);
     let slot = scope.is_empty().then(|| s.kernel.slots.try_untracked(&HEADER_FIT)).flatten();
     let session_key = FitLru::key_of(s.checkout.active_untracked().as_str(), &info.id);
     let widths_key = {

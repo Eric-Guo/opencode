@@ -390,6 +390,13 @@ fn store_running_cache(
     });
 }
 
+fn child_start(host: &dyn SubagentsHost, id: &str, call: Option<i64>, info: Option<&opencode_kit::model::SessionInfo>) -> i64 {
+    if let Some(start) = host.child_job_started(id).filter(|n| *n > 0) {
+        return start;
+    }
+    if info.is_some_and(|i| i.created > 0) { host.run_started(id, call) } else { 0 }
+}
+
 /// The sessions running below `id`, and idle descendants whose tree still runs a background job,
 /// oldest first, named and dated by their latest call in `id`'s transcript when there is one
 /// (`requests/background.ts`'s `subagents`, anomalyco/opencode#64790, #64951).
@@ -423,11 +430,7 @@ pub(crate) fn running_subagents_rc(host: &dyn SubagentsHost, id: &str) -> Rc<[Ru
             }
             for (r, call_ran) in entry.items.iter().zip(entry.call_rans.iter()) {
                 let info = host.session_info(&r.session);
-                let now_started = if info.is_some_and(|i| i.created > 0) {
-                    host.run_started(&r.session, *call_ran)
-                } else {
-                    0
-                };
+                let now_started = child_start(host, &r.session, *call_ran, info);
                 if now_started != r.started {
                     return None;
                 }
@@ -443,7 +446,10 @@ pub(crate) fn running_subagents_rc(host: &dyn SubagentsHost, id: &str) -> Rc<[Ru
     below.extend(jobs::running(host).flat_map(|j| ancestors(host, j.owner()).take(32)));
     below.sort_unstable();
     below.dedup();
-    below.retain(|r| *r != id && descends(host, r, id));
+    // A late or missed Info read must not hide the only Stop action.
+    below.retain(|r| *r != id && (descends(host, r, id)
+        || host.session_info(r).is_none() && host.child_job_started(r).is_some()
+            && jobs::tracker(host).and_then(|t| t.get(r)).is_some_and(|j| j.session_id == id)));
     if below.is_empty() {
         let empty = empty_running();
         if let Some(key) = cache_key {
@@ -469,7 +475,7 @@ pub(crate) fn running_subagents_rc(host: &dyn SubagentsHost, id: &str) -> Rc<[Ru
                 .or(info.map(|i| i.title.to_string()))
                 .unwrap_or_else(|| r.to_owned());
             let call_ran = call.and_then(|c| c.ran);
-            let started = if info.is_some_and(|i| i.created > 0) { host.run_started(r, call_ran) } else { 0 };
+            let started = child_start(host, r, call_ran, info);
             (Running { session: r.to_owned(), agent: agent.to_owned(), label, started }, call_ran)
         })
         .collect();

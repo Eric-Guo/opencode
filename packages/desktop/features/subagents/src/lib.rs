@@ -67,6 +67,10 @@ pub trait SubagentsHost: opencode_kernel::AppEnv + opencode_kernel::AppFeedback 
     /// A restricted host can cancel the owning Job but cannot write to child sessions.
     fn child_sessions_read_only(&self) -> bool { false }
 
+    /// A subagent Job can remain live without a session execution while it
+    /// waits to report child work. Hosts opt into this status independently.
+    fn child_job_started(&self, _id: &str) -> Option<i64> { None }
+
     /// Background shells state (tracked read).
     fn shells(&self) -> &Shells;
     /// Background shells state (tracked write — callers only invoke when mutating).

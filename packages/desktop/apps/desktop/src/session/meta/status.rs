@@ -100,6 +100,9 @@ pub(crate) fn working_starts<'a>(
         for id in [owner, root_of(owner)] {
             record_start(starts.entry(id).or_insert(None), job.time.started);
         }
+        if job.owner() != owner {
+            record_start(starts.entry(job.owner()).or_insert(None), job.time.started);
+        }
     }
     starts
 }
@@ -222,7 +225,7 @@ impl App {
         let _ = self.kernel.slots.get(&crate::subagents::WORKING_JOBS);
         let mut found = None;
         for job in self.working_jobs_on(self.checkout.active_untracked()) {
-            if job.session_id == id || (family && self.root_of(&job.session_id) == id) {
+            if job.session_id == id || job.owner() == id || (family && self.root_of(&job.session_id) == id) {
                 record_start(found.get_or_insert(None), job.time.started);
             }
         }
@@ -396,7 +399,7 @@ impl App {
             .map(String::as_str)
             .chain(self.requests.iter().map(|(s, _)| s.as_str()))
             .chain(self.pending.iter().map(Pending::session))
-            .chain(self.working_jobs_on(self.checkout.active_untracked()).map(|job| job.session_id.as_str()))
+            .chain(self.working_jobs_on(self.checkout.active_untracked()).map(opencode_kit::model::JobInfo::owner))
     }
 
     /// Unique session ids in `ancestor`'s subtree that may hold a permission or form (plus

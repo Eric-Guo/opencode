@@ -360,6 +360,13 @@ pub mod reply {
     }
 }
 
+#[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+fn open_subagent_session_impl(s: &mut App, parent: &str, child: &str, _: &str, _: &str, tx: &mut Tx) {
+    // Only verified service metadata can introduce a child to the shared index.
+    crate::surfaces::sigma::open_child(s, parent, child, tx);
+}
+
+#[cfg(not(all(target_os = "macos", feature = "sigma-step1")))]
 fn open_subagent_session_impl(s: &mut App, parent: &str, child: &str, title: &str, agent: &str, tx: &mut Tx) {
     if crate::session_state::is_missing(s, child) {
         crate::session_state::note_parent(s, child, parent);
@@ -388,9 +395,11 @@ impl SubagentsHost for App {
     fn shells_mut(&mut self) -> &mut Shells { self.kernel.slots.get_mut(&SHELLS) }
     fn working_jobs_changed(&mut self) {
         self.bump_working_jobs();
-        let mut missing: Vec<_> = self.running_jobs_untracked()
-            .filter(|job| job.is_working_background() && !job.session_id.is_empty())
-            .filter_map(|job| self.missing_ancestor(&job.session_id)).collect();
+        // An idle held child won't appear in /session/active. Its verified Job
+        // can be the only way to restore its metadata after a restart.
+        let mut missing: Vec<_> = self.working_jobs_on(self.checkout.active_untracked())
+            .map(JobInfo::owner).filter(|id| !id.is_empty())
+            .filter_map(|id| self.missing_ancestor(id)).collect();
         missing.sort_unstable();
         missing.dedup();
         for id in missing { self.fetch_info(&id); }
@@ -402,6 +411,7 @@ impl SubagentsHost for App {
     fn running_sessions_version(&self) -> Option<u64> { Some(Tracked::version(&self.running)) }
     fn session_infos_version(&self) -> Option<(u64, u64)> { Some(crate::session_cost::sessions_structural_version(self)) }
     fn session_info(&self, id: &str) -> Option<&SessionInfo> { self.session_untracked(id) }
+    fn child_job_started(&self, id: &str) -> Option<i64> { self.child_job(id).map(|job| job.time.started) }
     fn sessions(&self) -> &[SessionInfo] { Tracked::untracked(&self.sessions) }
     fn transcript(&self, id: &str) -> Option<&Transcript> { Tracked::untracked(&self.transcripts).get(id) }
     fn transcripts_version(&self) -> Option<u64> { Some(Tracked::version(&self.transcripts)) }
@@ -513,7 +523,7 @@ impl App {
         split::lazy::forget_server(self, key);
         if self.kernel.slots.try_untracked(&SHELLS).is_none_or(|s| !s.jobs.contains_key(key.as_str())) { return; }
         if let Some(tracker) = self.kernel.slots.get_mut(&SHELLS).jobs.remove(key.as_str())
-            && tracker.running().any(|job| job.is_working_background())
+            && tracker.running().any(|job| job.is_working_background() || matches!(job.kind, JobKind::Subagent { .. }))
         {
             self.bump_working_jobs();
         }
@@ -532,8 +542,36 @@ impl App {
         self.job_tracker_on(server).map_or(0, JobTracker::working_version)
     }
 
+    fn sigma_child(&self, job: &JobInfo) -> bool {
+        if !matches!(job.kind, JobKind::Subagent { .. }) { return false; }
+        #[cfg(all(target_os = "macos", feature = "sigma-dev", not(feature = "sigma-step1")))]
+        {
+            crate::surfaces::sigma_dev::server().is_some()
+                && self.checkout.active_untracked().is_sidecar()
+                && self.session_untracked(&job.session_id).is_some_and(|i| matches!(i.agent.as_str(), "7777" | "cybros-bi"))
+        }
+        // Managed Job lists and SSE already require a verified 7777 or Cybros BI owner.
+        #[cfg(not(all(target_os = "macos", feature = "sigma-dev", not(feature = "sigma-step1"))))]
+        { cfg!(all(target_os = "macos", feature = "sigma-step1")) }
+    }
+
     pub(crate) fn working_jobs_on(&self, server: &ServerKey) -> impl Iterator<Item = &JobInfo> {
-        self.job_tracker_on(server).into_iter().flat_map(JobTracker::running).filter(|job| job.is_working_background())
+        let active = server == self.checkout.active_untracked();
+        self.job_tracker_on(server).into_iter().flat_map(JobTracker::running).filter(move |job| {
+            job.is_working_background() || active && self.sigma_child(job)
+        })
+    }
+
+    // Keep Job ownership separate from the execution set used by the composer.
+    pub(crate) fn child_job(&self, id: &str) -> Option<&JobInfo> {
+        if !cfg!(all(target_os = "macos", any(feature = "sigma-step1", feature = "sigma-dev"))) { return None; }
+        let _ = self.kernel.slots.get(&WORKING_JOBS);
+        self.job_tracker_on(self.checkout.active_untracked())?.get(id)
+            .filter(|job| self.sigma_child(job) && job.owner() == id)
+    }
+
+    pub(crate) fn child_working(&self, id: &str) -> bool {
+        self.subtree_running(id) || self.child_job(id).is_some()
     }
 
     /// Timeline memos stamp only the jobs referenced by the displayed session.

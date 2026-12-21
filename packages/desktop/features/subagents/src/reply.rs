@@ -130,7 +130,8 @@ fn model_view(p: &Pal, m: SubagentModel) -> (El, f32) {
 
 fn build_status_line(host: &dyn SubagentsHost, p: &Pal, id: &str, back: El) -> Option<El> {
     let info = host.session_info(id).filter(|i| i.parent.is_some())?;
-    let running = subtree_running(host, id);
+    let job = host.child_job_started(id);
+    let running = job.is_some() || subtree_running(host, id);
     // A clean run stays as quiet as the rest of the bar; a failed one is red and an interrupted
     // one amber, its mark and word both, as the timeline marks them.
     let quiet = (p.faint, p.icon_faint);
@@ -161,7 +162,10 @@ fn build_status_line(host: &dyn SubagentsHost, p: &Pal, id: &str, back: El) -> O
         out
     };
     if let Some(st) = status {
-        let ms = run_ms(host, info, running);
+        let ms = match job {
+            Some(start) if start > 0 => (run_clock(host) - start).max(0),
+            _ => run_ms(host, info, running),
+        };
         summary = sep(summary, &mut count, &mut min_w).child(text(st.to_owned()).font(BAR).color(tone).single_line().key("status"));
         min_w += bar_w(st);
         summary = sep(summary, &mut count, &mut min_w).child(run_time(format!("bar-time-{id}"), ms, BAR, p.faint));

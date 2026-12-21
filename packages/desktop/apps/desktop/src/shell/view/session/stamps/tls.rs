@@ -27,6 +27,8 @@ const MAX_MEDIA_EXT_LEN: usize = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct ChromeKey {
+    #[cfg(all(target_os = "macos", any(feature = "sigma-step1", feature = "sigma-dev")))]
+    pub(super) child_job: Option<i64>,
     pub(super) sessions_structural: (u64, u64),
     pub(super) running: (u64, u64),
     pub(super) stops: (u64, u64),
