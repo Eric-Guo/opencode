@@ -34,6 +34,7 @@ enum Op {
     Cancel,
     Send,
     Stop,
+    StopPrompt,
     Compact,
     Stage,
     Clear,
@@ -45,6 +46,7 @@ enum Op {
     DefaultModel,
     Providers,
     Agents,
+    Skills,
     Agent,
     Model,
     Forms,
@@ -79,17 +81,26 @@ impl Call {
     }
 
     pub(super) fn stop(&self) -> bool {
-        self.op == Op::Stop
+        matches!(self.op, Op::Stop | Op::StopPrompt)
     }
 
     pub(super) fn save(&self) -> bool {
         self.op == Op::Save
     }
 
+    // Finish only writes already dispatched by this document. The departure
+    // gate still rejects new operations other than profile saves.
+    pub(super) fn finish_on_leave(&self) -> bool {
+        matches!(
+            self.op,
+            Op::Save | Op::Create | Op::Agent | Op::Model | Op::Clear | Op::Send | Op::StopPrompt
+        )
+    }
+
     // Keep capacity for the interrupt and its successor while cancelled reads unwind.
     pub(super) fn capacity(&self) -> usize {
         match self.op {
-            Op::Stop => 8,
+            Op::Stop | Op::StopPrompt => 8,
             Op::Send | Op::Bootstrap | Op::Save => 7,
             _ => 6,
         }
@@ -186,6 +197,10 @@ impl Call {
                 scoped("POST", "/prompt")?
             }
             Stop => scoped("POST", "/interrupt")?,
+            StopPrompt if !id.is_empty() && item.starts_with("msg_") && self.body.is_none() => (
+                "POST",
+                format!("/api/experimental/session/{id}/inbox/{item}/stop"),
+            ),
             Compact => scoped("POST", "/compact")?,
             Stage => scoped("POST", "/revert/stage")?,
             Clear => scoped("DELETE", "/revert")?,
@@ -209,6 +224,10 @@ impl Call {
             DefaultModel => ("GET", "/api/model/default".into()),
             Providers => ("GET", "/api/provider".into()),
             Agents => ("GET", "/api/agent".into()),
+            Skills if id.is_empty() && item.is_empty() && self.body.is_none() => (
+                "GET",
+                format!("/api/experimental/skill/agent/{}", lease.agent),
+            ),
             Integrations => ("GET", "/api/integration".into()),
             SearchProviders => ("GET", "/api/websearch/provider".into()),
             Flags => ("GET", "/api/experimental/flag".into()),
@@ -285,6 +304,7 @@ pub(super) fn run(
             | DefaultModel
             | Providers
             | Agents
+            | Skills
             | Integrations
             | Permissions
             | GlobalForms
@@ -447,7 +467,7 @@ pub(super) fn run(
         .as_deref()
         .filter(|id| *id != "global" && call.op != Remove)
         .map(str::to_owned);
-    if !bytes.is_empty() && call.op != Stop {
+    if !bytes.is_empty() && !matches!(call.op, Stop | StopPrompt) {
         let mut value: Value = serde_json::from_slice(&bytes).ok()?;
         let data = value.get_mut("data")?;
         match call.op {
@@ -462,6 +482,16 @@ pub(super) fn run(
                     (id == "global" && call.op == GlobalForms) || owned(lease, id)
                 })
             }),
+            Skills => {
+                // The service checks the agent policy. A default allow rule must
+                // not expose unrelated development skills in a managed tab.
+                let grant = super::account::current()?;
+                let skills = data.as_array_mut()?;
+                skills.retain(|v| grant.skill.as_deref().is_some_and(|id| v["id"] == id));
+                for skill in skills {
+                    skill.as_object_mut()?.retain(|k, _| matches!(k.as_str(), "id" | "name"));
+                }
+            }
             Agents => {
                 data.as_array_mut()?.retain(|v| v["id"] == lease.agent);
                 for agent in data.as_array_mut()? {
