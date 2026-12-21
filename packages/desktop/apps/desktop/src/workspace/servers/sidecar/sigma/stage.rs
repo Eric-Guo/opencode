@@ -4,9 +4,9 @@ use super::*;
 use std::collections::BTreeMap;
 use std::process::{Command, Stdio};
 
-pub(super) const NODE: &str = "51c4486cb1501bdd03ae566d95f737ed65a014ff7d09dc1b81886ab858b1d27c";
-const RUST: &str = "a9d291cb30568f25aa958aec8659df97c835b891641bcc8a4d152e2e83db6ff0";
-pub(super) const VERSION: &str = "0.0.0-dev-202612201821";
+pub(super) const NODE: &str = "requires-matching-step4b-build";
+const RUST: &str = "requires-matching-step4b-build";
+pub(super) const VERSION: &str = "requires-matching-step4b-build";
 pub(super) type Env = BTreeMap<String, String>;
 const PROXY: &[&str] = &[
     "HTTPS_PROXY",
@@ -138,8 +138,8 @@ fn run(binary: &Path, env: &Env, args: &[&str], version: bool) -> Check<()> {
         }
         if Instant::now() >= until {
             // Only the still-held, unreaped version/config child is ours to cancel.
-            let _ = child.kill();
-            let _ = child.wait();
+            let _kill = child.kill();
+            let _reap = child.wait();
             return Err(TIME);
         }
         thread::sleep(Duration::from_millis(20));
@@ -187,9 +187,9 @@ pub(super) fn prepare(g: &Grant, root: &Path, file: &Path) -> Check<Env> {
         if let Err(e) = publish() {
             // Only the two files in the exclusive scratch directory. Never delete unknown entries.
             for name in ["opencode-native", "opencode-cli"] {
-                let _ = fs::remove_file(tmp.join(name));
+                let _cleanup = fs::remove_file(tmp.join(name));
             }
-            let _ = fs::remove_dir(tmp);
+            let _cleanup = fs::remove_dir(tmp);
             return Err(e);
         }
     }
@@ -220,7 +220,7 @@ pub(super) fn configure(root: &Path, env: &Env) -> Check<()> {
         &["service", "unset", "cors"],
         false,
     );
-    let _ = fs::remove_dir(scratch.join("opencode"));
-    let _ = fs::remove_dir(scratch);
+    let _cleanup = fs::remove_dir(scratch.join("opencode"));
+    let _cleanup = fs::remove_dir(scratch);
     result
 }

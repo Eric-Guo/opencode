@@ -161,7 +161,7 @@ pub(crate) fn live() -> bool {
 // Mirror the UI thread's live handles at registration and removal. A closed
 // first window must not prevent redaction in the other windows.
 pub(crate) fn windows(open: &[(String, Window)]) {
-    *WINDOWS.lock().unwrap() = open.iter().map(|(_, h)| h.clone()).collect();
+    *WINDOWS.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = open.iter().map(|(_, h)| h.clone()).collect();
 }
 
 fn dispatch(
@@ -194,7 +194,8 @@ fn move_from_live(to: State) -> bool {
 // Withdraw access synchronously. Keychain I/O may block independently of the monitor.
 pub(crate) fn withdraw() {
     if move_from_live(State::Withdrawn) {
-        for handle in WINDOWS.lock().unwrap().clone() {
+        let handles = WINDOWS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        for handle in handles {
             handle.update_if(|_, tx| {
                 tx.instant();
                 true
@@ -233,7 +234,8 @@ pub(super) fn revoke() {
         Ordering::Acquire,
     ).is_ok() {
         stop_withdrawn();
-        if let Some(h) = WINDOWS.lock().unwrap().first().cloned() {
+        let first = WINDOWS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).first().cloned();
+        if let Some(h) = first {
             h.quit();
         }
         // A revoked startup without a window cannot run window hooks.
