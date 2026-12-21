@@ -253,6 +253,7 @@ export async function runNonInteractivePrompt(input: Input) {
       id: messageID,
       text: input.message,
       files: input.files,
+      metadata: { client: "opencode-ts" },
       delivery: "steer",
     })
     await state.admission
