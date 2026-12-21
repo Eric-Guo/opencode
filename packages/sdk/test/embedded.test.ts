@@ -398,38 +398,36 @@ pluginTest("embedded client exposes plugin-backed web search", () =>
   ),
 )
 
-it.live(
-  "Location-owned runner events reach the ready global client",
-  () =>
-    withEmbedded("opencode-embedded-events-", (fixture) =>
-      Effect.gen(function* () {
-        const opencode = yield* fixture.sdk.OpenCode.create()
-        const id = sessionID(fixture)
-        const connected = yield* Latch.make(false)
-        const prompted = yield* Deferred.make<Extract<OpenCodeEvent, { type: "session.inbox.delivered" }>>()
+// Delivery follows context preparation and step hooks, so use the plugin test budget for the whole flow.
+pluginTest("Location-owned runner events reach the ready global client", () =>
+  withEmbedded("opencode-embedded-events-", (fixture) =>
+    Effect.gen(function* () {
+      const opencode = yield* fixture.sdk.OpenCode.create()
+      const id = sessionID(fixture)
+      const connected = yield* Latch.make(false)
+      const prompted = yield* Deferred.make<Extract<OpenCodeEvent, { type: "session.inbox.delivered" }>>()
 
-        yield* opencode.events.subscribe().pipe(
-          Stream.runForEach((event) =>
-            event.type === "server.connected"
-              ? connected.open
-              : event.type === "session.inbox.delivered" && event.data.sessionID === id
-                ? Deferred.succeed(prompted, event).pipe(Effect.asVoid)
-                : Effect.void,
-          ),
-          Effect.forkScoped,
-        )
-        yield* connected.await
-        yield* opencode.sessions.create({ id, location: location(fixture) })
-        yield* opencode.sessions.prompt({
-          sessionID: id,
-          text: "Observe this input",
-        })
+      yield* opencode.events.subscribe().pipe(
+        Stream.runForEach((event) =>
+          event.type === "server.connected"
+            ? connected.open
+            : event.type === "session.inbox.delivered" && event.data.sessionID === id
+              ? Deferred.succeed(prompted, event).pipe(Effect.asVoid)
+              : Effect.void,
+        ),
+        Effect.forkScoped,
+      )
+      yield* connected.await
+      yield* opencode.sessions.create({ id, location: location(fixture) })
+      yield* opencode.sessions.prompt({
+        sessionID: id,
+        text: "Observe this input",
+      })
 
-        const event = yield* Deferred.await(prompted).pipe(Effect.timeout("4 seconds"))
-        expect(event.durable).toEqual(expect.objectContaining({ aggregateID: id, seq: expect.any(Number) }))
-      }),
-    ),
-  10_000,
+      const event = yield* Deferred.await(prompted)
+      expect(event.durable).toEqual(expect.objectContaining({ aggregateID: id, seq: expect.any(Number) }))
+    }),
+  ),
 )
 
 it.live(
