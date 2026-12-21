@@ -745,7 +745,10 @@ fn run_browser_inner(
             });
         }
         #[cfg(target_os = "macos")]
-        let run_loop_hit_cap = in_autorelease_pool(|| mac_app::drain_run_loop(MAX_DRAIN));
+        let run_loop_hit_cap = in_autorelease_pool(|| {
+            let busy = mac_app::drain_run_loop(MAX_DRAIN);
+            mac_app::pump_file_panel(MAX_DRAIN) || busy
+        });
         #[cfg(target_os = "linux")]
         let run_loop_hit_cap = glib_pump::drain(MAX_DRAIN);
         in_autorelease_pool(|| manager.poll_frames());
