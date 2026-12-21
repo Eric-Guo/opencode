@@ -16,6 +16,7 @@ use std::time::Duration;
 
 type Reply = Option<(routes::Verified, Value)>;
 type Slot = OnceLock<Reply>;
+const DELAYS: [u64; 4] = [0, 100, 300, 750];
 
 #[derive(Default)]
 enum Read {
@@ -357,8 +358,11 @@ pub(super) fn deleted(s: &App, id: &str) {
     }
 }
 
-fn retry<T>(mut attempt: impl FnMut() -> Result<Option<T>, ()>) -> Option<T> {
-    for delay in [0, 100, 300, 750] {
+fn retry<T>(
+    delays: impl IntoIterator<Item = u64>,
+    mut attempt: impl FnMut() -> Result<Option<T>, ()>,
+) -> Option<T> {
+    for delay in delays {
         std::thread::sleep(Duration::from_millis(delay));
         if !boundary::live() {
             break;
@@ -373,7 +377,7 @@ fn retry<T>(mut attempt: impl FnMut() -> Result<Option<T>, ()>) -> Option<T> {
 fn verify(s: &App, id: String, pending: Weak<Slot>) {
     let wake = crate::windows::peer::waker(s);
     std::thread::spawn(move || {
-        let result = retry(|| {
+        let result = retry(DELAYS, || {
             if pending.strong_count() == 0 {
                 return Ok(None);
             }

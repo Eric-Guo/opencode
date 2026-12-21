@@ -3,6 +3,7 @@
 //! through the normal metadata, agent and Job link checks.
 use crate::servers::sidecar::sigma;
 use crate::surfaces::sigma::account;
+use std::collections::VecDeque;
 use std::hash::{BuildHasher, RandomState};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use std::sync::{Arc, Weak};
@@ -107,8 +108,13 @@ impl Overflow {
 
 pub(super) fn scan(owner: Weak<Filter>, send: SyncSender<String>) {
     let mut path = "/api/session?limit=64".to_owned();
-    loop {
-        let Some(list) = super::retry(|| {
+    let mut recent = VecDeque::with_capacity(32);
+    let mut checkpoint = None;
+    for page in 1usize.. {
+        // Exhausting a page's quick retries is not end of history. Keep the
+        // cursor until the service recovers or the peer or grant goes away.
+        let delays = super::DELAYS.into_iter().chain(std::iter::repeat(2_000));
+        let Some(list) = super::retry(delays, || {
             if owner.strong_count() == 0 || !account::current().is_some_and(account::Grant::current)
             {
                 return Ok(None);
@@ -141,13 +147,22 @@ pub(super) fn scan(owner: Weak<Filter>, send: SyncSender<String>) {
         else {
             return;
         };
+        // Reject short loops before refetching a page. A checkpoint at
+        // doubling intervals also catches longer cycles with bounded space.
+        let mark = filter.seed.hash_one(cursor);
+        if checkpoint == Some(mark) || recent.contains(&mark) {
+            return;
+        }
+        if page.is_power_of_two() {
+            checkpoint = Some(mark);
+        }
+        if recent.len() == 32 {
+            recent.pop_front();
+        }
+        recent.push_back(mark);
         let query = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("cursor", cursor)
             .finish();
-        let next = format!("/api/session?limit=64&{query}");
-        if next == path {
-            return;
-        }
-        path = next;
+        path = format!("/api/session?limit=64&{query}");
     }
 }
