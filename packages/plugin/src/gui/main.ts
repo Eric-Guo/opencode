@@ -138,6 +138,8 @@ export interface Cli {
   readonly version: string
   /** The argv that runs it: the executable, or a development command such as `bun run … src/index.ts`. */
   readonly command: readonly string[]
+  /** Extra environment variables to apply when spawning the CLI. */
+  readonly env?: Readonly<Record<string, string>>
   /** The executable's path; undefined when it runs from source. */
   readonly binary?: string
   /** An unpackaged app running the CLI from source. */
