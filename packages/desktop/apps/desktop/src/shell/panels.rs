@@ -693,9 +693,17 @@ impl App {
         )
     }
 
+    pub fn panels_ime(&mut self, ime: &Ime) -> bool {
+        // The Sigma embed owns the main surface even when both panel docks are closed.
+        #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
+        if crate::surfaces::sigma::desk_open(self) {
+            return !self.popup.holds_focus() && crate::plugin_host::native::embeds::on_ime(self, ime);
+        }
+        panels_ime(self, ime)
+    }
+
     fwd_panels! {
         pub fn panels_escape_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool;
-        pub fn panels_ime(&mut self, ime: &Ime) -> bool;
         pub fn panels_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool;
         pub(crate) fn bottom_has_candidate(&self) -> bool = dock;
         pub fn choose_side_new_tab(&mut self, pane: SessionPane, id: &str, tx: &mut Tx) = drag;
