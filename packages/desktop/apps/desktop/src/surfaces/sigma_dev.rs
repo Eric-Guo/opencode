@@ -12,7 +12,14 @@ use crate::{App, Route};
 
 static SERVER: OnceLock<Server> = OnceLock::new();
 
-pub(crate) fn init() -> Result<(), &'static str> {
+pub(crate) fn enter() {
+    if let Err(reason) = init() {
+        eprintln!("opencode-rune: {reason}");
+        std::process::exit(2);
+    }
+}
+
+fn init() -> Result<(), &'static str> {
     if !crate::flag("--sigma-dev") {
         return Ok(());
     }
