@@ -11,15 +11,15 @@ use crate::wire::{
     tool_called, tool_started, tool_succeeded, turn,
 };
 
-fn allow_once() -> Reply {
+pub(super) fn allow_once() -> Reply {
     Reply::Result(json!({ "outcome": { "outcome": "selected", "optionId": "once" } }))
 }
 
-fn decisions(acp: &Wire) -> Vec<Value> {
+pub(super) fn decisions(acp: &Wire) -> Vec<Value> {
     acp.server.state().replies.iter().map(|reply| json!([reply["requestID"], reply["decision"]])).collect()
 }
 
-fn question(session: &str, id: &str) -> Value {
+pub(super) fn question(session: &str, id: &str) -> Value {
     ephemeral_event(
         "form.created",
         json!({ "form": {
@@ -327,7 +327,10 @@ async fn previews_added_files_as_new_and_deleted_files_as_empty() {
             events.push(permission_asked(
                 session,
                 "perm_delete",
-                json!({ "action": "edit", "metadata": { "files": [file_diff("gone.ts", "gone\n", "", "deleted")] } }),
+                json!({
+                    "action": "edit", "message": "Flagged by policy",
+                    "metadata": { "files": [file_diff("gone.ts", "gone\n", "", "deleted")] },
+                }),
             ));
             events.push(permission_asked(
                 session,
@@ -378,7 +381,10 @@ async fn previews_added_files_as_new_and_deleted_files_as_empty() {
                 diff("notes.md", Value::Null, "# Title\n\n"),
                 diff("blank.txt", Value::Null, "\n"),
             ]),
-            json!([diff("gone.ts", json!("gone\n"), "")]),
+            json!([
+                { "type": "content", "content": { "type": "text", "text": "Flagged by policy" } },
+                diff("gone.ts", json!("gone\n"), ""),
+            ]),
             Value::Null,
             Value::Null,
             Value::Null,
