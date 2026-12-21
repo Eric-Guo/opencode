@@ -8,7 +8,7 @@ import { Effect, FileSystem, Option, Schema } from "effect"
 const Saved = Schema.Struct({ env: Schema.optional(Schema.Record(Schema.String, Schema.String)) })
 
 export function ensure(input: {
-  readonly cli: { readonly command: readonly string[] }
+  readonly cli: { readonly command: readonly string[]; readonly env?: Readonly<Record<string, string>> }
   readonly file?: string
   readonly version?: string
   readonly isolated: boolean
@@ -20,7 +20,7 @@ export function ensure(input: {
     version: input.version,
     // Bun reads startup variables such as NODE_EXTRA_CA_CERTS only when the process starts, so the saved environment
     // goes into the spawn; the service applying it to its own process.env later is too late for the trust store.
-    env: input.env,
+    env: input.cli.env ? { ...input.env, ...input.cli.env } : input.env,
     // A fixed port makes a second contender fail to bind and back off; port 0 never collides, so two
     // services could boot against the same database.
     command: [

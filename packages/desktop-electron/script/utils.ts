@@ -1,6 +1,7 @@
 import { chmod, copyFile, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { cliChannel } from "../src/main/service/cli-version.ts"
 
 const CLI_VERSION = "dev"
 
@@ -151,8 +152,8 @@ export async function buildCliToResources(dest?: string, stateHome?: string) {
       ...process.env,
       OPENCODE_APP_ARCHIVE: archive,
       // ServiceConfig already maps dev to service-eric_dev.json. Keep the CLI's dev feature defaults.
-      OPENCODE_CHANNEL: channel,
-      OPENCODE_VERSION: process.env.OPENCODE_VERSION,
+      OPENCODE_CHANNEL: cliChannel(channel),
+      OPENCODE_VERSION: channel === "dev" ? process.env.OPENCODE_VERSION : version,
       OPENCODE_TARGET: cli.target,
     })
 

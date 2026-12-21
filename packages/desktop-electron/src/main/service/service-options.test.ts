@@ -68,7 +68,7 @@ describe("service options", () => {
     )
   })
 
-  test("the spawned service starts with the saved environment", async () => {
+  test("the spawned service gets the saved environment and the CLI takes precedence for its delegate", async () => {
     const service = setup("service.json", JSON.stringify(saved))
     const output = path.join(service.root, "started.json")
     const script = path.join(service.root, "service.js")
@@ -79,10 +79,13 @@ describe("service options", () => {
     )
 
     const options = ServiceOptions.ensure({
-      cli: { command: [process.execPath, script] },
+      cli: {
+        command: [process.execPath, script],
+        env: { OPENCODE_TS_BIN: path.join(service.root, "opencode-cli.exe") },
+      },
       file: service.registration,
       isolated: false,
-      env: await read(service.registration, service.config),
+      env: { ...(await read(service.registration, service.config)), OPENCODE_TS_BIN: "/other/opencode" },
       onStart: () => undefined,
     })
 
@@ -92,6 +95,7 @@ describe("service options", () => {
     expect(started.env.NODE_EXTRA_CA_CERTS).toBe("/etc/corp/ca.pem")
     expect(started.env.NODE_USE_SYSTEM_CA).toBe("0")
     expect(started.env.HTTPS_PROXY).toBe("http://proxy.corp:8080")
+    expect(started.env.OPENCODE_TS_BIN).toBe(path.join(service.root, "opencode-cli.exe"))
     expect(started.env.XDG_STATE_HOME).toBe(process.env.XDG_STATE_HOME)
   })
 })
