@@ -8,6 +8,7 @@ import installer from "../../../../../install?raw"
 import { cliInvocation, cliInstallPath } from "../cli-install"
 import { CHANNEL } from "../constants"
 import { DesktopPaths } from "../paths"
+import { stageExecutable, stageWindowsNative } from "./cli-stages"
 import { parseCliVersion, stageName } from "./cli-version"
 import { DesktopCliState } from "./desktop-cli-state"
 import { nodeExecArgv } from "../../../../cli/src/node/target"
@@ -110,12 +111,14 @@ const resolveBundledCli = Effect.fn("DesktopCli.resolveBundled")(function* (isol
   if (app.isPackaged && (process.platform === "darwin" || process.platform === "win32")) {
     const fs = yield* FileSystem.FileSystem
 
-    const native = path.join(
+    const source = path.join(
       process.resourcesPath,
       process.platform === "win32" ? "opencode-native.exe" : "opencode-native",
     )
 
-    if (yield* fs.exists(native)) {
+    if (yield* fs.exists(source)) {
+      const native = process.platform === "win32" ? yield* stageWindowsNative(source, binary) : source
+
       yield* Effect.logInfo("v2 native CLI selected", { native, server: binary, version })
 
       return { version, binary, ...cliInvocation(binary, { path: native, channel: CHANNEL }) }
@@ -160,23 +163,7 @@ const installCli = Effect.fn("DesktopCli.install")(function* (source: string, ve
       replacement: destination,
     })
 
-  if (yield* fs.exists(destination)) {
-    yield* Effect.logInfo("v2 CLI staged executable reused", { path: destination, version })
-
-    return destination
-  }
-
-  const temp = destination + `.${process.pid}.tmp`
-  yield* fs.makeDirectory(path.dirname(destination), { recursive: true })
-  yield* fs.copyFile(source, temp)
-
-  if (process.platform !== "win32") yield* fs.chmod(temp, 0o755)
-  yield* fs
-    .rename(temp, destination)
-    .pipe(Effect.catch((error) => fs.remove(temp, { force: true }).pipe(Effect.andThen(Effect.fail(error)))))
-  yield* Effect.logInfo("v2 CLI executable staged", { source, path: destination, version })
-
-  return destination
+  return yield* stageExecutable(source, destination)
 })
 
 const run = Effect.fn("DesktopCli.run")(function* (binary: string, args: string[]) {
