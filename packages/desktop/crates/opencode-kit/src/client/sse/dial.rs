@@ -74,6 +74,7 @@ struct ResponseHead {
 /// `CONNECT_TIMEOUT` (2 s), switches the socket to non-blocking mode, and returns it ready for
 /// the shared `opencode-events-rune` reactor.
 pub(in crate::client) fn dial_sse(server: &Server) -> Result<ConnectedSse, WireError> {
+    crate::client::access::check(server, "GET", "/api/event")?;
     let deadline = Instant::now() + worker::CONNECT_TIMEOUT;
     let parsed = parse_base(&server.base)?;
     if let Some(auth) = &server.auth
@@ -107,6 +108,7 @@ pub(in crate::client) fn dial_sse(server: &Server) -> Result<ConnectedSse, WireE
         req.push_str("\r\n");
     }
     req.push_str("\r\n");
+    crate::client::access::check(server, "GET", "/api/event")?;
     write_all_deadline(&mut transport, req.as_bytes(), deadline)?;
 
     let (head, leftover) = read_final_response_head(&mut transport, deadline)?;
@@ -149,6 +151,7 @@ pub(in crate::client) fn dial_sse(server: &Server) -> Result<ConnectedSse, WireE
         return Err(down(WireKind::Other(format!("failed to set SSE socket non-blocking: {err}"))));
     }
 
+    crate::client::access::check(server, "GET", "/api/event")?;
     Ok(ConnectedSse { transport, leftover, chunk_state, encoding: head.encoding, handshake_deadline: deadline })
 }
 

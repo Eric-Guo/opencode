@@ -1125,6 +1125,7 @@ dependencies = [
  "rune-theme-opencode",
  "rune-toml",
  "rustc-hash",
+ "security-framework",
  "serde",
  "serde_json",
  "session-view",

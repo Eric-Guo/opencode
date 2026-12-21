@@ -412,6 +412,7 @@ pub fn dispose() {
 pub fn shutdown_on_quit(stop_service: bool) {
     #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
     if sigma::origin().is_some() {
+        crate::surfaces::sigma::boundary::before_service_quit();
         sigma::quit(sigma::Exit::Host { stop_service });
         return;
     }

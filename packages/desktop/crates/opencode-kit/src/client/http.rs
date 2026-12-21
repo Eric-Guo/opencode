@@ -137,7 +137,7 @@ fn call_idempotent_dyn(
 ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
     let deadline = timeout.map(|t| Instant::now() + t);
     match build().call() {
-        Err(err) if is_stale_socket_error(&err) => {
+        Err(err) if !super::access::installed() && is_stale_socket_error(&err) => {
             let remaining = match deadline {
                 Some(dl) => {
                     let rem = dl.saturating_duration_since(Instant::now());
@@ -265,10 +265,12 @@ impl Server {
     #[cfg(target_arch = "wasm32")] #[inline(never)]
     fn exchange_with_limit_boxed<'a>(&'a self, method: &'static str, path: &'a str, body: Option<&'a [u8]>, timeout: Option<Duration>, headers: &'a [(&'a str, &'a str)], limit: u64) -> BoxFuture<'a, Result<Answer, WireError>> {
         Box::pin(async move {
+            super::access::dispatch(self, method, path, body, headers)?;
             let url = self.endpoint_url(path);
             let send = self.start_wasm_exchange(method, &url, body, timeout, headers, limit);
             drop(url);
-            self.finish_wasm_exchange(method, path, send.await, limit)
+            let answer = self.finish_wasm_exchange(method, path, send.await, limit)?;
+            super::access::response(self, method, path, body, answer)
         })
     }
 
@@ -447,13 +449,13 @@ impl Server {
 
     #[cfg(not(target_arch = "wasm32"))] #[inline(never)]
     pub(crate) fn write_json_sync(&self, method: &'static str, path: &str, body: Option<Value>, timeout: Duration) -> Result<Value, WireError> {
-        let bytes = body.map(|b| b.to_string().into_bytes());
+        let bytes = super::access::encode(self, method, path, body)?;
         self.write_raw_sync(method, path, bytes.as_deref(), Some(timeout))
     }
     #[cfg(target_arch = "wasm32")] #[inline(never)]
     pub(crate) fn write_json_boxed<'a>(&'a self, method: &'static str, path: &'a str, body: Option<Value>, timeout: Duration) -> BoxFuture<'a, Result<Value, WireError>> {
         Box::pin(async move {
-            let bytes = body.map(|b| b.to_string().into_bytes());
+            let bytes = super::access::encode(self, method, path, body)?;
             Ok(self.exchange_with_limit_boxed(method, path, bytes.as_deref(), Some(timeout), &[], inline_limit(path)).await?.json(method, path)?.0)
         })
     }

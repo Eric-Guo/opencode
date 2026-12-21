@@ -18,6 +18,7 @@ use crate::wire_error::{WireError, WireKind};
 mod automations;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod browser_rpc;
+pub mod access;
 mod downloads;
 #[cfg(not(target_arch = "wasm32"))]
 mod etag_cache;
@@ -569,9 +570,8 @@ impl Server {
     /// session) switches the session's agent, then its model, before it's admitted. A queued one
     /// mustn't reconfigure the turn it waits behind, so it only records its choice.
     pub(crate) async fn apply_choice(&self, session: &str, prompt: &Prompt) -> Result<(), WireError> {
-        if prompt.delivery == Some(Delivery::Queue) {
-            return Ok(());
-        }
+        access::choice(self, session, prompt)?;
+        if prompt.delivery == Some(Delivery::Queue) { return Ok(()); }
         if let Some(agent) = &prompt.agent {
             self.switch_agent(session, agent).await?;
         }
@@ -662,7 +662,7 @@ impl Server {
             Err(e) => {
                 // A lost reply may be the only missing part of a successful first turn.
                 // Deleting the session then destroys both the message and its receipt.
-                if e.is_skill_load_error() || matches!(e.kind, WireKind::Status { status, .. } if (400..500).contains(&status) && ![408, 409, 425, 429].contains(&status)) {
+                if !access::installed() && (e.is_skill_load_error() || matches!(e.kind, WireKind::Status { status, .. } if (400..500).contains(&status) && ![408, 409, 425, 429].contains(&status))) {
                     self.delete_session(id).await.ok();
                 }
                 Err(e)
@@ -691,6 +691,7 @@ impl Server {
     /// `StartInNewWorktree`: the worktree, then `start_as` in it.
     #[allow(clippy::too_many_arguments)]
     pub async fn start_in_new_worktree(&self, id: &str, project: &str, from: &str, branch: Option<&str>, prompt: &Prompt, made: impl FnOnce(), after_create: impl FnOnce(&SessionInfo)) -> Result<SessionInfo, WireError> {
+        if access::installed() { return Err(WireError::new("POST", "/api/worktree", WireKind::Other("Choose a verified workspace".into()))); }
         let directory = self.create_worktree(project, from, branch).await?;
         made();
         self.start_as(id, &directory, prompt, after_create).await

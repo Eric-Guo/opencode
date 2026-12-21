@@ -4,9 +4,9 @@ use super::*;
 use std::collections::BTreeMap;
 use std::process::{Command, Stdio};
 
-pub(super) const NODE: &str = "0d88a59b1610bf3f1a7093a246bfc7060eb3e6a5d25acc2e002dc13be651e36b";
-const RUST: &str = "4f66088b9f24ed45010458e3a926a672972356a31e827218eebbc9ca95abdd9b";
-pub(super) const VERSION: &str = "0.0.0-dev-202612200006";
+pub(super) const NODE: &str = "51c4486cb1501bdd03ae566d95f737ed65a014ff7d09dc1b81886ab858b1d27c";
+const RUST: &str = "a9d291cb30568f25aa958aec8659df97c835b891641bcc8a4d152e2e83db6ff0";
+pub(super) const VERSION: &str = "0.0.0-dev-202612201821";
 pub(super) type Env = BTreeMap<String, String>;
 const PROXY: &[&str] = &[
     "HTTPS_PROXY",
@@ -97,10 +97,13 @@ fn environment(g: &Grant, root: &Path, file: &Path) -> Check<Env> {
         ("OPENCODE_DISABLE_AUTOUPDATE", "1"),
         ("NODE_USE_SYSTEM_CA", "1"),
         ("NODE_USE_ENV_PROXY", "1"),
-        ("THAPE_SSO_CLERK_CODE", &g.subject),
     ] {
         env.insert(k.into(), v.into());
     }
+    if super::identity::fixture() {
+        env.insert("THAPE_SSO_CLERK_CODE".into(), g.subject.clone());
+    }
+    super::proxy::apply(root, &mut env)?;
     Ok(env)
 }
 
@@ -123,7 +126,9 @@ fn run(binary: &Path, env: &Env, args: &[&str], version: bool) -> Check<()> {
         })
         .spawn()
         .map_err(|_| PAIR)?;
-    let until = Instant::now() + Duration::from_secs(8);
+    // First execution of a freshly staged Mac binary may spend more than
+    // eight seconds in image validation under concurrent cold starts.
+    let until = Instant::now() + Duration::from_secs(if version { 20 } else { 8 });
     loop {
         if let Some(status) = child.try_wait().map_err(|_| PAIR)? {
             if !status.success() {
@@ -189,6 +194,9 @@ pub(super) fn prepare(g: &Grant, root: &Path, file: &Path) -> Check<Env> {
         }
     }
     validate(&dir, &mut env)?;
+    if super::identity::fixture() {
+        env.insert("THAPE_SSO_CLERK_CODE".into(), g.subject.clone());
+    }
     Ok(env)
 }
 pub(super) fn configure(root: &Path, env: &Env) -> Check<()> {
