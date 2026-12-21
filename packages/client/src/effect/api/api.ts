@@ -4684,7 +4684,7 @@ export interface ConfigApi<E = never> {
 export type ExperimentalConfigUpdateInput = {
   readonly location?: { readonly directory?: string | undefined } | undefined
   readonly target?: "global" | "user" | undefined
-  readonly experimental?: { readonly mcp_apps?: boolean | null | undefined } | undefined
+  readonly experimental?: Config.ExperimentalPatch | undefined
   readonly shell?: string | null | undefined
   readonly agents?: { readonly [x: string]: { readonly model?: string | null | undefined } } | undefined
   readonly websearch?: false | { readonly provider: "random" | WebSearch.ID } | null | undefined

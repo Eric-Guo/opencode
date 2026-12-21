@@ -229,7 +229,7 @@
 "config.get":{"location":{"directory":"s3"}},
 "config.shells":{},
 "config.global":{},
-"experimental.config.update":{"location":{"directory":"s3"},"target":"global","experimental":{"mcp_apps":true},"shell":"s1","agents":{"key":{"model":"s3"}},"websearch":false},
+"experimental.config.update":{"location":{"directory":"s3"},"target":"global","experimental":{"mcp_apps":true,"webfetch":{"provider":"direct"},"image_generate":true},"shell":"s1","agents":{"key":{"model":"s3"}},"websearch":false},
 "audio.recording.start":{},
 "audio.recording.stop":{"recordingID":"s0"},
 "audio.recording.release":{"recordingID":"s0"},

@@ -6,4 +6,4 @@ publish = false
 
 [dependencies]
 opencode-ui = { path = "../desktop/crates/opencode-ui" }
-rune = { git = "https://github.com/anomalyco/rune", rev = "2e1b499dfbc364ae6028f4c60e77cdf2c4dac4ac", default-features = false }
+rune = { git = "https://github.com/anomalyco/rune", rev = "591bc516d500b169855c176a50eab40f38c11dec", default-features = false }
