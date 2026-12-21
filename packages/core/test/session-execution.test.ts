@@ -2617,6 +2617,101 @@ describe("SessionDoorbell", () => {
   )
 })
 
+describe("targeted prompt Stop", () => {
+  it.effect("withdraws only the pending user item and leaves another session and its queue alone", () =>
+    Effect.gen(function* () {
+      const database = yield* Database.Service
+      const first = Session.ID.make("ses_prompt_pending")
+      const other = Session.ID.make("ses_prompt_other")
+      yield* seedSessions(database, [first, other])
+      yield* seedInbox(database, first, ["steer", "queue"])
+      const [a, b] = yield* SessionInbox.list(database.db, first)
+      const sessions = yield* Session.Service
+      const stop = (sessionID: Session.ID) => sessions.stopPrompt({ sessionID, inboxID: a.id })
+      expect(yield* stop(other)).toBe("unknown")
+      expect(yield* stop(first)).toBe("withdrawn")
+      expect(yield* stop(first)).toBe("unknown")
+      expect(yield* SessionInbox.list(database.db, first)).toEqual([b])
+    }),
+  )
+
+  for (const action of ["stop", "finish", "shared", "withdraw"] as const) {
+    it.effect(`protects the successor at handoff after ${action}`, () =>
+      Effect.gen(function* () {
+        const database = yield* Database.Service
+        const inbox = yield* SessionInbox.Service
+        const sessionID = Session.ID.make(`ses_target_${action}`)
+        yield* seedSessions(database, [sessionID])
+        yield* seedInbox(database, sessionID, action === "shared" ? ["steer", "steer", "queue"] : ["steer", "queue"])
+        const initial = yield* inbox.list(sessionID)
+        const a = initial[0].id
+        const b = initial[initial.length - 1].id
+        const first = yield* Deferred.make<void>()
+        const next = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+        const batches: string[][] = []
+        const finish = yield* Deferred.make<void>()
+        const context = yield* buildExecution(yield* Scope.fork(yield* Effect.scope), (input) =>
+          Effect.gen(function* () {
+            if (action === "withdraw" && batches.length) return
+            const promote = () =>
+              inbox.promote(sessionID, "input", {
+                ...input,
+                delivered(items) {
+                  batches.push(items.map((item) => item.id))
+                  input.delivered?.(items)
+                },
+              })
+            yield* promote()
+            if (batches.length === 1) {
+              yield* Deferred.succeed(first, undefined)
+              if (action === "stop" || action === "withdraw") return yield* Effect.never
+              yield* Deferred.await(release)
+              input.delivered?.([])
+              yield* promote()
+            }
+            yield* Deferred.succeed(next, undefined)
+            yield* Deferred.await(finish)
+          }),
+        )
+        const execution = Context.get(context, SessionExecution.Service)
+        const stop = execution.stopPrompt!
+        yield* execution.wake(sessionID)
+        yield* Deferred.await(first)
+        if (action === "withdraw") {
+          // A second admission rings while A is running, then gets withdrawn.
+          // An empty successor must not mask A's interruption with success.
+          yield* execution.wake(sessionID)
+          expect(yield* stop(sessionID, b)).toBe("withdrawn")
+          expect(yield* stop(sessionID, a)).toBe("interrupted")
+          yield* Deferred.succeed(finish, undefined)
+          yield* execution.awaitIdle(sessionID)
+          expect(batches).toEqual([[a]])
+          expect(yield* doorbell(database, sessionID)).toBe(false)
+          const store = yield* SessionStore.Service
+          expect((yield* store.get(sessionID))?.outcome).toBe("interrupted")
+          return
+        }
+        const late = stop(sessionID, a)
+        if (action === "stop") expect(yield* stop(sessionID, a)).toBe("interrupted")
+        if (action === "shared") expect(yield* stop(sessionID, a)).toBe("shared")
+        yield* Deferred.succeed(release, undefined)
+        yield* Deferred.await(next)
+        expect(yield* late).toBe("inactive")
+        expect(yield* stop(sessionID, a)).toBe("inactive")
+        yield* Deferred.succeed(finish, undefined)
+        yield* execution.awaitIdle(sessionID)
+        expect(yield* stop(sessionID, b)).toBe("inactive")
+        expect(batches).toEqual([initial.slice(0, -1).map((item) => item.id), [b]])
+        expect(yield* inbox.list(sessionID)).toEqual([])
+        expect(yield* doorbell(database, sessionID)).toBe(false)
+        const store = yield* SessionStore.Service
+        expect((yield* store.get(sessionID))?.outcome).toBe("succeeded")
+      }),
+    )
+  }
+})
+
 describe("SessionExecution interrupt continuation", () => {
   it.effect("resumes input after an interrupt with continue", () =>
     Effect.gen(function* () {

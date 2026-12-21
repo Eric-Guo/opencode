@@ -12,6 +12,7 @@ import { SessionDoorbell } from "./doorbell.js"
 import { SessionEvent } from "./event.js"
 import { SessionInbox } from "./inbox.js"
 import { SubagentReport } from "./execution/subagent-report.js"
+import type { SessionMessage } from "./message.js"
 import { SessionProjector } from "./projector.js"
 import { SessionRunCoordinator } from "./run-coordinator.js"
 import { SessionRunner } from "./runner/index.js"
@@ -21,7 +22,10 @@ import { SessionStore } from "./store.js"
 import { SessionSynthetic } from "./synthetic.js"
 import { toSessionError } from "./to-session-error.js"
 
+export type PromptStop = "withdrawn" | "interrupted" | "shared" | "inactive" | "unknown"
+
 export interface Interface {
+  readonly stopPrompt?: (sessionID: SessionSchema.ID, id: SessionMessage.ID) => Effect.Effect<PromptStop>
   /** Snapshots active execution owned by this process. */
   readonly active: Effect.Effect<ReadonlySet<SessionSchema.ID>>
   /** Checks process-local ownership, including interruption cleanup and terminal settlement. */
@@ -204,6 +208,9 @@ export const layer = Layer.effect(
           }),
         )
         .pipe(Effect.orDie)
+    // One local delivery boundary per running session. Never infer ownership
+    // from history, especially on restart or an explicit resume.
+    const owners = new Map<SessionSchema.ID, { batch?: SessionMessage.ID[]; withdrawals: number }>()
     const drain = Effect.fnUntraced(function* (
       sessionID: SessionSchema.ID,
       at: SessionRunner.Position,
@@ -216,6 +223,11 @@ export const layer = Layer.effect(
             sessionID,
             at,
             promotable: "input",
+            withdrawals: () => owners.get(sessionID)?.withdrawals,
+            delivered: (items) => {
+              const owner = owners.get(sessionID)
+              if (owner) owner.batch = items.map((item) => item.id)
+            },
             interruption: () => interruption(sessionID),
             stopReason: (reason) => stop(sessionID, reason),
           }),
@@ -271,7 +283,11 @@ export const layer = Layer.effect(
             : { _tag: "Fresh", forced: force }
           const reach = SessionRunner.reach(at, true, "input")
           const before = yield* SessionInbox.boundary(db, sessionID, reach)
-          const exit = yield* drain(sessionID, at).pipe(Effect.exit)
+          owners.set(sessionID, { withdrawals: 0 })
+          const exit = yield* drain(sessionID, at).pipe(
+            Effect.ensuring(Effect.sync(() => owners.delete(sessionID))),
+            Effect.exit,
+          )
           if (Exit.isFailure(exit) && !Cause.hasInterrupts(exit.cause)) {
             // A failed drain that consumed work can leave a control item or a queued prompt behind
             // with no ring of its own, so settlement would end the busy period and strand it. Ring
@@ -336,6 +352,43 @@ export const layer = Layer.effect(
           }),
         ),
     })
+    const stopPrompt = Effect.fn("SessionExecution.stopPrompt")(function* (
+      sessionID: SessionSchema.ID,
+      id: SessionMessage.ID,
+    ) {
+      const status = yield* inbox.stopPrompt(
+        { sessionID, id },
+        () => {
+          const owner = owners.get(sessionID)
+          if (owner) owner.withdrawals++
+        },
+        Effect.gen(function* () {
+          const batch = owners.get(sessionID)?.batch
+          if (!batch?.includes(id)) return "inactive" as const
+          if (batch.length !== 1) return "shared" as const
+          return yield* db
+            .transaction(() =>
+              Effect.gen(function* () {
+                const stopped = yield* coordinator.interrupt(
+                  sessionID,
+                  "user",
+                  () => owners.get(sessionID)?.batch === batch,
+                )
+                if (!stopped) return "inactive" as const
+                // A shared claim may have taken B's ring, or B may have been
+                // withdrawn. Reconcile it atomically so an empty drain cannot
+                // overwrite the interrupted outcome. Later admissions ring anew.
+                const pending = yield* SessionInbox.has(db, sessionID, "input")
+                yield* pending ? SessionDoorbell.ring(db, sessionID) : SessionDoorbell.silence(db, sessionID)
+                return "interrupted" as const
+              }),
+            )
+            .pipe(Effect.orDie)
+        }),
+      )
+      if (status === "withdrawn") yield* subagentReport.recheckAll()
+      return status
+    }, Effect.uninterruptible)
     holder.coordinator = coordinator
     // A directly woken child can become held without a SubagentJob launcher. Use the
     // same cleanup with the coordinator's own services to avoid depending on Session.
@@ -355,6 +408,7 @@ export const layer = Layer.effect(
     interruption = coordinator.interruption
     return Service.of({
       active: coordinator.active,
+      stopPrompt,
       isActive: coordinator.isActive,
       interrupt: (sessionID, options) =>
         Effect.gen(function* () {

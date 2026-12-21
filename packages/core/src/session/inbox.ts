@@ -58,6 +58,13 @@ export {
  */
 export type Promotable = "input" | "steer"
 
+/** The owner changes under the same lock as promotion, before another mutation can run. */
+export type DeliveryObserver = {
+  readonly withdrawals?: () => number | undefined
+  readonly delivered?: (items: readonly Prompt[]) => void
+  readonly interruption?: () => "user" | "shutdown" | undefined
+}
+
 /**
  * How far past steers a boundary may reach into the queue: "steer" takes steers only, "control"
  * also takes a control at the queue head while queued prompts stay parked, and "input" also takes
@@ -310,13 +317,47 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
    * Steered compaction takes priority over pending prompts, without crossing a move.
    * Only the "input" scope may fall through to one queued input.
    */
-  const promote = Effect.fn("SessionInbox.promote")((sessionID: SessionSchema.ID, scope: Promotable) =>
-    serialized(sessionID, promoteUnlocked(db, bus, sessionID, scope)),
+  const promote = Effect.fn("SessionInbox.promote")(
+    (sessionID: SessionSchema.ID, scope: Promotable, observer?: DeliveryObserver) =>
+      serialized(sessionID, promoteUnlocked(db, bus, sessionID, scope, observer)),
   )
+
+  // Never cancel a control or a synthetic item by guessing its ID. Delivery, queue
+  // mutations and the active-owner check all take this same per-session lock.
+  const stopPrompt = (
+    input: PendingRef,
+    withdrawn: () => void,
+    delivered: Effect.Effect<"interrupted" | "shared" | "inactive">,
+  ) =>
+    serialized(
+      input.sessionID,
+      Effect.gen(function* () {
+        const pending = yield* db
+          .select({ type: SessionInboxTable.type })
+          .from(SessionInboxTable)
+          .where(and(eq(SessionInboxTable.session_id, input.sessionID), eq(SessionInboxTable.id, input.id)))
+          .get()
+          .pipe(Effect.orDie)
+        if (pending?.type === "user") {
+          yield* bus.publish(SessionEvent.InboxCancelled, { sessionID: input.sessionID, inboxID: input.id })
+          withdrawn()
+          return "withdrawn" as const
+        }
+        const message = yield* db
+          .select({ type: SessionMessageTable.type })
+          .from(SessionMessageTable)
+          .where(and(eq(SessionMessageTable.session_id, input.sessionID), eq(SessionMessageTable.id, input.id)))
+          .get()
+          .pipe(Effect.orDie)
+        if (message?.type !== "user") return "unknown" as const
+        return yield* delivered
+      }),
+    )
 
   return {
     list: (sessionID: SessionSchema.ID) => list(db, sessionID),
     serialized,
+    stopPrompt,
     promote,
     reconcile,
     admit,
@@ -666,17 +707,30 @@ const publish = Effect.fn("SessionInbox.publish")(function* (
   return items.length
 })
 
-const promoteUnlocked = (db: DatabaseService, bus: Bus.Interface, sessionID: SessionSchema.ID, scope: Promotable) =>
+const promoteUnlocked = (
+  db: DatabaseService,
+  bus: Bus.Interface,
+  sessionID: SessionSchema.ID,
+  scope: Promotable,
+  observer?: DeliveryObserver,
+) =>
   Effect.gen(function* () {
+    if (observer?.interruption?.()) return yield* Effect.interrupt
     const next = plan(yield* pending(db, sessionID), scope)
     if (next._tag === "Control") return undefined
     if (next._tag !== "Promote") return 0
     const promoted = yield* publish(db, bus, sessionID, next.items)
-    if (next.items[0].delivery === "steer") return promoted
+    if (next.items[0].delivery === "steer") {
+      observer?.delivered?.(next.items)
+      return promoted
+    }
     // Admission does not take the inbox lock: steers admitted while the queued prompt was
     // published join it at this boundary.
     const joined = plan(yield* pending(db, sessionID), "steer")
-    return promoted + (joined._tag === "Promote" ? yield* publish(db, bus, sessionID, joined.items) : 0)
+    const steers = joined._tag === "Promote" ? joined.items : []
+    if (steers.length) yield* publish(db, bus, sessionID, steers)
+    observer?.delivered?.([...next.items, ...steers])
+    return promoted + steers.length
   })
 
 /** The service's `promote`, for callers holding the database and bus. */
