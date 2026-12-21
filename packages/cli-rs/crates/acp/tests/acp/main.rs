@@ -1,4 +1,5 @@
 mod additional_directories;
+mod background;
 mod catalog;
 mod compaction;
 mod config_option;
