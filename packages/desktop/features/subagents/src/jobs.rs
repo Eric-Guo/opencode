@@ -65,6 +65,13 @@ pub fn list_all(host: &mut dyn SubagentsHost) {
     open(host, JobListScope::All);
 }
 
+/// Reconcile a dropped notification even if initial hydration succeeded.
+pub fn refresh(host: &mut dyn SubagentsHost, scope: JobListScope) {
+    if host.is_live() && tracker(host).is_none_or(|t| !t.is_unsupported()) {
+        dispatch(host, JobTrackerEvent::Refresh { scope });
+    }
+}
+
 /// Refresh a session tree when it opens or a subagent stops.
 pub fn list(host: &mut dyn SubagentsHost, session: &str) {
     if !session.is_empty() {

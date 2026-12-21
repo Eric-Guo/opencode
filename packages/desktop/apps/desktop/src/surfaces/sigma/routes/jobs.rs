@@ -49,7 +49,10 @@ pub(super) fn child(b: &Binding, row: &Value, grant: &Grant) -> Result<Option<Ve
 // The UI event drain may only consult already verified targets.
 pub(super) fn visible(b: &Binding, job: &Value) -> bool {
     let Some(owner) = job["sessionID"].as_str().and_then(|id| b.get(id)) else { return false };
-    if job["kind"] != "subagent" { return owner.parent.is_none(); }
+    if owner.parent.is_some() { return false; }
+    if job["kind"] != "subagent" { return true; }
+    // Only the service's child-keyed Job can be stopped via the child ID.
+    if job["id"] != job["childSessionID"] { return false; }
     job["childSessionID"].as_str().and_then(|id| b.get(id)).is_some_and(|t| {
         t.parent.as_deref() == Some(owner.session.as_str())
             && t.directory == owner.directory && job["agent"] == t.agent
@@ -101,21 +104,20 @@ pub(super) fn allow(
         if body.is_some() {
             return None;
         }
-        let jobs = sigma::history("/api/experimental/job?status=running")?;
+        let grant = super::super::account::current()?;
+        let jobs = b.read("/api/experimental/job?status=running", grant).ok()?;
         let job = jobs["data"]
             .as_array()?
             .iter()
             .find(|job| job["id"] == id)?;
-        let owner = b
-            .refresh(
-                job["sessionID"].as_str()?,
-                super::super::account::current()?,
-            )
-            .ok()??;
-        if job["kind"] == "subagent" {
-            b.refresh(job["childSessionID"].as_str()?, super::super::account::current()?).ok()??;
+        if job["status"] != "running" || valid_id(id) && job["kind"] != "subagent" {
+            return None;
         }
-        if owner.parent.is_some() || !visible(b, job) {
+        b.refresh(job["sessionID"].as_str()?, grant).ok()??;
+        if job["kind"] == "subagent" {
+            b.refresh(job["childSessionID"].as_str()?, grant).ok()??;
+        }
+        if !visible(b, job) {
             return None;
         }
     }

@@ -37,6 +37,9 @@ pub enum SubagentRequest {
 #[derive(Clone, Debug)]
 pub enum StopTarget {
     Shell { id: String, directory: String },
+    /// The verified service Job owns cancellation, including held work.
+    /// Restricted clients never interrupt or delete the child's resources directly.
+    ChildJob { child: String },
     /// A subagent stops with everything its tree still runs: tracked background jobs and
     /// best-effort subagent job IDs cancelled first, background shells in its subtree removed,
     /// then running sessions in its subtree interrupted deepest-first (`stop-tree.ts`,
@@ -44,8 +47,6 @@ pub enum StopTarget {
     Subagent {
         /// Running sessions in the subagent's subtree to interrupt, deepest descendants first.
         sessions: Vec<String>,
-        /// Require successful Job cancellation for every child instead of a direct interrupt.
-        job_only: bool,
         /// Tracked running jobs in the subagent's tree (`GET /api/experimental/job`).
         jobs: Vec<String>,
         /// Subagent session IDs not present in `jobs`, cancelled best-effort (older servers
@@ -134,10 +135,11 @@ pub async fn execute_request(srv: &Server, request: SubagentRequest) -> Subagent
             SubagentReply::Ended { scope, attempt, info }
         }
         SubagentRequest::Stop { scope, attempt, target } => {
-            let reconcile = matches!(target, StopTarget::Subagent { .. });
+            let reconcile = matches!(target, StopTarget::Subagent { .. } | StopTarget::ChildJob { .. });
             let ok = match target {
                 StopTarget::Shell { id, directory } => srv.write("DELETE", &format!("/api/shell/{}?{}", encode_component(&id), location(&directory)), None).await.is_ok(),
-                StopTarget::Subagent { sessions, jobs, fallback_jobs, shells, job_only } => {
+                StopTarget::ChildJob { child } => matches!(srv.cancel_job(&child).await, Ok(JobEndpoint::Supported(()))),
+                StopTarget::Subagent { sessions, jobs, fallback_jobs, shells } => {
                     // Cancel background jobs before interrupting sessions so a finishing job
                     // cannot wake the subagent back up mid-stop (`session/stop-tree.ts`).
                     let mut ok = true;
@@ -147,11 +149,7 @@ pub async fn execute_request(srv: &Server, request: SubagentRequest) -> Subagent
                     for job in &fallback_jobs {
                         // A subagent's durable job ID is its child session ID (`subagent-job.ts`);
                         // older servers without `/api/experimental/job` return `Unsupported`.
-                        ok &= match srv.cancel_job(job).await {
-                            Ok(JobEndpoint::Supported(())) => true,
-                            Ok(JobEndpoint::Unsupported) => !job_only,
-                            Err(_) => false,
-                        };
+                        ok &= srv.cancel_job(job).await.is_ok();
                     }
                     for (id, directory) in &shells {
                         let path = format!("/api/shell/{}?{}", encode_component(id), location(directory));
@@ -161,16 +159,12 @@ pub async fn execute_request(srv: &Server, request: SubagentRequest) -> Subagent
                             Err(_) => false,
                         };
                     }
-                    // Each session ID is already present in jobs or fallback_jobs. Restricted
-                    // hosts authorize those cancellations against the live owner and child.
-                    if !job_only {
-                        for session in &sessions {
-                            ok &= match srv.interrupt(session).await {
-                                Ok(_) => true,
-                                Err(e) if is_session_missing(&e) => true,
-                                Err(_) => false,
-                            };
-                        }
+                    for session in &sessions {
+                        ok &= match srv.interrupt(session).await {
+                            Ok(_) => true,
+                            Err(e) if is_session_missing(&e) => true,
+                            Err(_) => false,
+                        };
                     }
                     ok
                 }

@@ -747,11 +747,12 @@ fn run(host: &mut dyn SubagentsHost, effect: Effect) {
     }
 }
 
-/// Builds the full subtree stop target for subagent `key`: every tracked background job in
-/// its tree, best-effort subagent job IDs not yet in `JobTracker`, background shells owned by
-/// sessions in its subtree, and running sessions in its subtree ordered deepest-first so
-/// children stop before their parent.
+/// Restricted clients stop only the owner Job. Ordinary clients stop the entire
+/// subtree including untracked descendants, deepest running session first.
 fn subagent_stop_target(host: &dyn SubagentsHost, key: String) -> StopTarget {
+    if host.child_sessions_read_only() {
+        return StopTarget::ChildJob { child: key };
+    }
     let jobs: Vec<String> = jobs::owned_by(host, &key).map(|j| j.id.clone()).collect();
     let mut descendants: Vec<(usize, String)> = host
         .running_sessions()
@@ -779,7 +780,7 @@ fn subagent_stop_target(host: &dyn SubagentsHost, key: String) -> StopTarget {
         .filter(|&(s, sh)| host.same_server_scope(s, scope) && crate::descends(host, &sh.session, &key))
         .map(|(_, sh)| (sh.id.clone(), sh.directory.clone()))
         .collect();
-    StopTarget::Subagent { sessions, jobs, fallback_jobs, shells, job_only: host.child_sessions_read_only() }
+    StopTarget::Subagent { sessions, jobs, fallback_jobs, shells }
 }
 
 fn send_request(host: &mut dyn SubagentsHost, request: SubagentRequest) {

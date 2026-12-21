@@ -269,7 +269,17 @@ pub mod jobs {
         if let Some(m) = split::ready_module(s) { (m.jobs_list_all)(s); } else { lazy::sync(s, SyncOp::ListAllJobs); }
     }
 
+    #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+    pub(crate) use crate::windows::peer::jobs::discovered;
+
     pub fn list(s: &mut App, session: &str) {
+        // The child Job is listed under its parent, including when an idle
+        // child opens directly after a service restart.
+        #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+        if let Some(parent) = s.session_untracked(session).and_then(|i| i.parent.as_deref()).map(str::to_owned) {
+            (split::eager_module().jobs_list)(s, &parent);
+            return;
+        }
         #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
         (split::eager_module().jobs_list)(s, session);
         #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
@@ -370,7 +380,8 @@ fn open_subagent_session_impl(s: &mut App, parent: &str, child: &str, title: &st
 impl SubagentsHost for App {
     #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
     fn child_sessions_read_only(&self) -> bool {
-        crate::servers::sidecar::sigma::bound()
+        // Losing the service binding must never enable ordinary direct writes.
+        true
     }
 
     fn shells(&self) -> &Shells { self.kernel.slots.get(&SHELLS) }
@@ -442,11 +453,29 @@ impl SubagentsHost for App {
         }
         #[cfg(target_arch = "wasm32")]
         let _ = sync_if_headless;
+        #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+        let stop = match &request {
+            opencode_feature_subagents::SubagentRequest::Stop {
+                target: opencode_feature_subagents::StopTarget::ChildJob { .. }, ..
+            } => crate::windows::peer::jobs::stop_waker(self),
+            _ => None,
+        };
         self.job_async(move |srv| async move {
             let reply = execute_request(&srv, request).await;
+            #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+            if let Some(wake) = stop { wake(); }
             Box::new(move |s: &mut App, _tx: &mut Tx| apply_reply(s, reply)) as Apply
         });
     }
+    #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+    fn reconcile_subagent_stop(&mut self) {
+        // Joined peers receive this directly from the worker.
+        if crate::windows::peer::is_unjoined(self) {
+            crate::reconnect::after_discovery(self);
+            opencode_feature_subagents::jobs::refresh(self, opencode_kit::model::JobListScope::All);
+        }
+    }
+    #[cfg(not(all(target_os = "macos", feature = "sigma-step1")))]
     fn reconcile_subagent_stop(&mut self) {
         crate::reconnect::request_active(self, false);
         if let Route::Session { id, server } = (*self.route).clone()
@@ -613,6 +642,8 @@ impl Feature<App> for SubagentsFeature {
         builder.register_slot(&ACTIVITY_CLOCK);
         builder.register_slot(&SUBAGENT_FAILURES);
         builder.register_slot(&POLL_STAMP);
+        #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+        builder.schedule(crate::tick::stage::REACT_SHELL, "subagents.jobs", |s, _, _| crate::windows::peer::jobs::poll(s));
         builder.register_overlay(
             opencode_kernel::OverlayRegistration::<App>::new("overlay.subagents")
                 .with_is_open(|s| matches!(*s.route, Route::Session { .. }) && split::is_open(s))

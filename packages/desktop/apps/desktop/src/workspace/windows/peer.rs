@@ -33,6 +33,8 @@ use rune::Tracked;
 mod filter;
 mod heard;
 #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+pub(crate) mod jobs;
+#[cfg(all(target_os = "macos", feature = "sigma-step1"))]
 pub(crate) use heard::discovery;
 mod vault;
 mod wake;
@@ -65,6 +67,8 @@ struct Member {
     unpolled_batches: u64,
     view: View,
     resync_owed: bool,
+    #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+    jobs: opencode_kit::model::JobRefresh,
     #[cfg(not(target_arch = "wasm32"))] filter: filter::MemberFilter,
     #[cfg(not(target_arch = "wasm32"))] wake_state: wake::MemberWake,
 }
@@ -87,6 +91,8 @@ pub struct ServerPeer {
     stream: Stream,
     #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
     discovery: RefCell<crate::surfaces::sigma::discovery::Queue>,
+    #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+    job_stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     members: RefCell<Vec<Member>>,
     /// The members' wakers, masked by window obstruction/sleep state on native targets.
     wakers: wake::WakeSet,
@@ -446,6 +452,7 @@ fn push_member(peer: &ServerPeer, token: u64, wake: Option<rune::Waker>, app: Op
     #[cfg(target_arch = "wasm32")] wake::push_member_entry(peer, token, wake.as_ref(), app);
     peer.members.borrow_mut().push(Member {
         token, wake, heard: VecDeque::new(), unpolled_batches: 0, view: View::Current, resync_owed: false,
+        #[cfg(all(target_os = "macos", feature = "sigma-step1"))] jobs: Default::default(),
         #[cfg(not(target_arch = "wasm32"))] filter: filter::MemberFilter::new(),
         #[cfg(not(target_arch = "wasm32"))] wake_state,
     });
@@ -579,6 +586,7 @@ pub fn join(s: &mut App, wake: Option<rune::Waker>) {
                 vault: RefCell::new(vault),
                 stream: Stream { hub, events, pending: RefCell::default(), pending_unpolled: Cell::new(0) },
                 members: RefCell::default(),
+                #[cfg(all(target_os = "macos", feature = "sigma-step1"))] job_stop: Default::default(),
                 #[cfg(all(target_os = "macos", feature = "sigma-step1"))] discovery: RefCell::default(),
                 wakers,
                 #[cfg(not(target_arch = "wasm32"))] browser_rpc_ver: Cell::new(0),
