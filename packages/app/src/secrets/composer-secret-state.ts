@@ -1,5 +1,6 @@
-import type { EnvSecretScope } from "@opencode/client/promise"
 import { createStore } from "solid-js/store"
+
+type EnvSecretScope = "global" | "project"
 
 export type AttachedSecret = {
   readonly name: string

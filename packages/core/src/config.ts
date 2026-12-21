@@ -694,7 +694,7 @@ function applyPatch(text: string, patch: Patch) {
           agent.model === undefined ? current : applyAgentModelPatch(current, id, agent.model),
         text,
       )
-    : withShell
+    : text
   if (patch.experimental?.mcp_apps === undefined) return withAgents
   return editConfigJson(withAgents, ["experimental", "mcp_apps"], patch.experimental.mcp_apps ?? undefined)
 }
