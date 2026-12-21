@@ -3704,6 +3704,28 @@ pub struct SessionAssetListResponse {
 /// Output of `Client::experimental_session_asset`.
 pub type ExperimentalSessionAssetOutput = SessionAssetListResponse;
 
+/// Input of `Client::experimental_session_stop_prompt`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalSessionStopPromptInput {
+    pub session_id: SessionID,
+    pub inbox_id: SessionMessageID,
+}
+
+literal_enum! {
+ExperimentalSessionStopPromptOutputStatus {
+    Withdrawn => "withdrawn",
+    Interrupted => "interrupted",
+    Shared => "shared",
+    Inactive => "inactive",
+    Unknown2 => "unknown",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExperimentalSessionStopPromptOutput {
+    pub status: ExperimentalSessionStopPromptOutputStatus,
+}
+
 /// Input of `Client::experimental_session_instructions_entry_list`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ExperimentalSessionInstructionsEntryListInput {
@@ -8861,6 +8883,25 @@ pub struct SkillInfo {
 pub struct SkillListOutput {
     pub location: LocationPublicRef,
     pub data: Vec<SkillInfo>,
+}
+
+/// Input of `Client::experimental_skill_for_agent`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalSkillForAgentInput {
+    pub agent_id: AgentID,
+    pub location: Option<LocationQueryInput>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalSkillForAgentOutputDataItem {
+    pub id: SkillID,
+    pub name: SkillName,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalSkillForAgentOutput {
+    pub location: LocationPublicRef,
+    pub data: Vec<ExperimentalSkillForAgentOutputDataItem>,
 }
 
 /// Input of `Client::experimental_skill_file`.

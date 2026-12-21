@@ -664,6 +664,19 @@ pub fn experimental_session_asset(input: &ExperimentalSessionAssetInput) -> Call
     call
 }
 
+/// `POST /api/experimental/session/:sessionID/inbox/:inboxID/stop` (`stopPrompt`)
+pub fn experimental_session_stop_prompt(
+    input: &ExperimentalSessionStopPromptInput,
+) -> Call<ExperimentalSessionStopPromptOutput> {
+    let mut call = Call::new("POST", String::new(), Reply::Json, 200, &[400, 401, 404]);
+    call.path = format!(
+        "/api/experimental/session/{}/inbox/{}/stop",
+        call.param(&input.session_id),
+        call.param(&input.inbox_id)
+    );
+    call
+}
+
 /// `GET /api/experimental/session/:sessionID/instructions/entries` (`instructions.entry.list`)
 pub fn experimental_session_instructions_entry_list(
     input: &ExperimentalSessionInstructionsEntryListInput,
@@ -1515,6 +1528,16 @@ pub fn command_list(input: &CommandListInput) -> Call<CommandListOutput> {
 /// `GET /api/skill` (`list`)
 pub fn skill_list(input: &SkillListInput) -> Call<SkillListOutput> {
     let mut call = Call::new("GET", "/api/skill".to_owned(), Reply::Json, 200, &[400, 401, 404]);
+    if let Some(value) = &input.location {
+        call.query("location", value);
+    }
+    call
+}
+
+/// `GET /api/experimental/skill/agent/:agentID` (`forAgent`)
+pub fn experimental_skill_for_agent(input: &ExperimentalSkillForAgentInput) -> Call<ExperimentalSkillForAgentOutput> {
+    let mut call = Call::new("GET", String::new(), Reply::Json, 200, &[400, 401, 404]);
+    call.path = format!("/api/experimental/skill/agent/{}", call.param(&input.agent_id));
     if let Some(value) = &input.location {
         call.query("location", value);
     }
@@ -3223,6 +3246,13 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
             })
             .cast())
         })()),
+        "experimental.session.stopPrompt" => Some((|| {
+            Ok(experimental_session_stop_prompt(&ExperimentalSessionStopPromptInput {
+                session_id: field(input, "sessionID")?,
+                inbox_id: field(input, "inboxID")?,
+            })
+            .cast())
+        })()),
         "experimental.session.instructions.entry.list" => Some((|| {
             Ok(experimental_session_instructions_entry_list(&ExperimentalSessionInstructionsEntryListInput {
                 session_id: field(input, "sessionID")?,
@@ -3642,6 +3672,13 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
             Some((|| Ok(command_list(&CommandListInput { location: field(input, "location")? }).cast()))())
         }
         "skill.list" => Some((|| Ok(skill_list(&SkillListInput { location: field(input, "location")? }).cast()))()),
+        "experimental.skill.forAgent" => Some((|| {
+            Ok(experimental_skill_for_agent(&ExperimentalSkillForAgentInput {
+                agent_id: field(input, "agentID")?,
+                location: field(input, "location")?,
+            })
+            .cast())
+        })()),
         "experimental.skill.file" => Some((|| {
             Ok(experimental_skill_file(&ExperimentalSkillFileInput {
                 skill_id: field(input, "skillID")?,

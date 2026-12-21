@@ -4814,6 +4814,12 @@ export type ExperimentalSessionAssetInput = {
 
 export type ExperimentalSessionAssetOutput = SessionAssetListResponse
 
+export type ExperimentalSessionStopPromptInput = { readonly sessionID: string; readonly inboxID: string }
+
+export type ExperimentalSessionStopPromptOutput = {
+  status: "withdrawn" | "interrupted" | "shared" | "inactive" | "unknown"
+}
+
 export type ExperimentalSessionInstructionsEntryListInput = { readonly sessionID: string }
 
 export type ExperimentalSessionInstructionsEntryListOutput = { data: Array<InstructionEntryInfo> }["data"]
@@ -5350,6 +5356,16 @@ export type CommandListOutput = { location: LocationPublicRef; data: Array<Comma
 export type SkillListInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
 
 export type SkillListOutput = { location: LocationPublicRef; data: Array<SkillInfo> }
+
+export type ExperimentalSkillForAgentInput = {
+  readonly agentID: string
+  readonly location?: { readonly directory?: string | undefined } | undefined
+}
+
+export type ExperimentalSkillForAgentOutput = {
+  location: LocationPublicRef
+  data: Array<{ id: SkillID; name: SkillName }>
+}
 
 export type ExperimentalSkillFileInput = {
   readonly skillID: string

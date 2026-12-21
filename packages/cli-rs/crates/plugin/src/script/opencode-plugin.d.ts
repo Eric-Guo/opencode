@@ -6518,6 +6518,12 @@ declare module "opencode:plugin" {
           timezone?: string
           tools?: "none" | "summary" | "detail"
         }) => Promise<SessionStatsInfo>
+        stopPrompt: (input: {
+          sessionID: string
+          inboxID: string
+        }) => Promise<{
+          status: "withdrawn" | "interrupted" | "shared" | "inactive" | "unknown"
+        }>
         wait: (input: {
           sessionID: string
         }) => Promise<void>
@@ -6528,6 +6534,16 @@ declare module "opencode:plugin" {
           location?: { directory?: string }
           path: string
         }) => Promise<string>
+        forAgent: (input: {
+          agentID: string
+          location?: { directory?: string }
+        }) => Promise<{
+          location: LocationPublicRef
+          data: Array<{
+            id: SkillID
+            name: SkillName
+          }>
+        }>
       }
       space: {
         reset: (input?: {}) => Promise<void>
