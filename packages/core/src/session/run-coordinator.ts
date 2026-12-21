@@ -36,7 +36,7 @@ export interface Coordinator<Key, E, Reason = never> {
    * time. Returns whether an active execution was interrupted. Callers silence a durable doorbell
    * themselves, atomically with this call; the default in-memory doorbell is silenced here.
    */
-  readonly interrupt: (key: Key, reason?: Reason) => Effect.Effect<boolean>
+  readonly interrupt: (key: Key, reason?: Reason, owns?: () => boolean) => Effect.Effect<boolean>
   /** Why the key's execution is being stopped, once `interrupt` stopped it; undefined for teardown or when running. */
   readonly interruption: (key: Key) => Reason | undefined
   /** Resolves once no execution is active for the key. Returns immediately when already idle and never starts work. */
@@ -320,8 +320,11 @@ export const make = <Key, E, Reason = never>(options: {
 
     const wake = (key: Key) => doorbell.ring(key).pipe(Effect.andThen(poke(key)))
 
-    const interrupt = (key: Key, reason?: Reason): Effect.Effect<boolean> =>
+    const interrupt = (key: Key, reason?: Reason, owns?: () => boolean): Effect.Effect<boolean> =>
       Effect.sync(() => {
+        // Compare and interrupt in the same synchronous section, even across
+        // coalesced drains that share a single execution fiber.
+        if (owns && !owns()) return false
         // Wakes recorded so far belong to the interrupted intent, even when idle or already
         // stopping. Wakes arriving during cleanup are new admissions and restart normally at settle.
         if (options.doorbell === undefined) memory.delete(key)
