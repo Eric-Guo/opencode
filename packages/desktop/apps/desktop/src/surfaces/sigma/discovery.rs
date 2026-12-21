@@ -12,11 +12,27 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 type Reply = Option<(routes::Verified, Value)>;
-type Slot = OnceLock<Reply>;
 const DELAYS: [u64; 4] = [0, 100, 300, 750];
+
+struct Slot {
+    attempt: Attempt,
+    reply: OnceLock<Result<Reply, ()>>,
+}
+
+#[derive(Clone, Copy)]
+enum Attempt {
+    Dedicated,
+    Shared(&'static [u64]),
+}
+
+struct Notice {
+    id: String,
+    ready: Instant,
+    remaining: &'static [u64],
+}
 
 #[derive(Default)]
 enum Read {
@@ -69,7 +85,7 @@ pub(crate) struct Queue {
     foreground: Vec<Read>,
     events: [Read; 2],
     recovered: Read,
-    waiting: VecDeque<String>,
+    waiting: VecDeque<Notice>,
     overflow: overflow::Overflow,
 }
 
@@ -91,8 +107,11 @@ enum Effect {
 }
 
 impl Read {
-    fn start(&mut self, id: String) -> Effect {
-        let slot = Arc::new(Slot::new());
+    fn start(&mut self, id: String, attempt: Attempt) -> Effect {
+        let slot = Arc::new(Slot {
+            attempt,
+            reply: OnceLock::new(),
+        });
         let effect = Effect::Verify(id.clone(), Arc::downgrade(&slot));
         *self = Self::Pending {
             id,
@@ -116,14 +135,22 @@ impl Queue {
     }
 
     fn push(&mut self, id: &str) {
-        if self.waiting.iter().any(|v| v == id) {
+        if self.waiting.iter().any(|v| v.id == id) {
             return;
         }
+        self.schedule(Notice {
+            id: id.into(),
+            ready: Instant::now(),
+            remaining: &DELAYS[1..],
+        });
+    }
+
+    fn schedule(&mut self, notice: Notice) {
         if self.waiting.len() == 128 {
-            self.overflow.step(overflow::Event::Missed(id));
+            self.overflow.step(overflow::Event::Missed(&notice.id));
             return;
         }
-        self.waiting.push_back(id.into());
+        self.waiting.push_back(notice);
     }
 
     fn invalidate(&self, id: &str) {
@@ -174,10 +201,18 @@ impl Queue {
                     if let Read::Pending {
                         id: active,
                         revision,
-                        ..
+                        slot,
                     } = read
                         && active == id
                     {
+                        // A completed miss cannot satisfy a newer link. Start
+                        // its own foreground request before the next poll.
+                        if matches!(event, Event::Open(_))
+                            && matches!(slot.reply.get(), Some(Err(()) | Ok(None)))
+                        {
+                            *read = Read::Idle;
+                            break;
+                        }
                         if !matches!(event, Event::Open(_)) {
                             *revision = Revision::Updated;
                         }
@@ -187,12 +222,12 @@ impl Queue {
                 if matches!(event, Event::Notice(_)) {
                     self.push(id);
                 } else if matches!(event, Event::Recover(_)) {
-                    self.waiting.retain(|v| v != id);
-                    return self.recovered.start(id.into());
+                    self.waiting.retain(|v| v.id != id);
+                    return self.recovered.start(id.into(), Attempt::Dedicated);
                 } else {
                     let mut read = Read::Idle;
-                    let effect = read.start(id.into());
-                    if let Some(index) = self.waiting.iter().position(|v| v == id)
+                    let effect = read.start(id.into(), Attempt::Dedicated);
+                    if let Some(index) = self.waiting.iter().position(|v| v.id == id)
                         && let Read::Pending { revision, .. } = &mut read
                     {
                         self.waiting.remove(index);
@@ -204,7 +239,7 @@ impl Queue {
             }
             Event::Delete(id) => {
                 self.invalidate(id);
-                self.waiting.retain(|v| v != id);
+                self.waiting.retain(|v| v.id != id);
                 // An unknown parent is checked against the shared deletion
                 // record when its proof arrives. Unrelated deletions must
                 // never demote a direct read behind the event FIFO.
@@ -224,27 +259,38 @@ impl Queue {
                     let Read::Pending { id, slot, .. } = read else {
                         continue;
                     };
-                    let Some(reply) = Arc::get_mut(slot).and_then(OnceLock::take) else {
+                    let Some(reply) = Arc::get_mut(slot).and_then(|s| s.reply.take()) else {
                         continue;
                     };
-                    if let Some((proof, _)) = &reply
+                    if let Ok(Some((proof, _))) = &reply
                         && proof.deleted()
                     {
                         invalidated = Some(std::mem::take(id));
                         *read = Read::Idle;
                         break;
                     }
-                    let previous = std::mem::take(read);
-                    if let Some(row) = reply {
+                    let Read::Pending { id, revision, slot } = std::mem::take(read) else {
+                        unreachable!()
+                    };
+                    if let Ok(Some(row)) = reply {
                         return Effect::Accept(Box::new(row));
                     }
-                    if let Read::Pending {
-                        id,
-                        revision: Revision::Updated,
-                        ..
-                    } = previous
+                    if matches!(revision, Revision::Updated) {
+                        retry = Some(Notice {
+                            id,
+                            ready: Instant::now(),
+                            remaining: &DELAYS[1..],
+                        });
+                        break;
+                    }
+                    if reply.is_err()
+                        && let Attempt::Shared([delay, remaining @ ..]) = slot.attempt
                     {
-                        retry = Some(id);
+                        retry = Some(Notice {
+                            id,
+                            ready: Instant::now() + Duration::from_millis(*delay),
+                            remaining,
+                        });
                         break;
                     }
                 }
@@ -252,14 +298,24 @@ impl Queue {
                     self.invalidate(&id);
                     return Effect::Joined;
                 }
-                if let Some(id) = retry {
-                    self.push(&id);
+                if let Some(notice) = retry {
+                    if self.targets.iter().any(|t| {
+                        t.upgrade().is_some_and(|t| t.id == notice.id && !t.deleted())
+                    }) {
+                        return self.step(Event::Open(&notice.id));
+                    }
+                    self.schedule(notice);
                     return Effect::Joined;
                 }
+                // Retry sleeps must not occupy the peer's two event workers.
+                // Take the oldest ready item so neither new nor retrying
+                // notices can indefinitely pass the other group.
+                let now = Instant::now();
                 if let Some(read) = self.events.iter_mut().find(|r| matches!(r, Read::Idle))
-                    && let Some(id) = self.waiting.pop_front()
+                    && let Some(i) = self.waiting.iter().position(|v| v.ready <= now)
+                    && let Some(v) = self.waiting.remove(i)
                 {
-                    return read.start(id);
+                    return read.start(v.id, Attempt::Shared(v.remaining));
                 }
                 // A continuous burst can refill every freed FIFO slot. Reserve
                 // one read for recovery so even a saturated peer makes progress.
@@ -377,14 +433,21 @@ fn retry<T>(
 fn verify(s: &App, id: String, pending: Weak<Slot>) {
     let wake = crate::windows::peer::waker(s);
     std::thread::spawn(move || {
-        let result = retry(DELAYS, || {
-            if pending.strong_count() == 0 {
-                return Ok(None);
-            }
-            routes::discover(&id)
-        });
+        let Some(attempt) = pending.upgrade().map(|s| s.attempt) else {
+            return;
+        };
+        let result = match attempt {
+            Attempt::Shared(_) if !boundary::live() => Ok(None),
+            Attempt::Shared(_) => routes::discover(&id),
+            Attempt::Dedicated => Ok(retry(DELAYS, || {
+                if pending.strong_count() == 0 {
+                    return Ok(None);
+                }
+                routes::discover(&id)
+            })),
+        };
         if let Some(slot) = pending.upgrade()
-            && slot.set(result).is_ok()
+            && slot.reply.set(result).is_ok()
         {
             drop(slot);
             drop(pending);
