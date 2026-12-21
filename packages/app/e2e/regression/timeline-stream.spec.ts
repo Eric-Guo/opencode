@@ -1014,7 +1014,8 @@ test.describe("Working", () => {
     await expect(working).toHaveCount(0)
     await expect(page.locator('[data-timeline-row="Thinking"]')).toHaveCount(0)
 
-    await timeline.send(stepStarted(assistant))
+    // Start at the scheduled retry time. Reusing the original start would replay the first attempt.
+    await timeline.send(stepStarted({ ...assistant, time: { created: 1700000010000 } }))
     await expect(retry).toHaveCount(0)
     await expect(page.locator('[data-timeline-row="Thinking"]')).toHaveCount(0)
     await expect(working.locator('[data-component="text-shimmer"]')).toHaveAttribute("aria-label", "Working")

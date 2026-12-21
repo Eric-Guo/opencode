@@ -854,10 +854,10 @@ test.describe("timeline history", () => {
     await page.evaluate((id) => (location.hash = `#message-${id}`), prompt(10))
     await expect(row(10)).toBeInViewport()
 
-    await page.keyboard.press("Control+Alt+BracketLeft")
+    await page.keyboard.press("ControlOrMeta+Alt+BracketLeft")
     await expect.poll(hash).toBe(`#message-${prompt(9)}`)
     await expect(row(9)).toBeInViewport()
-    await page.keyboard.press("Control+Alt+BracketRight")
+    await page.keyboard.press("ControlOrMeta+Alt+BracketRight")
     await expect.poll(hash).toBe(`#message-${prompt(10)}`)
     await expect(row(10)).toBeInViewport()
 
