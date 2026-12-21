@@ -10,15 +10,15 @@ use crate::wire::{
     tool_called, tool_started, tool_succeeded, turn,
 };
 
-fn allow_once() -> Reply {
+pub(super) fn allow_once() -> Reply {
     Reply::Result(json!({ "outcome": { "outcome": "selected", "optionId": "once" } }))
 }
 
-fn decisions(acp: &Wire) -> Vec<Value> {
+pub(super) fn decisions(acp: &Wire) -> Vec<Value> {
     acp.server.state().replies.iter().map(|reply| json!([reply["requestID"], reply["decision"]])).collect()
 }
 
-fn question(session: &str, id: &str) -> Value {
+pub(super) fn question(session: &str, id: &str) -> Value {
     ephemeral_event(
         "form.created",
         json!({ "form": {
