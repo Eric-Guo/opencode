@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test"
-import { EmbeddedTerminalRenderable, type Renderable } from "@opentui/core"
+import { EmbeddedTerminalRenderable, type Renderable, TextareaRenderable } from "@opentui/core"
 import { createTestRenderer } from "@opentui/core/testing"
 import { Effect, FileSystem } from "effect"
 import { Global } from "@opencode/util/global"
@@ -2539,10 +2539,10 @@ test("free usage limit Subscribe handles mid-auth/mid-sync Escape, sync failure,
   expect(restarted.captureCharFrame()).not.toContain("Free limit reached")
 })
 
-test("free usage limit claims suppression atomically across two TUI instances and protects typing drafts", async () => {
-  await using state = await tmpdir()
+function freeLimitFixture(state: string) {
+  // The draft stash is process-wide and keyed by session ID, even across separate state directories.
   const session = {
-    id: "ses_free_limit_race",
+    id: `ses_free_limit_${crypto.randomUUID()}`,
     projectID: "proj_test",
     location: { directory },
     title: "Free limit race",
@@ -2591,26 +2591,6 @@ test("free usage limit claims suppression atomically across two TUI instances an
       return json({ data: [] })
     return undefined
   }
-  await using first = await createAppFixture({
-    width: 100,
-    state: state.path,
-    args: { sessionID: session.id },
-    config: { animations: false, tabs: { mode: "off" } },
-    fetch,
-  })
-  await using second = await createAppFixture({
-    width: 100,
-    state: state.path,
-    args: { sessionID: session.id },
-    config: { animations: false, tabs: { mode: "off" } },
-    fetch,
-  })
-  await Promise.all([first.ready, second.ready])
-  await Promise.all([
-    first.waitForFrame((frame) => frame.includes("Refactor the parser")),
-    second.waitForFrame((frame) => frame.includes("Refactor the parser")),
-  ])
-  // Emit concurrently in both processes: only one claims the 24h window and opens the modal.
   const event = {
     id: "evt_free_limit_race_1",
     created: 3,
@@ -2618,8 +2598,32 @@ test("free usage limit claims suppression atomically across two TUI instances an
     durable: { aggregateID: session.id, seq: 1, version: 1 as const },
     data: { sessionID: session.id, assistantMessageID: "msg_free_assistant", error },
   }
-  first.events.emit(event)
-  second.events.emit(event)
+  return {
+    event,
+    open: () =>
+      createAppFixture({
+        width: 100,
+        state,
+        args: { sessionID: session.id },
+        config: { animations: false, tabs: { mode: "off" } },
+        fetch,
+      }),
+  }
+}
+
+test("free usage limit claims suppression atomically across two TUI instances", async () => {
+  await using state = await tmpdir()
+  const fixture = freeLimitFixture(state.path)
+  await using first = await fixture.open()
+  await using second = await fixture.open()
+  await Promise.all([first.ready, second.ready])
+  await Promise.all([
+    first.waitForFrame((frame) => frame.includes("Refactor the parser")),
+    second.waitForFrame((frame) => frame.includes("Refactor the parser")),
+  ])
+  // Emit concurrently in both processes: only one claims the 24h window and opens the modal.
+  first.events.emit(fixture.event)
+  second.events.emit(fixture.event)
   await Promise.all([
     first.waitForFrame((frame) => frame.includes("You've used today's free messages.")),
     second.waitForFrame((frame) => frame.includes("You've used today's free messages.")),
@@ -2635,25 +2639,22 @@ test("free usage limit claims suppression atomically across two TUI instances an
     frame.includes("Free limit reached"),
   )
   expect(opened).toHaveLength(1)
+})
 
-  // Typing draft protection: does not overwrite a draft or open Free limit reached while typing.
-  await using typingState = await tmpdir()
-  await using typing = await createAppFixture({
-    width: 100,
-    state: typingState.path,
-    args: { sessionID: session.id },
-    config: { animations: false, tabs: { mode: "off" } },
-    fetch,
-  })
+test("free usage limit protects typing drafts", async () => {
+  await using state = await tmpdir()
+  const fixture = freeLimitFixture(state.path)
+  await using typing = await fixture.open()
   await typing.ready
   await typing.waitForFrame((frame) => frame.includes("Refactor the parser"))
   await typing.mockInput.typeText("Draft in progress")
   await typing.waitForFrame((frame) => frame.includes("Draft in progress"))
-  typing.events.emit(event)
+  typing.events.emit(fixture.event)
   await typing.waitForFrame((frame) => frame.includes("You've used today's free messages."))
   const frame = typing.captureCharFrame()
-  expect(frame).toContain("Draft in progress")
-  expect(frame.split("Refactor the parser").length).toBe(2)
+  const prompt = typing.renderer.currentFocusedEditor
+  if (!(prompt instanceof TextareaRenderable)) throw new Error("Missing focused session prompt")
+  expect(prompt.plainText).toBe("Draft in progress")
   expect(frame).not.toContain("Free limit reached")
   expect(frame).not.toContain("Connect OpenCode Go")
 })
