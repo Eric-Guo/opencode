@@ -10,6 +10,7 @@ use std::sync::{
     OnceLock,
     atomic::{AtomicU8, Ordering},
 };
+use std::time::{Duration, Instant};
 
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq)]
@@ -42,7 +43,21 @@ fn pin(path: &Path, value: &str) -> Option<()> {
     (fs::canonicalize(path).ok()? == path && fs::read_to_string(path).ok()? == value).then_some(())
 }
 
+enum Gate {
+    Admission,
+    Renewal,
+    End(Instant),
+}
+
 pub(crate) fn exclusive(g: &Grant) -> Option<File> {
+    acquire(g, Gate::Admission)
+}
+
+pub(crate) fn renewal_lock(g: &Grant) -> Option<File> {
+    acquire(g, Gate::Renewal)
+}
+
+fn acquire(g: &Grant, gate: Gate) -> Option<File> {
     let root = g.scope.parent()?;
     if g.scope.canonicalize().ok()? != g.scope || !g.current() {
         return None;
@@ -57,15 +72,26 @@ pub(crate) fn exclusive(g: &Grant) -> Option<File> {
         .custom_flags(libc::O_NOFOLLOW)
         .open(root.join("issuer.lock"))
         .ok()?;
-    // Two cold starts may serialize and converge. Never wait on a launcher
-    // from the active window or a renewal worker during logout.
-    if account::current().is_none() {
+    // A concurrent launcher or renewal may release the lock momentarily.
+    // Retry only contention and charge it to the original watchdog deadline.
+    if matches!(gate, Gate::Admission) {
         lock.lock().ok()?;
-        if !g.current() {
-            return None;
-        }
     } else {
-        lock.try_lock().ok()?;
+        loop {
+            match lock.try_lock() {
+                Ok(()) => break,
+                Err(std::fs::TryLockError::WouldBlock) => match gate {
+                    Gate::Renewal if live() => (),
+                    Gate::End(deadline) if Instant::now() < deadline && g.current() => (),
+                    _ => return None,
+                },
+                Err(_) => return None,
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+    }
+    if !g.current() {
+        return None;
     }
     let path = root.join("service.binding");
     if path.try_exists().ok()? && fs::read_to_string(&path).ok()? != stamp {
@@ -168,8 +194,13 @@ pub(crate) fn withdraw() {
             });
             handle.wake();
         }
+        // A Keep-running decision may already have returned to its quit
+        // hook. Do not depend on the monitor running again in that case.
+        if sigma::ending() {
+            stop_withdrawn();
+        }
         std::thread::spawn(|| {
-            std::thread::sleep(std::time::Duration::from_secs(2));
+            std::thread::sleep(Duration::from_secs(2));
             revoke();
         });
     }
@@ -206,13 +237,18 @@ pub(super) fn revoke() {
 
 // Reserve the issuer gate at the click, before window flushing or service shutdown.
 static END_LOCK: OnceLock<File> = OnceLock::new();
-pub(super) fn ending_locked() -> bool {
-    END_LOCK.get().is_some()
+pub(super) fn ending_locked(g: &Grant) -> bool {
+    if END_LOCK.get().is_some() {
+        return true;
+    }
+    // The UI only tried once. Join a renewal from the shutdown hook.
+    acquire(g, Gate::End(Instant::now() + account::DEADLINE))
+        .is_some_and(|lock| END_LOCK.set(lock).is_ok())
 }
 pub(super) fn request_end(tx: &mut rune::Tx) {
     if move_from_live(State::Ending) {
-        if let Some(lock) = account::current().and_then(exclusive) {
-            let _ = END_LOCK.set(lock);
+        if let Some(lock) = account::current().and_then(|g| acquire(g, Gate::End(Instant::now()))) {
+            END_LOCK.get_or_init(|| lock);
         }
         tx.quit();
     }

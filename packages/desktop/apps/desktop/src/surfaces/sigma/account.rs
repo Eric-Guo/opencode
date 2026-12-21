@@ -4,7 +4,7 @@ use serde::Deserialize;
 use std::io::{BufRead, Read};
 use std::path::PathBuf;
 use std::sync::OnceLock;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 use std::{env, fs, io, thread};
 
 #[derive(Deserialize, PartialEq)]
@@ -213,12 +213,82 @@ pub(crate) fn retiring() -> Option<&'static Grant> {
     ACTIVE.get().filter(|g| g.owns_profile() && super::boundary::matches(g))
 }
 
-// An independent deadline fences dispatch even if Security.framework stops responding.
-static RENEWAL: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+// The watchdog fences dispatch even if the verifier or Keychain stalls.
+// A host quit joins an in-flight renewal before deciding whether to preserve
+// the provider. A new check must never start after that decision.
+pub(super) const DEADLINE: Duration = Duration::from_secs(14);
+enum Renewal {
+    Idle,
+    Checking(Instant),
+    Denied,
+    Closed,
+}
+enum Event {
+    Begin,
+    Complete(bool),
+    Close,
+}
+enum Action {
+    Verify,
+    Wait,
+    Withdraw,
+    Done,
+}
+static RENEWAL: std::sync::Mutex<Renewal> = std::sync::Mutex::new(Renewal::Idle);
+
+impl Renewal {
+    fn fresh(&self) -> bool {
+        match self {
+            Self::Checking(limit) => Instant::now() < *limit,
+            Self::Denied => false,
+            Self::Idle | Self::Closed => true,
+        }
+    }
+
+    fn step(&mut self, event: Event) -> Action {
+        if !self.fresh() {
+            *self = Self::Denied;
+            return Action::Withdraw;
+        }
+        match (&*self, event) {
+            (Self::Idle, Event::Begin) => {
+                *self = Self::Checking(Instant::now() + DEADLINE);
+                return Action::Verify;
+            }
+            (Self::Checking(_), Event::Complete(true)) => *self = Self::Idle,
+            (Self::Checking(_), Event::Complete(false)) => {
+                *self = Self::Denied;
+                return Action::Withdraw;
+            }
+            (Self::Checking(_), _) => return Action::Wait,
+            (_, Event::Close) => *self = Self::Closed,
+            _ => (),
+        }
+        Action::Done
+    }
+}
+
 pub(super) fn fresh() -> bool {
+    RENEWAL.lock().is_ok_and(|state| state.fresh())
+}
+
+#[cfg(target_os = "macos")]
+fn advance(event: Event) -> Action {
     RENEWAL
         .lock()
-        .is_ok_and(|limit| limit.is_none_or(|t| std::time::Instant::now() < t))
+        .map_or(Action::Withdraw, |mut state| state.step(event))
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn finish_renewal() -> bool {
+    while super::boundary::permitted() {
+        match advance(Event::Close) {
+            Action::Wait => thread::sleep(Duration::from_millis(40)),
+            Action::Done => return current().is_some_and(super::boundary::matches),
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// Run before storage, URL handling, plugin startup and single-instance forwarding.
@@ -250,37 +320,29 @@ pub(crate) fn enter() -> bool {
     let current = ACTIVE.get_or_init(|| grant);
     #[cfg(target_os = "macos")]
     thread::spawn(move || {
-        let mut pending = None;
-        let mut next = std::time::Instant::now() + Duration::from_secs(60);
-        while current.current() && super::boundary::matches(current) {
-            let now = std::time::Instant::now();
-            if !fresh() {
-                break;
-            }
-            if now >= next && pending.is_none() {
-                let (tx, rx) = std::sync::mpsc::sync_channel(1);
-                *RENEWAL.lock().unwrap() = Some(now + Duration::from_secs(14));
-                pending = Some(rx);
-                thread::spawn(move || {
-                    let _ = tx.send(sigma::identity::renew(current));
-                });
-            }
-            if let Some(rx) = &pending {
-                match rx.try_recv() {
-                    Ok(true) if fresh() => {
-                        *RENEWAL.lock().unwrap() = None;
-                        pending = None;
-                        next = now + Duration::from_secs(60);
-                    }
-                    Err(std::sync::mpsc::TryRecvError::Empty) => (),
-                    _ => break,
-                }
-            }
-            if sigma::ending() {
-                return;
-            }
+        let mut next = Instant::now() + Duration::from_secs(60);
+        while current.current() && super::boundary::matches(current) && fresh() {
             if !sigma::bound() {
+                if sigma::ending() {
+                    return;
+                }
                 break;
+            }
+            if Instant::now() >= next {
+                match advance(Event::Begin) {
+                    Action::Verify => {
+                        next = Instant::now() + Duration::from_secs(60);
+                        thread::spawn(move || {
+                            let ok = sigma::identity::renew(current);
+                            if matches!(advance(Event::Complete(ok)), Action::Withdraw) {
+                                super::boundary::withdraw();
+                            }
+                        });
+                    }
+                    Action::Done => return,
+                    Action::Withdraw => break,
+                    Action::Wait => (),
+                }
             }
             thread::sleep(Duration::from_millis(200));
         }
@@ -294,7 +356,7 @@ pub(crate) fn enter() -> bool {
 #[cfg(target_os = "macos")]
 fn end_code() -> Option<i32> {
     let grant = current()?;
-    if !super::boundary::ending_locked() || !super::boundary::matches(grant) {
+    if !super::boundary::ending_locked(grant) || !super::boundary::matches(grant) {
         return None;
     }
     let path = grant.transition()?;
@@ -313,10 +375,11 @@ fn end_code() -> Option<i32> {
     if fs::read_to_string(&path).ok()? != id {
         return None;
     }
+    let outcome = sigma::quit(sigma::Exit::End);
     if !sigma::identity::forget() {
         return None;
     }
-    match sigma::quit(sigma::Exit::End) {
+    match outcome {
         sigma::Outcome::Stopped if grant.current() && fs::read_to_string(&path).ok()? == id => {
             release(grant)?;
             Some(42)
@@ -329,7 +392,12 @@ fn end_code() -> Option<i32> {
 pub(super) fn end() -> ! {
     crate::storage::flush(opencode_storage::FlushReason::SessionEnd, true);
     #[cfg(target_os = "macos")]
-    std::process::exit(end_code().unwrap_or(45));
+    std::process::exit(end_code().unwrap_or_else(|| {
+        // Failed credential cleanup or issuer contention cannot authorize a
+        // release. Still retire the exact provider if independently verified.
+        sigma::quit(sigma::Exit::End);
+        45
+    }));
     #[cfg(not(target_os = "macos"))]
     std::process::exit(44)
 }

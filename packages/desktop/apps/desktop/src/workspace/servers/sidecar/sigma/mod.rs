@@ -17,10 +17,7 @@ use std::{
     io::Write,
     net::SocketAddr,
     path::{Path, PathBuf},
-    sync::{
-        OnceLock,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{OnceLock, RwLock},
     thread,
     time::{Duration, Instant},
 };
@@ -38,7 +35,7 @@ const FILE: &str = "service-eric_dev.json";
 const DB: &str = "opencode-eric_dev.db";
 const WAIT: Duration = Duration::from_millis(75);
 static ACTIVE: OnceLock<Bound> = OnceLock::new();
-static ENDING: AtomicBool = AtomicBool::new(false);
+static QUIT: RwLock<Quit> = RwLock::new(Quit::Running);
 #[derive(Serialize, Deserialize, PartialEq)]
 struct Stamp {
     origin: String,
@@ -139,7 +136,9 @@ fn same(file: &Path, stamp: &Stamp) -> bool {
         && mac::born(stamp.pid) == Some(stamp.created)
 }
 pub(crate) fn ending() -> bool {
-    ENDING.load(Ordering::Acquire)
+    !QUIT
+        .try_read()
+        .is_ok_and(|state| matches!(*state, Quit::Running | Quit::Handoff))
 }
 pub(crate) fn bound() -> bool {
     !ending() && ACTIVE.get().is_some_and(|b| same(&b.file, &b.stamp))
@@ -598,28 +597,75 @@ pub(crate) enum Exit {
     End,
 }
 
-// Explicit maintenance action only. The ordinary window quit hooks must save tabs and drafts
-// before the last-window shutdown hook prepares the terminal ticket.
-static HANDOFF: AtomicBool = AtomicBool::new(false);
+// Keep-running closes the host, but must not consume a concurrent
+// withdrawal's right to clear the same verified provider.
+enum Quit {
+    Running,
+    Handoff,
+    Preserved,
+    Closed,
+}
+
+enum Request {
+    Handoff,
+    Preserve,
+    Relaunch,
+    Stop,
+    Revoke,
+}
+
+impl Quit {
+    fn step(&mut self, request: Request) -> Option<Policy> {
+        match (&*self, request) {
+            (Self::Closed, _) => return None,
+            (_, Request::Revoke) => (),
+            (Self::Preserved, _) => return None,
+            (_, Request::Handoff) => {
+                *self = Self::Handoff;
+                return None;
+            }
+            (Self::Handoff, Request::Stop | Request::Preserve) => {
+                *self = Self::Closed;
+                return Some(Policy::Handoff);
+            }
+            (_, Request::Preserve | Request::Relaunch) => {
+                *self = Self::Preserved;
+                return None;
+            }
+            (_, Request::Stop) => (),
+        }
+        *self = Self::Closed;
+        Some(Policy::Clear)
+    }
+}
 
 pub(crate) fn request_handoff() {
-    HANDOFF.store(true, Ordering::Release);
+    if let Ok(mut state) = QUIT.write() {
+        let effect = state.step(Request::Handoff);
+        debug_assert!(effect.is_none());
+    }
 }
 
 pub(crate) fn quit(exit: Exit) -> Outcome {
     let Some(b) = ACTIVE.get() else {
         return Outcome::Refused;
     };
-    if ENDING.swap(true, Ordering::AcqRel) {
+    // Wait outside the write lock so the verifier can check bound().
+    let keep = matches!(exit, Exit::Host { .. }) && account::finish_renewal();
+    let Ok(mut state) = QUIT.write() else {
         return Outcome::Refused;
-    }
-    let policy = match exit {
-        Exit::Host { .. }
-            if crate::background_notice::ends_app() && HANDOFF.swap(false, Ordering::AcqRel) =>
-        {
-            Policy::Handoff
-        }
-        Exit::Host { stop_service } if !crate::background_notice::ends_app() || !stop_service => {
+    };
+    let request = match exit {
+        Exit::End => Request::Revoke,
+        _ if !keep || !crate::surfaces::sigma::boundary::permitted() => Request::Revoke,
+        Exit::Host { .. } if !crate::background_notice::ends_app() => Request::Relaunch,
+        Exit::Host {
+            stop_service: false,
+        } => Request::Preserve,
+        Exit::Host { .. } => Request::Stop,
+    };
+    let Some(policy) = state.step(request) else {
+        if matches!(*state, Quit::Preserved) {
             trace(
                 &b.root,
                 if crate::background_notice::ends_app() {
@@ -630,7 +676,7 @@ pub(crate) fn quit(exit: Exit) -> Outcome {
             );
             return Outcome::Preserved;
         }
-        Exit::Host { .. } | Exit::End => Policy::Clear,
+        return Outcome::Refused;
     };
     if !b.owned {
         trace(&b.root, "preserved-external");

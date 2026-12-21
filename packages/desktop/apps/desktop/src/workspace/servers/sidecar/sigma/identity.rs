@@ -128,7 +128,7 @@ fn verify(g: &Grant, token: &Wiped) -> Check<Vec<String>> {
     drop(writer);
     let limit = Instant::now() + Duration::from_secs(12);
     while child.try_wait().map_err(|_| NETWORK)?.is_none() {
-        if Instant::now() >= limit || !g.current() {
+        if Instant::now() >= limit || !g.current() || !boundary::permitted() {
             let _ = child.kill();
             let _ = child.wait();
             return Err(NETWORK);
@@ -281,15 +281,22 @@ pub(crate) fn renew(g: &Grant) -> bool {
     else {
         return fixture();
     };
-    let Some(_guard) = boundary::exclusive(g) else {
+    let Some(_guard) = boundary::renewal_lock(g) else {
         return false;
     };
     if !boundary::live() || arm(barrier).is_err() {
         return false;
     }
-    let result = saved(key).and_then(|v| verify(g, &v.ok_or(KEYCHAIN)?));
+    let result = saved(key).and_then(|v| {
+        if !boundary::live() {
+            return Err(BIND);
+        }
+        verify(g, &v.ok_or(KEYCHAIN)?)
+    });
     if let Ok(now) = &result
-        && now == hidden && boundary::live() && disarm(barrier).is_ok()
+        && now == hidden
+        && boundary::live()
+        && disarm(barrier).is_ok()
     {
         return true;
     }
@@ -312,7 +319,7 @@ pub(crate) fn renew(g: &Grant) -> bool {
 
 pub(crate) fn forget() -> bool {
     match SOURCE.get() {
-        Some(Source::Thape { key, .. }) => clear(key).is_ok(),
+        Some(Source::Thape { key, barrier, .. }) => clear(key).is_ok() && disarm(barrier).is_ok(),
         Some(Source::Fixture) => true,
         None => false,
     }
