@@ -420,6 +420,7 @@ export const make = Effect.fnUntraced(function* (input: {
         text: prompt.text,
         files: prompt.files,
         ...(prompt.skills.length > 0 ? { skills: prompt.skills } : {}),
+        metadata: { client: "opencode-ts" },
         delivery: "steer",
       })
       .pipe(Effect.catch(ACPClient.classify))
@@ -608,6 +609,7 @@ export const make = Effect.fnUntraced(function* (input: {
           text: prompt.text,
           files: prompt.files,
           ...(prompt.skills.length > 0 ? { skills: prompt.skills } : {}),
+          metadata: { client: "opencode-ts" },
           delivery: "steer",
           resume: false,
         })
