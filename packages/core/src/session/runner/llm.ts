@@ -123,11 +123,14 @@ const layer = Layer.effect(
                 return DrainResult.Reloaded({ at })
               }
               // Location entry and idle boundaries allow queued controls, not necessarily queued prompts.
+              const withdrawals = input.withdrawals?.()
               const pending = yield* inbox.serialized(
                 sessionID,
                 Effect.gen(function* () {
+                  if (input.interruption?.()) return yield* Effect.interrupt
                   const next = yield* SessionInbox.boundary(db, sessionID, reach(at, entering, promotable))
                   if (next._tag !== "Control") return next
+                  input.delivered?.([])
                   const item = next.item
                   if (item.type === "compaction")
                     yield* bus.publishAll([
@@ -237,9 +240,19 @@ const layer = Layer.effect(
                   const promoted = yield* inbox.promote(
                     sessionID,
                     entering && at._tag !== "Continue" ? promotable : "steer",
+                    input,
                   )
                   // A control admitted during context preparation owns this boundary.
                   if (promoted === undefined) return undefined
+                  // The last pending prompt may have been withdrawn during preparation.
+                  // Re-plan instead of running the previous conversation again.
+                  if (
+                    promoted === 0 &&
+                    at._tag !== "Continue" &&
+                    pending._tag === "Promote" &&
+                    input.withdrawals?.() !== withdrawals
+                  )
+                    return undefined
                   // Resolves the primary model first, so an unavailable model fails before any title request.
                   const loaded = yield* loadContext(selected)
                   if (promoted > 0 && !selected.session.parentID && SessionTitle.isUntitled(selected.session))
@@ -262,6 +275,7 @@ const layer = Layer.effect(
         hooked = false
         const continuing = yield* runStep(next.context, step, input.interruption, input.stopReason)
         step++
+        if (!continuing) input.delivered?.([])
         at = continuing ? { _tag: "Continue", step } : { _tag: "BetweenTurns" }
         entering = false
       }
