@@ -431,7 +431,19 @@ pub fn compare_requests(recording: &Recording, actual: &[Sent], unmatched: &[Sen
         .requests
         .writes
         .iter()
-        .map(|sent| write(&sent.method, &sent.path, &sent.query, sent.body.as_ref()))
+        .map(|sent| {
+            let (head, mut body) = write(&sent.method, &sent.path, &sent.query, sent.body.as_ref());
+            // P-APP expects the native client's identity on prompt writes. Keep all other metadata verbatim.
+            if sent.method == "POST"
+                && sent.path.starts_with("/api/session/")
+                && sent.path.ends_with("/prompt")
+                && let Some(client) = body.as_mut().and_then(|body| body.pointer_mut("/metadata/client"))
+                && client == "opencode-ts"
+            {
+                *client = Value::from("opencode-native");
+            }
+            (head, body)
+        })
         .collect();
     let line = |(head, body): &(String, Option<Value>)| {
         format!("{head}{}", body.as_ref().map(|body| format!(" {body}")).unwrap_or_default())
