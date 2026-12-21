@@ -4,9 +4,11 @@ pub(crate) mod account;
 mod assets;
 pub(crate) mod boundary;
 mod bridge;
+mod lifecycle;
 mod operations;
 mod routes;
-pub(crate) use bridge::receive;
+pub(crate) use bridge::{allocated, receive};
+pub(crate) use lifecycle::defer_close;
 
 use crate::plugin_host::native::embeds::{self, EmbedAction, machine::EMBEDS};
 use crate::{App, Route};
@@ -42,7 +44,11 @@ fn destination(s: &App) -> Option<&'static str> {
     match &*s.route {
         Route::Draft(id) => agent(id),
         Route::Session { id, .. } => {
-            routes::family(id).filter(|a| AGENTS.iter().any(|(_, name)| name == a))
+            // A deleted direct tab stays in the agent shell while its renderer
+            // recovers to a draft. Never hand it back to the native composer.
+            routes::family(id)
+                .or_else(|| routes::removed(id))
+                .filter(|a| AGENTS.iter().any(|(_, name)| name == a))
         }
         _ => None,
     }
@@ -57,13 +63,17 @@ fn direct(s: &App) -> Option<&str> {
 
 pub(crate) fn document(s: &App, url: &str) -> bool {
     matches!(s.kernel.slots.untracked(&WINDOW), Window::Active(m)
-        if m.lease.url == url && m.lease.live() && destination(s) == Some(m.lease.agent)
-        && direct(s) == m.lease.session.as_deref()
+        if m.lease.url == url && m.lease.live() && (m.departure.pending() || destination(s) == Some(m.lease.agent)
+        && direct(s) == m.lease.session.as_deref())
         && rune::Tracked::untracked(&s.plugins).is_builtin_plugin(PLUGIN))
 }
 
 pub(crate) fn desk_open(s: &App) -> bool {
-    destination(s).is_some()
+    destination(s).is_some() || departing(s)
+}
+
+pub(crate) fn departing(s: &App) -> bool {
+    matches!(s.kernel.slots.get(&WINDOW), Window::Active(m) if m.departure.pending())
 }
 
 #[derive(Default)]
@@ -94,44 +104,14 @@ impl Feature<App> for Adapter {
 
     fn register(&self, builder: &mut KernelBuilder<App>) {
         builder.register_slot(&WINDOW);
+        builder.register_slot(&bridge::WORKERS);
         builder.add_close("sigma.close", |s| {
             s.kernel.slots.get_mut(&WINDOW).step(None)
         });
         builder.schedule(
             crate::tick::stage::REACT_SHELL,
             "sigma.route",
-            |s, _, tx| {
-                let w = s.kernel.slots.untracked(&WINDOW);
-                let next = destination(s);
-                let same = w.name() == next
-                    && !matches!(w, Window::Active(m) if m.lease.session.as_deref() != direct(s));
-                let invalid = same
-                    && matches!(w, Window::Active(m) if !boundary::permitted() || !m.attached(s));
-                if same && !invalid {
-                    return false;
-                }
-                let old = match w {
-                    Window::Active(m) => m.embed().map(str::to_owned),
-                    _ => None,
-                };
-                s.kernel.slots.get_mut(&WINDOW).step(None);
-                if let Some(id) = old {
-                    embeds::apply_action(s, &PLUGIN.into(), EmbedAction::Close { id }, tx);
-                }
-                if let Some(name) = next {
-                    s.composer.focused = false;
-                    tx.blur();
-                    let mount = if invalid {
-                        None
-                    } else {
-                        bridge::Mount::new(name, &s.window.id, direct(s))
-                    };
-                    let state =
-                        mount.map_or(Window::Unavailable(name), |m| Window::Active(Box::new(m)));
-                    s.kernel.slots.get_mut(&WINDOW).step(Some(state));
-                }
-                true
-            },
+            |s, _, tx| lifecycle::route(s, tx),
         );
     }
 }
@@ -152,6 +132,9 @@ pub(crate) fn rail(p: &Pal, keep: bool) -> El {
                 if s.tab(id).is_none() {
                     s.tabs.push(crate::tabs::Tab::draft(id, ""));
                     s.save_tabs();
+                }
+                if matches!(s.kernel.slots.untracked(&WINDOW), Window::Unavailable(_)) {
+                    s.kernel.slots.get_mut(&WINDOW).step(None);
                 }
                 s.select_tab(id, tx);
             }
@@ -177,10 +160,33 @@ pub(crate) fn desk(s: &App, p: &Pal) -> El {
         return text(LOCKED).color(p.faint);
     }
     if let Window::Active(m) = s.kernel.slots.get(&WINDOW)
-        && destination(s) == Some(m.lease.agent)
-        && direct(s) == m.lease.session.as_deref()
+        && (m.departure.pending()
+            || destination(s) == Some(m.lease.agent) && direct(s) == m.lease.session.as_deref())
         && let Some(el) = crate::plugin_host::ui::slots::sigma_main(s, p, &m.lease.url)
     {
+        if matches!(m.departure, lifecycle::Departure::Recover { .. }) {
+            let choice = |label: &'static str, retry| {
+                rune::row()
+                    .role("button")
+                    .label(label)
+                    .px(8.0)
+                    .hover(p.hover)
+                    .child(text(label).color(p.text))
+                    .on_press(move |s: &mut App, tx: &mut Tx| lifecycle::recover(s, tx, retry))
+            };
+            return rune::col()
+                .grow(1.0)
+                .w_full()
+                .child(
+                    rune::row()
+                        .center_y()
+                        .h(36.0)
+                        .child(text("Draft not saved").color(p.text))
+                        .child(choice("Retry save", true))
+                        .child(choice("Leave without saving", false)),
+                )
+                .child(el);
+        }
         return el;
     }
     text(MISSING).color(p.faint)

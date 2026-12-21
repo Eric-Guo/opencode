@@ -63,7 +63,8 @@ pub(super) fn access(lease: &Lease, call: &Call, current: &dyn Fn() -> bool) -> 
     } else {
         json!({})
     };
+    let session = lease.session.as_deref().filter(|id| routes::removed(id).is_none());
     Some(
-        json!({"session":lease.session, "directory":lease.directory, "settings":routes::settings(lease.agent)?, "entries":entries}),
+        json!({"session":session, "directory":lease.directory, "settings":routes::settings(lease.agent)?, "entries":entries}),
     )
 }

@@ -164,6 +164,15 @@ pub(crate) fn windows(open: &[(String, Window)]) {
     *WINDOWS.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = open.iter().map(|(_, h)| h.clone()).collect();
 }
 
+pub(super) fn deleted(agent: &'static str, id: &str) {
+    let handles = WINDOWS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    for handle in handles {
+        let session = id.to_owned();
+        handle.update_if(move |s, tx| super::bridge::deleted(s, tx, agent, &session));
+        handle.wake();
+    }
+}
+
 fn dispatch(
     origin: &str,
     method: &str,

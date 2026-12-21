@@ -678,6 +678,10 @@ fn window_with_boot(mut w: Window, frame: Option<Frame>, boot: BootHandoff) -> W
             crate::incoming::on_focus(s, focused, tx);
         })
         .on_close_request(|s, tx| {
+            #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
+            if crate::surfaces::sigma::defer_close(s, tx) {
+                return rune::CloseResponse::Defer;
+            }
             #[cfg(not(target_arch = "wasm32"))]
             if !s.window.is_settings() && !cfg!(target_os = "macos") && !s.other_windows() && s.defer_last_close(tx) {
                 return rune::CloseResponse::Defer;
