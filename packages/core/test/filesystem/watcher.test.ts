@@ -839,9 +839,17 @@ describe("Watcher lifecycle", () => {
     }).pipe(withNative(native), Effect.provide(logging))
   })
 
-  it.live("collects the first Location while the second subscriber still receives updates", () =>
-    Effect.gen(function* () {
-      const watcher = yield* Watcher.Test
+  it.effect("keeps the subscriber Location out of the shared watcher context", () => {
+    const locations: Option.Option<Location.Interface>[] = []
+    const backend = parcelLikeNative({
+      // The shared watch's finalizers retain the acquisition context until the last subscriber leaves.
+      onSubscribe: () =>
+        Effect.gen(function* () {
+          locations.push(yield* Effect.serviceOption(Location.Service))
+        }),
+    })
+    return Effect.gen(function* () {
+      const watcher = yield* Watcher.Service
       const file = { type: "file", path: path.resolve("shared", "CLAUDE.md") } as const
       const subscribe = Effect.fnUntraced(function* (name: string) {
         const subscriber = location({ directory: AbsolutePath.make(path.resolve(name)) })
@@ -852,26 +860,19 @@ describe("Watcher lifecycle", () => {
           Effect.forkScoped({ startImmediately: true }),
         )
         yield* Deferred.await(ready)
-        return { consumer, location: new WeakRef(subscriber) }
+        return consumer
       })
 
       const first = yield* subscribe("first")
       const second = yield* subscribe("second")
-      yield* Fiber.interrupt(first.consumer)
-
-      // A WeakRef keeps its target alive through the job that created it.
-      yield* Effect.promise(async () => {
-        await Bun.sleep(0)
-        Bun.gc(true)
-      })
-      expect(first.location.deref()).toBeUndefined()
-      expect(yield* watcher.subscriptions()).toEqual([file])
+      yield* Fiber.interrupt(first)
+      expect(locations).toEqual([Option.none()])
 
       const update = { path: file.path, type: "update" } as const
-      yield* watcher.emit(update)
-      expect(Option.getOrUndefined(yield* Fiber.join(second.consumer))).toEqual(update)
-    }).pipe(Effect.provide(Watcher.testLayer)),
-  )
+      yield* backend.emit(file.path, update)
+      expect(Option.getOrUndefined(yield* Fiber.join(second))).toEqual(update)
+    }).pipe(withNative(backend.native))
+  })
 
   it.effect("scope shutdown releases an active subscription exactly once", () => {
     const { native, counts } = countingNative()
