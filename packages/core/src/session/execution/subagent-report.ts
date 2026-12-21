@@ -483,6 +483,8 @@ export const make = (deps: Deps) => {
           !child?.parentID ||
           !parent ||
           CodeModeAgents.isStopping(sessionID) ||
+          // A failed quiet traversal unwinds its local marks before the Job scope interrupts the child.
+          (outcome.type === "interrupted" && (yield* deps.jobs.pendingStop(sessionID))) ||
           (yield* hasInactiveWorkerAncestor(parent.id))
         ) {
           if (jobState.mode === "background") {

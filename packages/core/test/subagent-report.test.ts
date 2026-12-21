@@ -757,6 +757,31 @@ describe("SubagentReport joined settlement", () => {
     }),
   )
 
+  it.effect("keeps a quiet cancellation silent when the tree stop fails before interruption", () =>
+    Effect.gen(function* () {
+      const database = yield* Database.Service
+      const jobs = yield* Job.Service
+      const parent = sessionID("ses_failed_quiet_parent")
+      const child = sessionID("ses_failed_quiet_child")
+      yield* seedSessions(database, [parent])
+      yield* seedSessions(database, [child], { parent_id: parent, agent: "explore" })
+      const started = yield* Deferred.make<void>()
+      const context = yield* buildExecution(yield* Scope.Scope, () =>
+        Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+      )
+      const execution = Context.get(context, SessionExecution.Service)
+      yield* SubagentJob.start(jobs, execution, recoveryFor(parent, child), {
+        stopTree: () => Effect.die(new Error("Failed to list descendants")),
+      })
+      yield* Deferred.await(started)
+      yield* jobs.cancel(child, { quiet: true })
+      yield* execution.awaitIdle(child)
+      expect(yield* SessionInbox.list(database.db, parent)).toEqual([])
+      expect(yield* jobs.pendingBackground).toEqual([])
+      expect(yield* database.db.select().from(SessionStopTable).all()).toHaveLength(1)
+    }),
+  )
+
   it.effect("teardown cancel of a held grandchild unblocks its held ancestor", () =>
     Effect.gen(function* () {
       const database = yield* Database.Service
