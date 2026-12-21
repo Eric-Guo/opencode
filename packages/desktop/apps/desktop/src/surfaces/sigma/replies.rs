@@ -8,6 +8,14 @@ use opencode_kit::model::{JobInfo, JobKind};
 
 pub(crate) fn filter(m: &mut Incoming) -> bool {
     match m {
+        // Settle the attempt even when another window deleted the fork
+        // after approval. A successful receipt would reopen it with a draft.
+        Incoming::Settled { ticket, result: Ok(fork) }
+            if ticket.kind == opencode_kit::client::TicketKind::Fork
+                && fork.as_ref().is_some_and(|row| !known(&row.id)) =>
+        {
+            *fork = None;
+        }
         Incoming::Sessions { sessions, .. } => sessions.retain(|row| known(&row.id)),
         Incoming::Children { parent, sessions } => {
             if !known(parent) {
@@ -57,4 +65,13 @@ pub(super) fn forget(s: &mut App, id: &str) {
     {
         s.working_jobs_changed();
     }
+}
+
+pub(crate) fn import_current(reply: &opencode_feature_projects::ProjectsReply) -> bool {
+    if let opencode_feature_projects::ProjectsReply::SessionImported { result, .. } = reply
+        && let Ok(row) = result.as_ref()
+    {
+        return known(&row.id);
+    }
+    true
 }

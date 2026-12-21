@@ -550,7 +550,12 @@ pub(crate) fn spawn_job_impl(s: &mut App, job: ProjectsJob) {
         ProjectsJob::ImportSession { attempt, payload, token } => {
             s.job_async(move |srv| async move {
                 let reply = execute_import(&srv, attempt, payload, token).await;
-                Box::new(move |s: &mut App, tx: &mut Tx| apply_reply(s, reply, tx)) as crate::jobs::Apply
+                Box::new(move |s: &mut App, tx: &mut Tx| {
+                    // A dropped upload token is settled by import::poll.
+                    #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
+                    if !crate::surfaces::sigma::replies::import_current(&reply) { return; }
+                    apply_reply(s, reply, tx);
+                }) as crate::jobs::Apply
             });
         }
         ProjectsJob::Remote { server, request } => {
