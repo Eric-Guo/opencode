@@ -41,6 +41,7 @@ pub(super) struct Tab {
 #[derive(serde::Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct StorageKeys {
+    #[serde(rename = "sessionID")]
     session_id: String,
     session_directory: String,
     prompt_draft: String,
