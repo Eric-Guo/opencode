@@ -31,6 +31,7 @@ export default defineCli({
     if (prompts.length !== 1 || !prompts[0].includes(`"id":"${id}"`))
       return "expected one admission with the supplied ID"
     if (!prompts[0].includes(`"text":"${words.join(" ")}"`)) return "expected literal workspace flags after --"
+    if (!prompts[0].includes('"client":"<client>"')) return "expected the submitting CLI's identity"
     if (record.exit !== 0 || record.stdout.trim() !== "Stored answer") return "expected only this prompt's answer"
   },
 })
