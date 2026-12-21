@@ -101,6 +101,8 @@ pub(crate) fn session_chrome_stamp(s: &App, id: &str) -> u64 {
     const CAP: usize = 32;
     let key = ChromeKey {
         sessions_structural: crate::session_cost::sessions_structural_version(s),
+        #[cfg(all(target_os = "macos", any(feature = "sigma-step1", feature = "sigma-dev")))]
+        child_job: s.child_job(id).map(|j| j.time.started),
         running: (Tracked::id(&s.running), Tracked::version(&s.running)),
         stops: (Tracked::id(&s.stops), Tracked::version(&s.stops)),
         inboxes: (Tracked::id(&s.inboxes), Tracked::version(&s.inboxes)),
@@ -136,7 +138,7 @@ pub(crate) fn session_chrome_stamp(s: &App, id: &str) -> u64 {
             let proj_id = crate::plugin_host::services::session::session_project_id(s, i);
             let subagent_dock = i.parent.is_some().then(|| {
                 subagent_needs_t = model.is_none_or(|m| m.id.is_empty());
-                (s.subtree_running(&i.id), i.outcome_str(), i.busy, i.idle, i.created, i.updated, subagent_needs_t.then(|| s.own_transcript_version(&i.id)))
+                (s.child_working(&i.id), i.outcome_str(), i.busy, i.idle, i.created, i.updated, subagent_needs_t.then(|| s.own_transcript_version(&i.id)))
             });
             (&*i.title, i.parent.as_deref(), i.fork_source(), i.project.as_str(), proj_id, i.revert(), i.archived(), i.agent.as_str(), model.map(|m| (m.provider.as_str(), m.id.as_str(), m.variant.as_str())), subagent_dock).hash(&mut h);
             super::super::header::hash_ancestors(s, i, &mut h);
