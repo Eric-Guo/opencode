@@ -103,6 +103,13 @@ pub fn exit_code(status: ExitStatus) -> i32 {
 fn build(command: &TsCommand, args: impl IntoIterator<Item = OsString>) -> Command {
     let mut process = Command::new(&command.program);
     process.args(&command.args).args(args);
+    // Electron starts the launcher detached. Without a console to inherit, Windows would
+    // open a new one for the Node server. Keep normal console sharing for terminal launches.
+    #[cfg(windows)]
+    if !opencode_util::win::has_console() {
+        use std::os::windows::process::CommandExt;
+        process.creation_flags(crate::spawn::CREATE_NO_WINDOW);
+    }
     process
 }
 
