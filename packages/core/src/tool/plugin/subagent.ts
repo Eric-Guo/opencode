@@ -139,7 +139,9 @@ export const Plugin = {
               // Continuing with a different agent switches the child, mirroring create semantics
               // where an explicit model wins over the agent's configured model, which wins over the inherited one.
               if (existing !== undefined) {
-                yield* jobs.awaitStop(existing.id)
+                yield* jobs.awaitStop(existing.id).pipe(
+                  Effect.mapError((error) => new ToolFailure({ message: error.message, error })),
+                )
                 const switched = existing.agent !== agent.id
                 const model = override ?? (switched ? agent.model : undefined)
                 yield* Effect.all([
