@@ -9,6 +9,7 @@ import { NotFoundError } from "../error.js"
 import { SessionInbox } from "../inbox.js"
 import { SessionMessage } from "../message.js"
 import type { SessionSchema } from "../schema.js"
+import { SessionStopTree } from "../stop-tree.js"
 import type { SessionStore } from "../store.js"
 import { SubagentCompletion } from "../subagent-completion.js"
 
@@ -41,7 +42,7 @@ export type Deps = {
   /** Pending promotable inbox prompts in a Session's subtree; omitted in tests defaults to empty. */
   readonly pending?: (sessionID: SessionSchema.ID) => Effect.Effect<ReadonlyArray<SessionBackground.PendingInbox>>
   /** Stops a held child's owned jobs, pending inbox, and descendants when cancelled. */
-  readonly stopTree?: (sessionID: SessionSchema.ID) => Effect.Effect<void>
+  readonly stopTree?: SessionStopTree.Stop
   /** Interrupts an active execution when a directly-held child's job is cancelled. */
   readonly interrupt?: (sessionID: SessionSchema.ID) => Effect.Effect<boolean>
 }
@@ -428,43 +429,34 @@ export const make = (deps: Deps) => {
     })
   })
 
-  const cancelIdle = Effect.fnUntraced(function* (
-    sessionID: SessionSchema.ID,
-    stop: Effect.Effect<void>,
-    report: boolean,
-  ) {
+  const cancelIdle = Effect.fnUntraced(function* (sessionID: SessionSchema.ID, stop?: SessionStopTree.Stop) {
+    const cleanup = stop ?? deps.stopTree
+    const info = yield* deps.jobs.get(sessionID)
+    if (yield* deps.isActive(sessionID)) {
+      // Regular cancellations report via the execution's interruption path. A quiet
+      // cancellation must keep the tree marked stopping until settlement finishes.
+      if (info?.quiet && cleanup && !CodeModeAgents.isStopping(sessionID)) yield* cleanup(sessionID)
+      return
+    }
     const record = held.get(sessionID)
     if (!record) return
     // Remove held state before stopping the tree so settlement listeners cannot report success.
     held.delete(sessionID)
-    const stopTree = stop.pipe(
-      Effect.catchCause((cause) =>
-        Cause.hasInterruptsOnly(cause)
-          ? Effect.failCause(cause)
-          : Effect.logWarning("Failed to stop held subagent tree", { sessionID, cause }).pipe(Effect.asVoid),
-      ),
-    )
+    const report = !info?.quiet && (yield* deps.jobs.isCancelled(sessionID))
+    const preserve = report ? info?.notificationID : undefined
+    // A failed traversal must leave the cancelled outbox unsettled. Restart
+    // needs it to finish stopping descendants before notifying the caller.
+    const stopTree = CodeModeAgents.isStopping(sessionID)
+      ? Effect.void
+      : cleanup
+        ? cleanup(sessionID, preserve)
+        : deps.jobs.cancelSession(sessionID, { quiet: true, preserve }).pipe(Effect.asVoid)
     if (!report) {
       yield* stopTree
       return
     }
     yield* settleHeldReport(sessionID, record, { outcome: "cancelled", stopTree })
   })
-
-  // Mirrors SubagentJob's cancel hook for a held job provisioned when a child was prompted directly.
-  const cancelHeld = (sessionID: SessionSchema.ID) =>
-    Effect.gen(function* () {
-      if (yield* deps.isActive(sessionID)) return
-      const info = yield* deps.jobs.get(sessionID)
-      const quiet = info?.quiet === true
-      const caller = !quiet && (yield* deps.jobs.isCancelled(sessionID))
-      const stop = CodeModeAgents.isStopping(sessionID)
-        ? Effect.void
-        : deps.stopTree
-          ? deps.stopTree(sessionID)
-          : deps.jobs.cancelSession(sessionID, { quiet: true }).pipe(Effect.asVoid)
-      yield* cancelIdle(sessionID, stop, caller)
-    })
 
   const prepare = Effect.fnUntraced(function* (sessionID: SessionSchema.ID, outcome: SettleOutcome) {
     const period = periods.get(sessionID)
@@ -482,7 +474,6 @@ export const make = (deps: Deps) => {
     if (shouldHoldOutcome(outcome) && reportEligible && initial?.parentID !== undefined) {
       const startedSeq = priorHeld ? priorHeld.startedSeq : (savedAfterSeq ?? period?.startedSeq)
       const boundGeneration = liveJob ? (period?.boundGeneration ?? priorHeld?.boundGeneration) : undefined
-      const interrupt = deps.interrupt
       let provisioned = false
       while (true) {
         const version = yield* readVersion
@@ -502,7 +493,6 @@ export const make = (deps: Deps) => {
               description: initial.title ?? "Subagent",
               ...(startedSeq === undefined ? {} : { afterSeq: startedSeq }),
             }
-            const waitHeld = deps.jobs.awaitHeld(sessionID).pipe(Effect.as(""))
             yield* deps.jobs.start({
               id: sessionID,
               type: "subagent",
@@ -510,16 +500,11 @@ export const make = (deps: Deps) => {
               recovery,
               background: true,
               held: true,
-              cancel: cancelHeld(sessionID),
-              run: interrupt
-                ? waitHeld.pipe(
-                    Effect.onInterrupt(() =>
-                      deps.jobs
-                        .isCancelled(sessionID)
-                        .pipe(Effect.flatMap((cancelled) => (cancelled ? interrupt(sessionID) : Effect.void))),
-                    ),
-                  )
-                : waitHeld,
+              run: deps.jobs.awaitHeld(sessionID).pipe(
+                SessionStopTree.interruptOnCancel(deps.jobs, sessionID, deps.interrupt),
+                Effect.as(""),
+              ),
+              cancel: cancelIdle(sessionID),
             })
           }
           provisioned = true
@@ -587,6 +572,8 @@ export const make = (deps: Deps) => {
           !child?.parentID ||
           !parent ||
           CodeModeAgents.isStopping(sessionID) ||
+          // A failed quiet traversal unwinds its local marks before the Job scope interrupts the child.
+          (outcome.type === "interrupted" && (yield* deps.jobs.pendingStop(sessionID))) ||
           (yield* hasInactiveWorkerAncestor(parent.id))
         ) {
           if (jobState.mode === "background") {

@@ -15,6 +15,7 @@ import { Environment } from "../../environment/index.js"
 import { FileAccess } from "../../file-access.js"
 import { Instance } from "../../instance/service.js"
 import { Job } from "../../job.js"
+import { SessionStopTable } from "../../job/sql.js"
 import { Permission } from "../../permission.js"
 import { Plugin } from "../../plugin.js"
 import { CodeModeAgents } from "../../codemode/agents.js"
@@ -144,19 +145,27 @@ export const layer = (options?: Options) =>
 
       const { stopTree } = SessionStopTree.make(sessions, jobs)
 
-      const prepareResume = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
+      const prepareResume = Effect.fnUntraced(function* (
+        sessionID: SessionSchema.ID,
+        exhausted?: Job.SubagentOutboxReport,
+      ) {
         // Durable before the resume runs, so a crash inside the resumed turn is
         // counted by the next sweep and the budget cannot be dodged.
         const attempts = yield* store.countResume(sessionID)
         if (attempts === undefined) return false
         if (attempts > maxAttempts) {
-          // Terminalize instead: the release hook clears the claim, resets the counter and
-          // silences the doorbell atomically with the terminal event.
+          // A second crash before parent admission must never leave a running Job with
+          // a released claim. Persist its error in the terminal event's transaction.
           yield* bus.publish(
             SessionEvent.Execution.Failed,
             { sessionID, error: RESUME_EXHAUSTED },
             {
-              commit: () => store.release(sessionID).pipe(Effect.andThen(SessionDoorbell.silence(db, sessionID))),
+              commit: () =>
+                Effect.gen(function* () {
+                  yield* store.release(sessionID)
+                  yield* SessionDoorbell.silence(db, sessionID)
+                  if (exhausted) yield* jobs.recordSubagentReport(exhausted)
+                }),
             },
           )
           return false
@@ -944,6 +953,96 @@ export const layer = (options?: Options) =>
         yield* settleCodeModeShells({ sessionID, dead: true })
       })
 
+      const stopBackground = Effect.fnUntraced(function* (background: Job.Background) {
+        const recovery = background.recovery
+        if (recovery.kind === "codemode") {
+          // The worker's script job names the run its saved call left behind, even when the call's part was
+          // already settled at shutdown. Discard it through the execute cancel like a dead session's saved calls.
+          const session = yield* store.get(recovery.sessionID)
+          const call = yield* codeModeCallForRun(recovery.sessionID, background.id)
+          yield* discardCodeModeRun(session, recovery.sessionID, background.id, call)
+          if (session && call?.running) yield* failCodeModeCall(recovery.sessionID, call)
+        }
+        if (recovery.kind === "shell" && background.status === "running") {
+          const shell = yield* shellOf(recovery.sessionID)
+          if (shell && Schema.is(ID)(recovery.shellID)) yield* stopAndReleaseShell(shell, recovery.shellID)
+        }
+      })
+
+      // Active caller cancellations interrupt one execution. An unclaimed child was
+      // idle-held: its caller cancelled the entire tree. Quiet stops always own the
+      // tree and retain a separate intent because they have no report to replay.
+      const finishTreeStops = Effect.fnUntraced(function* (
+        pending: readonly Job.Background[],
+        cancelled: ReadonlySet<SessionSchema.ID>,
+        active: ReadonlySet<SessionSchema.ID>,
+      ) {
+        const quiet = yield* db.select().from(SessionStopTable).all().pipe(Effect.orDie)
+        if (!quiet.length && !cancelled.size) return pending
+        const claims = new Set(yield* store.listSuspended())
+        const held = new Set([...cancelled].filter((id) => !claims.has(id)))
+        const roots = [...held, ...quiet.map((stop) => stop.session_id)]
+        if (!roots.length) return pending
+
+        // Include ordinary descendants without Job rows and queued sessions
+        // without claims. UNION bounds traversal even if parent IDs form a cycle.
+        const keep = JSON.stringify([...active])
+        const rows = yield* db.all<{ id: SessionSchema.ID }>(sql`
+          WITH RECURSIVE stopped(id) AS (
+            SELECT id FROM session_v2 WHERE id IN (SELECT value FROM json_each(${JSON.stringify(roots)}))
+              AND id NOT IN (SELECT value FROM json_each(${keep}))
+            UNION
+            SELECT s.id FROM session_v2 AS s JOIN stopped ON s.parent_id = stopped.id
+            WHERE s.id NOT IN (SELECT value FROM json_each(${keep}))
+          )
+          SELECT id FROM stopped
+        `).pipe(Effect.orDie)
+        const stopped = new Set(rows.map((row) => row.id))
+        const reports: Job.SubagentOutboxReport[] = []
+        for (const background of pending) {
+          const recovery = background.recovery
+          const owner = recovery.kind === "subagent" ? recovery.parentSessionID : recovery.sessionID
+          if (!stopped.has(owner)) {
+            if (recovery.kind !== "subagent" || !stopped.has(recovery.childSessionID)) continue
+            if (held.has(recovery.childSessionID) && background.status === "cancelled" && background.error === undefined) {
+              reports.push({
+                notificationID: background.notificationID,
+                recovery,
+                status: "cancelled",
+                error: "Subagent cancelled",
+              })
+              continue
+            }
+          }
+          yield* stopBackground(background)
+          yield* jobs.deleteBackgroundRow(background.notificationID)
+        }
+        for (const sessionID of stopped) {
+          yield* cleanupDeadWorker(sessionID)
+          for (const item of yield* inbox.list(sessionID)) yield* inbox.cancel(item).pipe(Effect.orDie)
+          if (claims.has(sessionID)) {
+            yield* bus.publish(
+              SessionEvent.Execution.Interrupted,
+              { sessionID, reason: "user" },
+              {
+                commit: () => SessionDoorbell.abandon(db, sessionID),
+              },
+            )
+          } else {
+            yield* SessionDoorbell.abandon(db, sessionID)
+          }
+        }
+        // Until all descendants are stopped the original outbox or quiet
+        // intent stays durable, so another process death simply retries.
+        for (const report of reports) yield* jobs.recordSubagentReport(report)
+        for (const stop of quiet) {
+          if (stopped.has(stop.session_id)) {
+            yield* db.delete(SessionStopTable).where(eq(SessionStopTable.id, stop.id)).run().pipe(Effect.orDie)
+          }
+        }
+        return yield* jobs.pendingBackground
+      })
+
       const deliverSubagentSafe = Effect.fnUntraced(function* (
         notices: Notices,
         notificationID: Job.Background["notificationID"],
@@ -1013,12 +1112,15 @@ export const layer = (options?: Options) =>
         if (!suspendedClaims.has(recovery.childSessionID)) return "held" as const
         // prepareResume publishes Execution.Failed directly on the bus outside the
         // coordinator, so the settle hook never reports an exhausted child.
-        if (!(yield* prepareResume(recovery.childSessionID))) {
+        const exhausted: Job.SubagentOutboxReport = {
+          notificationID: background.notificationID,
+          recovery,
+          status: "error",
+          error: RESUME_EXHAUSTED.message,
+        }
+        if (!(yield* prepareResume(recovery.childSessionID, exhausted))) {
           unaccounted.delete(recovery.childSessionID)
-          yield* deliverSubagentSafe(notices, background.notificationID, recovery, {
-            status: "error",
-            error: RESUME_EXHAUSTED.message,
-          })
+          yield* deliverSubagentSafe(notices, background.notificationID, recovery, exhausted)
           return "none" as const
         }
         // Defer the start until every suspended session has counted its attempt; a fast
@@ -1035,13 +1137,13 @@ export const layer = (options?: Options) =>
         resumeSuspendedSessions: Effect.gen(function* () {
           yield* transferWakeOnRestart()
           const active = yield* execution.active
-          const allPending = yield* jobs.pendingBackground
+          const unfinished = yield* jobs.pendingBackground
           // Cancelled unsettled subagent children stop for good: their claim and doorbell are abandoned
           // below, so their unsettled calls must not be recovered or settled as live work first. A stale
           // cancelled row is superseded when a newer running row names the same child.
           const cancelledSubagents = new Set<SessionSchema.ID>()
-          for (let index = 0; index < allPending.length; index++) {
-            const background = allPending[index]!
+          for (let index = 0; index < unfinished.length; index++) {
+            const background = unfinished[index]!
             if (
               background.status !== "cancelled" ||
               background.recovery.kind !== "subagent" ||
@@ -1050,7 +1152,7 @@ export const layer = (options?: Options) =>
               continue
             const childID = background.recovery.childSessionID
             if (active.has(childID)) continue
-            const superseded = allPending
+            const superseded = unfinished
               .slice(index + 1)
               .some(
                 (other) =>
@@ -1060,6 +1162,7 @@ export const layer = (options?: Options) =>
               )
             if (!superseded) cancelledSubagents.add(childID)
           }
+          const allPending = yield* finishTreeStops(unfinished, cancelledSubagents, active)
           // Dead Code Mode workers (closed or orphaned unclosed workers with no surviving script) and their
           // descendants: drop their orphaned jobs, stop any daemon shells they left running, release their claims,
           // and persist `closed: true` on orphaned workers.
@@ -1357,13 +1460,30 @@ export const layer = (options?: Options) =>
               if (!suspendedClaims.has(childID)) continue
               children.add(childID)
             }
-            for (const { status, recovery, error } of pending) {
+            for (const { status, recovery, error, notificationID } of pending) {
               if (status !== "cancelled" || recovery.kind !== "subagent" || error !== undefined) continue
-              if (!active.has(recovery.childSessionID) && !children.has(recovery.childSessionID)) {
-                yield* SessionDoorbell.abandon(db, recovery.childSessionID)
-                yield* cleanupDeadWorker(recovery.childSessionID)
-                suspended.delete(recovery.childSessionID)
+              const sessionID = recovery.childSessionID
+              if (!cancelledSubagents.has(sessionID) || children.has(sessionID)) continue
+              yield* cleanupDeadWorker(sessionID)
+              if (suspendedClaims.delete(sessionID)) {
+                // The Job cancellation committed before the execution stopped. Close the busy
+                // period and mark its report settled together so another boot cannot stop a new one.
+                yield* bus.publish(
+                  SessionEvent.Execution.Interrupted,
+                  { sessionID, reason: "user" },
+                  {
+                    commit: () =>
+                      SessionDoorbell.abandon(db, sessionID).pipe(
+                        Effect.andThen(
+                          jobs.recordSubagentReport({ notificationID, recovery, status, error: "Subagent cancelled" }),
+                        ),
+                      ),
+                  },
+                )
+              } else {
+                yield* SessionDoorbell.abandon(db, sessionID)
               }
+              suspended.delete(sessionID)
             }
             if (cancelledSubagents.size > 0) {
               for (let index = resumableScripts.length - 1; index >= 0; index--) {
@@ -1390,18 +1510,7 @@ export const layer = (options?: Options) =>
                 yield* deliverSubagentSafe(quiet, background.notificationID, recovery, background)
                 continue
               }
-              if (recovery.kind === "codemode") {
-                // The worker's script job names the run its saved call left behind, even when the call's part was
-                // already settled at shutdown. Discard it through the execute cancel like a dead session's saved calls.
-                const session = yield* store.get(recovery.sessionID)
-                const call = yield* codeModeCallForRun(recovery.sessionID, background.id)
-                yield* discardCodeModeRun(session, recovery.sessionID, background.id, call)
-                if (session && call?.running) yield* failCodeModeCall(recovery.sessionID, call)
-              }
-              if (recovery.kind === "shell" && background.status === "running") {
-                const shell = yield* shellOf(recovery.sessionID)
-                if (shell && Schema.is(ID)(recovery.shellID)) yield* stopAndReleaseShell(shell, recovery.shellID)
-              }
+              yield* stopBackground(background)
               yield* jobs.completeBackground(background.notificationID)
             }
             // An adopted child was removed from both maps, so what remains is what no resumed script waits on. Only an

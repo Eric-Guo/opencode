@@ -202,6 +202,22 @@ const schema: Omit<DatabaseMigration.Imperative, "id"> = {
         );
       `)
       yield* tx.run(`
+        CREATE TABLE \`session_stop\` (
+          \`id\` text PRIMARY KEY,
+          \`session_id\` text NOT NULL,
+          CONSTRAINT \`fk_session_stop_session_id_session_v2_id_fk\` FOREIGN KEY (\`session_id\`) REFERENCES \`session_v2\`(\`id\`) ON DELETE CASCADE
+        );
+      `)
+      yield* tx.run(`
+        CREATE TABLE \`subagent_link\` (
+          \`child_id\` text PRIMARY KEY,
+          \`parent_id\` text NOT NULL,
+          \`agent\` text NOT NULL,
+          CONSTRAINT \`fk_subagent_link_child_id_session_v2_id_fk\` FOREIGN KEY (\`child_id\`) REFERENCES \`session_v2\`(\`id\`) ON DELETE CASCADE,
+          CONSTRAINT \`fk_subagent_link_parent_id_session_v2_id_fk\` FOREIGN KEY (\`parent_id\`) REFERENCES \`session_v2\`(\`id\`) ON DELETE CASCADE
+        );
+      `)
+      yield* tx.run(`
         CREATE TABLE \`kv\` (
           \`key\` text PRIMARY KEY,
           \`value\` text NOT NULL,
@@ -237,6 +253,9 @@ const schema: Omit<DatabaseMigration.Imperative, "id"> = {
           \`worktree\` text NOT NULL,
           \`vcs\` text,
           \`name\` text,
+          \`project_id\` integer,
+          \`project_name\` text,
+          \`work_package_id\` integer,
           \`icon_url\` text,
           \`icon_url_override\` text,
           \`icon_color\` text,
@@ -486,6 +505,7 @@ const schema: Omit<DatabaseMigration.Imperative, "id"> = {
       yield* tx.run(`CREATE INDEX \`job_session_idx\` ON \`job\` (\`session_id\`);`)
       yield* tx.run(`CREATE INDEX \`job_child_session_idx\` ON \`job\` (\`child_session_id\`);`)
       yield* tx.run(`CREATE INDEX \`job_id_idx\` ON \`job\` (\`id\`);`)
+      yield* tx.run(`CREATE INDEX \`subagent_link_parent_idx\` ON \`subagent_link\` (\`parent_id\`);`)
       yield* tx.run(
         `CREATE UNIQUE INDEX \`permission_project_action_resource_idx\` ON \`permission\` (\`project_id\`,\`action\`,\`resource\`);`,
       )

@@ -7,7 +7,7 @@ import { Database } from "@opencode/core/database/database"
 import { Flag } from "@opencode/core/flag"
 import { Instance } from "@opencode/core/instance/service"
 import { Job } from "@opencode/core/job"
-import { JobTable } from "@opencode/core/job/sql"
+import { JobTable, SessionStopTable } from "@opencode/core/job/sql"
 import { KV } from "@opencode/core/kv"
 import { CodeModeAgents } from "@opencode/core/codemode/agents"
 import { CodeModeRepl } from "@opencode/core/codemode/repl"
@@ -38,6 +38,8 @@ import { ToolOutput } from "@opencode/core/tool-output"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Context, DateTime, Deferred, Effect, Exit, Layer, Option, Schema, Scope } from "effect"
 import { eq, sql } from "drizzle-orm"
+import { offlineModels } from "./fixture/models"
+import { tmpdirScoped } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
 
 const it = testEffect(
@@ -53,6 +55,7 @@ const it = testEffect(
       CodeModeSnapshotFile.node,
       Session.node,
     ]),
+    [offlineModels],
   ),
 )
 
@@ -242,6 +245,51 @@ describe("held subagent restart recovery", () => {
   )
   it.effect("retains a settled subagent link after restart delivers its report exactly once", () =>
     recoverReport("completed"),
+  )
+
+  it.effect("keeps an exhausted child's error across a failed admission", () =>
+    Effect.gen(function* () {
+      const database = yield* Database.Service
+      const store = yield* SessionStore.Service
+      const parent = sessionID("ses_restart_exhausted_parent")
+      const child = sessionID("ses_restart_exhausted_child")
+      yield* seedSessions(database, [parent])
+      yield* seedSessions(database, [child], { parent_id: parent, agent: "explore", time_suspended: 1 })
+      yield* database.db.update(SessionTable).set({ resume_attempts: 10 }).where(eq(SessionTable.id, child)).run()
+      const notificationID = SessionMessage.ID.create()
+      yield* seedSubagentRow(database, {
+        parent,
+        child,
+        notificationID,
+        status: "running",
+        description: "Exhausted child",
+        timeCreated: 2,
+      })
+      // Fail the first delivery after the terminal event commits, leaving only SQLite for the next boot.
+      yield* database.db.run(sql`CREATE TRIGGER interrupt_report BEFORE INSERT ON session_inbox
+        BEGIN SELECT RAISE(ABORT, 'interrupted'); END`)
+      const drains: SessionID[] = []
+      const boot = Effect.scoped(
+        Effect.gen(function* () {
+          const scope = yield* Scope.make()
+          yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
+          const context = yield* buildRestart(scope, () => Effect.void, drains)
+          yield* Context.get(context, SessionRestart.Service).resumeSuspendedSessions
+          yield* Context.get(context, SessionExecution.Service).awaitIdle(parent)
+        }),
+      )
+      yield* boot
+      expect(yield* claimValue(database, child)).toBeNull()
+      expect(yield* jobRows(database, child)).toMatchObject([{ notification_id: notificationID, status: "error" }])
+      yield* database.db.run(sql`DROP TRIGGER interrupt_report`)
+      yield* boot
+      yield* boot
+      expect(drains).toEqual([parent])
+      expect(yield* store.messages({ sessionID: parent, type: "synthetic" })).toMatchObject([
+        { id: notificationID, metadata: { source: "subagent", state: "error", childID: child } },
+      ])
+      expect(yield* jobRows(database, child)).toEqual([])
+    }),
   )
 
   it.effect("rolls back link preservation if consuming an old running Job is interrupted", () =>
@@ -770,13 +818,99 @@ describe("held subagent restart recovery", () => {
     }),
   )
 
-  it.effect("abandons a cancelled suspended child on restart", () =>
+  for (const mode of ["held", "quiet"]) {
+    const quiet = mode === "quiet"
+    it.effect(`finishes interrupted ${mode} cancellation before recovering ordinary grandchildren`, () =>
+      Effect.gen(function* () {
+        const database = yield* Database.Service
+        const bus = yield* Bus.Service
+        const jobs = yield* Job.Service
+        const inbox = yield* SessionInbox.Service
+        const store = yield* SessionStore.Service
+        const parent = sessionID("ses_stop_parent")
+        const child = sessionID("ses_stop_child")
+        const claimed = sessionID("ses_stop_claimed")
+        const queued = sessionID("ses_stop_queued")
+        yield* seedSessions(database, [parent])
+        yield* seedSessions(database, [child], { parent_id: parent, agent: "explore" })
+        yield* seedSessions(database, [claimed, queued], { parent_id: child })
+        yield* bus.publish(SessionEvent.Execution.Started, { sessionID: claimed })
+        yield* store.claim(claimed)
+        yield* inbox.admit({
+          id: SessionMessage.ID.create(),
+          sessionID: queued,
+          item: { type: "user", delivery: "queue", payload: { text: "cancel this" } },
+          wake: true,
+        })
+        const notificationID = SessionMessage.ID.create()
+        if (quiet) {
+          const directory = yield* tmpdirScoped()
+          yield* database.db
+            .update(SessionTable)
+            .set({ directory: directory.path })
+            .where(eq(SessionTable.id, child))
+            .run()
+            .pipe(Effect.orDie)
+          yield* bus.publish(SessionEvent.Execution.Started, { sessionID: child })
+          yield* store.claim(child)
+          yield* jobs.beginStop(child)
+          const sessions = yield* Session.Service
+          expect(
+            yield* sessions.prompt({ sessionID: child, text: "early", resume: false }).pipe(Effect.flip),
+          ).toMatchObject({
+            _tag: "Session.ClosedError",
+          })
+          expect(yield* inbox.list(child)).toEqual([])
+        } else {
+          yield* seedSubagentRow(database, {
+            parent,
+            child,
+            notificationID,
+            status: "cancelled",
+            description: "held child",
+            timeCreated: 1,
+          })
+        }
+
+        const drains: SessionID[] = []
+        const scope = yield* Scope.make()
+        yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
+        const context = yield* buildRestart(scope, () => Effect.void, drains)
+        const execution = Context.get(context, SessionExecution.Service)
+        const restart = Context.get(context, SessionRestart.Service)
+        yield* restart.resumeSuspendedSessions
+        yield* execution.awaitIdle(parent)
+        yield* restart.resumeSuspendedSessions
+        expect(drains).toEqual(quiet ? [] : [parent])
+        expect(yield* store.listSuspended()).toEqual([])
+        expect(yield* SessionDoorbell.listRinging(database.db)).toEqual([])
+        expect(yield* inbox.list(queued)).toEqual([])
+        expect((yield* store.get(claimed))?.outcome).toBe("interrupted")
+        expect(yield* jobs.pendingBackground).toEqual([])
+        expect(yield* database.db.select().from(SessionStopTable).all()).toEqual([])
+        expect(yield* store.messages({ sessionID: parent, type: "synthetic" })).toMatchObject(
+          quiet ? [] : [{ id: notificationID, metadata: { state: "cancelled", childID: child } }],
+        )
+        if (!quiet) return
+        const sessions = yield* Session.Service
+        const id = SessionMessage.ID.create()
+        yield* sessions.prompt({ sessionID: child, id, text: "successor", resume: false })
+        yield* sessions.prompt({ sessionID: child, id, text: "duplicate", resume: false })
+        expect(yield* inbox.list(child)).toMatchObject([{ id }])
+      }),
+    )
+  }
+
+  it.effect("terminalizes a cancelled suspended child once on restart", () =>
     Effect.gen(function* () {
       const database = yield* Database.Service
       const parent = sessionID("ses_restart_cancel_parent")
       const child = sessionID("ses_restart_cancel_child")
       yield* seedSessions(database, [parent])
       yield* seedSessions(database, [child], { parent_id: parent, agent: "explore", time_suspended: Date.now() })
+      const bus = yield* Bus.Service
+      const store = yield* SessionStore.Service
+      yield* bus.publish(SessionEvent.Execution.Started, { sessionID: child })
       yield* seedSubagentRow(database, {
         parent,
         child,
@@ -792,6 +926,13 @@ describe("held subagent restart recovery", () => {
       const execution = Context.get(context, SessionExecution.Service)
       yield* Context.get(context, SessionRestart.Service).resumeSuspendedSessions
       yield* execution.awaitIdle(child)
+      yield* execution.awaitIdle(parent)
+      yield* Context.get(context, SessionRestart.Service).resumeSuspendedSessions
+      expect((yield* store.get(child))?.outcome).toBe("interrupted")
+      expect(yield* store.messages({ sessionID: child, type: "idle" })).toHaveLength(1)
+      expect(yield* store.messages({ sessionID: parent, type: "synthetic" })).toMatchObject([
+        { metadata: { source: "subagent", state: "cancelled", childID: child } },
+      ])
       expect(drains).not.toContain(child)
       expect(yield* claimValue(database, child)).toBeNull()
       expect(yield* jobRows(database, child)).toEqual([])

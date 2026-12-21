@@ -1,8 +1,8 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "f44fb5fa-664c-4d37-87d9-769e031ed6c3",
-  "prevIds": ["d315d4c2-1cb5-4403-9355-12a52ab86f47"],
+  "id": "472724ad-755b-4070-aae3-88d77e284e63",
+  "prevIds": ["f44fb5fa-664c-4d37-87d9-769e031ed6c3"],
   "ddl": [
     {
       "name": "account_state",
@@ -62,6 +62,14 @@
     },
     {
       "name": "job",
+      "entityType": "tables"
+    },
+    {
+      "name": "session_stop",
+      "entityType": "tables"
+    },
+    {
+      "name": "subagent_link",
       "entityType": "tables"
     },
     {
@@ -1450,6 +1458,56 @@
       "autoincrement": false,
       "default": null,
       "generated": null,
+      "name": "id",
+      "entityType": "columns",
+      "table": "session_stop"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "session_id",
+      "entityType": "columns",
+      "table": "session_stop"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "child_id",
+      "entityType": "columns",
+      "table": "subagent_link"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "parent_id",
+      "entityType": "columns",
+      "table": "subagent_link"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "agent",
+      "entityType": "columns",
+      "table": "subagent_link"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
       "name": "key",
       "entityType": "columns",
       "table": "kv"
@@ -1631,6 +1689,36 @@
       "default": null,
       "generated": null,
       "name": "name",
+      "entityType": "columns",
+      "table": "project"
+    },
+    {
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "project_id",
+      "entityType": "columns",
+      "table": "project"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "project_name",
+      "entityType": "columns",
+      "table": "project"
+    },
+    {
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "work_package_id",
       "entityType": "columns",
       "table": "project"
     },
@@ -3090,6 +3178,39 @@
       "table": "event"
     },
     {
+      "columns": ["session_id"],
+      "tableTo": "session_v2",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "name": "fk_session_stop_session_id_session_v2_id_fk",
+      "entityType": "fks",
+      "table": "session_stop"
+    },
+    {
+      "columns": ["child_id"],
+      "tableTo": "session_v2",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "name": "fk_subagent_link_child_id_session_v2_id_fk",
+      "entityType": "fks",
+      "table": "subagent_link"
+    },
+    {
+      "columns": ["parent_id"],
+      "tableTo": "session_v2",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "name": "fk_subagent_link_parent_id_session_v2_id_fk",
+      "entityType": "fks",
+      "table": "subagent_link"
+    },
+    {
       "columns": ["project_id"],
       "tableTo": "project",
       "columnsTo": ["id"],
@@ -3428,6 +3549,20 @@
       "nameExplicit": false,
       "name": "job_pk",
       "table": "job",
+      "entityType": "pks"
+    },
+    {
+      "columns": ["id"],
+      "nameExplicit": false,
+      "name": "session_stop_pk",
+      "table": "session_stop",
+      "entityType": "pks"
+    },
+    {
+      "columns": ["child_id"],
+      "nameExplicit": false,
+      "name": "subagent_link_pk",
+      "table": "subagent_link",
       "entityType": "pks"
     },
     {
@@ -3800,6 +3935,20 @@
       "name": "job_id_idx",
       "entityType": "indexes",
       "table": "job"
+    },
+    {
+      "columns": [
+        {
+          "value": "parent_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "subagent_link_parent_idx",
+      "entityType": "indexes",
+      "table": "subagent_link"
     },
     {
       "columns": [

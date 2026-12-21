@@ -75,8 +75,7 @@ export interface Interface {
   /** Stops a cancelled idle held subagent's tree and optionally delivers its cancelled report. */
   readonly cancelIdleSubagent?: (
     sessionID: SessionSchema.ID,
-    stop: Effect.Effect<void>,
-    options: { readonly report: boolean },
+    stopTree?: SessionStopTree.Stop,
   ) => Effect.Effect<void>
 }
 
@@ -185,7 +184,8 @@ export const layer = Layer.effect(
           inbox
             .cancel({ sessionID, id: inboxID })
             .pipe(Effect.tap(() => (holder.recheckAll ? holder.recheckAll() : Effect.void))),
-        list: (filter) => store.list(filter).pipe(Effect.map((data) => ({ data }))),
+        // The store has no public cursor and returns every row when the limit is omitted.
+        list: (input) => store.list({ parentID: input.parentID }).pipe(Effect.map((data) => ({ data }))),
         interrupt: interruptHeld,
         wait: awaitIdle,
         active: Effect.suspend<ReadonlySet<SessionSchema.ID>, never, never>(() =>
@@ -431,14 +431,14 @@ export const layer = Layer.effect(
           ),
       recheckSubagentReports: () => subagentReport.recheckAll(),
       restoreHeldSubagent: (sessionID, afterSeq) => subagentReport.restoreHeld(sessionID, afterSeq),
-      cancelIdleSubagent: (sessionID, stop, options) =>
+      cancelIdleSubagent: (sessionID, stopTree) =>
         subagentReport
-          .cancelIdle(sessionID, stop, options.report)
+          .cancelIdle(sessionID, stopTree)
           .pipe(
-            Effect.catchCause((cause) =>
+            Effect.tapCause((cause) =>
               Cause.hasInterruptsOnly(cause)
-                ? Effect.failCause(cause)
-                : Effect.logWarning("Failed to cancel held subagent", { sessionID, cause }).pipe(Effect.asVoid),
+                ? Effect.void
+                : Effect.logWarning("Failed to cancel held subagent", { sessionID, cause }),
             ),
           ),
     })
