@@ -138,6 +138,21 @@ pub(super) fn dispatch_post_message(host: &mut dyn EmbedsHost, tab_id: u64, payl
     let expr = format!(
         "(() => {{            const detail = {payload_json};            window.dispatchEvent(new CustomEvent('opencode:message', {{ detail }}));            return true;        }})()"
     );
+    eval_bridge(host, tab_id, expr);
+}
+
+// Check the owner now and the actual URL again when Chromium evaluates the expression.
+// Neither bridge installation nor replies may follow a managed tab onto another document.
+#[cfg(not(target_arch = "wasm32"))]
+fn eval_bridge(host: &mut dyn EmbedsHost, tab_id: u64, expr: String) {
+    #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
+    let expr = if let Some(entry) = host.embeds_untracked().entries.values()
+        .find(|e| e.plugin_id.as_ref() == "sigma" && e.phase.tab_id() == Some(tab_id))
+    {
+        if !host.sigma_document(entry.phase.url()) { return; }
+        let Ok(url) = serde_json::to_string(entry.phase.url()) else { return };
+        format!("window === top && location.href === {url} && {expr}")
+    } else { expr };
     eval_fire_and_forget(host, tab_id, expr);
 }
 
@@ -171,7 +186,7 @@ pub(super) fn sync_ready_embed(host: &mut dyn EmbedsHost, embed_id: &str) {
     for (k, v) in &css {
         dispatch_insert_css(host, tab_id, k, v);
     }
-    eval_fire_and_forget(host, tab_id, BRIDGE_INSTALL_JS.to_owned());
+    eval_bridge(host, tab_id, BRIDGE_INSTALL_JS.to_owned());
     for payload in &msgs {
         dispatch_post_message(host, tab_id, payload);
     }
@@ -273,7 +288,7 @@ pub(super) fn poll_message_bridges(host: &mut dyn EmbedsHost, now: Instant) -> (
     }
     for (embed_id, tab_id, reinstall) in due {
         if reinstall {
-            eval_fire_and_forget(host, tab_id, BRIDGE_INSTALL_JS.to_owned());
+            eval_bridge(host, tab_id, BRIDGE_INSTALL_JS.to_owned());
         }
         let params = serde_json::json!({ "expression": BRIDGE_WAIT_JS, "returnByValue": true, "awaitPromise": true });
         match host.send_cdp(tab_id, "Runtime.evaluate", params) {

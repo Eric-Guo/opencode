@@ -17,7 +17,7 @@ path = "src/main.rs"
 test = false
 
 [features]
-sigma-step1 = ["dep:security-framework", "dep:opencode-desktop-tab-rs", "dep:opencode-agent-7777-rs"]
+sigma-step1 = ["dep:security-framework", "dep:opencode-desktop-tab-rs"]
 default = ["embed-plugins", "knobs", "office", "perf-monitor", "stories"]
 # Precompiles built-in plugin JS/TS modules and wasm32 host chunks to `.psbc` in `build.rs`.
 # Local native debug builds (and local non-packaged release/perf builds with
@@ -47,7 +47,6 @@ web-preview = ["knobs", "perf-monitor"]
 
 [dependencies]
 opencode-desktop-tab-rs = { path = "../../../desktop-tab-rs", optional = true }
-opencode-agent-7777-rs = { path = "../../../7777-rs", optional = true }
 base64.workspace = true
 net-trust = { path = "../../crates/net-trust" }
 url.workspace = true

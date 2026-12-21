@@ -63,7 +63,10 @@ def package(app, pair, config):
                    capture=True, **{BEARER: os.environ[BEARER]})
     version = json.loads(manifest)["VERSION"]
     (resources / "service.json").write_text(manifest)
+    run("bun", "run", "build:rune", cwd=PACKAGES / "7777")
+    shutil.copytree(PACKAGES / "7777/dist-rune", resources / "sigma-web")
     run("cargo", "build", "--locked", "-p", "opencode-desktop", "--features", "sigma-step1",
+        OPENCODE_RUNE_EMBED_PLUGINS="1",
         OPENCODE_RUNE_SERVICE_FILE="service-eric_dev.json", OPENCODE_RUNE_BUILD_CHANNEL="dev",
         OPENCODE_RUNE_VERSION=version, OPENCODE_RUNE_WINDOW_TITLE=NAME, OPENCODE_RUNE_BUNDLE_ID=BUNDLE)
     shutil.copy2(TARGET / "debug/opencode-desktop", runtime / NAME)

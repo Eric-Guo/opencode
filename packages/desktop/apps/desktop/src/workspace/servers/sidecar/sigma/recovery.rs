@@ -60,7 +60,7 @@ fn write(root: &Path, dest: &Path, stamp: &Stamp) -> Check<()> {
             .and_then(|d| d.sync_all())
             .map_err(|_| OWNER)
     })();
-    let _ = fs::remove_file(tmp);
+    let _cleanup = fs::remove_file(tmp);
     result
 }
 
@@ -111,7 +111,7 @@ pub(super) fn start(g: &Grant, root: &Path, env: &stage::Env, port: u16) -> Chec
     EXIT.set(std::sync::Mutex::new(rx)).map_err(|_| OWNER)?;
     thread::spawn(move || {
         let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(1);
-        let _ = tx.send(code as u8);
+        let _reported = tx.send(code as u8);
     });
     let launch = Stamp::new(g, pid, created.ok_or(OWNER)?, String::new());
     let path = journal(root);

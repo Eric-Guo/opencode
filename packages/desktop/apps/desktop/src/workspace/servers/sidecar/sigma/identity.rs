@@ -129,8 +129,8 @@ fn verify(g: &Grant, token: &Wiped) -> Check<Vec<String>> {
     let limit = Instant::now() + Duration::from_secs(12);
     while child.try_wait().map_err(|_| NETWORK)?.is_none() {
         if Instant::now() >= limit || !g.current() || !boundary::permitted() {
-            let _ = child.kill();
-            let _ = child.wait();
+            let _kill = child.kill();
+            let _reap = child.wait();
             return Err(NETWORK);
         }
         thread::sleep(Duration::from_millis(40));
@@ -151,11 +151,11 @@ fn verify(g: &Grant, token: &Wiped) -> Check<Vec<String>> {
 
 pub(crate) fn start(g: &Grant) -> Check<()> {
     let fixture = std::env::args().any(|s| s == "--sigma-fixture");
-    let source = match std::env::var("SIGMA_EXPERIMENT_PIPE").as_deref() {
-        Ok("fixture-v3") if fixture && cfg!(debug_assertions) && g.subject.len() == 32 => {
+    let source = match std::env::var_os("SIGMA_EXPERIMENT_PIPE").as_deref().and_then(std::ffi::OsStr::to_str) {
+        Some("fixture-v3") if fixture && cfg!(debug_assertions) && g.subject.len() == 32 => {
             Source::Fixture
         }
-        Ok("thape-v3") if !fixture && g.subject.len() == 64 => {
+        Some("thape-v3") if !fixture && g.subject.len() == 64 => {
             let key = namespace(g)?;
             let mut input = Wiped(String::new());
             std::io::stdin()
@@ -306,11 +306,11 @@ pub(crate) fn renew(g: &Grant) -> bool {
     match result {
         Err(DENIED) => {
             // Leave the durable barrier in place even if Keychain fails or hangs.
-            let _ = reject(key);
+            let _rejected = reject(key);
         }
         Err(NETWORK) if g.current() && boundary::matches(g) => {
             // Only a new process may try the saved credential again.
-            let _ = disarm(barrier);
+            let _disarmed = disarm(barrier);
         }
         _ => (),
     }

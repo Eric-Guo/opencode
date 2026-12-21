@@ -30,7 +30,7 @@ const OWNER: &str = "Locked · Verify the service owner and registration before 
 const PORT: &str = "Locked · The requested loopback port is occupied. Choose a free port.";
 const BIND: &str = "Locked · Sign in again with the matching profile.";
 const TIME: &str = "Locked · Service startup timed out. Check the owner and retry.";
-const CAPS: &str = "7777 unavailable · Check the configured agent, skill and tool, then relaunch.";
+const CAPS: &str = "Agent unavailable · Check the configured agent, skill and tool, then relaunch.";
 const FILE: &str = "service-eric_dev.json";
 const DB: &str = "opencode-eric_dev.db";
 const WAIT: Duration = Duration::from_millis(75);
@@ -93,7 +93,7 @@ fn trace(root: &Path, label: &'static str) {
         .create(true)
         .open(dest)
     {
-        let _ = writeln!(file, "{label}");
+        let _trace = writeln!(file, "{label}");
     }
 }
 fn lock(root: &Path) -> Check<File> {
@@ -191,82 +191,9 @@ fn authenticated(info: &probe::Info) -> Check<()> {
     }
     Ok(())
 }
-fn capabilities(
-    g: &Grant,
-    root: &Path,
-    info: &probe::Info,
-    stamp: &Stamp,
-    file: &Path,
-) -> Check<()> {
-    if !identity::authorized("7777") {
-        return Ok(());
-    }
-    let loc = root.join("work/7777");
-    directory(&loc)?;
-    let query = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("location[directory]", loc.to_str().ok_or(ROOT)?)
-        .finish();
-    let until = Instant::now() + Duration::from_secs(6);
-    let mut seen = [false; 3];
-    let mut delay = WAIT;
-    loop {
-        if !g.current() || !same(file, stamp) {
-            return Err(BIND);
-        }
-        for (n, (path, id, label)) in [
-            ("agent", "7777", "ready-agent"),
-            (
-                "skill",
-                g.skill.as_deref().unwrap_or("step-one"),
-                "ready-skill",
-            ),
-            (
-                "experimental/debug/agent/7777/tool",
-                g.tool.as_deref().unwrap_or("read"),
-                "ready-tool",
-            ),
-        ]
-        .iter()
-        .enumerate()
-        {
-            if seen[n] {
-                continue;
-            }
-            if Instant::now() >= until {
-                return Err(CAPS);
-            }
-            let Ok(value) = get(info, &format!("/api/{path}?{query}")) else {
-                continue;
-            };
-            let data = &value["data"];
-            if data.get(*id).is_some()
-                || data.as_array().is_some_and(|a| {
-                    a.iter().any(|x| {
-                        let (primary, fallback) = if n == 1 {
-                            ("name", "id")
-                        } else {
-                            ("id", "name")
-                        };
-                        x.get(primary)
-                            .or_else(|| x.get(fallback))
-                            .is_some_and(|value| value == *id)
-                    })
-                })
-            {
-                seen[n] = true;
-                trace(root, label);
-            }
-        }
-        if seen == [true; 3] {
-            return Ok(());
-        }
-        if delay == WAIT {
-            trace(root, "discovering");
-        }
-        thread::sleep(delay);
-        delay = (delay * 2).min(Duration::from_millis(500));
-    }
-}
+mod capabilities;
+use capabilities::capabilities;
+
 fn lease(root: &Path) -> PathBuf {
     root.join("elected.json")
 }
@@ -525,7 +452,7 @@ fn stop(b: &Bound, policy: Policy, grant: &Grant) -> Check<()> {
                 .map_err(|_| OWNER)?;
             if pty_handoff::prepare_checked(file, &info).is_none() {
                 // The marker was exclusively created above. No ticket belongs to this attempt.
-                let _ = fs::remove_file(pending(&b.root));
+                let _cleanup = fs::remove_file(pending(&b.root));
                 return Err(OWNER);
             }
             f.write_all(handoff_key(grant, file)?.as_bytes())
@@ -786,4 +713,13 @@ pub(crate) fn retire(g: &Grant) -> Check<()> {
         Policy::Clear,
         g,
     )
+}
+
+/// Resolve the election again for each dispatch. Only the host transport sees this header.
+pub(crate) fn web_service() -> Option<(&'static str, String)> {
+    let b = ACTIVE.get()?;
+    let (info, hash) = read(&b.file).ok()?;
+    if hash != b.stamp.registration || info.url != b.origin || !same(&b.file, &b.stamp) || !bound()
+        || !crate::surfaces::sigma::boundary::live() { return None; }
+    Some((&b.origin, probe::auth_header(info.password.as_deref())?))
 }

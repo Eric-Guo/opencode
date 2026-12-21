@@ -977,14 +977,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
-name = "opencode-agent-7777-rs"
-version = "0.0.1"
-dependencies = [
- "opencode-ui",
- "rune",
-]
-
-[[package]]
 name = "opencode-code-view"
 version = "0.0.1"
 dependencies = [
@@ -1014,7 +1006,6 @@ dependencies = [
  "libc",
  "mimalloc",
  "net-trust",
- "opencode-agent-7777-rs",
  "opencode-code-view",
  "opencode-desktop-tab-rs",
  "opencode-feature-annotations",
