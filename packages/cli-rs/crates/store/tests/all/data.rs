@@ -961,7 +961,7 @@ async fn empty_parts_read_midstream_wait_for_their_full_text() {
 }
 
 /// A part start applied again (a replay over a snapshot that already holds it) adds no second part, while a start
-/// with the next ordinal or another call ID does (O5).
+/// with the next ordinal or another call ID does.
 #[tokio::test(flavor = "local")]
 async fn part_starts_are_idempotent() {
     let start = |kind: &str, id: &str, extra: Value| {
