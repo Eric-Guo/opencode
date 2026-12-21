@@ -239,6 +239,17 @@ pub(super) fn initialize(g: &Grant, tabs: Vec<Tab>) -> Result<(), &'static str> 
         }
         path = next;
     }
+    // Resolve optional fixture shortcuts during the bounded boot scan. A tab
+    // press must never block the window on network I/O or adopt a child as a root.
+    for key in ["--sigma-session", "--sigma-bi"] {
+        if Instant::now() < deadline
+            && let Some(id) = crate::arg(key)
+            && super::discovery::valid(&id) && b.get(&id).is_none()
+            && let Ok(row) = b.metadata(&id, g)
+        {
+            b.adopt(&row);
+        }
+    }
     let permitted = |id: &str| b.lookup(id, g).is_ok_and(|t| t.is_some());
     let links = std::env::args()
         .filter(|s| s.starts_with("opencode-local://"))
@@ -476,7 +487,7 @@ pub(super) fn draft(name: &str) -> Option<String> {
 }
 pub(super) fn first(name: &str, prefer: &str) -> Option<String> {
     let b = ROUTES.get()?;
-    if let Ok(Some(t)) = b.resolve(prefer)
+    if let Some(t) = b.get(prefer)
         && t.agent == name
     {
         return Some(t.session);
@@ -486,6 +497,9 @@ pub(super) fn first(name: &str, prefer: &str) -> Option<String> {
 pub(super) fn target(id: &str) -> Option<(&'static str, String)> {
     let t = ROUTES.get()?.get(id)?;
     Some((t.agent, t.directory.to_str()?.into()))
+}
+pub(super) fn parent(id: &str) -> Option<String> {
+    ROUTES.get()?.get(id)?.parent
 }
 pub(super) fn family(id: &str) -> Option<&'static str> {
     let b = ROUTES.get()?;

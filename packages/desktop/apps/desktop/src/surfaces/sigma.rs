@@ -11,6 +11,12 @@ mod routes;
 #[cfg(target_os = "macos")]
 pub(crate) mod discovery;
 #[cfg(target_os = "macos")]
+mod navigation;
+#[cfg(target_os = "macos")]
+pub(crate) use navigation::{open_child, open_link, prepare, select};
+#[cfg(target_os = "macos")]
+use navigation::poll_open;
+#[cfg(target_os = "macos")]
 pub(crate) mod recovery;
 #[cfg(target_os = "macos")]
 pub(crate) use recovery::{draft_in_scope, restore};
@@ -142,17 +148,9 @@ impl Binding {
     }
 }
 
-#[cfg(target_os = "macos")]
-struct PendingOpen {
-    from: Route,
-    id: String,
-    expires: std::time::Instant,
-    stage: discovery::Open,
-}
-
 struct Window {
     #[cfg(target_os = "macos")]
-    pending: Option<PendingOpen>,
+    pending: navigation::Navigation,
     #[cfg(target_os = "macos")]
     discovery: std::cell::RefCell<discovery::Queue>,
     #[cfg(target_os = "macos")]
@@ -174,7 +172,7 @@ impl Default for Window {
     fn default() -> Self {
         Self {
             #[cfg(target_os = "macos")]
-            pending: None,
+            pending: Default::default(),
             #[cfg(target_os = "macos")]
             discovery: Default::default(),
             #[cfg(target_os = "macos")]
@@ -275,7 +273,7 @@ fn step(w: &mut Window, event: Event) {
             #[cfg(target_os = "macos")]
             {
                 w.prefs.close();
-                w.pending = None;
+                w.pending.cancel();
             }
             w.binding = None;
         }
@@ -337,6 +335,10 @@ fn scope(s: &App, id: &str) -> Result<(), &'static str> {
 }
 
 pub(crate) fn closed(s: &mut App, server: &ServerKey, id: &str) {
+    #[cfg(target_os = "macos")]
+    if server == crate::servers::runtime::active(s) {
+        s.kernel.slots.get_mut(&WINDOW).pending.close(id);
+    }
     if server == crate::servers::runtime::active(s) && reserved(s, id) {
         #[cfg(target_os = "macos")]
         let bi = {
@@ -419,65 +421,6 @@ pub(crate) fn link(url: &str) -> bool {
     boundary::live() && routes::allowed_link(url)
 }
 
-// A checked link may arrive before this window has adopted its peer's metadata.
-// A later selection, lost authority or disposal must cancel the delayed action.
-#[cfg(target_os = "macos")]
-pub(crate) fn open_link(s: &mut App, id: String, tx: &mut Tx) {
-    if !boundary::live() || !routes::valid_id(&id) || s.composer.is_composing() { return; }
-    // The policy index and the window's session list page independently.
-    // Request the authorized target once instead of waiting for a list refresh.
-    if known(&id) && s.session(&id).is_none() {
-        s.fetch_missing_lineage(&id);
-    }
-    s.kernel.slots.get_mut(&WINDOW).pending = Some(PendingOpen {
-        id,
-        from: (*s.route).clone(),
-        stage: discovery::Open::Waiting,
-        expires: std::time::Instant::now() + std::time::Duration::from_secs(6),
-    });
-    tx.wake_after(std::time::Duration::ZERO);
-}
-
-#[cfg(target_os = "macos")]
-fn poll_open(s: &mut App, tx: &mut Tx) -> bool {
-    if !s.window.is_settings()
-        && s.pages.has_pool()
-        && !crate::launch::waiting(s)
-        && let Some(id) = routes::startup()
-    {
-        open_link(s, id, tx);
-    }
-    let Some(req) = &s.kernel.slots.untracked(&WINDOW).pending else {
-        return false;
-    };
-    if req.from != *s.route || s.composer.is_composing() || !boundary::live() {
-        s.kernel.slots.get_mut(&WINDOW).pending = None;
-        return false;
-    }
-    let id = req.id.clone();
-    let expires = req.expires;
-    let mut stage = req.stage;
-    if !stage.ready(s, &id) {
-        if let Some(req) = &mut s.kernel.slots.get_mut(&WINDOW).pending {
-            req.stage = stage;
-        }
-        if std::time::Instant::now() < expires {
-            tx.wake_after(std::time::Duration::from_millis(32));
-            return false;
-        }
-        s.kernel.slots.get_mut(&WINDOW).pending = None;
-        *s.diag.status = "Session or draft unavailable · Retry from the sidebar".into();
-        return true;
-    }
-    s.kernel.slots.get_mut(&WINDOW).pending = None;
-    s.open(&id, tx);
-    if s.route.is_session(&id) {
-        s.focus_composer(tx);
-        tx.settle();
-    }
-    true
-}
-
 pub(crate) fn dispatch(s: &mut App, tx: &mut Tx, intent: Intent) {
     #[cfg(target_os = "macos")]
     if !boundary::live() || s.composer.is_composing() {
@@ -485,7 +428,7 @@ pub(crate) fn dispatch(s: &mut App, tx: &mut Tx, intent: Intent) {
     }
     #[cfg(target_os = "macos")]
     {
-        s.kernel.slots.get_mut(&WINDOW).pending = None;
+        s.kernel.slots.get_mut(&WINDOW).pending.cancel();
     }
     #[cfg(target_os = "macos")]
     let _ = routes::startup();
@@ -695,15 +638,6 @@ pub(crate) fn can_open(s: &App, id: &str) -> bool {
     {
         false
     }
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn prepare(s: &mut App, id: &str, tx: &mut Tx) -> bool {
-    if !known(id) { open_link(s, id.to_owned(), tx); return false; }
-    if !can_open(s, id) { return false; }
-    if recovery::ready(s, id, None) { return true; }
-    open_link(s, id.to_owned(), tx);
-    false
 }
 
 pub(crate) fn can_submit(s: &App) -> bool {
