@@ -603,7 +603,13 @@ describe("SubagentReport joined settlement", () => {
       expect(yield* claimValue(database, child)).toBeNull()
       expect(yield* SessionInbox.list(database.db, parent)).toEqual([])
 
+      // Tree cleanup can be interrupted before the parent report is admitted.
+      yield* database.db.run(sql`CREATE TEMP TABLE lost_notice (id TEXT)`)
+      yield* database.db.run(sql`CREATE TEMP TRIGGER lost_notice_check BEFORE DELETE ON job
+        WHEN OLD.status = 'cancelled' AND OLD.error IS NULL AND OLD.kind = 'subagent'
+        BEGIN INSERT INTO lost_notice VALUES (OLD.notification_id); END`)
       const cancelled = yield* jobs.cancel(child)
+      expect(yield* database.db.all(sql`SELECT * FROM lost_notice`)).toEqual([])
       expect(cancelled).toMatchObject({ status: "cancelled" })
       const reports = yield* SessionInbox.list(database.db, parent)
       expect(reports).toHaveLength(1)
@@ -613,6 +619,71 @@ describe("SubagentReport joined settlement", () => {
       expect(yield* jobs.pendingBackground).toEqual([])
       expect(yield* jobs.get(shell.id)).toBeUndefined()
       expect(yield* jobs.get(child)).toBeUndefined()
+      expect(yield* claimValue(database, child)).toBeNull()
+    }),
+  )
+
+  it.effect("cancels the held Job created by a direct wake and silences its descendants", () =>
+    Effect.gen(function* () {
+      const database = yield* Database.Service
+      const jobs = yield* Job.Service
+      const inbox = yield* SessionInbox.Service
+      const parent = sessionID("ses_join_direct_cancel_parent")
+      const child = sessionID("ses_join_direct_cancel_child")
+      const grandchild = sessionID("ses_join_direct_cancel_grandchild")
+      yield* seedSessions(database, [parent])
+      yield* seedSessions(database, [child], { parent_id: parent, agent: "explore" })
+      yield* seedSessions(database, [grandchild], { parent_id: child, agent: "explore" })
+      yield* inbox.admit({
+        id: SessionMessage.ID.create(),
+        sessionID: grandchild,
+        item: { type: "user", delivery: "queue", payload: { text: "pending work" } },
+      })
+      const shell = yield* jobs.start({
+        id: "sh_direct_cancel",
+        type: "shell",
+        recovery: { kind: "shell", sessionID: child, shellID: "sh_direct_cancel", command: "bun test" },
+        background: true,
+        run: Effect.never,
+      })
+      const scope = yield* Scope.make()
+      yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
+      const context = yield* buildExecution(scope, replies(database, child, "Held answer"))
+      const execution = Context.get(context, SessionExecution.Service)
+      yield* execution.wake(child)
+      yield* execution.awaitIdle(child)
+      const job = yield* jobs.get(child)
+      expect(job?.status).toBe("running")
+      yield* jobs.cancel(child)
+      yield* execution.awaitIdle(parent)
+      expect(yield* jobs.get(shell.id)).toBeUndefined()
+      expect(yield* inbox.list(grandchild)).toEqual([])
+      expect(yield* jobs.pendingBackground).toEqual([])
+      expect(yield* inbox.list(parent)).toMatchObject([
+        { id: job?.notificationID, payload: { metadata: { source: "subagent", state: "cancelled", childID: child } } },
+      ])
+    }),
+  )
+
+  it.effect("quiet cancellation of an active child leaves no parent report", () =>
+    Effect.gen(function* () {
+      const database = yield* Database.Service
+      const jobs = yield* Job.Service
+      const parent = sessionID("ses_join_quiet_parent")
+      const child = sessionID("ses_join_quiet_child")
+      yield* seedSessions(database, [parent])
+      yield* seedSessions(database, [child], { parent_id: parent, agent: "explore" })
+      const started = yield* Deferred.make<void>()
+      const context = yield* buildExecution(yield* Scope.Scope, () =>
+        Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+      )
+      const execution = Context.get(context, SessionExecution.Service)
+      yield* SubagentJob.start(jobs, execution, recoveryFor(parent, child))
+      yield* Deferred.await(started)
+      yield* jobs.cancel(child, { quiet: true })
+      yield* execution.awaitIdle(child)
+      expect(yield* SessionInbox.list(database.db, parent)).toEqual([])
+      expect(yield* jobs.pendingBackground).toEqual([])
       expect(yield* claimValue(database, child)).toBeNull()
     }),
   )

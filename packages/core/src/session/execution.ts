@@ -16,6 +16,7 @@ import { SessionProjector } from "./projector.js"
 import { SessionRunCoordinator } from "./run-coordinator.js"
 import { SessionRunner } from "./runner/index.js"
 import { SessionSchema } from "./schema.js"
+import { SessionStopTree } from "./stop-tree.js"
 import { SessionStore } from "./store.js"
 import { SessionSynthetic } from "./synthetic.js"
 import { toSessionError } from "./to-session-error.js"
@@ -70,8 +71,7 @@ export interface Interface {
   /** Stops a cancelled idle held subagent's tree and optionally delivers its cancelled report. */
   readonly cancelIdleSubagent?: (
     sessionID: SessionSchema.ID,
-    stop: Effect.Effect<void>,
-    options: { readonly report: boolean },
+    stopTree?: SessionStopTree.Stop,
   ) => Effect.Effect<void>
 }
 
@@ -185,6 +185,8 @@ export const layer = Layer.effect(
           holder.coordinator ? holder.coordinator.awaitIdle(sessionID) : Effect.void,
         ),
       pending: (sessionID) => SessionBackground.pendingInbox(db, store, sessionID),
+      stopTree: (id, preserve) => tree.stopTree(id, preserve),
+      interrupt: (id) => stop(id, "user"),
     })
     yield* Effect.acquireRelease(
       jobs.onSettled(() => subagentReport.recheckAll()),
@@ -335,6 +337,19 @@ export const layer = Layer.effect(
         ),
     })
     holder.coordinator = coordinator
+    // A directly woken child can become held without a SubagentJob launcher. Use the
+    // same cleanup with the coordinator's own services to avoid depending on Session.
+    const tree = SessionStopTree.make(
+      {
+        active: coordinator.active,
+        inbox: inbox.list,
+        cancelInbox: (item) => inbox.cancel({ sessionID: item.sessionID, id: item.inboxID }).pipe(Effect.ignore),
+        interrupt: (id) => stop(id, "user"),
+        wait: coordinator.awaitIdle,
+        list: (input) => store.list(input).pipe(Effect.map((data) => ({ data }))),
+      },
+      jobs,
+    )
 
     interruption = coordinator.interruption
     return Service.of({
@@ -377,9 +392,9 @@ export const layer = Layer.effect(
           ),
       recheckSubagentReports: () => subagentReport.recheckAll(),
       restoreHeldSubagent: (sessionID, afterSeq) => subagentReport.restoreHeld(sessionID, afterSeq),
-      cancelIdleSubagent: (sessionID, stop, options) =>
+      cancelIdleSubagent: (sessionID, stopTree) =>
         subagentReport
-          .cancelIdle(sessionID, stop, options.report)
+          .cancelIdle(sessionID, stopTree)
           .pipe(
             Effect.catchCause((cause) =>
               Cause.hasInterruptsOnly(cause)

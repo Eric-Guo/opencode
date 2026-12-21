@@ -4,9 +4,30 @@ import { Effect } from "effect"
 import { CodeModeAgents } from "../codemode/agents.js"
 import type { Job } from "../job.js"
 import type { Session } from "../session.js"
+import type { SessionMessage } from "./message.js"
 import type { SessionSchema } from "./schema.js"
 
-export const make = (sessions: Session.Interface, jobs: Job.Interface) => {
+export type Stop = (sessionID: SessionSchema.ID, preserve?: SessionMessage.ID) => Effect.Effect<void>
+
+// A held Job may be running a new drain when cancelled. Shutdown interrupts the
+// same waiting fiber without cancelling the Job and must leave its claim intact.
+export const interruptOnCancel = (
+  jobs: Job.Interface,
+  id: SessionSchema.ID,
+  interrupt?: Session.Interface["interrupt"],
+) =>
+  Effect.onInterrupt(() =>
+    jobs.isCancelled(id).pipe(Effect.flatMap((cancelled) => (cancelled && interrupt ? interrupt(id) : Effect.void))),
+  )
+
+type Sessions = Pick<Session.Interface, "active" | "inbox" | "cancelInbox" | "interrupt" | "wait"> & {
+  readonly list: (input: { parentID: SessionSchema.ID; limit: number }) => Effect.Effect<
+    { data: SessionSchema.Info[] },
+    Session.InvalidListCursorError
+  >
+}
+
+export const make = (sessions: Sessions, jobs: Job.Interface) => {
   const cancelPendingInbox = (sessionID: SessionSchema.ID) =>
     Effect.gen(function* () {
       const pending = yield* sessions.inbox(sessionID).pipe(Effect.orElseSucceed(() => []))
@@ -20,7 +41,7 @@ export const make = (sessions: Session.Interface, jobs: Job.Interface) => {
   // Stops and joins everything a worker owns: queued inbox items, background jobs, its active execution, and any
   // descendants. Marks children stopping before cancelling their jobs so no late settlement reports to a parent, and
   // cancels jobs quietly so a notifier that runs after the marks are gone still sends nothing.
-  const stopTree = (sessionID: SessionSchema.ID): Effect.Effect<void> =>
+  const stopTree: Stop = (sessionID, preserve) =>
     Effect.gen(function* () {
       CodeModeAgents.markStopping(sessionID)
       return yield* Effect.gen(function* () {
@@ -30,10 +51,10 @@ export const make = (sessions: Session.Interface, jobs: Job.Interface) => {
           const knownChildren = yield* sessions.list({ parentID: sessionID, limit: 1000 }).pipe(Effect.orDie)
           for (const item of knownChildren.data) CodeModeAgents.markStopping(item.id)
           yield* Effect.gen(function* () {
-            yield* jobs.cancelSession(sessionID, { quiet: true })
+            yield* jobs.cancelSession(sessionID, { quiet: true, preserve })
             yield* sessions.interrupt(sessionID)
             yield* sessions.wait(sessionID).pipe(Effect.catchTag("Session.NotFoundError", () => Effect.void))
-            yield* jobs.cancelSession(sessionID, { quiet: true })
+            yield* jobs.cancelSession(sessionID, { quiet: true, preserve })
             const children = yield* sessions.list({ parentID: sessionID, limit: 1000 }).pipe(Effect.orDie)
             for (const item of children.data) {
               stoppedChildren.add(item.id)
