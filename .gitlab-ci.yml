@@ -90,21 +90,24 @@ default:
 
 .rust:
   script:
-    - |
-      export RUSTUP_TOOLCHAIN="$(sed -n 's/^channel = "\(.*\)"/\1/p' packages/cli-rs/rust-toolchain.toml)"
-      export RUSTUP_DIST_SERVER="${RUST_MIRROR%/}"
-      export RUSTUP_UPDATE_ROOT="$RUSTUP_DIST_SERVER/rustup"
-      curl --fail --silent --show-error --location "$RUSTUP_DIST_SERVER/rustup-init.sh" | \
-        sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
-      export PATH="$HOME/.cargo/bin:$PATH"
-      install_toolchain() {
-        rustup toolchain install "$RUSTUP_TOOLCHAIN" --no-self-update --profile minimal --component "${RUST_COMPONENTS:-rustfmt}"
+    - &rust_setup |
+      setup_rust() {
+        export RUSTUP_TOOLCHAIN="$(sed -n 's/^channel = "\(.*\)"/\1/p' packages/cli-rs/rust-toolchain.toml)"
+        export RUSTUP_DIST_SERVER="${RUST_MIRROR%/}"
+        export RUSTUP_UPDATE_ROOT="$RUSTUP_DIST_SERVER/rustup"
+        curl --fail --silent --show-error --location "$RUSTUP_DIST_SERVER/rustup-init.sh" | \
+          sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
+        export PATH="$HOME/.cargo/bin:$PATH"
+        install_toolchain() {
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --no-self-update --profile minimal --component "${RUST_COMPONENTS:-rustfmt}"
+        }
+        if ! install_toolchain; then
+          echo "Rust installation from $RUSTUP_DIST_SERVER failed, retrying from static.rust-lang.org" >&2
+          unset RUSTUP_DIST_SERVER
+          install_toolchain || exit 1
+        fi
       }
-      if ! install_toolchain; then
-        echo "Rust installation from $RUSTUP_DIST_SERVER failed, retrying from static.rust-lang.org" >&2
-        unset RUSTUP_DIST_SERVER
-        install_toolchain || exit 1
-      fi
+    - setup_rust
 
 check-lint:
   extends: .ci
@@ -346,6 +349,18 @@ build:
   script:
     # The frozen install above already includes the Linux host and Windows target prebuilds.
     - bun run --cwd packages/desktop-electron build --skip-install
+    - *rust_setup
+    - |
+      branch="${OPENCODE_BUILD_BRANCH:-${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME:-$CI_COMMIT_BRANCH}}"
+      if [ "$branch" = eric_dev ] && [ -z "$OPENCODE_CLI_DIST" ]; then
+        if [ "$OPENCODE_DESKTOP_CLI" != node ] && [ -z "$OPENCODE_DESKTOP_NATIVE_CLI" ]; then
+          apt-get install -y --no-install-recommends clang llvm pkg-config libssl-dev
+          setup_rust
+          rustup target add x86_64-pc-windows-msvc
+          cargo install --locked cargo-xwin --version 0.25.0
+        fi
+        bun run --cwd packages/desktop-electron build:windows-cli --skip-install
+      fi
     - bun run --cwd packages/desktop-electron pack
     # Electron Builder emits builder-debug.yml only with debug logging enabled.
     - DEBUG=electron-builder OPENCODE_DESKTOP_APP="$CI_PROJECT_DIR/dist/desktop/app" bun run --cwd packages/desktop-electron pack
