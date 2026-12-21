@@ -72,6 +72,8 @@ fn scale_arg() -> Option<f32> {
 #[cfg(not(target_arch = "wasm32"))]
 fn on_window_removed(id: &str) {
     OPEN_APPS.with(|a| a.borrow_mut().retain(|(k, _)| k != id));
+    #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
+    OPEN_APPS.with(|a| crate::surfaces::sigma::boundary::windows(&a.borrow()));
     pages::remove_window(id);
     crate::servers::health::remove_window(id);
 }
@@ -182,6 +184,8 @@ pub(super) fn register(id: &str, handle: WindowHandle, app: AppHandle<App>, life
         a.retain(|(k, _)| k != id);
         a.push((id.to_owned(), app));
     });
+    #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
+    OPEN_APPS.with(|a| crate::surfaces::sigma::boundary::windows(&a.borrow()));
     pages::remove_window(id);
     registry::register(id, handle, life);
 }
