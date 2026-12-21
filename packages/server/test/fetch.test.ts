@@ -131,6 +131,11 @@ it.live("manages a session whose directory was deleted", () =>
       message: `Location not found: ${directory}`,
     })
 
+    const targeted = yield* request(`/api/experimental/session/${session.id}/inbox/msg_absent/stop`, "POST")
+    expect(targeted.status).toBe(200)
+    expect(yield* Effect.promise(() => targeted.json())).toEqual({ status: "unknown" })
+    expect((yield* request("/api/experimental/session/ses_missing/inbox/msg_absent/stop", "POST")).status).toBe(404)
+
     const missing = yield* request("/api/session/ses_missing/interrupt", "POST")
     expect(missing.status).toBe(404)
     expect(((yield* Effect.promise(() => missing.json())) as { _tag: string })._tag).toBe("SessionNotFoundError")

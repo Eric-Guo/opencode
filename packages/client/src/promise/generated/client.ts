@@ -112,6 +112,8 @@ import type {
   ExperimentalSessionContextRawOutput,
   ExperimentalSessionAssetInput,
   ExperimentalSessionAssetOutput,
+  ExperimentalSessionStopPromptInput,
+  ExperimentalSessionStopPromptOutput,
   ExperimentalSessionInstructionsEntryListInput,
   ExperimentalSessionInstructionsEntryListOutput,
   ExperimentalSessionInstructionsEntryPutInput,
@@ -238,6 +240,8 @@ import type {
   CommandListOutput,
   SkillListInput,
   SkillListOutput,
+  ExperimentalSkillForAgentInput,
+  ExperimentalSkillForAgentOutput,
   ExperimentalSkillFileInput,
   ExperimentalSkillFileOutput,
   RpcCallInput,
@@ -931,6 +935,17 @@ export function make(options: ClientOptions) {
             },
             requestOptions,
           ),
+        stopPrompt: (input: ExperimentalSessionStopPromptInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalSessionStopPromptOutput>(
+            {
+              method: "POST",
+              path: `/api/experimental/session/${encodeURIComponent(input.sessionID)}/inbox/${encodeURIComponent(input.inboxID)}/stop`,
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ),
         instructions: {
           entry: {
             list: (input: ExperimentalSessionInstructionsEntryListInput, requestOptions?: RequestOptions) =>
@@ -1287,6 +1302,18 @@ export function make(options: ClientOptions) {
           ),
       },
       skill: {
+        forAgent: (input: ExperimentalSkillForAgentInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalSkillForAgentOutput>(
+            {
+              method: "GET",
+              path: `/api/experimental/skill/agent/${encodeURIComponent(input.agentID)}`,
+              query: { location: input["location"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ),
         file: (input: ExperimentalSkillFileInput, requestOptions?: RequestOptions) =>
           request<ExperimentalSkillFileOutput>(
             {

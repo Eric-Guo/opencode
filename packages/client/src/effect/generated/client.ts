@@ -116,6 +116,8 @@ import type {
   ExperimentalSessionContextRawOutput,
   ExperimentalSessionAssetInput,
   ExperimentalSessionAssetOutput,
+  ExperimentalSessionStopPromptInput,
+  ExperimentalSessionStopPromptOutput,
   ExperimentalSessionInstructionsEntryListInput,
   ExperimentalSessionInstructionsEntryListOutput,
   ExperimentalSessionInstructionsEntryPutInput,
@@ -238,6 +240,8 @@ import type {
   CommandListOutput,
   SkillListInput,
   SkillListOutput,
+  ExperimentalSkillForAgentInput,
+  ExperimentalSkillForAgentOutput,
   RpcCallInput,
   RpcCallOutput,
   EventSubscribeInput,
@@ -1063,6 +1067,14 @@ const EndpointExperimentalSessionAsset = (raw: RawClient["server.session"]) => (
     }).pipe(Effect.mapError(mapClientError)),
   )
 
+const EndpointExperimentalSessionStopPrompt =
+  (raw: RawClient["server.session"]) => (input: ExperimentalSessionStopPromptInput) =>
+    preserveEffect<ExperimentalSessionStopPromptOutput>()(
+      raw["session.stopPrompt"]({ params: { sessionID: input["sessionID"], inboxID: input["inboxID"] } }).pipe(
+        Effect.mapError(mapClientError),
+      ),
+    )
+
 const EndpointExperimentalSessionInstructionsEntryList =
   (raw: RawClient["server.session"]) => (input: ExperimentalSessionInstructionsEntryListInput) =>
     preserveEffect<ExperimentalSessionInstructionsEntryListOutput>()(
@@ -1116,6 +1128,7 @@ const adaptGroupExperimentalSession = (raw: RawClient["server.session"]) => ({
   contextUsage: EndpointExperimentalSessionContextUsage(raw),
   contextRaw: EndpointExperimentalSessionContextRaw(raw),
   asset: EndpointExperimentalSessionAsset(raw),
+  stopPrompt: EndpointExperimentalSessionStopPrompt(raw),
   instructions: {
     entry: {
       list: EndpointExperimentalSessionInstructionsEntryList(raw),
@@ -1738,6 +1751,18 @@ const EndpointSkillList = (raw: RawClient["server.skill"]) => (input?: SkillList
   )
 
 const adaptGroupSkill = (raw: RawClient["server.skill"]) => ({ list: EndpointSkillList(raw) })
+
+const EndpointExperimentalSkillForAgent = (raw: RawClient["server.skill"]) => (input: ExperimentalSkillForAgentInput) =>
+  preserveEffect<ExperimentalSkillForAgentOutput>()(
+    raw["experimental.skill.forAgent"]({
+      params: { agentID: input["agentID"] },
+      query: { location: input["location"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const adaptGroupExperimentalSkill = (raw: RawClient["server.skill"]) => ({
+  forAgent: EndpointExperimentalSkillForAgent(raw),
+})
 
 const EndpointRpcCall = (raw: RawClient["server.rpc"]) => (input: RpcCallInput) =>
   preserveEffect<RpcCallOutput>()(
@@ -2900,6 +2925,7 @@ const adaptClient = (raw: RawClient) => {
       integration: adaptGroupExperimentalIntegration(raw["server.integration"]),
       mcp: adaptGroupExperimentalMcp(raw["server.mcp"]),
       file: adaptGroupExperimentalFile(raw["server.fs"]),
+      skill: adaptGroupExperimentalSkill(raw["server.skill"]),
       debug: adaptGroupExperimentalDebug(raw["server.debug"]),
       nexus: adaptGroupExperimentalNexus(raw["server.nexus"]),
       migration: adaptGroupExperimentalMigration(raw["server.migration"]),

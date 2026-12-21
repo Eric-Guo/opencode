@@ -1,8 +1,9 @@
+import { Agent } from "@opencode/schema/agent"
 import { Skill } from "@opencode/schema/skill"
 import { Location } from "@opencode/schema/location"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/http-api"
-import { FileNotFoundError, SkillLoadError, SkillNotFoundError } from "../errors.js"
+import { AgentNotFoundError, FileNotFoundError, SkillLoadError, SkillNotFoundError } from "../errors.js"
 import { LocationQuery, locationQueryOpenApi } from "./location.js"
 
 export const SkillGroup = HttpApiGroup.make("server.skill")
@@ -17,6 +18,23 @@ export const SkillGroup = HttpApiGroup.make("server.skill")
           identifier: "skill.list",
           summary: "List skills",
           description: "Retrieve currently registered skills.",
+        }),
+      ),
+  )
+  .add(
+    HttpApiEndpoint.get("experimental.skill.forAgent", "/api/experimental/skill/agent/:agentID", {
+      params: { agentID: Agent.ID },
+      query: LocationQuery,
+      success: Location.response(Schema.Array(Schema.Struct({ id: Skill.ID, name: Skill.Name }))),
+      error: AgentNotFoundError,
+    })
+      .annotateMerge(locationQueryOpenApi)
+      .annotateMerge(
+        OpenApi.annotations({
+          identifier: "experimental.skill.forAgent",
+          summary: "List allowed skill names",
+          description:
+            "Retrieve skill IDs and names allowed by the selected agent. Experimental: may change without compatibility guarantees.",
         }),
       ),
   )
