@@ -119,9 +119,11 @@ def issue(env):
         if grant["version"] != pins["VERSION"]:
             raise ValueError("End the previous account session before upgrading")
         barrier = scope / "renewal.pending"
-        if grant["expires"] > time.time() and not barrier.exists():
-            # Rune verifies the saved Keychain item again before reusing the service.
-            return grant, b""
+        if grant["expires"] > time.time():
+            # Rune checks the End marker against the issuer pin. A pending
+            # sign-out must finish even if a previous renewal was interrupted.
+            if (ROOT / "transition.pending").exists() or not barrier.exists():
+                return grant, b""
         subject, token = verify(env, pins)
         if subject != grant["subject"]:
             raise ValueError("End the previous account session before switching")

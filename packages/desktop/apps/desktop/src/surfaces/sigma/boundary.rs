@@ -100,7 +100,7 @@ fn acquire(g: &Grant, gate: Gate) -> Option<File> {
     let retired = g.scope.join("retired");
     if retired.try_exists().ok()? && fs::read_to_string(retired).ok()? == stamp {
         // Finish an interrupted release only when the old pin still exists.
-        if !crate::flag("--sigma-retire") || !path.try_exists().ok()? {
+        if !matches!(gate, Gate::Admission) || !path.try_exists().ok()? {
             return None;
         }
     }
@@ -130,6 +130,13 @@ pub(super) fn release(g: &Grant) -> Option<()> {
     pin(&tmp, &g.binding()?)?;
     fs::rename(tmp, retired).ok()?;
     File::open(&g.scope).ok()?.sync_all().ok()?;
+    let marker = g.transition()?;
+    if marker.try_exists().ok()? {
+        if fs::read_to_string(&marker).ok()? != g.binding()? {
+            return None;
+        }
+        fs::remove_file(marker).ok()?;
+    }
     fs::remove_file(path).ok()?;
     File::open(root).ok()?.sync_all().ok()
 }
@@ -247,7 +254,10 @@ pub(super) fn ending_locked(g: &Grant) -> bool {
 }
 pub(super) fn request_end(tx: &mut rune::Tx) {
     if move_from_live(State::Ending) {
-        if let Some(lock) = account::current().and_then(|g| acquire(g, Gate::End(Instant::now()))) {
+        if let Some(g) = account::current()
+            && g.mark_end().is_some()
+            && let Some(lock) = acquire(g, Gate::End(Instant::now()))
+        {
             END_LOCK.get_or_init(|| lock);
         }
         tx.quit();

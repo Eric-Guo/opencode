@@ -333,7 +333,8 @@ fn namespace(g: &Grant) -> Check<String> {
 }
 pub(crate) fn clear_owner(g: &Grant) -> Check<()> {
     if g.subject.len() == 64 {
-        clear(&namespace(g)?)?
+        clear(&namespace(g)?)?;
+        disarm(&g.scope.join("renewal.pending"))?;
     }
     Ok(())
 }

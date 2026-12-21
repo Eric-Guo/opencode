@@ -50,7 +50,7 @@ impl Grant {
     }
 
     #[cfg(target_os = "macos")]
-    fn transition(&self) -> Option<PathBuf> {
+    pub(super) fn transition(&self) -> Option<PathBuf> {
         Some(self.scope.parent()?.join("transition.pending"))
     }
 
@@ -67,18 +67,48 @@ impl Grant {
         )
     }
 
+    #[cfg(target_os = "macos")]
+    fn ending(&self) -> Option<bool> {
+        let path = self.transition()?;
+        if path.try_exists().ok()? {
+            return (path.canonicalize().ok()? == path
+                && fs::read_to_string(path).ok()? == self.binding()?)
+            .then_some(true);
+        }
+        // A crash after publishing retirement but before unlinking the
+        // issuer pin must also resume sign-out, never normal admission.
+        let retired = self.scope.join("retired");
+        Some(retired.try_exists().ok()? && fs::read_to_string(retired).ok()? == self.binding()?)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn mark_end(&self) -> Option<()> {
+        if !self.owns_profile() || !super::boundary::matches(self) {
+            return None;
+        }
+        let path = self.transition()?;
+        let root = path.parent()?;
+        let pin = root.join("service.binding");
+        if pin.canonicalize().ok()? != pin {
+            return None;
+        }
+        // Publish the complete, immutable issuer pin before waiting on the
+        // issuer lock. A timeout must survive this host's process exit.
+        match fs::hard_link(pin, &path) {
+            Ok(()) => (),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
+            Err(_) => return None,
+        }
+        fs::File::open(root).ok()?.sync_all().ok()?;
+        self.ending()?.then_some(())
+    }
+
     fn boundary(&self) -> Option<()> {
         if self.subject.is_empty() || self.generation.is_empty() || !self.current() {
             return None;
         }
         #[cfg(target_os = "macos")]
-        if let Some(marker) = self.transition() {
-            if marker.try_exists().ok()? && fs::read_to_string(&marker).ok()? != self.binding()? {
-                return None;
-            }
-        } else {
-            return None;
-        }
+        self.ending()?;
         let app = self.scope.join("r");
         let service = self.scope.join("e");
         for (key, path) in [
@@ -159,23 +189,18 @@ fn admit() -> Result<Grant, &'static str> {
     {
         let locked = opencode_desktop_tab_rs::LOCKED;
         let _guard = super::boundary::exclusive(&grant).ok_or(locked)?;
-        if crate::flag("--sigma-retire") {
+        let ending = grant.ending().ok_or(locked)?;
+        if ending || crate::flag("--sigma-retire") {
             if !super::boundary::matches(&grant) || !crate::flag("--sigma-managed") {
                 std::process::exit(45)
             }
+            // Resume only the matching owner's sign-out. Never read a saved
+            // credential, restore tabs or connect a new provider on this path.
             let old = ACTIVE.get_or_init(|| grant);
-            let stopped = sigma::retire(old).is_ok() && sigma::identity::clear_owner(old).is_ok();
-            std::process::exit(if stopped && release(old).is_some() {
-                42
-            } else {
-                45
-            })
-        }
-        if grant
-            .transition()
-            .is_none_or(|p| p.try_exists().unwrap_or(true))
-        {
-            return Err(locked);
+            let stopped = sigma::retire(old).is_ok();
+            let cleared = (ending || stopped) && sigma::identity::clear_owner(old).is_ok();
+            let released = stopped && cleared && super::boundary::release(old).is_some();
+            std::process::exit(if released { 42 } else { 45 })
         }
         let tabs = super::routes::policy()?;
         let pinned = crate::flag("--sigma-managed") && super::boundary::matches(&grant);
@@ -356,23 +381,8 @@ pub(crate) fn enter() -> bool {
 #[cfg(target_os = "macos")]
 fn end_code() -> Option<i32> {
     let grant = current()?;
+    grant.mark_end()?;
     if !super::boundary::ending_locked(grant) || !super::boundary::matches(grant) {
-        return None;
-    }
-    let path = grant.transition()?;
-    let id = grant.binding()?;
-    if !path.try_exists().ok()? {
-        // The issuer pin already contains the complete, durable binding. Publish
-        // that inode atomically so a crash cannot leave a short transition record.
-        let root = path.parent()?;
-        let pin = root.join("service.binding");
-        if pin.canonicalize().ok()? != pin {
-            return None;
-        }
-        fs::hard_link(pin, &path).ok()?;
-        fs::File::open(root).ok()?.sync_all().ok()?;
-    }
-    if fs::read_to_string(&path).ok()? != id {
         return None;
     }
     let outcome = sigma::quit(sigma::Exit::End);
@@ -380,8 +390,8 @@ fn end_code() -> Option<i32> {
         return None;
     }
     match outcome {
-        sigma::Outcome::Stopped if grant.current() && fs::read_to_string(&path).ok()? == id => {
-            release(grant)?;
+        sigma::Outcome::Stopped => {
+            super::boundary::release(grant)?;
             Some(42)
         }
         sigma::Outcome::Preserved => Some(44),
@@ -400,16 +410,4 @@ pub(super) fn end() -> ! {
     }));
     #[cfg(not(target_os = "macos"))]
     std::process::exit(44)
-}
-
-#[cfg(target_os = "macos")]
-fn release(grant: &Grant) -> Option<()> {
-    let path = grant.transition()?;
-    if path.try_exists().ok()? {
-        if fs::read_to_string(&path).ok()? != grant.binding()? {
-            return None;
-        }
-        fs::remove_file(path).ok()?;
-    }
-    super::boundary::release(grant)
 }
