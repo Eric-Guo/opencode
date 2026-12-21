@@ -185,9 +185,18 @@ impl EngineManager {
                         } else {
                             let end = u32::try_from(p.encode_utf16().count()).unwrap_or(u32::MAX);
                             let sel = cef::Range { from: end, to: end };
+                            // Without an explicit span Chromium paints the macOS marked-text
+                            // background over the page. Keep the editor's own contrast.
+                            let underline = cef::CompositionUnderline {
+                                range: cef::Range { from: 0, to: end },
+                                color: 0xff_38_82_da,
+                                background_color: 0,
+                                style: cef::CompositionUnderlineStyle::SOLID,
+                                ..Default::default()
+                            };
                             t.host.ime_set_composition(
                                 Some(&CefString::from(p.as_str())),
-                                None,
+                                cfg!(target_os = "macos").then_some(std::slice::from_ref(&underline)),
                                 Some(&crate::menu_extras::INVALID_CEF_RANGE),
                                 Some(&sel),
                             );
