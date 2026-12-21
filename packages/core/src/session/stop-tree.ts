@@ -41,10 +41,13 @@ export const make = (sessions: Sessions, jobs: Job.Interface) => {
   // Stops and joins everything a worker owns: queued inbox items, background jobs, its active execution, and any
   // descendants. Marks children stopping before cancelling their jobs so no late settlement reports to a parent, and
   // cancels jobs quietly so a notifier that runs after the marks are gone still sends nothing.
-  const stopTree: Stop = (sessionID, preserve) =>
+  const visit = (sessionID: SessionSchema.ID, root: boolean, preserve?: SessionMessage.ID): Effect.Effect<void> =>
     Effect.gen(function* () {
       CodeModeAgents.markStopping(sessionID)
       return yield* Effect.gen(function* () {
+        // Mark stopping before any I/O. A held caller cancellation already has
+        // a durable report. A quiet stop needs one intent across all siblings.
+        const release = root && !preserve ? yield* jobs.beginStop(sessionID) : Effect.void
         const stoppedChildren = new Set<SessionSchema.ID>()
         while (true) {
           yield* cancelPendingInbox(sessionID)
@@ -58,7 +61,7 @@ export const make = (sessions: Sessions, jobs: Job.Interface) => {
             const children = yield* sessions.list({ parentID: sessionID, limit: 1000 }).pipe(Effect.orDie)
             for (const item of children.data) {
               stoppedChildren.add(item.id)
-              yield* stopTree(item.id)
+              yield* visit(item.id, false)
             }
           }).pipe(
             Effect.ensuring(
@@ -71,10 +74,11 @@ export const make = (sessions: Sessions, jobs: Job.Interface) => {
           const stillActive = (yield* sessions.active).has(sessionID)
           const nextChildren = yield* sessions.list({ parentID: sessionID, limit: 1000 }).pipe(Effect.orDie)
           const hasNewChild = nextChildren.data.some((item) => !stoppedChildren.has(item.id))
-          if (remainingInbox.length === 0 && !stillActive && !hasNewChild) return
+          if (remainingInbox.length === 0 && !stillActive && !hasNewChild) return yield* release
         }
       }).pipe(Effect.ensuring(Effect.sync(() => CodeModeAgents.unmarkStopping(sessionID))))
     })
 
+  const stopTree: Stop = (sessionID, preserve) => visit(sessionID, true, preserve)
   return { cancelPendingInbox, stopTree }
 }
