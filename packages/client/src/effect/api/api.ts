@@ -661,6 +661,14 @@ export type ExperimentalSessionAssetOperation<E = never> = (
   input: ExperimentalSessionAssetInput,
 ) => Effect.Effect<ExperimentalSessionAssetOutput, E>
 
+export type ExperimentalSessionStopPromptInput = { readonly sessionID: Session.ID; readonly inboxID: SessionMessage.ID }
+export type ExperimentalSessionStopPromptOutput = {
+  readonly status: "withdrawn" | "interrupted" | "shared" | "inactive" | "unknown"
+}
+export type ExperimentalSessionStopPromptOperation<E = never> = (
+  input: ExperimentalSessionStopPromptInput,
+) => Effect.Effect<ExperimentalSessionStopPromptOutput, E>
+
 export type ExperimentalSessionInstructionsEntryListInput = { readonly sessionID: Session.ID }
 export type ExperimentalSessionInstructionsEntryListOutput = ReadonlyArray<InstructionEntry.Info>
 export type ExperimentalSessionInstructionsEntryListOperation<E = never> = (
@@ -1851,6 +1859,7 @@ export interface ExperimentalSessionApi<E = never> {
   readonly contextUsage: ExperimentalSessionContextUsageOperation<E>
   readonly contextRaw: ExperimentalSessionContextRawOperation<E>
   readonly asset: ExperimentalSessionAssetOperation<E>
+  readonly stopPrompt: ExperimentalSessionStopPromptOperation<E>
   readonly instructions: {
     readonly entry: {
       readonly list: ExperimentalSessionInstructionsEntryListOperation<E>
@@ -2555,6 +2564,22 @@ export type SkillListOperation<E = never> = (input?: SkillListInput) => Effect.E
 
 export interface SkillApi<E = never> {
   readonly list: SkillListOperation<E>
+}
+
+export type ExperimentalSkillForAgentInput = {
+  readonly agentID: Agent.ID
+  readonly location?: { readonly directory?: string | undefined } | undefined
+}
+export type ExperimentalSkillForAgentOutput = {
+  readonly location: Location.PublicRef
+  readonly data: ReadonlyArray<{ readonly id: Skill.ID; readonly name: Skill.Name }>
+}
+export type ExperimentalSkillForAgentOperation<E = never> = (
+  input: ExperimentalSkillForAgentInput,
+) => Effect.Effect<ExperimentalSkillForAgentOutput, E>
+
+export interface ExperimentalSkillApi<E = never> {
+  readonly forAgent: ExperimentalSkillForAgentOperation<E>
 }
 
 export type RpcCallInput = {
@@ -5178,6 +5203,7 @@ export interface AppApi<E = never> {
     readonly integration: ExperimentalIntegrationApi<E>
     readonly mcp: ExperimentalMcpApi<E>
     readonly file: ExperimentalFileApi<E>
+    readonly skill: ExperimentalSkillApi<E>
     readonly debug: ExperimentalDebugApi<E>
     readonly nexus: ExperimentalNexusApi<E>
     readonly migration: ExperimentalMigrationApi<E>
