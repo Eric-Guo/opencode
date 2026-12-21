@@ -34,12 +34,13 @@
   "writes": [
    {"method":"POST","path":"/api/session/ses_d/agent","query":{},"body":{"agent":"build"},"status":204},
    {"method":"POST","path":"/api/session/ses_d/model","query":{},"body":{"model":{"providerID":"provider","id":"model"}},"status":204},
-   {"method":"POST","path":"/api/session/ses_d/prompt","query":{},"body":{"id":"<msg>","text":"refresh rr","files":[],"agents":[],"delivery":"steer"},"status":200,"json":{"data":{"id":"inb_1"}}}
+   {"method":"POST","path":"/api/session/ses_d/prompt","query":{},"body":{"id":"<msg>","text":"refresh rr","files":[],"agents":[],"metadata":{"client":"opencode-ts"},"delivery":"steer"},"status":200,"json":{"data":{"id":"inb_1"}}}
   ],
   "reads": [
    {"method":"GET","path":"/api/agent","query":{"location[directory]":["/tmp/opencode/packages/tui"]},"status":200,"json":{"location":{"directory":"/tmp/opencode/packages/tui"},"data":[{"id":"build","name":"build","mode":"primary","hidden":false,"permissions":[],"request":{"settings":{},"headers":{},"body":{}}}]}},
    {"method":"GET","path":"/api/command","query":{"location[directory]":["/tmp/opencode/packages/tui"]},"status":200,"json":{"location":{"directory":"/tmp/opencode/packages/tui","project":{"id":"proj_test","directory":"/tmp/opencode","canonical":"/tmp/opencode"}},"data":[]}},
    {"method":"GET","path":"/api/config","query":{"location[directory]":["/tmp/opencode/packages/tui"]},"status":200,"json":[]},
+   {"method":"GET","path":"/api/experimental/flag","query":{"location[directory]":["/tmp/opencode/packages/tui"]},"status":200,"json":{"location":{"directory":"/tmp/opencode/packages/tui","project":{"id":"proj_test","directory":"/tmp/opencode","canonical":"/tmp/opencode"}},"data":{}}},
    {"method":"GET","path":"/api/experimental/job","query":{"descendants":["true"],"sessionID":["ses_d"],"status":["running"]},"status":200,"json":{"data":[]}},
    {"method":"GET","path":"/api/experimental/migration/v1","query":{},"status":200,"json":{"status":"completed"}},
    {"method":"GET","path":"/api/experimental/session/ses_d/terminal","query":{},"status":200,"json":{"data":[]}},

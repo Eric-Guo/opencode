@@ -182,8 +182,12 @@ fn mount_routes(endpoint: Option<Endpoint>, routes: Vec<MemoryRoute>) -> Harness
         Some(endpoint) => Arc::new(Moving { memory: memory.clone(), endpoint }),
         None => Arc::new(memory.clone()),
     };
+    // A theme write reloads cli.json. Keep the footer at medium verbosity across that reload.
+    let config = r#"{"animations":false,"session":{"verbosity":"medium"}}"#;
+    std::fs::create_dir_all(&paths.config).unwrap();
+    std::fs::write(paths.config.join("cli.json"), config).unwrap();
     let deps = Deps {
-        config: support::config(support::decode(r#"{"animations":false,"session":{"verbosity":"medium"}}"#)),
+        config: support::config(support::decode(config)),
         roots: support::roots(paths, CHANNEL),
         events: true,
         ..support::deps(transport)
