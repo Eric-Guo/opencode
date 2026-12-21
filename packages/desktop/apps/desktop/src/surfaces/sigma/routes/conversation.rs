@@ -116,14 +116,25 @@ fn directory_allowed(b: &Binding, directory: &str) -> bool {
     b.scope(agent, dir).is_some()
 }
 
+// Parsing accepts both the SSE envelope and the per-form legacy directory.
+// Neither may redirect an elicitation away from the verified local location.
+fn same_location(v: &Value, directory: &str) -> bool {
+    v.get("directory").is_none_or(|d| d == directory)
+        && v.get("workspaceID").is_none()
+        && ["eventLocation", "location"].iter().all(|key| {
+            v.get(key).is_none_or(|l| l["directory"] == directory && l.get("workspaceID").is_none())
+        })
+}
+
 pub(super) fn global_event(b: &Binding, ty: &str, data: &Value) -> bool {
     let form = data.get("form").unwrap_or(data);
     let directory = data["eventLocation"]["directory"]
         .as_str()
         .or_else(|| data["location"]["directory"].as_str());
     directory.is_some_and(|d| {
-        directory_allowed(b, d) && form.get("location").is_none_or(|loc| loc["directory"] == d)
-    }) && form["id"].as_str().is_some_and(|id| identifier(id, "frm_"))
+        directory_allowed(b, d) && same_location(data, d) && same_location(form, d)
+    }) && form["sessionID"] == "global"
+        && form["id"].as_str().is_some_and(|id| identifier(id, "frm_"))
         && match ty {
             "form.created" => form["metadata"]["kind"] == "mcp-elicitation",
             "form.replied" | "form.cancelled" => true,
@@ -146,15 +157,14 @@ pub(super) fn list(b: &Binding, path: &str, phase: Phase<'_>) -> Option<()> {
             return None;
         }
         let mut response: Value = serde_json::from_slice(bytes).ok()?;
-        if response["location"]["directory"] != dir.as_ref() {
+        if response["location"]["directory"] != dir.as_ref() || !same_location(&response, &dir) {
             return None;
         }
         response["data"].as_array_mut()?.retain(|v| {
             v["sessionID"] == "global"
                 && v["metadata"]["kind"] == "mcp-elicitation"
                 && v["id"].as_str().is_some_and(|id| identifier(id, "frm_"))
-                && v.get("location")
-                    .is_none_or(|loc| loc["directory"] == dir.as_ref())
+                && same_location(v, &dir)
         });
         *bytes = serde_json::to_vec(&response).ok()?;
     }
@@ -196,8 +206,8 @@ pub(super) fn form(b: &Binding, method: &str, rest: &str, phase: Phase<'_>) -> O
     let item = &detail["data"];
     (item["id"] == id
         && item["sessionID"] == "global"
-        && item.get("location").is_none_or(|loc| loc["directory"] == dir.as_ref())
-        && detail.get("location").is_none_or(|loc| loc["directory"] == dir.as_ref())
+        && same_location(item, &dir)
+        && same_location(&detail, &dir)
         && item["metadata"]["kind"] == "mcp-elicitation"
         && item["state"]["status"] == "pending")
         .then_some(())

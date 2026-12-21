@@ -42,7 +42,7 @@ pub(super) fn authorize(
     Ok(())
 }
 
-pub(super) fn installed() -> bool {
+pub(crate) fn installed() -> bool {
     POLICY.get().is_some()
 }
 

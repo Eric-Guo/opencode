@@ -357,14 +357,16 @@ impl Server {
                 SESSION_GET_TIMEOUT,
                 SessionInfo::parse_sessions_page_bytes,
             ).await?;
-            let full = sessions.len() >= PAGE;
+            // An authorization filter can remove the entire page without
+            // changing the service cursor. A short visible page is not EOF.
+            let more = sessions.len() >= PAGE || crate::client::access::installed();
             out.extend(sessions);
-            match next {
-                Some(cursor) if full => {
-                    path = format!("/api/session?cursor={}&limit={PAGE}", encode_component(&cursor));
-                }
-                _ => return Ok(out),
+            let Some(cursor) = next.filter(|v| more && !v.is_empty()) else { return Ok(out) };
+            let next = format!("/api/session?cursor={}&limit={PAGE}", encode_component(&cursor));
+            if next == path {
+                return Err(WireError::new("GET", &path, WireKind::Shape("repeated child cursor".into())));
             }
+            path = next;
         }
     }
 }

@@ -598,7 +598,7 @@ fn observe(
         && let Some(id) = route.strip_prefix("/api/session/")
         && valid_id(id)
     {
-        b.targets.write().ok()?.retain(|v| v.session != id);
+        b.targets.write().ok()?.retain(|v| v.session != id && v.parent.as_deref() != Some(id));
     }
     Some(())
 }
