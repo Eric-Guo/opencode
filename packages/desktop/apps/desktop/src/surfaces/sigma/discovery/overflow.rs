@@ -181,7 +181,7 @@ impl Run {
                             *a |= *b;
                         }
                         if retry.page.path != page.path {
-                            retry.page = Box::default();
+                            *retry.page = Page::default();
                         }
                     } else {
                         self.retry = Some(Retry {
