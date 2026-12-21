@@ -146,19 +146,27 @@ export const layer = (options?: Options) =>
 
       const subagentJoinFor = SubagentReport.subagentJoinEnabledFor(store, instances)
 
-      const prepareResume = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
+      const prepareResume = Effect.fnUntraced(function* (
+        sessionID: SessionSchema.ID,
+        exhausted?: Job.SubagentOutboxReport,
+      ) {
         // Durable before the resume runs, so a crash inside the resumed turn is
         // counted by the next sweep and the budget cannot be dodged.
         const attempts = yield* store.countResume(sessionID)
         if (attempts === undefined) return false
         if (attempts > maxAttempts) {
-          // Terminalize instead: the release hook clears the claim, resets the counter and
-          // silences the doorbell atomically with the terminal event.
+          // A second crash before parent admission must never leave a running Job with
+          // a released claim. Persist its error in the terminal event's transaction.
           yield* bus.publish(
             SessionEvent.Execution.Failed,
             { sessionID, error: RESUME_EXHAUSTED },
             {
-              commit: () => store.release(sessionID).pipe(Effect.andThen(SessionDoorbell.silence(db, sessionID))),
+              commit: () =>
+                Effect.gen(function* () {
+                  yield* store.release(sessionID)
+                  yield* SessionDoorbell.silence(db, sessionID)
+                  if (exhausted) yield* jobs.recordSubagentReport(exhausted)
+                }),
             },
           )
           return false
@@ -1062,18 +1070,15 @@ export const layer = (options?: Options) =>
         if (!suspendedClaims.has(recovery.childSessionID) && (yield* subagentJoinFor(child))) return "held" as const
         // prepareResume publishes Execution.Failed directly on the bus outside the
         // coordinator, so the settle hook never reports an exhausted child.
-        if (!(yield* prepareResume(recovery.childSessionID))) {
+        const exhausted: Job.SubagentOutboxReport = {
+          notificationID: background.notificationID,
+          recovery,
+          status: "error",
+          error: RESUME_EXHAUSTED.message,
+        }
+        if (!(yield* prepareResume(recovery.childSessionID, exhausted))) {
           unaccounted.delete(recovery.childSessionID)
-          yield* deliverSubagentSafe(
-            notices,
-            background.notificationID,
-            recovery,
-            {
-              status: "error",
-              error: RESUME_EXHAUSTED.message,
-            },
-            child,
-          )
+          yield* deliverSubagentSafe(notices, background.notificationID, recovery, exhausted, child)
           return "none" as const
         }
         // Defer the start until every suspended session has counted its attempt; a fast
@@ -1416,13 +1421,30 @@ export const layer = (options?: Options) =>
               if (!suspendedClaims.has(childID) && (yield* subagentJoinFor(childID))) continue
               children.add(childID)
             }
-            for (const { status, recovery, error } of pending) {
+            for (const { status, recovery, error, notificationID } of pending) {
               if (status !== "cancelled" || recovery.kind !== "subagent" || error !== undefined) continue
-              if (!active.has(recovery.childSessionID) && !children.has(recovery.childSessionID)) {
-                yield* SessionDoorbell.abandon(db, recovery.childSessionID)
-                yield* cleanupDeadWorker(recovery.childSessionID)
-                suspended.delete(recovery.childSessionID)
+              const sessionID = recovery.childSessionID
+              if (!cancelledSubagents.has(sessionID) || children.has(sessionID)) continue
+              yield* cleanupDeadWorker(sessionID)
+              if (suspendedClaims.delete(sessionID)) {
+                // The Job cancellation committed before the execution stopped. Close the busy
+                // period and mark its report settled together so another boot cannot stop a new one.
+                yield* bus.publish(
+                  SessionEvent.Execution.Interrupted,
+                  { sessionID, reason: "user" },
+                  {
+                    commit: () =>
+                      SessionDoorbell.abandon(db, sessionID).pipe(
+                        Effect.andThen(
+                          jobs.recordSubagentReport({ notificationID, recovery, status, error: "Subagent cancelled" }),
+                        ),
+                      ),
+                  },
+                )
+              } else {
+                yield* SessionDoorbell.abandon(db, sessionID)
               }
+              suspended.delete(sessionID)
             }
             if (cancelledSubagents.size > 0) {
               for (let index = resumableScripts.length - 1; index >= 0; index--) {
