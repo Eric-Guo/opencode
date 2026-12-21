@@ -631,6 +631,8 @@ describe("SubagentReport joined settlement", () => {
       yield* Deferred.await(paused)
       const next = yield* jobs.start(input).pipe(Effect.forkChild({ startImmediately: true }))
       expect(yield* database.db.select().from(SessionStopTable).all()).toHaveLength(1)
+      // Settlement cannot wait for cancellation when the stop itself is awaiting idle.
+      expect(yield* jobs.start({ ...input, held: true })).toMatchObject({ status: "cancelled", quiet: true })
       expect(yield* jobs.pendingBackground).toEqual([])
       yield* Deferred.succeed(release, undefined)
       yield* Fiber.join(stop)
