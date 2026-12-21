@@ -24,6 +24,7 @@ import { KeyedMutex } from "./effect/keyed-mutex.js"
 import { JobList } from "./job/list.js"
 import { type Recovery, RecoverySchema } from "./job/recovery.js"
 import { JobTable, SessionStopTable, SubagentLinkTable } from "./job/sql.js"
+import { ClosedError } from "./session/error.js"
 import { SessionMessage } from "./session/message.js"
 import { SessionSchema } from "./session/schema.js"
 
@@ -205,7 +206,7 @@ export interface Interface {
   /** With `quiet`, no completion notice follows and the job's outbox row is removed. */
   readonly cancel: (id: string, options?: { readonly quiet?: boolean }) => Effect.Effect<Info | undefined>
   /** Wait to admit a follow-up until an earlier quiet cancellation has finished. */
-  readonly awaitStop: (sessionID: SessionSchema.ID) => Effect.Effect<void>
+  readonly awaitStop: (sessionID: SessionSchema.ID) => Effect.Effect<void, ClosedError>
   /** Record a quiet tree stop. Run the returned effect only after the tree is idle. */
   readonly beginStop: (sessionID: SessionSchema.ID) => Effect.Effect<Effect.Effect<void>>
   /** With `quiet`, like a quiet `cancel` for each job: none of them sends a notice. */
@@ -336,6 +337,10 @@ export const make = Effect.gen(function* () {
   // A cancellation hook can remove the old in-memory Job before its outer
   // durable stop token clears. A new generation must not inherit that token.
   const admissions = KeyedMutex.makeUnsafe<string>()
+  // Failed stop hooks leave the token for restart. Reject new work while it
+  // exists, even after the process-local cancellation lock has been released.
+  const pendingStop = (sessionID: SessionSchema.ID) =>
+    db.select().from(SessionStopTable).where(eq(SessionStopTable.session_id, sessionID)).get().pipe(Effect.orDie)
   const settledListeners = new Set<(info: Info) => Effect.Effect<void>>()
 
   // Clients follow listed jobs through this instead of polling the list.
@@ -587,10 +592,21 @@ export const make = Effect.gen(function* () {
     const register = Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const started_at = yield* Clock.currentTimeMillis
+        if (input.recovery?.kind === "subagent" && (yield* pendingStop(input.recovery.childSessionID))) {
+          return {
+            id: input.id,
+            type: input.type,
+            started_at,
+            completed_at: started_at,
+            status: "cancelled",
+            quiet: true,
+          } satisfies Info
+        }
         return yield* create({ ...input, started_at, persist: true, run: restore(input.run) })
       }),
     )
-    if (input.recovery?.kind === "subagent") return yield* admissions.withLock(input.id)(register)
+    // An idle hold is created during settlement, which cancellation itself may be waiting for.
+    if (input.recovery?.kind === "subagent" && !input.held) return yield* admissions.withLock(input.id)(register)
     return yield* register
   })
 
@@ -1096,7 +1112,10 @@ export const make = Effect.gen(function* () {
     cancel,
     cancelSession,
     beginStop,
-    awaitStop: (sessionID) => admissions.withLock(sessionID)(Effect.void),
+    awaitStop: (sessionID) =>
+      admissions.withLock(sessionID)(
+        pendingStop(sessionID).pipe(Effect.flatMap((stop) => (stop ? new ClosedError({ sessionID }) : Effect.void))),
+      ),
     pendingBackground,
     runningBackground,
     unacknowledgedBackground,

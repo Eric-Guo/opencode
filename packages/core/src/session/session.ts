@@ -10,6 +10,7 @@ import { Bus } from "../bus.js"
 import { CodeModeAgents } from "../codemode/agents.js"
 import { Database } from "../database/database.js"
 import { Instance } from "../instance/service.js"
+import { Job } from "../job.js"
 import { ShellResult } from "../shell/result.js"
 import type { Skill } from "../skill.js"
 import {
@@ -55,6 +56,7 @@ export const make = Effect.fn("Session.make")(function* () {
   const store = yield* SessionStore.Service
   const instances = yield* Instance.Service
   const execution = yield* SessionExecution.Service
+  const jobs = yield* Job.Service
   const admission = yield* SessionInbox.Service
   const fs = yield* FSUtil.Service
   const scope = yield* Scope.Scope
@@ -176,6 +178,8 @@ export const make = Effect.fn("Session.make")(function* () {
         Effect.gen(function* () {
           const session = yield* get(sessionID)
           yield* requireOpen(session)
+          // A direct child prompt can start a new claimed drain without registering a Job.
+          if (session.parentID) yield* restore(jobs.awaitStop(sessionID))
           const messageID = input.id ?? SessionMessage.ID.create()
           const admitted = yield* Effect.gen(function* () {
             const existing = yield* admission.reconcile({
