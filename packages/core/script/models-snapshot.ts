@@ -1,6 +1,7 @@
 import { gzipSync } from "node:zlib"
 import type { BunPlugin } from "bun"
 import { Effect, Schema } from "effect"
+import ai from "../../ai/package.json" with { type: "json" }
 import { ModelsDev } from "../src/models-dev"
 
 // A floor, not equality: guards against an error page or a truncated body
@@ -16,8 +17,7 @@ export async function fetchModelsSnapshot() {
   return validateModelsSnapshot(trim(await response.text()))
 }
 
-// Model fields opencode never reads. Dropping them keeps the bundled copy small; every
-// other field, including ones models.dev adds later, is kept as published.
+// Drop unused model fields to keep the bundled copy small.
 const UNUSED_MODEL_FIELDS = new Set([
   "description",
   "canonical_id",
@@ -55,6 +55,11 @@ function trim(text: string) {
         },
       ]),
     ),
+    (key, value: unknown) => {
+      // models.dev can publish SDK paths ahead of this build. Keep the API and any AI SDK fallback.
+      if (key !== "opencodeai" || typeof value !== "string" || !value.startsWith("@opencode/ai/")) return value
+      return Object.hasOwn(ai.exports, value.replace("@opencode/ai", ".")) ? value : undefined
+    },
   )
 }
 
