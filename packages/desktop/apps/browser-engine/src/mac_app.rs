@@ -7,8 +7,8 @@ use cef::application_mac::{CefAppProtocol, CrAppControlProtocol, CrAppProtocol};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyObject, Bool, NSObjectProtocol};
 use objc2::{ClassType, DefinedClass, MainThreadMarker, define_class, extern_methods, msg_send};
-use objc2_app_kit::{NSApp, NSApplication, NSEvent, NSEventModifierFlags, NSEventType};
-use objc2_foundation::{NSInteger, NSPoint, NSProcessInfo};
+use objc2_app_kit::{NSApp, NSApplication, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSSavePanel};
+use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSInteger, NSPoint, NSProcessInfo};
 
 thread_local! {
     /// Nesting depth of active host IPC `send_*_event` calls on the main thread that permit
@@ -307,6 +307,29 @@ pub fn is_developer_id_signed() -> bool {
 /// `CFRunLoopRunResult` values (`CoreFoundation/CFRunLoop.h`).
 const K_CF_RUN_LOOP_RUN_TIMED_OUT: i32 = 3;
 const K_CF_RUN_LOOP_RUN_HANDLED_SOURCE: i32 = 4;
+
+/// CEF opens a native panel asynchronously. Its external pump handles Chromium
+/// tasks, but draining CF sources alone never dispatches the panel's NSEvents.
+/// Keep the short wake interval only while a file panel (including NSOpenPanel)
+/// is on screen. Never route its keys through the embedded page.
+pub(crate) fn pump_file_panel(limit: usize) -> bool {
+    let Some(mtm) = MainThreadMarker::new() else { return false };
+    let app = NSApp(mtm);
+    if !app.windows().iter().any(|w| w.isVisible() && w.isKindOfClass(NSSavePanel::class())) {
+        return false;
+    }
+    let past = NSDate::distantPast();
+    // SAFETY: Foundation exports this constant for the lifetime of the process.
+    let mode = unsafe { NSDefaultRunLoopMode };
+    for _ in 0..limit {
+        let Some(event) = app.nextEventMatchingMask_untilDate_inMode_dequeue(
+            NSEventMask::Any, Some(&past), mode, true,
+        ) else { break };
+        app.sendEvent(&event);
+    }
+    app.updateWindows();
+    true
+}
 
 /// Drains currently ready macOS `CFRunLoop` sources and timers in `kCFRunLoopDefaultMode`
 /// without blocking (`seconds = 0.0`), bounded to `max_drain` iterations so a hot run-loop
