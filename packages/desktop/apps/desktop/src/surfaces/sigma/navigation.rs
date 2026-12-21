@@ -36,6 +36,7 @@ pub(super) struct Request {
     origin: Origin,
     expires: Instant,
     stage: Open,
+    closed: Vec<String>,
 }
 
 enum Event<'a> {
@@ -44,7 +45,7 @@ enum Event<'a> {
     Close(&'a str),
     Poll(Origin, Instant),
     Waiting(Open),
-    Ready,
+    Ready(Option<String>),
 }
 
 enum Effect {
@@ -64,9 +65,19 @@ impl Navigation {
             }
             Event::Cancel => *self = Self::Idle,
             Event::Close(id) => {
-                if matches!(self, Self::Pending(req) if req.target.id == id || req.target.parent.as_deref() == Some(id))
-                {
+                let Self::Pending(req) = self else {
+                    return Effect::None;
+                };
+                if req.target.id == id || req.target.parent.as_deref() == Some(id) {
                     *self = Self::Idle;
+                } else if req.target.parent.is_none() && discovery::valid(id) {
+                    // A forwarded child ID may arrive without ancestry. Keep
+                    // this window's closes until its parent is proven.
+                    if req.closed.len() == 128 {
+                        *self = Self::Idle;
+                    } else {
+                        req.closed.push(id.to_owned());
+                    }
                 }
             }
             Event::Poll(origin, now) => {
@@ -92,8 +103,10 @@ impl Navigation {
                     return Effect::Wake;
                 }
             }
-            Event::Ready => {
-                if let Self::Pending(req) = std::mem::take(self) {
+            Event::Ready(parent) => {
+                if let Self::Pending(req) = std::mem::take(self)
+                    && parent.is_none_or(|id| !req.closed.contains(&id))
+                {
                     return Effect::Navigate(req.target.id.clone());
                 }
             }
@@ -140,6 +153,7 @@ fn begin(s: &mut App, id: String, parent: Option<String>, tx: &mut Tx) {
         // failures can exhaust the old six-second window on the first attempt.
         expires: Instant::now() + Duration::from_secs(30),
         stage: Open::Waiting,
+        closed: Vec::new(),
     };
     if matches!(
         s.kernel
@@ -179,7 +193,7 @@ pub(super) fn poll_open(s: &mut App, tx: &mut Tx) -> bool {
         {
             Event::Cancel
         } else if stage.ready(s, &target) {
-            Event::Ready
+            Event::Ready(routes::parent(&target.id))
         } else {
             Event::Waiting(stage)
         };
