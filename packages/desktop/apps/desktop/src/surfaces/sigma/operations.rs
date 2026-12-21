@@ -78,6 +78,10 @@ impl Call {
         self.op == Op::Bootstrap
     }
 
+    pub(super) fn stop(&self) -> bool {
+        self.op == Op::Stop
+    }
+
     pub(super) fn save(&self) -> bool {
         self.op == Op::Save
     }
