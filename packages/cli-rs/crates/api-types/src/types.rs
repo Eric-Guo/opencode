@@ -18717,11 +18717,15 @@ ExperimentalConfigUpdateInputTarget {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-pub struct ExperimentalConfigUpdateInputExperimental {
+pub struct ConfigExperimentalPatch {
     #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
     pub mcp_apps: Option<Option<bool>>,
     #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
     pub remote_gui_plugins: Option<Option<bool>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub webfetch: Option<Option<ConfigEntryDocumentInfoExperimentalWebfetch>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub image_generate: Option<Option<ConfigEntryDocumentInfoExperimentalImageGenerate>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -18735,7 +18739,7 @@ pub struct ExperimentalConfigUpdateInputAgentsValue {
 pub struct ExperimentalConfigUpdateInput {
     pub location: Option<LocationQueryInput>,
     pub target: Option<ExperimentalConfigUpdateInputTarget>,
-    pub experimental: Option<ExperimentalConfigUpdateInputExperimental>,
+    pub experimental: Option<ConfigExperimentalPatch>,
     pub shell: Option<Option<String>>,
     pub agents: Option<IndexMap<String, ExperimentalConfigUpdateInputAgentsValue>>,
     pub websearch: Option<Option<ConfigEntryDocumentInfoWebsearch>>,

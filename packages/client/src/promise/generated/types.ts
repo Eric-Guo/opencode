@@ -6914,7 +6914,19 @@ export type ExperimentalConfigUpdateInput = {
   readonly location?: { readonly directory?: string | undefined } | undefined
   readonly target?: "global" | "user" | undefined
   readonly experimental?:
-    | { readonly mcp_apps?: boolean | null; readonly remote_gui_plugins?: boolean | null }
+    | {
+        readonly mcp_apps?: boolean | null
+        readonly remote_gui_plugins?: boolean | null
+        readonly webfetch?: { readonly provider: "direct" | "kimi" | "exa" } | null
+        readonly image_generate?:
+          | boolean
+          | {
+              readonly model?:
+                | string
+                | { readonly providerID: string; readonly model: string; readonly variant?: string }
+            }
+          | null
+      }
     | undefined
   readonly shell?: string | null | undefined
   readonly agents?: { readonly [x: string]: { readonly model?: string | null } } | undefined

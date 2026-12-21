@@ -1414,6 +1414,21 @@ declare module "opencode:plugin" {
 
   export type ConfigEntry = ConfigDocumentEncoded | ConfigDirectoryEncoded
 
+  export type ConfigExperimentalPatch = {
+    mcp_apps?: boolean | null
+    remote_gui_plugins?: boolean | null
+    webfetch?: {
+      provider: "direct" | "kimi" | "exa"
+    } | null
+    image_generate?: boolean | {
+      model?: ConfigModelShort | {
+        providerID: string
+        model: string
+        variant?: string
+      }
+    } | null
+  }
+
   export type ConfigFormatterEntryEncoded = {
     disabled?: boolean
     command?: string[]
@@ -5262,10 +5277,7 @@ declare module "opencode:plugin" {
         update: (input?: {
           location?: { directory?: string }
           target?: "global" | "user"
-          experimental?: {
-            mcp_apps?: boolean | null
-            remote_gui_plugins?: boolean | null
-          }
+          experimental?: ConfigExperimentalPatch
           shell?: string | null
           agents?: Record<string, {
             model?: ConfigModelShort | null

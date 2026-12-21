@@ -709,7 +709,7 @@ function applyPatch(text: string, patch: Patch) {
           agent.model === undefined ? current : applyAgentModelPatch(current, id, agent.model),
         text,
       )
-    : withShell
+    : text
   const withMcpApps =
     patch.experimental?.mcp_apps === undefined
       ? withAgents
