@@ -324,6 +324,7 @@ components:
 build:
   extends: .ci
   stage: build
+  timeout: 7200 seconds
   # The build does not consume test reports.
   dependencies: []
   variables:
