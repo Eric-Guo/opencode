@@ -41,6 +41,7 @@ enum Document {
     Opening(Instant),
     Allocated { id: String, vm: u64, until: Instant },
     Bootstrapping { id: String, vm: u64, until: Instant },
+    Mounting { id: String, vm: u64, until: Instant },
     Ready { id: String, vm: u64 },
     Failed(String),
 }
@@ -106,7 +107,8 @@ impl Mount {
         match self.document {
             Document::Opening(until)
             | Document::Allocated { until, .. }
-            | Document::Bootstrapping { until, .. } => Some(until),
+            | Document::Bootstrapping { until, .. }
+            | Document::Mounting { until, .. } => Some(until),
             _ => None,
         }
     }
@@ -120,6 +122,7 @@ impl Mount {
             Document::Opening(_) => None,
             Document::Allocated { id, .. }
             | Document::Bootstrapping { id, .. }
+            | Document::Mounting { id, .. }
             | Document::Ready { id, .. }
             | Document::Failed(id) => Some(id),
         }
@@ -146,9 +149,9 @@ impl Mount {
             Document::Opening(_) => true,
             Document::Failed(_) => false,
             Document::Allocated { id, vm, .. } => entry(s, id, *vm, &self.lease, true),
-            Document::Ready { id, vm } | Document::Bootstrapping { id, vm, .. } => {
-                entry(s, id, *vm, &self.lease, false)
-            }
+            Document::Ready { id, vm }
+            | Document::Bootstrapping { id, vm, .. }
+            | Document::Mounting { id, vm, .. } => entry(s, id, *vm, &self.lease, false),
         }
     }
 }
@@ -220,6 +223,7 @@ fn entry(s: &App, id: &str, vm: u64, lease: &Lease, loading: bool) -> bool {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "camelCase")]
 enum Frame {
+    Attached,
     Started,
     Failed,
     Flushed {
@@ -253,11 +257,21 @@ pub(crate) fn receive(s: &mut App, vm: Option<u64>, embed: String, frame: String
     let Window::Active(m) = s.kernel.slots.get_mut(&WINDOW) else {
         return;
     };
-    if m.embed() != Some(&embed) {
+    if m.embed() != Some(&embed) || m.deadline().is_some_and(|until| Instant::now() >= until) {
         return;
     }
     match frame {
-        Frame::Started if matches!(m.document, Document::Bootstrapping { .. }) => {
+        Frame::Attached => {
+            if let Document::Bootstrapping { until, .. } = m.document {
+                m.document = Document::Mounting {
+                    id: embed,
+                    vm,
+                    until,
+                };
+            }
+            return;
+        }
+        Frame::Started if matches!(m.document, Document::Mounting { .. }) => {
             m.document = Document::Ready { id: embed, vm };
             return;
         }
@@ -290,39 +304,69 @@ pub(crate) fn receive(s: &mut App, vm: Option<u64>, embed: String, frame: String
     else {
         return;
     };
-    if id <= m.serial || id > (1 << 53) {
-        return;
-    }
-    if offset == 0 {
-        m.upload = Some((id, String::new()));
-    }
-    let Some((call, buf)) = &mut m.upload else {
-        return;
-    };
-    if *call != id || buf.len() != offset || buf.len() + text.len() > LIMIT {
-        return;
-    }
-    buf.push_str(&text);
-    if !last {
-        let bytes = buf.len();
-        let url = m.lease.url.clone();
+    let busy = |lease: Arc<Lease>, key: String| {
         deliver(Box::new(move |s, tx| {
-            if let Window::Active(m) = s.kernel.slots.untracked(&WINDOW)
-                && m.lease.url == url
-                && m.lease.live()
-                && valid(s, &embed, vm, &m.lease)
-            {
-                post(s, tx, embed, json!({"id": id, "ack": bytes}));
+            if lease.live() && valid(s, &key, vm, &lease) {
+                let text = r#"{"message":"Sigma is busy. Try again shortly."}"#;
+                post(
+                    s,
+                    tx,
+                    key,
+                    json!({"id":id,"status":429,"text":text,"last":true,"event":false}),
+                );
             }
         }));
-        return;
+    };
+    // Only first frames advance the serial. A continuation belongs exclusively
+    // to the one parked upload, even when Stop has since used a newer serial.
+    if offset == 0 {
+        if id <= m.serial || id >= (1 << 53) {
+            return;
+        }
+        m.serial = id;
+        if !last {
+            if m.upload.is_some() {
+                return busy(m.lease.clone(), embed);
+            }
+            m.upload = Some((id, String::new()));
+        }
     }
-    let Some((_, data)) = m.upload.take() else {
-        return;
+    let data = if offset == 0 && last {
+        text
+    } else {
+        let Some((call, buf)) = &mut m.upload else {
+            return;
+        };
+        if *call != id || buf.len() != offset || buf.len() + text.len() > LIMIT {
+            return;
+        }
+        buf.push_str(&text);
+        if !last {
+            let bytes = buf.len();
+            let url = m.lease.url.clone();
+            deliver(Box::new(move |s, tx| {
+                if let Window::Active(m) = s.kernel.slots.untracked(&WINDOW)
+                    && m.lease.url == url
+                    && m.lease.live()
+                    && valid(s, &embed, vm, &m.lease)
+                    && m.upload.as_ref().is_some_and(|(key, _)| *key == id)
+                {
+                    post(s, tx, embed, json!({"id": id, "ack": bytes}));
+                }
+            }));
+            return;
+        }
+        let Some((_, data)) = m.upload.take() else {
+            return;
+        };
+        data
     };
     let Ok(request) = serde_json::from_str::<operations::Call>(&data) else {
         return;
     };
+    if m.upload.is_some() && !request.stop() {
+        return busy(m.lease.clone(), embed);
+    }
     if request.bootstrap() {
         let Document::Allocated { until, .. } = m.document else {
             return;
@@ -332,25 +376,14 @@ pub(crate) fn receive(s: &mut App, vm: Option<u64>, embed: String, frame: String
             vm,
             until,
         };
-    } else if !m.ready() {
+    } else if !m.ready() && !matches!(m.document, Document::Mounting { .. }) {
         return;
     }
-    m.serial = id;
     let lease = m.lease.clone();
     if budget.load(Ordering::Acquire) >= request.capacity()
         || m.departure.pending() && !request.save()
     {
-        deliver(Box::new(move |s, tx| {
-            if lease.live() && valid(s, &embed, vm, &lease) {
-                post(
-                    s,
-                    tx,
-                    embed,
-                    json!({"id":id,"status":429,"text":"{}","last":true,"event":false}),
-                );
-            }
-        }));
-        return;
+        return busy(lease, embed);
     }
     budget.fetch_add(1, Ordering::AcqRel);
     let permit = Permit(budget);

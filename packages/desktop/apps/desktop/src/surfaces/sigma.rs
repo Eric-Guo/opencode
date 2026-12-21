@@ -80,6 +80,7 @@ pub(crate) fn departing(s: &App) -> bool {
 enum Window {
     #[default]
     Native,
+    Closing,
     Unavailable(&'static str),
     Active(Box<bridge::Mount>),
 }
@@ -91,7 +92,7 @@ impl Window {
         match self {
             Self::Active(m) => Some(m.lease.agent),
             Self::Unavailable(name) => Some(name),
-            Self::Native => None,
+            Self::Native | Self::Closing => None,
         }
     }
 }
@@ -158,6 +159,25 @@ pub(crate) fn rail(p: &Pal, keep: bool) -> El {
 pub(crate) fn desk(s: &App, p: &Pal) -> El {
     if !boundary::permitted() {
         return text(LOCKED).color(p.faint);
+    }
+    if matches!(s.kernel.slots.get(&WINDOW), Window::Unavailable(_)) {
+        return rune::row()
+            .center_y()
+            .child(text("SigmaAgents could not start.").color(p.faint))
+            .child(
+                rune::row()
+                    .role("button")
+                    .label("Retry")
+                    .px(8.0)
+                    .hover(p.hover)
+                    .child(text("Retry").color(p.text))
+                    .on_press(|s: &mut App, tx: &mut Tx| {
+                        if matches!(s.kernel.slots.untracked(&WINDOW), Window::Unavailable(_)) {
+                            s.kernel.slots.get_mut(&WINDOW).step(None);
+                            tx.instant();
+                        }
+                    }),
+            );
     }
     if let Window::Active(m) = s.kernel.slots.get(&WINDOW)
         && (m.departure.pending()
