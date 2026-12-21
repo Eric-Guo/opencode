@@ -168,11 +168,6 @@ pub(crate) fn start(g: &Grant) -> Check<()> {
             }
             let barrier = g.scope.join("renewal.pending");
             let pending = barrier.try_exists().map_err(|_| KEYCHAIN)?;
-            let retire_denied = || {
-                if crate::flag("--sigma-managed") && boundary::matches(g) {
-                    let _ = super::retire(g);
-                }
-            };
             let prior = if crate::flag("--sigma-reauth") && !input.0.is_empty() {
                 // Never reuse the old provider key after an expired or denied grant.
                 // Commit clears this only after independent verification and election.
@@ -181,7 +176,7 @@ pub(crate) fn start(g: &Grant) -> Check<()> {
                 }
                 None
             } else if pending {
-                retire_denied();
+                retire_denied(g);
                 return Err(DENIED);
             } else {
                 saved(&key)?
@@ -189,11 +184,13 @@ pub(crate) fn start(g: &Grant) -> Check<()> {
             let token = prior.as_ref().unwrap_or(&input);
             let hidden = verify(g, token).inspect_err(|e| {
                 if *e == DENIED && g.current() {
-                    if !pending {
-                        let _ = arm(&barrier);
+                    if !pending && arm(&barrier).is_err() {
+                        trace(&g.scope.join("e"), "renewal-marker-failed");
                     }
-                    retire_denied();
-                    let _ = reject(&key);
+                    retire_denied(g);
+                    if reject(&key).is_err() {
+                        trace(&g.scope.join("e"), "credential-removal-failed");
+                    }
                 }
             })?;
             if prior.is_none() {
@@ -208,6 +205,12 @@ pub(crate) fn start(g: &Grant) -> Check<()> {
         _ => return Err(BIND),
     };
     SOURCE.set(source).map_err(|_| BIND)
+}
+
+pub(crate) fn retire_denied(g: &Grant) {
+    if crate::flag("--sigma-managed") && boundary::matches(g) && super::retire(g).is_err() {
+        trace(&g.scope.join("e"), "stop-refused");
+    }
 }
 
 pub(crate) fn replacing() -> bool {

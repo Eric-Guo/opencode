@@ -4,7 +4,7 @@ use serde::Deserialize;
 use std::io::{BufRead, Read};
 use std::path::PathBuf;
 use std::sync::OnceLock;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 use std::{env, fs, io, thread};
 
 #[derive(Deserialize, PartialEq)]
@@ -27,7 +27,8 @@ static ACTIVE: OnceLock<Grant> = OnceLock::new();
 
 impl Grant {
     pub(crate) fn current(&self) -> bool {
-        SystemTime::now().duration_since(UNIX_EPOCH)
+        // Credentials expire on the real clock even when a fixture clock is active.
+        UNIX_EPOCH.elapsed()
             .is_ok_and(|now| self.expires > now.as_secs()) && self.owns_profile()
     }
 
@@ -189,8 +190,8 @@ fn admit() -> Result<Grant, &'static str> {
             .and_then(|()| super::routes::initialize(&grant, tabs))
             .and_then(|()| sigma::identity::commit(&grant))
             .inspect_err(|_| {
-                if crate::flag("--sigma-managed") && grant.scope.join("renewal.pending").exists() {
-                    let _ = sigma::retire(&grant);
+                if grant.scope.join("renewal.pending").exists() {
+                    sigma::identity::retire_denied(&grant);
                 }
             })?;
         if !super::boundary::install() {
