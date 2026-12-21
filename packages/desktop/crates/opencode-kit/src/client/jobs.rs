@@ -9,6 +9,8 @@
 use super::{Server, encode_component};
 use crate::model::{self, JobInfo, JobListQuery};
 use crate::wire_error::{WireError, WireKind};
+use rune_core::time::Instant;
+use std::time::Duration;
 
 /// Outcome of calling an experimental job route that older servers may not implement.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,9 +55,7 @@ impl Server {
         // the child and refresh. An older shared GET predating that update
         // cannot answer this window's refresh.
         let result = if super::access::installed() {
-            let timeout = std::time::Duration::from_secs(15);
-            self.exchange("GET", &path, None, Some(timeout), &[("Cache-Control", "no-cache")]).await
-                .and_then(|answer| answer.json("GET", &path).map(|(v, ..)| v))
+            self.restricted_jobs(&path).await
         } else {
             self.get(&path).await
         };
@@ -63,6 +63,36 @@ impl Server {
             Ok(v) => Ok(JobEndpoint::Supported(model::parse_jobs(&v))),
             Err(e) if is_job_endpoint_unsupported(&e) => Ok(JobEndpoint::Unsupported),
             Err(e) => Err(e),
+        }
+    }
+
+    // A single All refresh can cover several discoveries. Keep that attempt
+    // outstanding across a transient transport failure or inconclusive child
+    // proof. Each new read passes the live policy again, within one deadline.
+    async fn restricted_jobs(&self, path: &str) -> Result<serde_json::Value, WireError> {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut delays = [100, 300, 900].into_iter().map(Duration::from_millis);
+        loop {
+            let timeout = deadline.saturating_duration_since(Instant::now());
+            if timeout.is_zero() {
+                return Err(WireError::new("GET", path, WireKind::TimedOut));
+            }
+            let result = self
+                .exchange("GET", path, None, Some(timeout), &[("Cache-Control", "no-cache")])
+                .await
+                .and_then(|answer| answer.json("GET", path).map(|(v, ..)| v));
+            let Err(error) = &result else { return result };
+            if !matches!(
+                error.kind,
+                WireKind::Unreachable(_) | WireKind::Dropped(_) | WireKind::TimedOut | WireKind::Other(_)
+                    | WireKind::Status { status: 500 | 502..=504, .. }
+            ) {
+                return result;
+            }
+            let Some(wait) = delays.next() else { return result };
+            super::access::check(self, "GET", path)?;
+            if Instant::now() + wait >= deadline { return result; }
+            crate::async_task::sleep_async(wait).await;
         }
     }
 
