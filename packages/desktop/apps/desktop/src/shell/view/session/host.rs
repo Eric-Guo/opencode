@@ -51,14 +51,16 @@ pub(super) fn resolve_fork_source<'a>(app: &'a App, session: &str, trigger_looku
 }
 
 impl session_view::TimelineHost for App {
-    fn knobs(&self) -> &rune_knobs::Knobs {
-        &self.diag.knobs
-    }
-    fn assistive(&self) -> bool {
-        speech::listening(self)
-    }
-    fn clock(&self) -> f64 {
-        *self.clock
+    fn knobs(&self) -> &rune_knobs::Knobs { &self.diag.knobs }
+    fn assistive(&self) -> bool { speech::listening(self) }
+    fn clock(&self) -> f64 { *self.clock }
+    #[cfg(all(target_os = "macos", any(feature = "sigma-step1", feature = "sigma-dev")))]
+    fn attachment_save_scope(&self) -> Option<u64> {
+        #[cfg(feature = "sigma-step1")]
+        if !crate::surfaces::sigma::boundary::live() { return None; }
+        #[cfg(not(feature = "sigma-step1"))]
+        if crate::surfaces::sigma_dev::server().is_none() { return Some(0); }
+        crate::windows::peer::joined(self).then(|| crate::windows::peer::token(self))
     }
     fn display_hz(&self) -> Option<f64> {
         self.kernel.slots.untracked(&crate::app::DISPLAY_HZ).0.get()
@@ -73,12 +75,8 @@ impl session_view::TimelineHost for App {
         // `App::now_ms` is a plain `Box<i64>` (untracked).
         *self.now_ms
     }
-    fn now_minute_ms(&self) -> i64 {
-        App::now_minute_ms(self)
-    }
-    fn now_second_ms(&self) -> i64 {
-        App::now_second_ms(self)
-    }
+    fn now_minute_ms(&self) -> i64 { App::now_minute_ms(self) }
+    fn now_second_ms(&self) -> i64 { App::now_second_ms(self) }
     fn reduced_motion(&self) -> bool {
         *self.appearance_state.reduced_motion
     }

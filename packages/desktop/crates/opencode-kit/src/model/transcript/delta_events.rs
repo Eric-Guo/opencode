@@ -10,6 +10,22 @@ use super::super::{OptTimestamp, Part, ProseText, ReasoningText, TextPhase};
 use super::{AppendEvent, Transcript, UNSEEN};
 
 impl Transcript {
+    pub(super) fn apply_generated_file(&mut self, mid: &str, file: &serde_json::Value) -> Option<usize> {
+        let id = file["id"].as_str()?;
+        let (_, a) = self.assistant_at(mid)?;
+        let slot = a.parts.iter().position(|p| matches!(p, Part::File { id: old, .. } if &**old == id));
+        // A preview preserves the slot and identity but can omit large inline bytes.
+        if let Some(i) = slot {
+            let Part::File { file: old, .. } = &a.parts[i] else { return None };
+            if !old.bytes.is_empty() || old.media.is_some() { return None; }
+            let part = super::super::attachment::generated_value(file)?;
+            if !matches!(&part, Part::File { file, .. } if !file.bytes.is_empty() || file.media.is_some()) { return None; }
+            return self.with_assistant_mut(mid, |a| a.parts.set(i, part));
+        }
+        let part = super::super::attachment::generated_value(file)?;
+        self.with_assistant_mut(mid, |a| a.push_part(part))
+    }
+
     /// Zero-DOM fast path for `session.text.delta` / `session.reasoning.delta`
     /// (matches [`Self::apply_from`]'s delta arm, including cold-chunk unpack).
     pub fn apply_delta_direct(

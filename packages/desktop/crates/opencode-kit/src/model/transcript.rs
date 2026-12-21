@@ -625,14 +625,7 @@ impl Transcript {
                     .flatten();
                 self.apply_part_ended_hot(&mid, want_text, ordinal, full, phase, now)
             }
-            "session.file.generated" => {
-                let file = &d["file"];
-                let id = file["id"].as_str()?;
-                let (_, a) = self.assistant_at(&mid)?;
-                if a.parts.iter().any(|p| matches!(p, Part::File { id: old, .. } if &**old == id)) { return None; }
-                let part = super::attachment::generated_value(file)?;
-                self.with_assistant_mut(&mid, |a| a.push_part(part))
-            }
+            "session.file.generated" => self.apply_generated_file(&mid, &d["file"]),
             "session.tool.input.started" | "session.tool.called" => self.apply_tool_started_or_called(&mid, ty, d, now),
             "session.tool.progress" => self.apply_tool_progress_value(&mid, d),
             "session.tool.success" | "session.tool.failed" => self.apply_tool_finished_value(&mid, ty, d),

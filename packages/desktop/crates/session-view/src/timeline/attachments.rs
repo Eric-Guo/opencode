@@ -171,7 +171,9 @@ fn thumb<S: TimelineHost>(s: &S, p: &Pal, message: &str, files: &std::sync::Arc<
 
 /// Generated content stays at its original position even with tool details hidden.
 pub(crate) fn generated<S: TimelineHost>(s: &S, p: &Pal, key: &str, file: &Attachment) -> El {
-    if let Some(gallery) = crate::images::gallery(s, p, key, std::slice::from_ref(file), false, 0.0, None) {
+    if (!file.bytes.is_empty() || file.media.is_some())
+        && let Some(gallery) = crate::images::gallery(s, p, key, std::slice::from_ref(file), false, 0.0, None)
+    {
         return gallery;
     }
     let card = card_ink(p, &file.name, file_subtitle(p, file.mime.clone()), None)
@@ -204,13 +206,7 @@ fn open<S: TimelineHost>(s: &mut S, f: &Attachment, tx: &mut Tx) {
     let Some(bytes) = s.media_store().bytes(f) else { return };
     let name = opencode_kit::path::basename(&f.name);
     let options = FileDialogOptions { file_name: Some(if name.is_empty() { "attachment".into() } else { name.to_owned() }), ..Default::default() };
-    tx.save_file(options, move |_: &mut S, answer, _| {
-        if let Ok(Some(path)) = answer
-            && let Err(e) = std::fs::write(&path, &bytes)
-        {
-            std::io::Write::write_fmt(&mut std::io::stderr(), format_args!("save attachment: {e}\n")).ok();
-        }
-    });
+    s.save_attachment(options, bytes, tx);
 }
 
 /// Unique source tool call IDs in a folded group whose results carry displayable images, in step

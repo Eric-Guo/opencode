@@ -100,23 +100,12 @@ mod ops {
     impl<S: TimelineHost> MenuOps for S {
         fn media_store(&self) -> &MediaStore { <S as TimelineHost>::media_store(self) }
         fn save_file(&self, options: FileDialogOptions, bytes: std::sync::Arc<[u8]>, tx: &mut Tx) {
-            tx.save_file(options, move |_: &mut S, answer, _| {
-                if let Ok(Some(path)) = answer {
-                    super::write_saved_image(&path, &bytes);
-                }
-            });
+            self.save_attachment(options, bytes, tx);
         }
         #[cfg(not(target_arch = "wasm32"))]
         fn open_file(&mut self, path: std::path::PathBuf) {
             <S as TimelineHost>::open_file(self, path);
         }
-    }
-}
-
-#[inline(never)]
-fn write_saved_image(path: &Path, bytes: &[u8]) {
-    if let Err(e) = std::fs::write(path, bytes) {
-        std::io::Write::write_fmt(&mut std::io::stderr(), format_args!("save image: {e}\n")).ok();
     }
 }
 

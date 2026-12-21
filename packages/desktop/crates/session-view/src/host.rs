@@ -249,6 +249,22 @@ pub trait TimelineHost: Sized + 'static {
     fn diagrams_mut(&mut self) -> &mut diagram::Diagrams;
 
     fn media_store(&self) -> &images::MediaStore;
+
+    /// The original window must still own the same authorized connection when the dialog returns.
+    fn attachment_save_scope(&self) -> Option<u64> { Some(0) }
+
+    fn save_attachment(&self, options: rune::FileDialogOptions, bytes: std::sync::Arc<[u8]>, tx: &mut rune::Tx) {
+        let Some(scope) = self.attachment_save_scope() else { return };
+        tx.save_file(options, move |s: &mut Self, answer, _| {
+            if let Ok(Some(path)) = answer
+                && s.attachment_save_scope() == Some(scope)
+                && let Err(e) = std::fs::write(path, &bytes)
+            {
+                std::io::Write::write_fmt(&mut std::io::stderr(), format_args!("save attachment: {e}\n")).ok();
+            }
+        });
+    }
+
     fn media_store_mut(&mut self) -> &mut images::MediaStore;
 
     fn line_hold(&self) -> &line_reveal::Hold;
