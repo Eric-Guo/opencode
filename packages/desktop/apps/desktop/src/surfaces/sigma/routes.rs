@@ -62,24 +62,30 @@ pub(super) struct Verified {
 #[derive(Default)]
 struct Index {
     active: Vec<Target>,
-    removed: std::collections::HashSet<Box<str>>,
+    removed: std::collections::HashMap<Box<str>, &'static str>,
 }
 
 impl Index {
     fn deleted(&self, t: &Target) -> bool {
-        self.removed.contains(t.session.as_str())
-            || t.parent.as_deref().is_some_and(|id| self.removed.contains(id))
+        self.removed.contains_key(t.session.as_str())
+            || t.parent.as_deref().is_some_and(|id| self.removed.contains_key(id))
     }
 
-    fn remove(&mut self, id: &str) {
-        self.removed.insert(id.into());
+    fn remove(&mut self, id: &str) -> Option<&'static str> {
+        let target = self.active.iter().find(|t| t.session == id)?;
+        let agent = match &target.parent {
+            Some(parent) => self.active.iter().find(|t| &t.session == parent)?.agent,
+            None => target.agent,
+        };
+        self.removed.insert(id.into(), agent);
         self.active.retain(|t| {
             if t.parent.as_deref() == Some(id) {
-                self.removed.insert(t.session.as_str().into());
+                self.removed.insert(t.session.as_str().into(), agent);
                 return false;
             }
             t.session != id
         });
+        Some(agent)
     }
 }
 
@@ -436,7 +442,7 @@ impl Binding {
         if !valid_id(id) {
             return Err(());
         }
-        if self.targets.read().map_err(|_| ())?.removed.contains(id) { return Ok(None); }
+        if self.targets.read().map_err(|_| ())?.removed.contains_key(id) { return Ok(None); }
         let row = self.metadata(id, grant)?;
         let proof = self.check(&row, grant)?;
         if !grant.current() || !boundary::matches(grant) || !boundary::permitted() { return Err(()); }
@@ -483,7 +489,7 @@ impl Binding {
     }
     fn available(&self, id: &str) -> bool {
         self.targets.read().is_ok_and(|index| {
-            !index.removed.contains(id) && !index.active.iter().any(|t| t.session == id)
+            !index.removed.contains_key(id) && !index.active.iter().any(|t| t.session == id)
         })
     }
     fn creating(&self, body: &Value) -> bool {
@@ -615,9 +621,16 @@ fn observe(
         && let Some(id) = route.strip_prefix("/api/session/")
         && valid_id(id)
     {
-        b.targets.write().ok()?.remove(id);
+        remove(id);
     }
     Some(())
+}
+
+pub(super) enum Form { Pending, Missing, Settled }
+
+pub(super) fn global_form(method: &str, path: &str, phase: Phase<'_>) -> Option<Form> {
+    let rest = path.strip_prefix("/api/session/global/form/")?;
+    conversation::form(ROUTES.get()?, method, rest, phase)
 }
 
 pub(super) fn allows_request(method: &str, path: &str, phase: Phase<'_>) -> bool {
@@ -640,7 +653,7 @@ pub(super) fn allows_request(method: &str, path: &str, phase: Phase<'_>) -> bool
         return method == "GET" && conversation::list(b, path, phase).is_some();
     }
     if let Some(rest) = route.strip_prefix("/api/session/global/form/") {
-        return route == path && conversation::form(b, method, rest, phase).is_some();
+        return route == path && matches!(conversation::form(b, method, rest, phase), Some(Form::Pending));
     }
     if route == "/api/experimental/session/import" || route.ends_with("/fork") {
         if method != "POST" || route != path { return false; }
@@ -711,12 +724,32 @@ pub(super) fn allows_request(method: &str, path: &str, phase: Phase<'_>) -> bool
     clean(&t.directory) && sigma::verify_target(id, t.agent, &t.directory) && boundary::live()
 }
 
+pub(super) fn removed(id: &str) -> Option<&'static str> {
+    ROUTES.get()?.targets.read().ok()?.removed.get(id).copied()
+}
+
 pub(super) fn remove(id: &str) {
-    if valid_id(id) && let Some(b) = ROUTES.get()
-        && let Ok(mut index) = b.targets.write()
-    {
-        index.remove(id);
+    let Some(b) = ROUTES.get() else { return };
+    let agent = b.targets.write().ok().and_then(|mut rows| rows.remove(id));
+    // Only the first authenticated observation fans out. A tombstone can
+    // identify the audience of a deletion, never authorize a session read.
+    if let Some(agent) = agent {
+        boundary::deleted(agent, id);
     }
+}
+
+// A fresh process has no active row for a deleted saved selection. Reserve its
+// ID after the scoped service check so replayed pages and imports cannot reuse it.
+pub(super) fn retire_saved(agent: &'static str, id: &str) -> Option<()> {
+    let mut rows = ROUTES.get()?.targets.write().ok()?;
+    if rows.active.iter().any(|t| t.session == id) { return None; }
+    let owner = rows.removed.entry(id.into()).or_insert(agent);
+    (*owner == agent).then_some(())
+}
+
+pub(super) fn selection(agent: &str) -> &'static str {
+    tab(agent).and_then(|t| t.storage_keys.as_ref())
+        .map_or("opencode.7777.session.id", |keys| &keys.session_id)
 }
 
 pub(super) fn visible_job(job: &Value) -> bool {

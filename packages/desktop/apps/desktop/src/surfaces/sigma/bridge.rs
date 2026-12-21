@@ -1,15 +1,16 @@
 //! One private document per activation. The VM never receives a password or a service URL.
 //! A document has at most one partial upload and eight outstanding calls. Replies cross the
 //! same bounded frame boundary, including SSE events and inline media.
+use super::lifecycle::Departure;
 use super::{
     App, Arc, EMBEDS, PLUGIN, WINDOW, Window, assets, boundary, destination, operations, routes,
 };
 use crate::plugin_host::native::embeds::{self, EmbedAction};
 use serde::Deserialize;
 use serde_json::json;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const LIMIT: usize = 32 << 20;
 pub(super) struct Lease {
@@ -23,22 +24,51 @@ pub(super) struct Lease {
 
 impl Lease {
     pub fn live(&self) -> bool {
+        if !self.active.load(Ordering::Acquire) {
+            return false;
+        }
+        if !boundary::live() || !routes::draft_allowed(self.agent, &self.directory) {
+            self.active.store(false, Ordering::Release);
+            return false;
+        }
         self.active.load(Ordering::Acquire)
-            && boundary::live()
-            && routes::draft_allowed(self.agent, &self.directory)
     }
 }
 
+// The allocation callback runs on the owner thread before CreateAsync resolves.
+// A new document always gets a new lease URL, even on a retry of the same tab.
 enum Document {
-    Opening,
-    Ready { id: String, vm: u64, serial: u64 },
+    Opening(Instant),
+    Allocated { id: String, vm: u64, until: Instant },
+    Bootstrapping { id: String, vm: u64, until: Instant },
+    Ready { id: String, vm: u64 },
+    Failed(String),
+}
+
+struct Worker {
+    id: u64,
+    active: Arc<AtomicBool>,
+    save: bool,
+}
+
+// Survives tab changes. Only the owner thread reserves slots. A cancelled
+// blocking operation releases its slot on worker exit, including after disposal.
+pub(super) static WORKERS: opencode_kernel::Slot<Arc<AtomicUsize>> = opencode_kernel::Slot::new();
+
+struct Permit(Arc<AtomicUsize>);
+impl Drop for Permit {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Release);
+    }
 }
 
 pub(super) struct Mount {
     pub lease: Arc<Lease>,
     document: Document,
     upload: Option<(u64, String)>,
-    calls: Vec<(u64, Arc<AtomicBool>)>,
+    calls: Vec<Worker>,
+    serial: u64,
+    pub(super) departure: Departure,
 }
 
 impl Drop for Mount {
@@ -64,31 +94,116 @@ impl Mount {
                 url: format!("{}/index.html#{nonce:032x}", assets::origin()?),
                 active: AtomicBool::new(true),
             }),
-            document: Document::Opening,
+            document: Document::Opening(Instant::now() + Duration::from_secs(15)),
+            departure: Departure::None,
+            serial: 0,
             upload: None,
             calls: Vec::new(),
         })
     }
 
+    pub fn deadline(&self) -> Option<Instant> {
+        match self.document {
+            Document::Opening(until)
+            | Document::Allocated { until, .. }
+            | Document::Bootstrapping { until, .. } => Some(until),
+            _ => None,
+        }
+    }
+
+    pub fn ready(&self) -> bool {
+        matches!(self.document, Document::Ready { .. })
+    }
+
     pub fn embed(&self) -> Option<&str> {
         match &self.document {
-            Document::Opening => None,
-            Document::Ready { id, .. } => Some(id),
+            Document::Opening(_) => None,
+            Document::Allocated { id, .. }
+            | Document::Bootstrapping { id, .. }
+            | Document::Ready { id, .. }
+            | Document::Failed(id) => Some(id),
+        }
+    }
+
+    pub fn cancel_reads(&self) {
+        for call in &self.calls {
+            if !call.save {
+                call.active.store(false, Ordering::Release);
+            }
         }
     }
 
     pub fn attached(&self, s: &App) -> bool {
+        // A partial upload may be parked waiting for its next byte acknowledgement.
+        // Drop it on a changed binding even before the account monitor wakes us.
+        if !self.lease.active.load(Ordering::Acquire)
+            || self.upload.is_some() && !self.lease.live()
+            || self.deadline().is_some_and(|t| Instant::now() >= t)
+        {
+            return false;
+        }
         match &self.document {
-            Document::Opening => true,
-            Document::Ready { id, vm, .. } => valid(s, id, *vm, &self.lease),
+            Document::Opening(_) => true,
+            Document::Failed(_) => false,
+            Document::Allocated { id, vm, .. } => entry(s, id, *vm, &self.lease, true),
+            Document::Ready { id, vm } | Document::Bootstrapping { id, vm, .. } => {
+                entry(s, id, *vm, &self.lease, false)
+            }
         }
     }
 }
 
+pub(crate) fn allocated(s: &mut App, url: &str, id: &str, vm: Option<u64>) -> bool {
+    if !super::document(s, url) {
+        return false;
+    }
+    let Window::Active(m) = s.kernel.slots.get_mut(&WINDOW) else {
+        return false;
+    };
+    let (Document::Opening(until), Some(vm)) = (&m.document, vm) else {
+        return false;
+    };
+    if Instant::now() >= *until {
+        return false;
+    }
+    m.document = Document::Allocated {
+        id: id.into(),
+        vm,
+        until: *until,
+    };
+    true
+}
+
+pub(super) fn deleted(s: &mut App, tx: &mut rune::Tx, agent: &str, session: &str) -> bool {
+    let Window::Active(m) = s.kernel.slots.untracked(&WINDOW) else {
+        return false;
+    };
+    let Document::Ready { id, vm } = &m.document else {
+        return false;
+    };
+    if m.lease.agent != agent || !valid(s, id, *vm, &m.lease) || !m.lease.live() {
+        return false;
+    }
+    post(
+        s,
+        tx,
+        id.clone(),
+        json!({"kind":"deleted","session":session}),
+    );
+    true
+}
+
 fn valid(s: &App, id: &str, vm: u64, lease: &Lease) -> bool {
-    destination(s) == Some(lease.agent)
-        && s.window.id == lease.window
-        && super::direct(s) == lease.session.as_deref()
+    let Window::Active(m) = s.kernel.slots.untracked(&WINDOW) else {
+        return false;
+    };
+    (m.departure.pending()
+        || (destination(s) == Some(lease.agent) && super::direct(s) == lease.session.as_deref()))
+        && entry(s, id, vm, lease, false)
+}
+
+fn entry(s: &App, id: &str, vm: u64, lease: &Lease, loading: bool) -> bool {
+    s.window.id == lease.window
         && rune::Tracked::untracked(&s.plugins).is_builtin_plugin(PLUGIN)
         && s.kernel
             .slots
@@ -96,7 +211,8 @@ fn valid(s: &App, id: &str, vm: u64, lease: &Lease) -> bool {
             .get_owned(PLUGIN, id)
             .is_some_and(|entry| {
                 entry.vm_id == Some(vm)
-                    && entry.phase.status() == "ready"
+                    && (entry.phase.status() == "ready"
+                        || loading && entry.phase.status() == "loading")
                     && entry.phase.url() == lease.url
             })
 }
@@ -104,6 +220,12 @@ fn valid(s: &App, id: &str, vm: u64, lease: &Lease) -> bool {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "camelCase")]
 enum Frame {
+    Started,
+    Failed,
+    Flushed {
+        attempt: u64,
+        saved: bool,
+    },
     Part {
         id: u64,
         offset: usize,
@@ -127,22 +249,37 @@ pub(crate) fn receive(s: &mut App, vm: Option<u64>, embed: String, frame: String
         return;
     };
     let deliver = s.deliverer();
+    let budget = s.kernel.slots.untracked(&WORKERS).clone();
     let Window::Active(m) = s.kernel.slots.get_mut(&WINDOW) else {
         return;
     };
-    if let Document::Ready { id, vm: owner, .. } = &m.document
-        && (id != &embed || *owner != vm)
-    {
+    if m.embed() != Some(&embed) {
         return;
     }
-    if let Frame::Cancel { id } = frame {
-        if let Some((_, active)) = m.calls.iter().find(|(call, _)| *call == id) {
-            active.store(false, Ordering::Release);
+    match frame {
+        Frame::Started if matches!(m.document, Document::Bootstrapping { .. }) => {
+            m.document = Document::Ready { id: embed, vm };
+            return;
         }
-        if m.upload.as_ref().is_some_and(|(call, _)| *call == id) {
-            m.upload = None;
+        Frame::Failed => {
+            m.document = Document::Failed(embed);
+            m.lease.active.store(false, Ordering::Release);
+            return;
         }
-        return;
+        Frame::Flushed { attempt, saved } => {
+            m.departure.reply(attempt, saved);
+            return;
+        }
+        Frame::Cancel { id } => {
+            if let Some(call) = m.calls.iter().find(|call| call.id == id) {
+                call.active.store(false, Ordering::Release);
+            }
+            if m.upload.as_ref().is_some_and(|(call, _)| *call == id) {
+                m.upload = None;
+            }
+            return;
+        }
+        _ => (),
     }
     let Frame::Part {
         id,
@@ -153,11 +290,7 @@ pub(crate) fn receive(s: &mut App, vm: Option<u64>, embed: String, frame: String
     else {
         return;
     };
-    let serial = match &m.document {
-        Document::Opening => 0,
-        Document::Ready { serial, .. } => *serial,
-    };
-    if id <= serial || id > (1 << 53) || m.calls.len() >= 8 {
+    if id <= m.serial || id > (1 << 53) {
         return;
     }
     if offset == 0 {
@@ -190,18 +323,45 @@ pub(crate) fn receive(s: &mut App, vm: Option<u64>, embed: String, frame: String
     let Ok(request) = serde_json::from_str::<operations::Call>(&data) else {
         return;
     };
-    if matches!(m.document, Document::Opening) != request.bootstrap() {
+    if request.bootstrap() {
+        let Document::Allocated { until, .. } = m.document else {
+            return;
+        };
+        m.document = Document::Bootstrapping {
+            id: embed.clone(),
+            vm,
+            until,
+        };
+    } else if !m.ready() {
         return;
     }
-    m.document = Document::Ready {
-        id: embed.clone(),
-        vm,
-        serial: id,
-    };
+    m.serial = id;
     let lease = m.lease.clone();
+    if budget.load(Ordering::Acquire) >= request.capacity()
+        || m.departure.pending() && !request.save()
+    {
+        deliver(Box::new(move |s, tx| {
+            if lease.live() && valid(s, &embed, vm, &lease) {
+                post(
+                    s,
+                    tx,
+                    embed,
+                    json!({"id":id,"status":429,"text":"{}","last":true,"event":false}),
+                );
+            }
+        }));
+        return;
+    }
+    budget.fetch_add(1, Ordering::AcqRel);
+    let permit = Permit(budget);
     let active = Arc::new(AtomicBool::new(true));
-    m.calls.push((id, active.clone()));
+    m.calls.push(Worker {
+        id,
+        active: active.clone(),
+        save: request.save(),
+    });
     std::thread::spawn(move || {
+        let _permit = permit;
         let current = || active.load(Ordering::Acquire) && lease.live();
         let mut send = |status: u16,
                         body: &[u8],
@@ -253,13 +413,13 @@ pub(crate) fn receive(s: &mut App, vm: Option<u64>, embed: String, frame: String
             if let Window::Active(m) = s.kernel.slots.get_mut(&WINDOW)
                 && Arc::ptr_eq(&m.lease, &lease)
             {
-                m.calls.retain(|(seq, _)| *seq != id);
+                m.calls.retain(|call| call.id != id);
             }
         }));
     });
 }
 
-fn post(s: &mut App, tx: &mut rune::Tx, id: String, frame: serde_json::Value) {
+pub(super) fn post(s: &mut App, tx: &mut rune::Tx, id: String, frame: serde_json::Value) {
     embeds::apply_action(
         s,
         &PLUGIN.into(),

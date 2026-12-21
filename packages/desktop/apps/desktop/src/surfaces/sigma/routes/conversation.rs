@@ -65,7 +65,7 @@ pub(super) fn transfer(b: &Binding, source: Option<&str>, phase: Phase<'_>) -> O
         Phase::PrepareImport(body) => {
             if source.is_some() { return None; }
             let id = body["info"]["id"].as_str()?;
-            if b.targets.read().ok()?.removed.contains(id) {
+            if b.targets.read().ok()?.removed.contains_key(id) {
                 imported(b, body)?;
                 let fresh = Value::String(opencode_kit::client::session_id());
                 rekey(body, &fresh);
@@ -204,7 +204,8 @@ pub(super) fn list(b: &Binding, path: &str, phase: Phase<'_>) -> Option<()> {
     Some(())
 }
 
-pub(super) fn form(b: &Binding, method: &str, rest: &str, phase: Phase<'_>) -> Option<()> {
+pub(super) fn form(b: &Binding, method: &str, rest: &str, phase: Phase<'_>) -> Option<super::Form> {
+    use super::Form;
     let id = match method {
         "POST" => rest.strip_suffix("/reply")?,
         "DELETE" => rest,
@@ -214,11 +215,11 @@ pub(super) fn form(b: &Binding, method: &str, rest: &str, phase: Phase<'_>) -> O
         return None;
     }
     let (body, encoded) = match phase {
-        Phase::Request => return Some(()),
+        Phase::Request => return Some(Form::Pending),
         Phase::Dispatch(body, Some(dir)) => (body, dir),
         Phase::Response { status, bytes, .. } => {
             return (!(200..300).contains(&status) || status == 204 && bytes.is_empty())
-                .then_some(());
+                .then_some(Form::Pending);
         }
         _ => return None,
     };
@@ -235,15 +236,24 @@ pub(super) fn form(b: &Binding, method: &str, rest: &str, phase: Phase<'_>) -> O
     } else if body.is_some() {
         return None;
     }
-    let detail = sigma::history(&format!("/api/session/global/form/{id}?{query}"))?;
-    let item = &detail["data"];
-    (item["id"] == id
-        && item["sessionID"] == "global"
-        && same_location(item, &dir)
+    let (status, detail) = sigma::lookup(&format!("/api/session/global/form/{id}?{query}"))?;
+    if status == 404 && detail["_tag"] == "FormNotFoundError" && detail["id"] == id
         && same_location(&detail, &dir)
-        && item["metadata"]["kind"] == "mcp-elicitation"
-        && item["state"]["status"] == "pending")
-        .then_some(())
+    {
+        return Some(Form::Missing);
+    }
+    let item = &detail["data"];
+    if status != 200 || item["id"] != id || item["sessionID"] != "global"
+        || !same_location(item, &dir) || !same_location(&detail, &dir)
+        || item["metadata"]["kind"] != "mcp-elicitation"
+    {
+        return None;
+    }
+    match item["state"]["status"].as_str()? {
+        "pending" => Some(Form::Pending),
+        "answered" | "cancelled" => Some(Form::Settled),
+        _ => None,
+    }
 }
 
 pub(super) fn fork_source(route: &str) -> Option<&str> {
