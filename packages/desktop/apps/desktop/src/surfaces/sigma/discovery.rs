@@ -401,8 +401,9 @@ fn verify(s: &App, id: String, pending: Weak<Slot>) {
             }
             routes::discover(&id)
         });
-        if let Some(slot) = pending.upgrade() {
-            let _ = slot.set(result);
+        if let Some(slot) = pending.upgrade()
+            && slot.set(result).is_ok()
+        {
             drop(slot);
             drop(pending);
             if let Some(wake) = wake {
