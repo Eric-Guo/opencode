@@ -5,108 +5,65 @@ use rune::{El, col, row, text};
 
 #[derive(Clone, Copy)]
 pub enum Intent {
-    Bi,
+    Destination(&'static str),
     End,
+    Exit,
+    Proxy,
     Keep,
-    Relaunch,
     Handoff,
-    Agent,
-    Desk,
-}
-
-#[derive(Clone, Copy)]
-pub enum Retention {
-    Retain,
-    Release,
-}
-
-pub fn retention(preview_retain: bool) -> Retention {
-    if preview_retain {
-        Retention::Retain
-    } else {
-        Retention::Release
-    }
 }
 
 pub const LOCKED: &str = "Locked · Sign in with a verified account";
+pub const MISSING: &str = "SigmaAgents needs a compatible browser engine and the bundled WebUI. Open Electron to continue.";
 
-pub fn rail(p: &Pal, keep: bool, bind: impl Fn(Intent, El) -> El) -> El {
-    let entry = |key: &str, label: &str| {
-        row()
-            .key(key)
-            .role("button")
-            .label(label)
-            .w_full()
-            .h(28.0)
-            .px(8.0)
-            .radius(6.0)
-            .hover(p.hover)
-            .center_y()
-            .child(text(label).color(p.text))
+pub fn rail<'a>(
+    p: &Pal,
+    keep: bool,
+    proxy: Option<&str>,
+    tabs: impl Iterator<Item = (&'static str, &'a str)>,
+    bind: impl Fn(Intent, El) -> El,
+) -> El {
+    let entry = |intent, key: &str, label: &str| {
+        bind(
+            intent,
+            row()
+                .key(key)
+                .role("button")
+                .label(label)
+                .w_full()
+                .h(28.0)
+                .px(8.0)
+                .radius(6.0)
+                .hover(p.hover)
+                .center_y()
+                .child(text(label).color(p.text)),
+        )
     };
-    col()
-        .key("sigma-rail")
-        .w_full()
-        .child(bind(Intent::Agent, entry("sigma-agent", "7777")))
-        .child(bind(Intent::Bi, entry("sigma-bi", "Cybros BI")))
-        .child(bind(Intent::Desk, entry("sigma-desk", TITLE)))
-        .child(bind(
-            Intent::Keep,
-            entry(
-                "sigma-keep",
-                if keep {
-                    "Keep running · On"
-                } else {
-                    "Keep running · Off"
-                },
-            ),
-        ))
-        .child(bind(
-            Intent::Relaunch,
-            entry("sigma-relaunch", "Relaunch via owner"),
-        ))
-        .child(bind(
-            Intent::Handoff,
-            entry("sigma-handoff", "Prepare service handoff"),
-        ))
-        .child(bind(Intent::End, entry("sigma-end", "End account session")))
-}
-
-pub fn desk(p: &Pal, count: u64, visits: u32, bind: impl FnOnce(El) -> El) -> El {
-    let button = row()
-        .key("sigma-note")
-        .role("button")
-        .label("Add local note")
-        .h(36.0)
-        .px(12.0)
-        .center_y()
-        .radius(6.0)
-        .fill(p.pressed)
-        .hover(p.hover)
-        .child(text("Add local note").color(p.text));
-    col()
-        .key("sigma-notes")
-        .w_full()
-        .grow(1.0)
-        .px(24.0)
-        .py(24.0)
-        .gap(12.0)
-        .child(text(TITLE).color(p.text))
-        .child(text(format!("Local notes · {count}   |   Visit {visits}")).color(p.faint))
-        .child(bind(button))
-        .child(text("Managed sites unavailable").color(p.faint))
-}
-
-pub const TITLE: &str = "Workspace notes";
-
-pub fn unavailable(p: &Pal) -> El {
-    row()
-        .key("sigma-note")
-        .role("button")
-        .label("Back to Home")
-        .h(36.0)
-        .px(12.0)
-        .center_y()
-        .hover(p.hover)
-        .child(text("Workspace notes unavailable · Back to Home").color(p.text))
+    let mut rail = col().key("sigma-rail").w_full();
+    for (id, label) in tabs {
+        rail = rail.child(entry(Intent::Destination(id), id, label));
+    }
+    if let Some(label) = proxy {
+        rail = rail.child(entry(Intent::Proxy, "sigma-proxy", label));
+    }
+    rail.child(entry(
+        Intent::Keep,
+        "sigma-keep",
+        if keep {
+            "Keep running · On"
+        } else {
+            "Keep running · Off"
+        },
+    ))
+    .child(entry(
+        Intent::Handoff,
+        "sigma-handoff",
+        "Prepare service handoff",
+    ))
+    .child(entry(
+        Intent::Exit,
+        "sigma-exit",
+        "Exit without signing out",
+    ))
+    .child(entry(Intent::End, "sigma-end", "End account session"))
 }

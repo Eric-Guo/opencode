@@ -1,0 +1,9 @@
+#:schema ../plugin.schema.json
+id = "sigma"
+name = "SigmaAgents"
+version = "1.0.0"
+contract = "1.15"
+description = "Managed local agent workspaces"
+entry = "init.js"
+capabilities = ["embeds"]
+os = ["macos"]

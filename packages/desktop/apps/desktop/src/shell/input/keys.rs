@@ -35,7 +35,7 @@ fn on_key_inner(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if overlays_and_shortcuts(s, ev, tx, true) || global(s, ev, tx) {
         return true;
     }
-    #[cfg(feature = "sigma-step1")]
+    #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
     if crate::surfaces::sigma::desk_open(s) { return true; }
     // ⌘Z and ⇧⌘Z that no text field took bring archives back and send them again.
     if crate::undo::key(s, ev, tx) {

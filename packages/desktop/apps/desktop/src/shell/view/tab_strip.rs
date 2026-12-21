@@ -629,9 +629,9 @@ pub(super) fn draft_project<'a>(s: &'a App, t: &crate::tabs::Tab) -> Option<&'a 
 
 fn tab_face<'a>(s: &'a App, t: &'a crate::tabs::Tab) -> TabFace<'a> {
     if t.is_draft() {
-        #[cfg(feature = "sigma-step1")]
-        if t.id == crate::surfaces::sigma::NOTES {
-            return TabFace { title: Cow::Borrowed(opencode_desktop_tab_rs::TITLE), session_title: None, dir: "", project: None };
+        #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
+        if let Some(label) = crate::surfaces::sigma::label(&t.id) {
+            return TabFace { title: Cow::Borrowed(label), session_title: None, dir: "", project: None };
         }
         return TabFace { title: tab_title_cow(""), session_title: None, dir: &t.directory, project: draft_project(s, t) };
     }

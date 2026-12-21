@@ -413,3 +413,15 @@ pub(in crate::plugin_host) fn window_overlay_slots_impl(app: &App, p: &Pal, dims
     let pairs = render_ordered_pairs(app, p, found, |id| format!("slot:window.overlay:{id}"), ph, props, layer);
     pairs.into_iter().map(|(_, built)| built).collect()
 }
+
+/// Only the bundled window half receives a managed document. An override with the same ID
+/// cannot claim the main content area or obtain the URL.
+#[cfg(all(feature = "sigma-step1", target_os = "macos"))]
+pub(crate) fn sigma_main(app: &App, p: &Pal, url: &str) -> Option<El> {
+    let plugins = rune::Tracked::untracked(&app.plugins);
+    let (index, _) = plugins.listed().find(|(_, plugin)| plugin.half.is_builtin("sigma"))?;
+    let mut found = find_slots(app, SlotName::HomeMain.as_str());
+    found.retain(|(i, ..)| *i == index);
+    render_ordered(app, p, found, |id| format!("slot:home.main:{id}:sigma"), hash_of(&url),
+        || map([("sigmaDocument", Data::String(url.to_owned()))])).pop()
+}

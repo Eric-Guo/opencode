@@ -34,6 +34,16 @@ pub(super) struct Tab {
     skip_display: bool,
     #[serde(default)]
     release_when_lost_focus: bool,
+    welcome_text: Option<String>,
+    suggested_questions: Option<Vec<String>>,
+    storage_keys: Option<StorageKeys>,
+}
+#[derive(serde::Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StorageKeys {
+    session_id: String,
+    session_directory: String,
+    prompt_draft: String,
 }
 
 #[derive(Clone, PartialEq)]
@@ -46,11 +56,6 @@ struct Target {
 pub(super) struct Verified {
     target: Target,
     owner: Option<Target>,
-}
-impl Verified {
-    pub(super) fn deleted(&self) -> bool {
-        ROUTES.get().is_none_or(|b| b.targets.read().map_or(true, |index| index.deleted(&self.target)))
-    }
 }
 // Never reuse an ID within this process. A successful delete must
 // outlive every outstanding read, including proofs waiting in other windows.
@@ -294,26 +299,11 @@ pub(super) fn initialize(g: &Grant, tabs: Vec<Tab>) -> Result<(), &'static str> 
     ROUTES.set(b).map_err(|_| SCOPE)
 }
 
-pub(super) fn startup() -> Option<String> {
-    static TAKEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if TAKEN.swap(true, std::sync::atomic::Ordering::AcqRel) {
-        return None;
-    }
-    std::env::args().find_map(|v| {
-        v.strip_prefix("opencode-local://session?id=")
-            .map(String::from)
-    }).or_else(|| crate::arg("--session"))
-}
-
 fn safe_link(url: &str, permitted: impl FnOnce(&str) -> bool) -> bool {
     url == "opencode-local://new-window"
         || url
             .strip_prefix("opencode-local://session?id=")
             .is_some_and(permitted)
-}
-
-pub(super) fn allowed_link(url: &str) -> bool {
-    safe_link(url, |id| id.len() <= 256 && valid_id(id))
 }
 
 pub(super) fn resolve(id: &str) -> bool {
@@ -344,11 +334,18 @@ pub(super) fn menu() -> Vec<&'static str> {
         .map(|t| t.id.as_str())
         .collect()
 }
-pub(super) fn release(id: &str) -> bool {
-    ROUTES
-        .get()
-        .and_then(|b| b.tabs.iter().find(|t| t.id == id))
-        .is_none_or(|t| t.release_when_lost_focus)
+fn tab(id: &str) -> Option<&'static Tab> {
+    ROUTES.get()?.tabs.iter().find(|t| t.id == id)
+}
+pub(super) fn label(id: &str) -> Option<&'static str> {
+    Some(&tab(id)?.label)
+}
+pub(super) fn settings(id: &str) -> Option<Value> {
+    let t = tab(id)?;
+    Some(serde_json::json!({
+        "localAgent": id, "welcomeText": t.welcome_text, "suggestedQuestions": t.suggested_questions,
+        "storageKeys": t.storage_keys, "releaseWhenLostFocus": t.release_when_lost_focus
+    }))
 }
 
 use opencode_kit::client::access::Phase;
@@ -396,6 +393,7 @@ impl Binding {
     fn install(&self, verified: Verified) -> Option<Target> {
         let mut index = self.targets.write().ok()?;
         if index.deleted(&verified.target) { return None; }
+        if index.active.len() >= 8192 { return None; }
         let rows = &mut index.active;
         let target = verified.target;
         if let Some(owner) = verified.owner {
@@ -521,22 +519,6 @@ pub(super) fn draft(name: &str) -> Option<String> {
     b.scope(name, &dir)?;
     Some(dir.to_str()?.to_owned())
 }
-pub(super) fn first(name: &str, prefer: &str) -> Option<String> {
-    let b = ROUTES.get()?;
-    if let Some(t) = b.get(prefer)
-        && t.agent == name
-    {
-        return Some(t.session);
-    }
-    b.targets.read().ok()?.active.iter().find(|t| t.agent == name).map(|t| t.session.clone())
-}
-pub(super) fn target(id: &str) -> Option<(&'static str, String)> {
-    let t = ROUTES.get()?.get(id)?;
-    Some((t.agent, t.directory.to_str()?.into()))
-}
-pub(super) fn parent(id: &str) -> Option<String> {
-    ROUTES.get()?.get(id)?.parent
-}
 pub(super) fn family(id: &str) -> Option<&'static str> {
     let b = ROUTES.get()?;
     let t = b.get(id)?;
@@ -546,13 +528,6 @@ pub(super) fn family(id: &str) -> Option<&'static str> {
     }
 }
 
-pub(crate) fn job_event(row: &Value) -> bool {
-    ROUTES.get().is_some_and(|b| jobs::visible(b, row))
-}
-
-pub(super) fn choice(id: &str, proposed: Option<&str>) -> bool {
-    target(id).is_some_and(|(name, _)| proposed.is_none_or(|agent| agent == name))
-}
 fn consistent(value: &Value, t: &Target) -> bool {
     match value {
         Value::Object(map) => map.iter().all(|(k, v)| match k.as_str() {
@@ -586,6 +561,7 @@ fn observe(
         }
         let mut index = b.targets.write().ok()?;
         if index.deleted(&t) { return None; }
+        if index.active.len() >= 8192 { return None; }
         let rows = &mut index.active;
         if let Some(old) = rows.iter().find(|v| v.session == t.session) {
             return (*old == t).then_some(());
@@ -735,19 +711,6 @@ pub(super) fn allows_request(method: &str, path: &str, phase: Phase<'_>) -> bool
     clean(&t.directory) && sigma::verify_target(id, t.agent, &t.directory) && boundary::live()
 }
 
-// Only a live member of the originating server peer can adopt this read.
-pub(super) fn discover(id: &str) -> Result<Option<(Verified, Value)>, ()> {
-    let b = ROUTES.get().ok_or(())?;
-    let grant = super::account::current().ok_or(())?;
-    let row = b.metadata(id, grant)?;
-    Ok(b.check(&row, grant)?.map(|v| (v, row)))
-}
-
-pub(super) fn accept(proof: Verified) -> bool {
-    boundary::live() && super::account::current().is_some_and(Grant::current)
-        && ROUTES.get().is_some_and(|b| b.install(proof).is_some())
-}
-
 pub(super) fn remove(id: &str) {
     if valid_id(id) && let Some(b) = ROUTES.get()
         && let Ok(mut index) = b.targets.write()
@@ -756,6 +719,12 @@ pub(super) fn remove(id: &str) {
     }
 }
 
-pub(super) fn global_event(ty: &str, data: &Value) -> bool {
-    ROUTES.get().is_some_and(|b| conversation::global_event(b, ty, data))
+pub(super) fn visible_job(job: &Value) -> bool {
+    ROUTES.get().is_some_and(|b| jobs::visible(b, job))
+}
+
+pub(super) fn global_event(ty: &str, data: &Value, location: &Value) -> bool {
+    let mut scoped = data.clone();
+    scoped["eventLocation"] = location.clone();
+    ROUTES.get().is_some_and(|b| conversation::global_event(b, ty, &scoped))
 }
