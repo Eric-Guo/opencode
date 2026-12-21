@@ -150,6 +150,11 @@ impl EmbedsHost for App {
         crate::surfaces::sigma::document(self, url)
     }
 
+    #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
+    fn sigma_allocated(&mut self, url: &str, id: &str, vm: Option<u64>) -> bool {
+        crate::surfaces::sigma::allocated(self, url, id, vm)
+    }
+
     fn has_vm_live(&self, plugin_id: &str, vm_id: Option<u64>) -> bool {
         self.plugins.list.iter().any(|pl| {
             &*pl.half.id == plugin_id

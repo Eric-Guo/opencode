@@ -560,6 +560,8 @@ impl App {
 
     /// ⇧⌘W and Close Window.
     pub(crate) fn close_window(&mut self, tx: &mut Tx) {
+        #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
+        if crate::surfaces::sigma::defer_close(self, tx) { return; }
         ensure_env();
         close::close_window_for(self, tx);
     }

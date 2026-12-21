@@ -160,10 +160,15 @@ fn get(info: &probe::Info, path: &str) -> Check<Value> {
     get_with_timeout(info, path, Duration::from_secs(2))
 }
 fn get_with_timeout(info: &probe::Info, path: &str, timeout: Duration) -> Check<Value> {
+    let (status, value) = read_json(info, path, timeout)?;
+    (200..300).contains(&status).then_some(value).ok_or(TIME)
+}
+fn read_json(info: &probe::Info, path: &str, timeout: Duration) -> Check<(u16, Value)> {
     let http = net_trust::build_agent(
         net_trust::agent_config_for(&info.url)
             .proxy(None)
             .timeout_global(Some(timeout))
+            .http_status_as_error(false)
             .max_redirects(0)
             .build(),
     );
@@ -176,7 +181,7 @@ fn get_with_timeout(info: &probe::Info, path: &str, timeout: Duration) -> Check<
         .call()
         .map_err(|_| TIME)?;
     let bytes = net_trust::read_body_bytes_limited(result.body_mut(), 8 << 20).map_err(|_| TIME)?;
-    serde_json::from_slice(&bytes).map_err(|_| TIME)
+    Ok((result.status().as_u16(), serde_json::from_slice(&bytes).map_err(|_| TIME)?))
 }
 fn authenticated(info: &probe::Info) -> Check<()> {
     let mut agent = probe::ProbeAgent::new(Duration::from_secs(1));
@@ -618,12 +623,16 @@ pub(crate) fn quit(exit: Exit) -> Outcome {
 
 /// Authenticated metadata only. This must not re-enter the client's routing policy.
 pub(crate) fn history(path: &str) -> Option<Value> {
+    let (status, value) = lookup(path)?;
+    (status == 200).then_some(value)
+}
+pub(crate) fn lookup(path: &str) -> Option<(u16, Value)> {
     let b = ACTIVE.get()?;
     let (info, hash) = read(&b.file).ok()?;
     if hash != b.stamp.registration || info.url != b.origin || !same(&b.file, &b.stamp) || !crate::surfaces::sigma::boundary::permitted() {
         return None;
     }
-    let reply = get(&info, path).ok()?;
+    let reply = read_json(&info, path, Duration::from_secs(2)).ok()?;
     (crate::surfaces::sigma::boundary::permitted() && same(&b.file, &b.stamp)).then_some(reply)
 }
 

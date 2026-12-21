@@ -560,8 +560,11 @@ fn shell(s: &App, p: &Pal, cx: &mut Cx<App>, zoom: f32) -> El {
     if s.settings_open() || !matches!(*s.route, Route::Session { .. }) {
         clear_rendered_dock(s);
     }
+    let settings = s.settings_open();
+    #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
+    let settings = settings && !crate::surfaces::sigma::departing(s);
     let panel_body = draft_handoff(s, panel_body)
-        .child(if s.settings_open() { settings_region(s, p, settings_sz) } else { match &*s.route {
+        .child(if settings { settings_region(s, p, settings_sz) } else { match &*s.route {
             #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
             _ if crate::surfaces::sigma::desk_open(s) => crate::surfaces::sigma::desk(s, p),
             Route::Home if home_needs_panel => home_region(

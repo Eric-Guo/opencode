@@ -83,6 +83,8 @@ pub(super) fn create_in_host(
         return Err(format!("Plugin reached the maximum of {MAX_EMBEDS_PER_PLUGIN} active embeds."));
     }
     if host.browser_unsupported() {
+        #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
+        if plugin_id.as_ref() == "sigma" { return Err(UNAVAILABLE_MSG.to_owned()); }
         return Ok(insert_unavailable(host, plugin_id, vm_id, &target, title, background_color, initial_css));
     }
     let embed_id = host.embeds_mut().alloc_id();
@@ -90,6 +92,12 @@ pub(super) fn create_in_host(
         EmbedTarget::Url(u) => u.as_str(),
         EmbedTarget::Html { .. } => "about:blank",
     };
+    // Claim this exact generation before creating a tab. A deferred request can
+    // arrive after navigation even when its plugin VM is still running.
+    #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
+    if plugin_id.as_ref() == "sigma" && !host.sigma_allocated(initial_url, &embed_id, vm_id) {
+        return Err("Sigma document expired".to_owned());
+    }
     let plugin_name = host.plugin_display_name(&plugin_id);
     let tab_id = host.open_embed_tab(initial_url, &title, &plugin_name, width, height);
     let doc = EmbedDocMeta::new(target.display_url().to_owned(), title);
