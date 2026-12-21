@@ -166,6 +166,21 @@ mod tests {
     use super::*;
     use std::time::{Duration, Instant};
 
+    #[test]
+    fn points_an_illegal_instruction_at_the_cpu_requirements() {
+        use crate::contender::Attempt;
+        use rustix::process::Signal;
+        use std::os::unix::process::ExitStatusExt;
+
+        // A shell can inherit an ignored SIGILL and exit successfully instead of crashing.
+        let status = ExitStatus::from_raw(Signal::ILL.as_raw());
+        let contender = Contender { pid: 1, state: Arc::default() };
+        contender.state.lock().unwrap().status = Some(status);
+        let error = contender.failure().unwrap();
+        assert!(error.starts_with("Server process terminated by SIGILL. "), "{error}");
+        assert!(error.contains("#illegal-instruction-at-startup"), "{error}");
+    }
+
     fn sh(script: &str, env: &[(String, Option<String>)]) -> Contender {
         Contender::spawn(&["sh".into(), "-c".into(), script.into()], env).unwrap()
     }
