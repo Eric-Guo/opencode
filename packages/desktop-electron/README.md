@@ -12,9 +12,9 @@ Run the usual build from the repository root on a Mac with the [native CLI toolc
 bun install && bun turbo build && cd packages/desktop-electron && bun run build && bun run pack
 ```
 
-For a local `dev` package targeting the host architecture, `pack` builds `opencode-native` with the bundled Node server's version. Electron and GUI plugins invoke the Rust CLI for service commands. Rust handles configuration and delegates `serve --service` to the staged Node executable. Seeing Node as the long-running server is expected. The app uses `service-eric_dev.json` and `opencode-eric_dev.db`. The system CLI installation still uses the self-contained Node binary.
+On Apple Silicon, `pack` bundles `opencode-native` for local `dev` packages and for packages built from `eric_dev` on any channel. For a detached checkout, pass `OPENCODE_BUILD_BRANCH=eric_dev` to both `build` and `pack`. Electron and GUI plugins invoke the Rust CLI for service commands. Rust handles configuration and delegates `serve --service` to the staged Node executable. Seeing Node as the long-running server is expected. The `dev` package uses `service-eric_dev.json`; `prod` and `beta` share `service.json`. The system CLI installation still uses the self-contained Node binary.
 
-Quit any other running SigmaAgents instance before opening the new app. From `packages/desktop-electron` on Apple Silicon, run the following commands to check the same service after the window opens. On Intel, replace `mac-arm64` with `mac`.
+Quit any other running SigmaAgents instance before opening the new app. From `packages/desktop-electron`, run the following commands to check the same service after the window opens.
 
 ```bash
 app="$PWD/dist/mac-arm64/SigmaAgents.app"
@@ -23,7 +23,22 @@ resources="$app/Contents/Resources"
 OPENCODE_CHANNEL=dev OPENCODE_TS_BIN="$resources/opencode-cli" "$resources/opencode-native" service status
 ```
 
-Use `session list` in place of `service status` to compare the terminal and desktop histories. For a Node-only comparison, run `OPENCODE_DESKTOP_CLI=node bun run pack` against the same build. Cross-packages, supplied CLI distributions (`OPENCODE_CLI_DIST`), release channels and `bun dev` retain their existing launch paths.
+Use `session list` in place of `service status` to compare the terminal and desktop histories, or omit the subcommand to open the Rust TUI. Use `OPENCODE_CHANNEL=latest` for a production package or `OPENCODE_CHANNEL=beta` for a beta package. For a Node-only comparison, run `OPENCODE_DESKTOP_CLI=node bun run pack` against the same build. Cross-packages, supplied CLI distributions (`OPENCODE_CLI_DIST`), and `bun dev` retain their existing launch paths.
+
+## Testing the native CLI on Windows x64
+
+On `eric_dev`, run the usual `bun run build` and `bun run pack` from `packages/desktop-electron` on a Windows x64 host with the Rust and MSVC toolchains installed. The unpacked app and the installer made from it include `opencode-native.exe` alongside the Node server. Other architectures are unchanged.
+
+From `packages/desktop-electron` in PowerShell, run:
+
+```powershell
+$resources = (Resolve-Path ../../dist/desktop/app/resources).Path
+$env:OPENCODE_CHANNEL = 'dev' # Use 'latest' for a production package or 'beta' for beta.
+$env:OPENCODE_TS_BIN = "$resources\opencode-cli.exe"
+& "$resources\opencode-native.exe" service status
+```
+
+Omit `service status` to open the Rust TUI. If cross-packaging with `OPENCODE_TARGET=windows-x64`, set `OPENCODE_DESKTOP_NATIVE_CLI` to the absolute path of a prebuilt `opencode-native.exe` and install Wine so `pack` can check both versions. Stamp the prebuilt Rust CLI and both desktop build commands with the same `OPENCODE_VERSION`. Cross-packaging without a prebuilt stays on Node. Use `OPENCODE_DESKTOP_CLI=node` to skip the Rust executable on a Windows host too.
 
 ## Development
 

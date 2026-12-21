@@ -2,9 +2,11 @@
 import { $ } from "bun"
 import { cp, mkdir, readdir, rm, stat, unlink } from "node:fs/promises"
 import path from "node:path"
+import { NativeArch } from "../../../script/native-arch"
 import { getConfig } from "../electron-builder.config"
 import { parseCliVersion } from "../src/main/service/cli-version"
-import { getCurrentCli, resolveChannel } from "./utils"
+import { resolveBuildBranch } from "../../script/src/branch"
+import { buildCliToResources, getCurrentCli, resolveChannel } from "./utils"
 
 // Packages the built app (out/) for OPENCODE_TARGET into dist/desktop at the repository root, unsigned:
 // macOS: the .app as a tarball. Windows: the unpacked app in app/, or with OPENCODE_DESKTOP_APP, the NSIS
@@ -61,28 +63,7 @@ if (!app && os === "mac") {
   if (bundles.length !== 1) throw new Error(`Expected one .app bundle in ${parent}, found ${bundles.join(", ")}`)
   const resources = path.join(parent, bundles[0], "Contents", "Resources")
   await writeUpdateConfig(resources)
-
-  if (
-    resolveChannel() === "dev" &&
-    process.platform === "darwin" &&
-    process.arch === cli.cpu &&
-    !process.env.OPENCODE_CLI_DIST &&
-    process.env.OPENCODE_DESKTOP_CLI !== "node"
-  ) {
-    // The server's preview version is stamped at build time and can differ from the app version.
-    const version = parseCliVersion((await $`${path.join(resources, "opencode-cli")} --version`.text()).trim())
-    const root = path.resolve(dir, "../cli-rs")
-    const native = path.join(resources, "opencode-native")
-    await $`bun run cargo build --locked --release --bin opencode-native`
-      .cwd(root)
-      .env({ ...process.env, OPENCODE_VERSION: version })
-    await cp(path.resolve(root, process.env.CARGO_TARGET_DIR ?? "target", "release/opencode-native"), native)
-    await $`codesign --force --sign - ${native}`
-
-    if (parseCliVersion((await $`${native} --version`.text()).trim()) !== version)
-      throw new Error("Native CLI and bundled server versions differ")
-    console.log(`Packaged native CLI and Node server ${version}`)
-  }
+  await packCli(resources)
 
   await $`tar -cf ${path.join(out, `opencode-desktop-mac-${cli.cpu}.app.tar`)} -C ${parent} ${bundles[0]}`
 }
@@ -90,8 +71,61 @@ if (!app && os === "mac") {
 if (!app && os === "win") {
   await $`bunx electron-builder ${flags} --dir`
   const unpacked = path.join("dist", cli.cpu === "arm64" ? "win-arm64-unpacked" : "win-unpacked")
-  await writeUpdateConfig(path.join(unpacked, "resources"))
+  const resources = path.resolve(unpacked, "resources")
+  await writeUpdateConfig(resources)
+  await packCli(resources)
   await cp(unpacked, path.join(out, "app"), { recursive: true })
+}
+
+async function packCli(resources: string) {
+  if (process.env.OPENCODE_CLI_DIST) return
+
+  const windows = cli.os === "win32"
+  const host = process.platform === cli.os && process.arch === cli.cpu
+  const prebuilt = windows ? process.env.OPENCODE_DESKTOP_NATIVE_CLI : undefined
+
+  if (!host && !prebuilt) return
+
+  if (windows && cli.cpu !== "x64") return
+
+  const channel = resolveChannel()
+  const branch = resolveBuildBranch((await $`git branch --show-current`.quiet().nothrow().text()).trim())
+
+  if (branch !== "eric_dev" && (windows || channel !== "dev")) return
+
+  const server = path.join(resources, windows ? "opencode-cli.exe" : "opencode-cli")
+
+  // The dev build already supplies the standalone server through electron-builder.
+  if (channel !== "dev") await buildCliToResources(server)
+
+  if (process.env.OPENCODE_DESKTOP_CLI === "node") return
+
+  const runner = windows && process.platform !== "win32" ? ["wine"] : []
+  const executable = windows ? "opencode-native.exe" : "opencode-native"
+  // The server's preview version is stamped at build time and can differ from the app version.
+  const version = parseCliVersion((await $`${[...runner, server]} --version`.text()).trim())
+  const native = path.join(resources, executable)
+
+  if (prebuilt) await cp(prebuilt, native)
+  else {
+    const root = path.resolve(dir, "../cli-rs")
+    await $`bun run cargo build --locked --release --bin opencode-native`.cwd(root).env({
+      ...process.env,
+      OPENCODE_VERSION: version,
+      ...(windows && {
+        CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS:
+          process.env.CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS ?? "-C target-feature=+crt-static",
+      }),
+    })
+    await cp(path.resolve(root, process.env.CARGO_TARGET_DIR ?? "target", "release", executable), native)
+  }
+
+  if (windows) await NativeArch.verify(native, "x64")
+  else await $`codesign --force --sign - ${native}`
+
+  if (parseCliVersion((await $`${[...runner, native]} --version`.text()).trim()) !== version)
+    throw new Error("Native CLI and bundled server versions differ")
+  console.log(`Packaged native CLI and Node server ${version}`)
 }
 
 async function removeDanglingSymlinks(root: string) {

@@ -5,7 +5,7 @@ import { promisify } from "node:util"
 import { app } from "electron"
 import { Context, Effect, FileSystem, Layer, Option, Path, Schema } from "effect"
 import installer from "../../../../../install?raw"
-import { cliCommand, cliInstallPath } from "../cli-install"
+import { cliInvocation, cliInstallPath } from "../cli-install"
 import { CHANNEL } from "../constants"
 import { DesktopPaths } from "../paths"
 import { parseCliVersion, stageName } from "./cli-version"
@@ -20,6 +20,7 @@ const RUN_TIMEOUT_MS = 30_000
 export interface Resolved {
   readonly version: string
   readonly command: readonly string[]
+  readonly env?: Readonly<Record<string, string>>
   readonly binary?: string
   readonly wslBuild?: { readonly script: string; readonly output: string }
 }
@@ -106,18 +107,22 @@ const resolveBundledCli = Effect.fn("DesktopCli.resolveBundled")(function* (isol
       ? yield* installCli(bundled, version, version)
       : bundled
 
-  if (app.isPackaged && process.platform === "darwin" && CHANNEL === "dev") {
+  if (app.isPackaged && (process.platform === "darwin" || process.platform === "win32")) {
     const fs = yield* FileSystem.FileSystem
-    const native = path.join(process.resourcesPath, "opencode-native")
+
+    const native = path.join(
+      process.resourcesPath,
+      process.platform === "win32" ? "opencode-native.exe" : "opencode-native",
+    )
 
     if (yield* fs.exists(native)) {
       yield* Effect.logInfo("v2 native CLI selected", { native, server: binary, version })
 
-      return { version, binary, command: cliCommand(binary, native) }
+      return { version, binary, ...cliInvocation(binary, { path: native, channel: CHANNEL }) }
     }
   }
 
-  return { version, binary, command: cliCommand(binary) }
+  return { version, binary, ...cliInvocation(binary) }
 })
 
 const ExecFailure = Schema.Struct({ stdout: Schema.optional(Schema.String), stderr: Schema.optional(Schema.String) })
@@ -127,7 +132,7 @@ const installCli = Effect.fn("DesktopCli.install")(function* (source: string, ve
   const path = yield* Path.Path
 
   // x64 and ARM64 installers share userData on Windows ARM64, so a same-version switch must not reuse the other copy.
-  const stage = stageName(version)
+  const stage = stageName(version, process.arch, app.isPackaged ? CHANNEL : undefined)
 
   const preferred = app.isPackaged
     ? cliInstallPath(app.getPath("userData"), stage)

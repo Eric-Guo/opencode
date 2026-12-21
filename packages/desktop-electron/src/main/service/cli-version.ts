@@ -1,4 +1,9 @@
 import path from "node:path"
+import type { Channel } from "../identity"
+
+export function cliChannel(channel: Channel) {
+  return channel === "prod" ? "latest" : channel
+}
 
 export function parseCliVersion(output: string) {
   const marker = output.lastIndexOf(" v")
@@ -62,8 +67,11 @@ export function shouldRetryEnsure(version: string | undefined, message: string) 
   )
 }
 
-export function stageName(version: string, arch = process.arch) {
-  return `${version}-${arch}`.replace(/[^a-zA-Z0-9._-]/g, "-")
+export function stageName(version: string, arch = process.arch, channel?: Channel) {
+  // A release and dev package can share the app version but need different servers.
+  const name = channel === "beta" || channel === "prod" ? `${version}-${arch}-${channel}` : `${version}-${arch}`
+
+  return name.replace(/[^a-zA-Z0-9._-]/g, "-")
 }
 
 export function keptStages(bundledVersion: string, runningVersion?: string, arch = process.arch) {

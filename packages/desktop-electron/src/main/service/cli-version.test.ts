@@ -1,6 +1,6 @@
 import path from "node:path"
 import { describe, expect, test } from "bun:test"
-import { serviceFile, keptStages, serviceVersion, shouldRetryEnsure } from "./cli-version"
+import { serviceFile, keptStages, serviceVersion, shouldRetryEnsure, stageName } from "./cli-version"
 
 describe("cli-version", () => {
   test.each([
@@ -50,6 +50,14 @@ describe("cli-version", () => {
     { bundled: "2.0.32", running: undefined, expected: ["2.0.32-arm64"] },
   ])("keptStages($bundled, $running)", (input) => {
     expect(keptStages(input.bundled, input.running, "arm64")).toEqual(input.expected)
+  })
+
+  test.each([
+    { channel: "dev", expected: "2.5.3-arm64" },
+    { channel: "beta", expected: "2.5.3-arm64-beta" },
+    { channel: "prod", expected: "2.5.3-arm64-prod" },
+  ] as const)("stages a same-version packaged $channel server at $expected", ({ channel, expected }) => {
+    expect(stageName("2.5.3", "arm64", channel)).toBe(expected)
   })
 
   test.each([

@@ -56,6 +56,7 @@ export const layer = Layer.effect(
             cli: {
               version: cli.version,
               command: cli.command,
+              env: cli.env,
               binary: cli.binary,
               development: !app.isPackaged && !cli.binary,
             },
