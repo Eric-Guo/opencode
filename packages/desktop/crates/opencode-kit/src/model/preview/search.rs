@@ -195,6 +195,11 @@ fn visit_part<'a>(r: &mut R<'a>, version: u8) -> Option<Option<&'a str>> {
             r.oi()?;
             None
         }
+        3 if version >= 8 => {
+            r.str_slice()?;
+            skip_files(r)?;
+            None
+        }
         2 => {
             r.str_slice()?;
             r.str_slice()?;

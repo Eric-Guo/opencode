@@ -206,6 +206,11 @@ fn write_part_core(w: &mut W, p: &Part, lossless_cold: bool) {
     match p {
         Part::Text { text } => { w.push(0); w.prose(text); }
         Part::Reasoning { text, started, completed } => { w.push(1); w.reasoning(text); w.i(*started); w.oi(completed.get()); }
+        Part::File { id, file } => {
+            w.push(3);
+            w.s(id);
+            write_files(w, std::slice::from_ref(file.as_ref()), (!lossless_cold).then_some(INLINE_MAX));
+        }
         Part::Tool(tool) => {
             let ToolPart { id, name, payload, files, status } = &**tool;
             w.push(2); w.s(id); w.s(name);
@@ -243,6 +248,11 @@ fn read_part_core(
                 ReasoningText::live(raw.to_owned())
             };
             Part::Reasoning { text, started, completed }
+        }
+        3 if preview_version.is_none_or(|v| v >= 8) && crate::model::attachment::generated_files() => {
+            let id = r.str_slice()?.into();
+            let [file] = read_files(r)?.try_into().ok()?;
+            Part::File { id, file: Box::new(file) }
         }
         2 => {
             let id: Box<str> = r.str_slice()?.into();

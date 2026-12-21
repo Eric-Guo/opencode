@@ -369,6 +369,7 @@ pub(super) fn transcript_refs_stamp(s: &App, shown: &str) -> u64 {
                                     let next_cursor = match part {
                                         Part::Text { text } => scan_tail(&mut entry.ids, &mut entry.overflow, shown, pi, part_gen, prev, t.text_append_proof(mi, pi).map_or(0, |p| p.epoch.get()), text.as_live_str(), text.may_have_session_id(), || text.as_cow()),
                                         Part::Reasoning { text, .. } => scan_tail(&mut entry.ids, &mut entry.overflow, shown, pi, part_gen, prev, t.reasoning_append_proof(mi, pi).map_or(0, |p| p.epoch.get()), text.as_live_str(), text.may_have_session_id(), || text.as_cow()),
+                                        Part::File { .. } => TailCursor { part_idx: pi as u32, part_gen, append_epoch: 0, scanned_bytes: 0 },
                                         Part::Tool(tool) => {
                                             scan_tool(&mut entry.ids, &mut entry.overflow, shown, tool);
                                             TailCursor { part_idx: pi as u32, part_gen, append_epoch: 0, scanned_bytes: 0 }
@@ -394,6 +395,7 @@ pub(super) fn transcript_refs_stamp(s: &App, shown: &str) -> u64 {
                                                 scan_text(&mut entry.ids, &mut entry.overflow, shown, &text.as_cow());
                                             }
                                         }
+                                        Part::File { .. } => (),
                                         Part::Tool(tool) => scan_tool(&mut entry.ids, &mut entry.overflow, shown, tool),
                                     }
                                 }
@@ -735,6 +737,7 @@ fn with_session_scan<R>(s: &App, shown: &str, f: impl FnOnce(&mut SessionScanEnt
                         if !matches!(part, Part::Text { .. }) && e.tail_text.is_some_and(|c| c.part_idx == pi) { e.tail_text = None; }
                         match part {
                             Part::Text { text } => scan_tail_text(text, (!completed).then(|| t.text_append_proof(mi, pi)).flatten(), pi, &mut e.media_flags, &mut e.tail_text),
+                            Part::File { .. } => e.media_flags |= MEDIA_FILES,
                             Part::Tool(tool) => scan_tool_part(tool, e),
                             Part::Reasoning { .. } => {}
                         }
@@ -745,6 +748,7 @@ fn with_session_scan<R>(s: &App, shown: &str, f: impl FnOnce(&mut SessionScanEnt
                     for part in &a.parts {
                         match part {
                             Part::Text { text } => scan_prose_full(text, &mut e.media_flags),
+                            Part::File { .. } => e.media_flags |= MEDIA_FILES,
                             Part::Tool(tool) => scan_tool_part(tool, e),
                             Part::Reasoning { .. } => {}
                         }

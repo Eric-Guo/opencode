@@ -64,6 +64,9 @@ pub(super) fn each_attachment_slice_rev(messages: &[Message], mut visit: impl Fn
             Message::Assistant(a) => {
                 let max_pt = assistant_max_pt(&a.parts);
                 for p in a.parts.iter().rev() {
+                    if let Part::File { file, .. } = p {
+                        visit(std::slice::from_ref(file.as_ref()), SINGLE_THUMB_MAX_PT);
+                    }
                     if let Part::Tool(t) = p {
                         visit(t.files(), max_pt);
                     }

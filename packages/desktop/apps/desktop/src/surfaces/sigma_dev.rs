@@ -35,6 +35,7 @@ pub(crate) fn init() -> Result<(), &'static str> {
     let password = service
         .password
         .ok_or("The service registration must contain a password")?;
+    opencode_kit::model::enable_generated_files();
     SERVER
         .set(Server::anonymous(&service.base).with_password(&password))
         .map_err(|_| "The dev service was already initialized")

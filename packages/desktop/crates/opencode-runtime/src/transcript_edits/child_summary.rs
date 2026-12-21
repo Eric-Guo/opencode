@@ -367,7 +367,7 @@ fn hash_assistant_message(
                     }
                 }
             }
-            Part::Reasoning { .. } => {}
+            Part::Reasoning { .. } | Part::File { .. } => {}
         }
     }
     h.finish()

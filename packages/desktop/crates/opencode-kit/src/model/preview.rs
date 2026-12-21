@@ -5,7 +5,7 @@
 //! messages before any server answers, with no `serde_json::Value` trees built on boot.
 //!
 //! The layout is private to this module and versioned ([`MIN_VERSION`]..=[`VERSION`]): older
-//! compatible versions decode cleanly while writes emit [`VERSION`] (`[7, count, codec, payload]`,
+//! compatible versions decode cleanly, including previews with generated files (`[8, count, codec, payload]`,
 //! `codec`: `0` raw, `1` `zstd --fast=1` native, `2` raw deflate `wasm32`); unknown versions decode as
 //! none, and the session waits for the server as it would without a preview.
 
@@ -24,7 +24,8 @@ pub const MIN_VERSION: u8 = 2;
 /// First layout version that writes the 1-byte compression codec tag after `count`.
 const FIRST_CODEC_VERSION: u8 = 7;
 /// Current layout version written by [`encode`].
-pub const VERSION: u8 = 7;
+pub const VERSION: u8 = 8; // Assistant file parts.
+fn write_version() -> u8 { if super::attachment::generated_files() { VERSION } else { 7 } }
 const HEADER_FIXED: usize = 2; // version byte + codec byte (excludes count varint)
 const CODEC_RAW: u8 = 0;
 #[cfg(not(target_arch = "wasm32"))]
@@ -139,13 +140,13 @@ impl RawEncoded {
         if packed.len() <= max_bytes {
             packed
         } else {
-            vec![VERSION, 0, CODEC_RAW]
+            vec![write_version(), 0, CODEC_RAW]
         }
     }
 }
 
 fn write_raw_header(dst: &mut [u8], mut count: usize) {
-    dst[0] = VERSION;
+    dst[0] = write_version();
     let mut i = 1;
     loop {
         let byte = (count & 0x7f) as u8;
@@ -197,7 +198,7 @@ fn finish_scratch(scratch: &mut Vec<u8>, header_len: usize) -> Vec<u8> {
 
 /// Encodes `messages`, oldest first.
 pub fn encode(messages: &[Message]) -> Vec<u8> {
-    if messages.is_empty() { return vec![VERSION, 0, CODEC_RAW]; }
+    if messages.is_empty() { return vec![write_version(), 0, CODEC_RAW]; }
     let header_len = HEADER_FIXED + varint_len(messages.len());
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -259,7 +260,7 @@ fn write_suffix_within(mut buf: Vec<u8>, messages: &[Message], mut start: usize,
 /// [`RawEncoded::finish`] to compress.
 pub fn encode_suffix_raw_within(messages: &[Message], max_bytes: usize) -> RawEncoded {
     if messages.is_empty() {
-        return RawEncoded { raw: vec![VERSION, 0, CODEC_RAW], header_len: HEADER_FIXED + 1, count: 0 };
+        return RawEncoded { raw: vec![write_version(), 0, CODEC_RAW], header_len: HEADER_FIXED + 1, count: 0 };
     }
     let (start, header_len, body_len) = plan_suffix(messages, max_bytes);
     let (raw, header_len, count) =
@@ -271,7 +272,7 @@ pub fn encode_suffix_raw_within(messages: &[Message], max_bytes: usize) -> RawEn
 /// `max_bytes` (then compresses the body when `>= 512 B` and strictly smaller), always keeping
 /// at least the last message when `messages` is non-empty (O(max_bytes) instead of O(N²)).
 pub fn encode_suffix_within(messages: &[Message], max_bytes: usize) -> Vec<u8> {
-    if messages.is_empty() { return vec![VERSION, 0, CODEC_RAW]; }
+    if messages.is_empty() { return vec![write_version(), 0, CODEC_RAW]; }
     #[cfg(not(target_arch = "wasm32"))]
     {
         let (start, header_len, body_len) = plan_suffix(messages, max_bytes);

@@ -512,3 +512,27 @@ pub(super) fn used_words<S: TimelineHost>(s: &S, p: &Pal, key: &str, l: &Label, 
     let animate = label_motion(s, key, live, || hash_used_label(l)).animate;
     build_used_words(p, key, l, animate)
 }
+
+/// A tool's name in a group's label (`toolTitle`).
+pub fn tool_title(name: &str) -> &str {
+    use opencode_i18n::t;
+    match name {
+        "read" => t!("ui.tool.read"),
+        "list" => t!("ui.tool.list"),
+        "glob" => t!("ui.tool.glob"),
+        "grep" => t!("ui.tool.grep"),
+        "browser" => t!("ui.tool.browser"),
+        "webfetch" => t!("ui.tool.webfetch"),
+        "websearch" => t!("ui.tool.websearch"),
+        "subagent" | "task" => t!("ui.tool.agent.default"),
+        "shell" | "bash" => t!("ui.tool.shell"),
+        "execute" => t!("ui.tool.execute"),
+        "wait" => t!("rune.session.jobResult"),
+        "edit" => t!("ui.messagePart.title.edit"),
+        "write" => t!("ui.messagePart.title.write"),
+        "patch" | "apply_patch" => t!("ui.tool.patch"),
+        "question" => t!("ui.tool.questions"),
+        "skill" => t!("ui.tool.skill"),
+        _ => name,
+    }
+}

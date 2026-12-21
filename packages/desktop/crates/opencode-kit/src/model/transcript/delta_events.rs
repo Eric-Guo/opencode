@@ -250,7 +250,7 @@ impl Transcript {
             a.parts.update(k, |part| match part {
                 Part::Text { text } => text.push_str(delta),
                 Part::Reasoning { text, .. } => text.push_str(delta),
-                Part::Tool(_) => {}
+                Part::Tool(_) | Part::File { .. } => {}
             });
             if let Some(after_gen) = a.part_gen(k) {
                 self.append_proofs.step(AppendEvent::Append {

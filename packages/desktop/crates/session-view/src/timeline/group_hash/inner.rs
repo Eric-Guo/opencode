@@ -414,6 +414,7 @@ fn message_hash(m: &Message, trailing_from: Option<usize>) -> u64 {
         (&a.id, a.completed, a.parts.len(), a.text_phases()).hash(&mut h);
         for (pi, p) in a.parts.iter().enumerate() {
             match p {
+                Part::File { id, file } => (3u8, id, &file.mime, &file.name, file.bytes.as_ptr(), file.bytes.len(), &file.media).hash(&mut h),
                 Part::Tool(t) => {
                     let sum = t.payload.summary();
                     (

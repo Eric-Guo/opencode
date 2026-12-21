@@ -349,6 +349,7 @@ impl TranscriptAccumulator {
             match part {
                 Part::Text { text } => self.add_overhead(text.resident_bytes_dedup(seen_bytes)),
                 Part::Reasoning { text, .. } => self.add_overhead(text.resident_bytes_dedup(seen_bytes)),
+                Part::File { id, file } => self.add_overhead(id.len() + std::mem::size_of_val(&**file) + attachment_heap_bytes(file, seen_bytes)),
                 Part::Tool(tool) => {
                     self.add_overhead(tool_part_overhead_bytes(tool, seen_bytes));
                     let pb = tool.payload.attributed_bytes(seen_bytes);
@@ -396,6 +397,7 @@ impl TranscriptAccumulator {
             total = total.saturating_add(match part {
                 Part::Text { text } => text.resident_bytes_dedup(seen_bytes),
                 Part::Reasoning { text, .. } => text.resident_bytes_dedup(seen_bytes),
+                Part::File { id, file } => id.len() + std::mem::size_of_val(&**file) + attachment_heap_bytes(file, seen_bytes),
                 Part::Tool(tool) => {
                     let overhead = tool_part_overhead_bytes(tool, seen_bytes);
                     let pb = tool.payload.attributed_bytes(seen_bytes);
@@ -475,6 +477,7 @@ fn detached_assistant_bytes(a: &Assistant, seen_bytes: &mut HashSet<usize>) -> u
         total = total.saturating_add(match part {
             Part::Text { text } => text.resident_bytes_dedup(seen_bytes),
             Part::Reasoning { text, .. } => text.resident_bytes_dedup(seen_bytes),
+            Part::File { id, file } => id.len() + std::mem::size_of_val(&**file) + attachment_heap_bytes(file, seen_bytes),
             Part::Tool(tool) => {
                 let overhead = tool_part_overhead_bytes(tool, seen_bytes);
                 let pb = tool.payload.attributed_bytes(seen_bytes);

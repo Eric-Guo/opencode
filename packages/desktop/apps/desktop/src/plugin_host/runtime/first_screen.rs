@@ -486,13 +486,13 @@ pub(super) fn messages_have_code_block(messages: &[Message], languages: &[&str],
         Message::Assistant(a) => a.parts.iter().rev().any(|part| match part {
             Part::Text { text } => check_prose(&mut scanned, text),
             Part::Reasoning { text, .. } => check_reasoning(&mut scanned, text),
-            Part::Tool(_) => false,
+            Part::Tool(_) | Part::File { .. } => false,
         }),
         Message::Note { text, step, .. } => {
             step.parts.iter().rev().any(|part| match part {
                 Part::Text { text } => check_prose(&mut scanned, text),
                 Part::Reasoning { text, .. } => check_reasoning(&mut scanned, text),
-                Part::Tool(_) => false,
+                Part::Tool(_) | Part::File { .. } => false,
             }) || check_str(&mut scanned, text)
         }
         Message::Compaction(_) | Message::Notice(_) => false,

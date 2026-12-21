@@ -279,6 +279,7 @@ mod ops {
         fn knobs(&self) -> &Knobs;
         fn visit_transcript(&self, session: &str, f: &mut dyn FnMut(&Transcript)) -> bool;
         fn gallery_for_tool(&self, p: &Pal, key: &str, files: &[Attachment], named: &[String]) -> Option<El>;
+        fn generated(&self, p: &Pal, key: &str, file: &Attachment) -> El;
         fn images_gallery(&self, p: &Pal, key: &str, files: &[Attachment]) -> Option<El>;
         fn tool_view_with(&self, p: &Pal, cx: Ctx<'_>, first: &Call<'_>, after_changes: bool) -> El;
         fn mcp_apps_enabled(&self, session: &str) -> bool;
@@ -313,6 +314,9 @@ mod ops {
         fn gallery_for_tool(&self, p: &Pal, key: &str, files: &[Attachment], named: &[String]) -> Option<El> {
             crate::media::tools::gallery_for_tool(self, p, key, files, named)
         }
+        fn generated(&self, p: &Pal, key: &str, file: &Attachment) -> El {
+            crate::timeline::attachments::generated(self, p, key, file)
+        }
         fn images_gallery(&self, p: &Pal, key: &str, files: &[Attachment]) -> Option<El> {
             crate::images::gallery(self, p, key, files, false, 0.0, None)
         }
@@ -336,6 +340,7 @@ fn block_row_inner(s: &dyn ops::BlocksOps, p: &Pal, a: BlockRowArgs<'_, '_>) -> 
         }),
         Some(super::Block::Events { key, steps, .. }) => s.events(p, session, key, steps),
         Some(super::Block::Subagent { step, .. }) => s.subagent(p, session, step, block),
+        Some(super::Block::File { key, file }) => s.generated(p, key, file),
         Some(super::Block::Question { id, status, payload, .. }) => {
             s.question(p, ToolBlockArgs { session, id, status, payload })
         }

@@ -171,7 +171,7 @@ fn visit_env_map<'de, A: MapAccess<'de>>(
                         match p {
                             Part::Text { text } => text.settle(),
                             Part::Reasoning { text, .. } => text.settle(),
-                            Part::Tool(_) => {}
+                            Part::Tool(_) | Part::File { .. } => {}
                         }
                     }
                 }

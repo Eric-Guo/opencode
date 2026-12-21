@@ -138,6 +138,7 @@ fn msg_sig(m: Option<&Message>) -> u64 {
                 match a.parts.get(last_pi) {
                     Some(Part::Text { text }) => (0u8, text.len(), a.part_gen(last_pi)).hash(&mut h),
                     Some(Part::Reasoning { text, .. }) => (1u8, text.len()).hash(&mut h),
+                    Some(Part::File { id, .. }) => (3u8, id).hash(&mut h),
                     Some(Part::Tool(t)) => (2u8, std::mem::discriminant(&t.status)).hash(&mut h),
                     None => {}
                 }

@@ -227,6 +227,7 @@ pub(crate) fn enter() -> bool {
             return false;
         }
     };
+    opencode_kit::model::enable_generated_files();
     let current = ACTIVE.get_or_init(|| grant);
     #[cfg(target_os = "macos")]
     thread::spawn(move || {

@@ -158,7 +158,7 @@ fn tail_event(ty: &str) -> bool {
         "session.step.", "session.execution.", "session.compaction.", "session.inbox.",
     ];
     PREFIXES.iter().any(|p| ty.starts_with(p))
-        || matches!(ty, "session.retry.scheduled" | "session.user.message" | "session.prompted")
+        || matches!(ty, "session.file.generated" | "session.retry.scheduled" | "session.user.message" | "session.prompted")
         || opencode_kit::model::is_notice_event(ty)
 }
 
@@ -167,7 +167,7 @@ fn animates_transcript(ty: &str) -> bool {
         || ty.starts_with("session.compaction.")
         || matches!(
             ty,
-            "session.text.started" | "session.text.delta" | "session.text.ended"
+            "session.file.generated" | "session.text.started" | "session.text.delta" | "session.text.ended"
                 | "session.reasoning.started" | "session.reasoning.delta" | "session.reasoning.ended"
                 | "session.tool.input.started" | "session.tool.called" | "session.tool.progress" | "session.tool.success" | "session.tool.failed"
                 | "session.shell.started" | "session.shell.ended" | "session.step.failed"

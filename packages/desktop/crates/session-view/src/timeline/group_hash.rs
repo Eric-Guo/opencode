@@ -250,6 +250,7 @@ fn detail_part_hash(p: &Part) -> u64 {
             }
             (t.payload.summary().input.input_hash, t.payload.summary().metadata_hash).hash(&mut h);
         }
+        Part::File { id, file } => (3u8, id, &file.mime, &file.name, file.bytes.as_ptr(), file.bytes.len(), &file.media).hash(&mut h),
         Part::Reasoning { text, started, completed } => (1u8, text, started, completed).hash(&mut h),
         Part::Text { text } => (2u8, text).hash(&mut h),
     }

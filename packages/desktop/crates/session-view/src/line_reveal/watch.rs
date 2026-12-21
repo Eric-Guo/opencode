@@ -36,7 +36,7 @@ impl<'a> WatchPart<'a> {
         match part {
             Part::Text { text } => Some(Self::Text(text)),
             Part::Reasoning { text, completed, .. } => Some(Self::Reasoning { text, completed: completed.is_some() }),
-            Part::Tool(_) => None,
+            Part::Tool(_) | Part::File { .. } => None,
         }
     }
     fn len(self) -> usize {
@@ -257,7 +257,7 @@ fn step_transcript(
     // Keep already-active drips in the current turn alive across an appended `Idle` notice or
     // `live` flip so buffered text drains smoothly over 90 ms instead of snapping at turn end.
     let part_has_content = |part: &Part| match part {
-        Part::Tool(_) => true,
+        Part::Tool(_) | Part::File { .. } => true,
         Part::Text { text } => !text.is_blank(),
         Part::Reasoning { text, .. } => !text.is_blank(),
     };

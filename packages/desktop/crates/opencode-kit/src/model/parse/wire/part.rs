@@ -142,6 +142,7 @@ map_visitor!('de, PartItem, PartItem(None), |map| {
     let mut id: Option<String> = None;
     let mut name: Option<String> = None;
     let mut text: Option<String> = None;
+    let (mut mime, mut filename, mut url) = (None, None, None);
     let mut time = WirePartTime::default();
     let mut phase: Option<TextPhase> = None;
     let mut state: Option<WireToolState<'de>> = None;
@@ -152,6 +153,9 @@ map_visitor!('de, PartItem, PartItem(None), |map| {
             "id" => id = map.next_value::<Atom<'de>>()?.into_string(),
             "name" => name = map.next_value::<Atom<'de>>()?.into_string(),
             "text" => text = map.next_value::<Atom<'de>>()?.into_string(),
+            "mime" => mime = atom_into_cow(map.next_value::<Atom<'de>>()?),
+            "filename" => filename = atom_into_cow(map.next_value::<Atom<'de>>()?),
+            "url" => url = atom_into_cow(map.next_value::<Atom<'de>>()?),
             "time" => time = map.next_value::<WirePartTime>()?,
             "native" => {
                 if ty.as_deref() == Some("reasoning") || ty.as_deref() == Some("tool") {
@@ -177,6 +181,13 @@ map_visitor!('de, PartItem, PartItem(None), |map| {
             let raw = text.unwrap_or_default();
             let text = if completed.is_some() { ReasoningText::settled(&raw) } else { ReasoningText::live(raw) };
             Ok(PartItem(Some((Part::Reasoning { text, started: time.created_i, completed }, None))))
+        }
+        Some("file") => {
+            let file = crate::model::attachment::generated(
+                id.as_deref().unwrap_or_default(), mime.as_deref().unwrap_or_default(),
+                filename.as_deref(), url.as_deref().unwrap_or_default(),
+            );
+            Ok(PartItem(file.map(|p| (p, None))))
         }
         Some("tool") => {
             let id = id.unwrap_or_default();

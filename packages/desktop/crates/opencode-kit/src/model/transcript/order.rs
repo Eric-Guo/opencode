@@ -206,7 +206,7 @@ pub(super) fn merge_open_assistant_parts(
                 }
                 false
             }
-            Part::Tool(_) => false,
+            Part::Tool(_) | Part::File { .. } => false,
         }
     });
     for &(idx, phase) in old.text_phases() {

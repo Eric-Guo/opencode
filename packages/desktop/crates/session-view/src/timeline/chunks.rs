@@ -283,7 +283,7 @@ fn block_is_settled_prefix(
                     model::ToolStatus::Pending | model::ToolStatus::Running
                 )
         }
-        Block::Text { .. } => false,
+        Block::Text { .. } | Block::File { .. } => false,
     }
 }
 
@@ -422,7 +422,7 @@ pub(super) fn phase_rows(
                     script_loc,
                     group: take_locs(at),
                 },
-                Block::Text { .. } => TurnRowKind::Fallback { fold: None },
+                Block::Text { .. } | Block::File { .. } => TurnRowKind::Fallback { fold: None },
             }
         } else {
             let fold = match &b {
@@ -481,7 +481,8 @@ pub(super) fn phase_rows(
                     streaming: live,
                 });
             }
-            Block::Events { key, .. }
+            Block::File { key, .. }
+            | Block::Events { key, .. }
             | Block::Subagent { key, .. }
             | Block::Thought { key, .. }
             | Block::Calls { key, .. } => {

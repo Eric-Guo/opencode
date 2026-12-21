@@ -153,6 +153,7 @@ fn assistant_heap_bytes(a: &Assistant) -> usize {
         total = total.saturating_add(match part {
             Part::Text { text } => text.heap_bytes(),
             Part::Reasoning { text, .. } => text.retained_bytes(),
+            Part::File { id, file } => id.len() + size_of::<Attachment>() + attachment_heap_bytes(file),
             Part::Tool(tool) => tool_part_heap_bytes(tool),
         });
     }

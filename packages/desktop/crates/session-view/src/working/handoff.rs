@@ -155,7 +155,7 @@ impl TurnFold {
                                 }
                             }
                         }
-                        Part::Tool(_) => {
+                        Part::Tool(_) | Part::File { .. } => {
                             self.cur_last_plain_after_tool = None;
                         }
                         Part::Reasoning { .. } => {}

@@ -169,6 +169,19 @@ fn thumb<S: TimelineHost>(s: &S, p: &Pal, message: &str, files: &std::sync::Arc<
     shell.child(inner)
 }
 
+/// Generated content stays at its original position even with tool details hidden.
+pub(crate) fn generated<S: TimelineHost>(s: &S, p: &Pal, key: &str, file: &Attachment) -> El {
+    if let Some(gallery) = crate::images::gallery(s, p, key, std::slice::from_ref(file), false, 0.0, None) {
+        return gallery;
+    }
+    let card = card_ink(p, &file.name, file_subtitle(p, file.mime.clone()), None)
+        .fill(p.hover).box_shadow(Pal::ring_in(p.border));
+    if file.bytes.is_empty() && file.media.is_none() {
+        return card;
+    }
+    file_card::<S>(card, 0, file)
+}
+
 /// Anything else: its card, titled by its file name with its type under it, that shows the
 /// file where it is, or saves it when it has no path here (`region.tsx` `openAttachment`).
 fn file_card<S: TimelineHost>(card: El, i: usize, f: &Attachment) -> El {

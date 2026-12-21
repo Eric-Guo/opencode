@@ -213,6 +213,37 @@ pub(crate) fn parse_attachment_fields(f: &WireFileFields<'_>) -> Option<Attachme
     })
 }
 
+// The two Sigma desktop entry points opt in before any session is loaded.
+static GENERATED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+pub fn enable_generated_files() {
+    let _ = GENERATED.set(());
+}
+
+pub(super) fn generated_files() -> bool {
+    GENERATED.get().is_some()
+}
+
+// Assistant files carry filename/url, unlike prompt and tool files. Never
+// resolve a filename as a local path or fetch an arbitrary remote URL.
+pub(super) fn generated(id: &str, mime: &str, name: Option<&str>, url: &str) -> Option<Part> {
+    if !generated_files() || id.is_empty() || mime.is_empty() { return None; }
+    let name = crate::path::basename(name.unwrap_or(id));
+    let file = parse_attachment_fields(&WireFileFields {
+        mime: Some(Cow::Borrowed(mime)),
+        name: Some(Cow::Borrowed(name)),
+        uri: Some(Cow::Borrowed(url)),
+        ..Default::default()
+    }).unwrap_or_else(|| Attachment {
+        name: name.to_owned(), mime: mime.to_owned(), ..Default::default()
+    });
+    Some(Part::File { id: id.into(), file: Box::new(file) })
+}
+
+pub(super) fn generated_value(f: &Value) -> Option<Part> {
+    generated(f["id"].as_str()?, f["mime"].as_str()?, f["filename"].as_str(), f["url"].as_str()?)
+}
+
 /// Zero-DOM counterpart to [`parse_user_attachments`], deduplicating repeated inline media
 /// entries directly from streamed [`WireFileFields`] while preserving each mention's UTF-16 start
 /// index (`opencode#71123`).

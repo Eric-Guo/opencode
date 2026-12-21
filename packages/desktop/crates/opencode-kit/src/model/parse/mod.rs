@@ -94,6 +94,7 @@ fn parse_part(c: &Value) -> Option<Part> {
                 completed,
             }
         }
+        "file" => super::attachment::generated_value(c)?,
         "tool" => {
             let name = c["name"].as_str().unwrap_or("");
             let state = &c["state"];
@@ -186,7 +187,7 @@ pub(super) fn assistant_of(
             match p {
                 Part::Text { text } => text.settle(),
                 Part::Reasoning { text, .. } => text.settle(),
-                Part::Tool(_) => {}
+                Part::Tool(_) | Part::File { .. } => {}
             }
         }
     }

@@ -153,6 +153,7 @@ fn part_eq(a: &Part, b: &Part) -> bool {
                 completed: yc,
             },
         ) => xt == yt && xs == ys && xc == yc,
+        (Part::File { id: x, file: a }, Part::File { id: y, file: b }) => x == y && a == b,
         (Part::Tool(x), Part::Tool(y)) => {
             x.id == y.id
                 && x.name == y.name

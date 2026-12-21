@@ -616,6 +616,7 @@ fn shape(t: &Transcript, shown: usize, mi: usize, detail: &crate::detail::Detail
                         (0u8, 1u8, text.is_blank(), text.len(), text.content_hash()).hash(h);
                     }
                 }
+                Part::File { id, file } => (3u8, id, &file.mime, &file.name, file.bytes.len(), &file.media).hash(h),
                 Part::Reasoning { text, started, completed } => (1u8, text.is_blank(), started, completed).hash(h),
                 Part::Tool(t) => {
                     let (id, name, status, payload, files) = (&*t.id, t.name.as_str(), &t.status, &t.payload, t.files());

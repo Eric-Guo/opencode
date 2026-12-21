@@ -28,7 +28,7 @@ pub(crate) use blocks::thought_row_with_stream;
 pub use codemode::{output_after_from_script, script_output_for_blocks, script_output_for_steps, script_placement_locs};
 pub use heights::press_group;
 pub(crate) use label_settle::{group_settling, has_due_settle, next_settle_due, note_live_slice, settle_due};
-pub use labels::{Label, label};
+pub use labels::{Label, label, tool_title};
 pub use view::{group, group_disclosure_key, group_step_path};
 pub(crate) use view::planned_group;
 
@@ -162,6 +162,7 @@ impl Loc {
 pub enum Block<'a> {
     /// Folded thoughts, tool calls, notices and commentary; `at`: each step's [`Loc`].
     Group { key: String, steps: Vec<Step<'a>>, at: Vec<Loc> },
+    File { key: String, file: &'a Attachment },
     Text { key: String, body: &'a ProseText, msg: usize, part: usize, live: bool },
     /// Background shells started together, or reporting back one after another, as one events
     /// row (`groupContent`'s `events`, `groupNotices`): "Started 2 shells".
@@ -560,6 +561,11 @@ pub(crate) fn fold_turn<'a>(
                         }
                     }
                 }
+                Part::File { id, file } => {
+                    ends_on_thought = false;
+                    acc.flush();
+                    acc.out.push(Block::File { key: format!("file-{}-{id}", a.id), file });
+                }
                 Part::Tool(t) => {
                     let (id, name, status, files, payload) = (&*t.id, t.name.as_str(), &t.status, t.files(), &t.payload);
                     if name == "execute" && let Some(flat_parts) = codemode::shared_execute_parts(id, status, payload, files, script_diffs, execute_block) {
@@ -723,30 +729,6 @@ fn run_commentary(entries: &[Entry], run: std::ops::Range<usize>, settled: bool,
         {
             out.remove(start + i);
         }
-    }
-}
-
-/// A tool's name in a group's label (`toolTitle`).
-pub fn tool_title(name: &str) -> &str {
-    use opencode_i18n::t;
-    match name {
-        "read" => t!("ui.tool.read"),
-        "list" => t!("ui.tool.list"),
-        "glob" => t!("ui.tool.glob"),
-        "grep" => t!("ui.tool.grep"),
-        "browser" => t!("ui.tool.browser"),
-        "webfetch" => t!("ui.tool.webfetch"),
-        "websearch" => t!("ui.tool.websearch"),
-        "subagent" | "task" => t!("ui.tool.agent.default"),
-        "shell" | "bash" => t!("ui.tool.shell"),
-        "execute" => t!("ui.tool.execute"),
-        "wait" => t!("rune.session.jobResult"),
-        "edit" => t!("ui.messagePart.title.edit"),
-        "write" => t!("ui.messagePart.title.write"),
-        "patch" | "apply_patch" => t!("ui.tool.patch"),
-        "question" => t!("ui.tool.questions"),
-        "skill" => t!("ui.tool.skill"),
-        _ => name,
     }
 }
 

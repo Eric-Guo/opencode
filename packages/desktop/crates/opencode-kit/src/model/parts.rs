@@ -410,7 +410,7 @@ impl Parts {
                 {
                     tool.payload.compress_settled();
                 }
-                Part::Tool(_) => {}
+                Part::Tool(_) | Part::File { .. } => {}
             }
         }
         if self.items.capacity() > self.items.len() {

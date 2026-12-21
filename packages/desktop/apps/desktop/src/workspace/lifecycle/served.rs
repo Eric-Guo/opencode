@@ -70,7 +70,7 @@ fn stored(log: &[(String, Value)], app: &[Part]) -> Vec<Part> {
                             body.settle();
                         }
                     }
-                    Part::Tool(_) => {}
+                    Part::Tool(_) | Part::File { .. } => {}
                 }
             }
             "session.tool.input.started" | "session.tool.called" => {
