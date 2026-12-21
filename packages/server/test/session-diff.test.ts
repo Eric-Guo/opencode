@@ -85,7 +85,22 @@ it.live("serves turn diffs by user message with range validation", () =>
     const diff = (query = "") => request(`/api/session/${sessionID}/diff${query}`)
 
     expect(yield* diff()).toEqual({ status: 200, body: { data: [] } })
-    expect((yield* request(`/api/session/${sessionID}/prompt`, { id: ids.user, text: "prompt" })).status).toBe(200)
+    const prompt = yield* request(`/api/session/${sessionID}/prompt`, {
+      id: ids.user,
+      text: "prompt",
+      metadata: { client: "opencode-native" },
+    })
+    expect(prompt.status).toBe(200)
+    expect(yield* request(`/api/experimental/session/${sessionID}/export`)).toMatchObject({
+      status: 200,
+      body: {
+        data: {
+          messages: expect.arrayContaining([
+            expect.objectContaining({ id: ids.user, metadata: { client: "opencode-native" } }),
+          ]),
+        },
+      },
+    })
     // Not a git repository, so steps record no snapshots and the turn has no diff.
     expect(yield* diff(`?from=${ids.user}&context=3`)).toEqual({ status: 200, body: { data: [] } })
     expect(yield* diff(`?from=${ids.assistant}`)).toMatchObject({
