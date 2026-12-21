@@ -37,3 +37,13 @@ export const SubagentLinkTable = sqliteTable(
   },
   (table) => [index("subagent_link_parent_idx").on(table.parent_id)],
 )
+
+// Quiet stops have no report row. Keep a separate intent until the recursive
+// interruption finishes. Concurrent stops release only their own intent.
+export const SessionStopTable = sqliteTable("session_stop", {
+  id: text().$type<SessionMessage.ID>().primaryKey(),
+  session_id: text()
+    .$type<SessionSchema.ID>()
+    .notNull()
+    .references(() => SessionTable.id, { onDelete: "cascade" }),
+})
