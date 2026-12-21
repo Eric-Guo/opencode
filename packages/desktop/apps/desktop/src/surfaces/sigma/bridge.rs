@@ -49,7 +49,7 @@ enum Document {
 struct Worker {
     id: u64,
     active: Arc<AtomicBool>,
-    save: bool,
+    finish_on_leave: bool,
 }
 
 // Survives tab changes. Only the owner thread reserves slots. A cancelled
@@ -130,7 +130,7 @@ impl Mount {
 
     pub fn cancel_reads(&self) {
         for call in &self.calls {
-            if !call.save {
+            if !call.finish_on_leave {
                 call.active.store(false, Ordering::Release);
             }
         }
@@ -397,7 +397,7 @@ pub(crate) fn receive(s: &mut App, vm: Option<u64>, embed: String, frame: String
     m.calls.push(Worker {
         id,
         active: active.clone(),
-        save: request.save(),
+        finish_on_leave: request.finish_on_leave(),
     });
     std::thread::spawn(move || {
         let _permit = permit;
