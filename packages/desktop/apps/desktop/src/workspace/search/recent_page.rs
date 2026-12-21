@@ -45,6 +45,10 @@ impl App {
             &mut list,
             now,
             |sid| {
+                // A list started before deletion can land after a new import.
+                // Confirm a missing managed root even when its tab was closed.
+                #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
+                if crate::surfaces::sigma::known(sid) { return true; }
                 tabs.iter().any(|t| {
                     !t.is_draft()
                         && crate::servers::runtime::same_peer_key(&t.server, &here)

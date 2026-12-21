@@ -508,11 +508,16 @@ pub(crate) fn reply(s: &mut App, m: Incoming, tx: &mut Tx) -> bool {
             let has_parent = is_routed && !owns_tab && surviving_parent_for(s, &id, std::slice::from_ref(&id), None, Some(&id)).is_some();
             let in_closed = !owns_tab && Tracked::untracked(&s.gestures.closed).entries().any(|e| !e.tab.is_draft() && e.tab.server == here && e.tab.id == id);
             let mut pruned = false;
+            #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
+            if !owns_tab && !is_routed && crate::surfaces::sigma::replies::missing_root(s, &id) {
+                pruned = s.apply_deleted(&id).0;
+                s.session_search.invalidate();
+            }
             if owns_tab || (in_closed && !has_parent) {
                 if Tracked::untracked(&s.launch).cold_transcripts.contains_key(&id) {
                     s.launch.cold_transcripts.remove(&id);
                 }
-                pruned = s.prune_deleted_session_tabs(&here, std::slice::from_ref(&id), tx);
+                pruned |= s.prune_deleted_session_tabs(&here, std::slice::from_ref(&id), tx);
                 if owns_tab {
                     return pruned;
                 }

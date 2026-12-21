@@ -67,6 +67,18 @@ pub(super) fn forget(s: &mut App, id: &str) {
     }
 }
 
+// Only a typed SessionNotFoundError becomes LookupMissing. A list omission
+// or interrupted lookup alone cannot establish deletion.
+pub(crate) fn missing_root(s: &mut App, id: &str) -> bool {
+    if !known(id) || routes::parent(id).is_some() {
+        return false;
+    }
+    super::discovery::deleted(s, id);
+    routes::remove(id);
+    forget(s, id);
+    true
+}
+
 pub(crate) fn import_current(reply: &opencode_feature_projects::ProjectsReply) -> bool {
     if let opencode_feature_projects::ProjectsReply::SessionImported { result, .. } = reply
         && let Ok(row) = result.as_ref()
