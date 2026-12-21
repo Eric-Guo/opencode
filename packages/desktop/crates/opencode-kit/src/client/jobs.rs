@@ -49,7 +49,17 @@ impl Server {
     /// `GET /api/experimental/job` (`experimental.job.list`).
     pub async fn list_jobs(&self, query: &JobListQuery) -> Result<JobEndpoint<Vec<JobInfo>>, WireError> {
         let path = job_list_path(query);
-        match self.get(&path).await {
+        // A restricted peer can drop an unverified SSE update, then verify
+        // the child and refresh. An older shared GET predating that update
+        // cannot answer this window's refresh.
+        let result = if super::access::installed() {
+            let timeout = std::time::Duration::from_secs(15);
+            self.exchange("GET", &path, None, Some(timeout), &[("Cache-Control", "no-cache")]).await
+                .and_then(|answer| answer.json("GET", &path).map(|(v, ..)| v))
+        } else {
+            self.get(&path).await
+        };
+        match result {
             Ok(v) => Ok(JobEndpoint::Supported(model::parse_jobs(&v))),
             Err(e) if is_job_endpoint_unsupported(&e) => Ok(JobEndpoint::Unsupported),
             Err(e) => Err(e),
