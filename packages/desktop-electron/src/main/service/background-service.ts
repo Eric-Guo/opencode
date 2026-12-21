@@ -12,7 +12,7 @@ import extension from "#desktop-main-extension"
 import { CHANNEL } from "../constants"
 import { BackgroundServiceMachine } from "./background-service-machine"
 import { cleanStages } from "./cli-stages"
-import { serviceFile } from "./cli-version"
+import { cliChannel, serviceFile } from "./cli-version"
 import { DesktopCli } from "./desktop-cli"
 import { getKeepServiceRunning } from "./keep-running"
 import { ServiceOptions } from "./service-options"
@@ -113,7 +113,7 @@ const connect = Effect.fn("BackgroundService.connect")(function* (
 
     const configured = yield* Effect.tryPromise(async () => {
       const result = await promisify(execFile)(file, command.slice(1), {
-        env: { ...process.env, ...proxy.environment() },
+        env: { ...process.env, ...proxy.environment(), ...cli.env },
       })
 
       return { stdout: result.stdout.trim(), stderr: result.stderr.trim() }
@@ -122,7 +122,10 @@ const connect = Effect.fn("BackgroundService.connect")(function* (
     yield* Effect.logInfo("v2 CLI command completed", { command, ...configured })
   }
 
-  const file = reuse ? process.env.OPENCODE_DESKTOP_REUSE_SERVICE_FILE || undefined : registrationFile(path, cli.version)
+  const file = reuse
+    ? process.env.OPENCODE_DESKTOP_REUSE_SERVICE_FILE || undefined
+    : registrationFile(path, cli.version)
+
   const { fallback } = yield* Effect.promise(() => import("@opencode/client/service"))
   const env = yield* ServiceOptions.env(file ?? fallback())
 
@@ -169,8 +172,8 @@ const connect = Effect.fn("BackgroundService.connect")(function* (
 function registrationFile(path: Path.Path, version: string) {
   return serviceFile({
     version,
-    // Dev packages build a dev CLI even when CI supplies a plain release version.
-    server: process.env.OPENCODE_DESKTOP_SERVER_CHANNEL ?? (app.isPackaged && CHANNEL === "dev" ? "dev" : undefined),
+    // Packaged servers can share a version across channels; use the channel they were built for.
+    server: process.env.OPENCODE_DESKTOP_SERVER_CHANNEL ?? (app.isPackaged ? cliChannel(CHANNEL) : undefined),
     stateHome: process.env.XDG_STATE_HOME ?? path.join(app.getPath("home"), ".local", "state"),
   })
 }

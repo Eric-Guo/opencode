@@ -702,7 +702,12 @@ const setup: Plugin.MainSetup = (ctx) => {
     execFile(
       cli.command[0] ?? "opencode",
       [...cli.command.slice(1), "service", ...effect.args],
-      { signal: AbortSignal.any([ctx.signal, controller.signal]), timeout: effect.timeoutMs, windowsHide: true },
+      {
+        env: { ...process.env, ...cli.env },
+        signal: AbortSignal.any([ctx.signal, controller.signal]),
+        timeout: effect.timeoutMs,
+        windowsHide: true,
+      },
       (error, stdout, stderr) => {
         commands.delete(attempt)
 
