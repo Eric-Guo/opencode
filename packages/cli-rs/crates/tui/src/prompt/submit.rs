@@ -279,6 +279,7 @@ fn run(tui: &Tui, prompt: &Rc<Inner>, delivery: SessionInboxDelivery) -> bool {
                 files,
                 agents,
                 skills,
+                metadata: Some([("client".into(), "opencode-native".into())].into()),
                 delivery: Some(Some(delivery)),
                 ..SessionPromptInput::default()
             };

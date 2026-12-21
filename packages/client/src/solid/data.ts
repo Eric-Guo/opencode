@@ -76,6 +76,8 @@ type OpenCodeEventMap = { [Type in OpenCodeEvent["type"]]: Extract<OpenCodeEvent
 export type CreateDataInput = {
   readonly api: () => OpenCodeClient
   readonly directory: string
+  /** Default attribution for new user prompts, stored in message metadata. */
+  readonly promptClient?: "opencode-app" | "opencode-ts"
   /** Raw-message window used for an initial transcript read. Older pages retain their normal size. */
   readonly initialMessageLimit?: () => number
   readonly event: {
@@ -2113,6 +2115,7 @@ export function createData(config: CreateDataInput) {
       prompt(input: SessionPromptInput & { gate?: Promise<unknown>; prepare?: () => Promise<unknown> }) {
         const { gate, prepare, ...request } = input
         const id = request.id ?? SessionMessage.ID.create()
+        const metadata = config.promptClient ? { client: config.promptClient, ...request.metadata } : request.metadata
         // A retry may reuse an ID that is already rendered — and possibly
         // already durable. Admit optimistically only for new IDs so a failed
         // retry cannot roll back acknowledged state.
@@ -2124,7 +2127,7 @@ export function createData(config: CreateDataInput) {
           const payload: Extract<SessionInboxInfo, { type: "user" }>["payload"] = {
             text: request.text,
             agents: request.agents?.map((agent) => ({ ...agent })),
-            metadata: request.metadata,
+            metadata,
           }
           if (files) payload.files = files
           outbox.add(id)
@@ -2145,7 +2148,7 @@ export function createData(config: CreateDataInput) {
           request.sessionID,
           async () => {
             await prepare?.()
-            return api().session.prompt({ ...request, id })
+            return api().session.prompt({ ...request, id, metadata })
           },
           gate,
         ).catch((error) => {

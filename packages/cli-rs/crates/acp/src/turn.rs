@@ -388,6 +388,7 @@ impl Turns {
                     text: prepared.text.clone(),
                     files: Some(files(&prepared)),
                     skills: (!prepared.skills.is_empty()).then(|| prepared.skills.clone()),
+                    metadata: Some([("client".into(), "opencode-native".into())].into()),
                     delivery: Some(Some(SessionInboxDelivery::Steer)),
                     resume: Some(Some(false)),
                     ..SessionPromptInput::default()
@@ -454,6 +455,7 @@ impl Turns {
                     text: prepared.text.clone(),
                     files,
                     skills: (!prepared.skills.is_empty()).then(|| prepared.skills.clone()),
+                    metadata: Some([("client".into(), "opencode-native".into())].into()),
                     delivery: Some(Some(SessionInboxDelivery::Steer)),
                     ..SessionPromptInput::default()
                 })
