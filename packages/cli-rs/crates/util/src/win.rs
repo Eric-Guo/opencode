@@ -24,8 +24,8 @@ use windows_sys::Win32::System::Console::{
     CONSOLE_SCREEN_BUFFER_INFO, CTRL_BREAK_EVENT, CTRL_C_EVENT, ENABLE_ECHO_INPUT, ENABLE_LINE_INPUT,
     ENABLE_MOUSE_INPUT, ENABLE_PROCESSED_INPUT, ENABLE_PROCESSED_OUTPUT, ENABLE_VIRTUAL_TERMINAL_INPUT,
     ENABLE_VIRTUAL_TERMINAL_PROCESSING, ENABLE_WINDOW_INPUT, FlushConsoleInputBuffer, GetConsoleMode,
-    GetConsoleScreenBufferInfo, GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, SetConsoleCtrlHandler,
-    SetConsoleMode, SetStdHandle,
+    GetConsoleScreenBufferInfo, GetConsoleWindow, GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE,
+    SetConsoleCtrlHandler, SetConsoleMode, SetStdHandle,
 };
 use windows_sys::Win32::System::LibraryLoader::{
     GetProcAddress, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
@@ -314,6 +314,12 @@ pub fn pipe_available(read: BorrowedHandle<'_>) -> io::Result<u32> {
         return Err(io::Error::last_os_error());
     }
     Ok(available)
+}
+
+/// Whether a delegated command can share this process's console, even with redirected stdio.
+pub fn has_console() -> bool {
+    // SAFETY: GetConsoleWindow takes no arguments and returns a borrowed handle.
+    !unsafe { GetConsoleWindow() }.is_null()
 }
 
 /// From now on Ctrl+C and Ctrl+Break do nothing in this process, for a parent that waits for a child on the same
