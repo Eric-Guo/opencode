@@ -20,7 +20,7 @@ BUNDLE = "dev.sigmaagents.rune"
 TARGET = DESKTOP / "target"
 BEARER = "THAPE_SSO_BEARER_API_KEY"
 AES = "SIGMA_AES_128_ECB_KEY"
-FILES = ("sigmaagents.jsonc", "agents/7777.md", "agents/cybros-bi.md", "skills/self-introduction/SKILL.md")
+FILES = ("sigmaagents.jsonc", "agents/7777.md", "agents/cybros-bi.md", "agents/plm-meeting.md", "skills/self-introduction/SKILL.md")
 
 
 def run(*args, cwd=DESKTOP, capture=False, **extra):
@@ -30,6 +30,22 @@ def run(*args, cwd=DESKTOP, capture=False, **extra):
         args, cwd=cwd, env=dict(env, **extra), check=True,
         stdout=subprocess.PIPE if capture else None, text=True,
     ).stdout
+
+
+def renderer_revisions():
+    revisions = {
+        "7777": run("git", "rev-parse", "HEAD:packages/7777", capture=True).strip(),
+        "plm-meeting": (HERE / "plm-meeting.rev").read_text().strip(),
+    }
+    for name, revision in revisions.items():
+        root = PACKAGES / name
+        output = root / "dist-rune"
+        if root.resolve() != root or output.is_symlink():
+            raise SystemExit(f"Unexpected renderer path for {name}")
+        if (run("git", "rev-parse", "HEAD", cwd=root, capture=True).strip() != revision
+                or run("git", "status", "--porcelain", "--untracked-files=all", cwd=root, capture=True)):
+            raise SystemExit(f"Expected clean pinned {name} checkout")
+    return revisions
 
 
 def build_pair():
@@ -51,7 +67,7 @@ def build_pair():
     return pair
 
 
-def package(app, pair, config):
+def package(app, pair, config, revisions):
     contents = app / "Contents"
     resources = contents / "Resources"
     runtime = resources / "runtime"
@@ -63,8 +79,11 @@ def package(app, pair, config):
                    capture=True, **{BEARER: os.environ[BEARER]})
     version = json.loads(manifest)["VERSION"]
     (resources / "service.json").write_text(manifest)
-    run("bun", "run", "build:rune", cwd=PACKAGES / "7777")
-    shutil.copytree(PACKAGES / "7777/dist-rune", resources / "sigma-web")
+    for name, folder in (("7777", "sigma-web"), ("plm-meeting", "sigma-meeting")):
+        run("bun", "run", "build:rune", cwd=PACKAGES / name)
+        shutil.copytree(PACKAGES / name / "dist-rune", resources / folder)
+    if renderer_revisions() != revisions:
+        raise SystemExit("Renderer inputs changed during packaging")
     run("cargo", "build", "--locked", "-p", "opencode-desktop", "--features", "sigma-step1",
         OPENCODE_RUNE_EMBED_PLUGINS="1",
         OPENCODE_RUNE_SERVICE_FILE="service-eric_dev.json", OPENCODE_RUNE_BUILD_CHANNEL="dev",
@@ -88,6 +107,8 @@ def package(app, pair, config):
         CFBundleVersion=stamp[:8] + "." + stamp[8:], LSMinimumSystemVersion="14.0",
         NSHighResolutionCapable=True,
         SigmaAgentsRevision=run("git", "rev-parse", "--short", "HEAD", capture=True).strip(),
+        SigmaMeetingRevision=revisions["plm-meeting"],
+        SigmaSharedRevision=revisions["7777"],
     )
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
     run("/usr/bin/codesign", "--force", "--sign", "-", app)
@@ -111,6 +132,7 @@ def main():
         if not (args.config / name).is_file():
             parser.error(f"Missing {args.config / name}. Pass --config with the THAPE config checkout.")
     os.umask(0o077)
+    revisions = renderer_revisions()
     pair = args.pair or TARGET / "debug/Resources"
     if args.build_pair:
         pair = build_pair()
@@ -121,7 +143,7 @@ def main():
     app = dest / (NAME + ".app")
     with tempfile.TemporaryDirectory(dir=dest) as staging:
         staged = Path(staging) / app.name
-        package(staged, pair, args.config)
+        package(staged, pair, args.config, revisions)
         if app.exists():
             if args.install:
                 backup = dest / (app.name + ".previous-" + datetime.now().strftime("%Y%m%d%H%M%S"))

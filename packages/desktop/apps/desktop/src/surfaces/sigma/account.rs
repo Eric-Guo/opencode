@@ -209,7 +209,7 @@ fn admit() -> Result<Grant, &'static str> {
         if pinned && sigma::identity::replacing() {
             sigma::retire(&grant)?;
         }
-        sigma::connect(&grant)
+        sigma::connect(&grant, super::routes::meeting_requested(&tabs))
             .and_then(|()| super::routes::initialize(&grant, tabs))
             .and_then(|()| sigma::identity::commit(&grant))
             .inspect_err(|_| {

@@ -134,6 +134,7 @@ pub(super) fn route(s: &mut App, tx: &mut Tx) -> bool {
     if let Window::Active(m) = w {
         let same = next == Some(m.lease.agent) && direct(s) == m.lease.session.as_deref();
         let live = boundary::permitted()
+            && (m.lease.agent != "plm-meeting" || crate::servers::sidecar::sigma::meeting_available())
             && m.attached(s)
             && (same && !m.departure.pending() || m.lease.live());
         if live {
