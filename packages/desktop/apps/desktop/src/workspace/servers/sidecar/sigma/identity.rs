@@ -11,6 +11,7 @@ use std::process::{Command, Stdio};
 const KEYCHAIN: &str = "Locked · Development Keychain unavailable";
 const DENIED: &str = "Locked · Account not authorized. Sign in again.";
 const NETWORK: &str = "Locked · Sign-in unavailable. Check the network and retry.";
+const PLM_CATALOG: &str = "https://plm.thape.com.cn/my_todo.json";
 static PENDING: std::sync::Mutex<Option<Wiped>> = std::sync::Mutex::new(None);
 static SOURCE: OnceLock<Source> = OnceLock::new();
 
@@ -250,6 +251,39 @@ pub(crate) fn authorized(agent: &str) -> bool {
         Some(Source::Fixture) => true,
         None => false,
     }
+}
+
+// The managed service has no employee bearer in its environment. Fetch this
+// fixed catalog at the credential boundary, with no renderer-supplied inputs.
+pub(crate) fn meeting_catalog() -> Option<Value> {
+    let Source::Thape { key, .. } = SOURCE.get()? else {
+        return Some(serde_json::json!({ "grouped_by_date": {} }));
+    };
+    if !authorized("plm-meeting") || !boundary::live() {
+        return None;
+    }
+    let token = saved(key).ok()??;
+    if token.0 == "revoked" || !boundary::live() {
+        return None;
+    }
+    let http = net_trust::build_agent(
+        net_trust::agent_config()
+            .max_redirects(0)
+            .timeout_global(Some(Duration::from_secs(10)))
+            .build(),
+    );
+    let authorization = Wiped(format!("Bearer {}", token.0));
+    let mut response = http
+        .get(PLM_CATALOG)
+        .header("Accept", "application/json")
+        .header("Authorization", authorization.0.as_str())
+        .call()
+        .ok()?;
+    if response.status().as_u16() != 200 || !boundary::live() {
+        return None;
+    }
+    let data = net_trust::read_body_bytes_limited(response.body_mut(), 8 << 20).ok()?;
+    serde_json::from_slice(&data).ok()
 }
 
 // Require explicit reauthentication after a crash or failed invalidation.

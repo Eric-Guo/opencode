@@ -11,6 +11,7 @@ use std::{
 };
 
 mod persistence;
+mod meeting;
 type SendFrame<'a> = dyn FnMut(u16, &[u8], bool, Option<&str>) -> Option<()> + 'a;
 
 #[derive(Deserialize, PartialEq, Clone, Copy)]
@@ -62,6 +63,18 @@ enum Op {
     SearchProviders,
     Flags,
     Location,
+    MeetingProject,
+    MeetingProjects,
+    MeetingSelectProject,
+    MeetingRecordingStatus,
+    MeetingRecordingStart,
+    MeetingRecordingStop,
+    MeetingRecordingRelease,
+    MeetingRecordingTranscribe,
+    MeetingListFiles,
+    MeetingFindFiles,
+    MeetingReadFile,
+    MeetingUploadAudio,
 }
 
 #[derive(Deserialize)]
@@ -94,6 +107,8 @@ impl Call {
         matches!(
             self.op,
             Op::Save | Op::Create | Op::Agent | Op::Model | Op::Clear | Op::Send | Op::StopPrompt
+                | Op::MeetingSelectProject | Op::MeetingRecordingStart | Op::MeetingRecordingStop
+                | Op::MeetingRecordingRelease | Op::MeetingRecordingTranscribe
         )
     }
 
@@ -251,6 +266,16 @@ pub(super) fn run(
     use Op::*;
     if !current() {
         return None;
+    }
+    if matches!(call.op, MeetingProject | MeetingProjects | MeetingSelectProject) {
+        return meeting::project(lease, call, current, send);
+    }
+    if matches!(call.op, MeetingRecordingStatus | MeetingRecordingStart | MeetingRecordingStop
+        | MeetingRecordingRelease | MeetingRecordingTranscribe) {
+        return meeting::recording(lease, call, current, send);
+    }
+    if matches!(call.op, MeetingListFiles | MeetingFindFiles | MeetingReadFile | MeetingUploadAudio) {
+        return meeting::files(lease, call, current, send);
     }
     if matches!(call.op, Bootstrap | Save) {
         let Some(result) = persistence::access(lease, &call, current) else {
