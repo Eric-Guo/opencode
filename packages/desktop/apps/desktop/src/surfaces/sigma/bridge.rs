@@ -310,7 +310,7 @@ pub(crate) fn receive(s: &mut App, vm: Option<u64>, embed: String, frame: String
     else {
         return;
     };
-    let busy = |lease: Arc<Lease>, key: String| {
+    let busy = |lease: Arc<Lease>, key: String, retryable: bool| {
         deliver(Box::new(move |s, tx| {
             if lease.live() && valid(s, &key, vm, &lease) {
                 let text = r#"{"message":"Sigma is busy. Try again shortly."}"#;
@@ -318,7 +318,7 @@ pub(crate) fn receive(s: &mut App, vm: Option<u64>, embed: String, frame: String
                     s,
                     tx,
                     key,
-                    json!({"id":id,"status":429,"text":text,"last":true,"event":false}),
+                    json!({"id":id,"status":429,"text":text,"last":true,"event":false,"busy":retryable}),
                 );
             }
         }));
@@ -332,7 +332,7 @@ pub(crate) fn receive(s: &mut App, vm: Option<u64>, embed: String, frame: String
         m.serial = id;
         if !last {
             if m.upload.is_some() {
-                return busy(m.lease.clone(), embed);
+                return busy(m.lease.clone(), embed, false);
             }
             m.upload = Some((id, String::new()));
         }
@@ -371,25 +371,26 @@ pub(crate) fn receive(s: &mut App, vm: Option<u64>, embed: String, frame: String
         return;
     };
     if m.upload.is_some() && !request.stop() {
-        return busy(m.lease.clone(), embed);
+        return busy(m.lease.clone(), embed, false);
     }
-    if request.bootstrap() {
-        let Document::Allocated { until, .. } = m.document else {
-            return;
-        };
+    let bootstrap = match &m.document {
+        Document::Allocated { until, .. } if request.bootstrap() => Some(*until),
+        Document::Mounting { .. } | Document::Ready { .. } if !request.bootstrap() => None,
+        _ => return,
+    };
+    let lease = m.lease.clone();
+    if m.departure.pending() && !request.save() {
+        return busy(lease, embed, false);
+    }
+    if budget.load(Ordering::Acquire) >= request.capacity() {
+        return busy(lease, embed, true);
+    }
+    if let Some(until) = bootstrap {
         m.document = Document::Bootstrapping {
             id: embed.clone(),
             vm,
             until,
         };
-    } else if !m.ready() && !matches!(m.document, Document::Mounting { .. }) {
-        return;
-    }
-    let lease = m.lease.clone();
-    if budget.load(Ordering::Acquire) >= request.capacity()
-        || m.departure.pending() && !request.save()
-    {
-        return busy(lease, embed);
     }
     budget.fetch_add(1, Ordering::AcqRel);
     let permit = Permit(budget);
