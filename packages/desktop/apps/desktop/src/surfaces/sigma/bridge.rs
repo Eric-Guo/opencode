@@ -92,7 +92,7 @@ impl Mount {
                 directory: routes::draft(agent)?,
                 window: window.into(),
                 session: session.map(str::to_owned),
-                url: format!("{}/index.html#{nonce:032x}", assets::origin()?),
+                url: format!("{}/index.html#{nonce:032x}", assets::origin(agent)?),
                 active: AtomicBool::new(true),
             }),
             document: Document::Opening(Instant::now() + Duration::from_secs(15)),

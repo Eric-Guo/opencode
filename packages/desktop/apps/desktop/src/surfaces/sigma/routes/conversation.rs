@@ -139,6 +139,8 @@ fn directory_allowed(b: &Binding, directory: &str) -> bool {
         "7777"
     } else if dir == b.root.join("BI") {
         "cybros-bi"
+    } else if dir == b.root.join("agent-plm-meeting") {
+        "plm-meeting"
     } else {
         "build"
     };

@@ -18,7 +18,7 @@ pub(super) fn child(b: &Binding, row: &Value, grant: &Grant) -> Result<Option<Ve
         return Err(());
     }
     if !root["parentID"].is_null() || root["location"] != row["location"]
-        || !matches!(root["agent"].as_str(), Some("7777" | "cybros-bi"))
+        || !matches!(root["agent"].as_str(), Some("7777" | "cybros-bi" | "plm-meeting"))
     {
         return Ok(None);
     }

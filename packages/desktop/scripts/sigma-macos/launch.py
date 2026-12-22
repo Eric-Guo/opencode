@@ -70,7 +70,7 @@ def create_grant(subject, version):
     for tree in ("r", "e"):
         for directory in ("home", "data", "config/opencode", "cache", "tmp", "work", "state/opencode"):
             (scope / tree / directory).mkdir(parents=True, exist_ok=True)
-    for directory in ("r/roaming", "r/local", "r/rune", "e/custom", "e/defaults", "e/stages", "e/work/7777", "e/work/BI"):
+    for directory in ("r/roaming", "r/local", "r/rune", "e/custom", "e/defaults", "e/stages", "e/work/7777", "e/work/BI", "e/work/agent-plm-meeting"):
         (scope / directory).mkdir(exist_ok=True)
     for owner in (scope / "r/rune/owner", scope / "e/owner"):
         if not owner.exists():
