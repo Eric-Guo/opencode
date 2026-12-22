@@ -172,7 +172,7 @@ pub fn permission_asked(session_id: &str, id: &str, input: Value) -> Value {
         "resources": input.get("resources").cloned().unwrap_or(json!(["*"])),
         "metadata": input.get("metadata").cloned().unwrap_or(json!({ "command": "printf hello" })),
     });
-    for key in ["save", "source"] {
+    for key in ["save", "source", "message"] {
         if let (Some(value), Some(data)) = (input.get(key), data.as_object_mut()) {
             data.insert(key.to_owned(), value.clone());
         }
