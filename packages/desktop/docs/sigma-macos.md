@@ -82,7 +82,14 @@ Meeting requires a local, visible policy entry, matching profile keys and welcom
 an explicit private verifier decision, and a visible primary-capable agent in the
 account's `e/work/agent-plm-meeting` directory. This directory stays reserved even
 without the tab. The issuer seeds missing profiles without replacing local edits.
-Use Electron for project workflows, audio, transcription, minutes and exports.
+
+The Meeting tab uses the PLM project selector, file pane, recording controls and minutes
+actions from the Meeting renderer. Rune fetches the signed-in employee's project catalog
+from PLM and saves the selection to the project bound to the Meeting workspace.
+File browsing and uploads stay inside that workspace. Recording keeps
+running in the isolated Sigma service when you leave the tab. Return to Meeting and press
+**Stop** to save the MP3 and request transcription in the selected conversation. macOS may
+ask for microphone access the first time you start a recording.
 
 The Rune bootstrap loads the authorized storage snapshot before importing the normal app.
 Each document has fresh Solid stores, clients and streams. Acknowledged profile writes survive
@@ -122,7 +129,7 @@ Older WebUI builds could hit the bridge's request limit while loading session da
 **Offline** with a `429`. Repackage with both renderer revisions pinned by the current checkout.
 The bridge now identifies capacity rejections that occur before a request reaches the service,
 so the renderer can retry those automatically. A `429` returned by the service still appears
-in the UI. The Electron notice on PLM Meeting describes which Meeting features Rune supports.
+in the UI.
 
 ## Recovery
 
