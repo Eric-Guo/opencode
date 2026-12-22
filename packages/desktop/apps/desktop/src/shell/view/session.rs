@@ -38,6 +38,14 @@ pub(crate) fn session_page(s: &App, p: &Pal, id: &str) -> El {
         super::clear_rendered_dock(s);
         return col().key("session").grow(1.0).w_full().child(panel);
     }
+    #[cfg(all(target_os = "macos", feature = "sigma-dev", not(feature = "sigma-step1")))]
+    if crate::surfaces::sigma_dev::is_agent_session(s, id) {
+        return crate::surfaces::sigma_dev::page(s, p, id, conversation(s, p, id));
+    }
+    conversation(s, p, id)
+}
+
+fn conversation(s: &App, p: &Pal, id: &str) -> El {
     // A narrow window hides the header under its view switcher (`screen.tsx`'s `hideHeader`).
     if s.narrow() {
         let mut showed_conversation = false;

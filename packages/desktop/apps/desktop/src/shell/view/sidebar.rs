@@ -403,13 +403,7 @@ fn contents(s: &App, p: &Pal, top: f32, peek_shown: bool, inputs: impl std::hash
                 .children(header_slots_iter.take().unwrap_or_default())
         }))
         .children(actions_el)
-        .children({
-            #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
-            { Some(crate::surfaces::sigma::rail(p, s.settings.keep_service_running)) }
-            #[cfg(not(all(feature = "sigma-step1", target_os = "macos")))]
-            { None::<El> }
-        })
-        .children(show_actions.then(|| plugin_sections(s, p)).flatten())
+        .children(show_actions.then(|| action_sections(s, p)).into_iter().flatten())
         .children(show_actions.then(|| el().key("tabs-gap").w_full().h(section_head::NAV_GAP)))
         // The history header reads sidebar_w to decide which buttons fit. Its resize must
         // not rebuild the session list, whose rows only need the new layout constraints.
@@ -431,11 +425,19 @@ fn contents(s: &App, p: &Pal, top: f32, peek_shown: bool, inputs: impl std::hash
         .children(crate::plugin_host::sidebar_items(s, p))
 }
 
-/// Plugin `sidebar.section` slots, placed below the navigation actions and above `NAV_GAP` in
+/// The Sigma rail and plugin `sidebar.section` slots follow the navigation actions in
 /// both Manual (`contents`) and Recent (`navigation::list::view`) sidebar layouts.
-pub(crate) fn plugin_sections(s: &App, p: &Pal) -> Option<El> {
+pub(crate) fn action_sections(s: &App, p: &Pal) -> impl Iterator<Item = El> {
+    #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
+    let rail = Some(crate::surfaces::sigma::rail(p, s.settings.keep_service_running));
+    #[cfg(all(target_os = "macos", feature = "sigma-dev", not(feature = "sigma-step1")))]
+    let rail = crate::surfaces::sigma_dev::rail(p);
+    #[cfg(not(all(target_os = "macos", any(feature = "sigma-step1", feature = "sigma-dev"))))]
+    let rail = None;
+
     let sections = crate::plugin_host::sidebar_section_slots(s, p);
-    (!sections.is_empty()).then(|| col().key("plugin-sidebar-sections").w_full().mt(10.0).gap(8.0).children(sections))
+    let plugins = (!sections.is_empty()).then(|| col().key("plugin-sidebar-sections").w_full().mt(10.0).gap(8.0).children(sections));
+    rail.into_iter().chain(plugins)
 }
 
 /// Native sidebar header row (macOS/Linux side tabs), isolated in its own `"sidebar-header"`
