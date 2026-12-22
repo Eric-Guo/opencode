@@ -60,3 +60,15 @@ Use the existing service handoff path for a managed service. Never take over an 
 For production fallback, leave the experimental profile isolated and use Electron with its own
 service and data. Never start an older service against a database with pending stop records.
 Preserve the updated database and use a verified pre-upgrade backup if data rollback is required.
+
+## Develop against an existing local service
+
+From `packages/desktop`, build and launch the native conversation tabs:
+
+```sh
+apps/desktop/scripts/dev.sh --sigma-dev
+```
+
+This installs `~/Applications/SigmaAgents Rune Dev.app` and connects it to the running service registered in `${XDG_STATE_HOME:-$HOME/.local/state}/opencode/service-eric_dev.json`. Use the same command after the service restarts to reload its registration. The script runs the client alongside the existing service and keeps its desktop preferences in a separate directory.
+
+The sidebar opens native conversations for 7777, Cybros BI, and PLM Meeting. **New conversation** selects that tab's agent in the composer when the service advertises it for the current location. The signed-in app described above provides the embedded WebUIs and project workflows.

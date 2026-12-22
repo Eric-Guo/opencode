@@ -6,7 +6,7 @@ use rune::{El, col, row, text};
 pub struct Status {
     pub messages: usize,
     pub busy: bool,
-    pub visits: u32,
+    pub visits: Option<u32>,
 }
 
 pub fn page(p: &Pal, live: Status, session: El, bind_focus: impl FnOnce(El) -> El) -> El {
@@ -21,10 +21,11 @@ pub fn page(p: &Pal, live: Status, session: El, bind_focus: impl FnOnce(El) -> E
         .hover(p.hover)
         .child(text("Focus composer").color(p.text));
     let status = if live.busy { "Working" } else { "Ready" };
-    let label = format!(
-        "7777  ·  {status}  ·  {} messages  ·  visit {}",
-        live.messages, live.visits
-    );
+    let mut label = format!("7777  ·  {status}  ·  {} messages", live.messages);
+    if let Some(visits) = live.visits {
+        use std::fmt::Write;
+        let _ = write!(label, "  ·  visit {visits}");
+    }
     col()
         .key("sigma-page")
         .w_full()

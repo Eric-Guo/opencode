@@ -406,7 +406,9 @@ fn contents(s: &App, p: &Pal, top: f32, peek_shown: bool, inputs: impl std::hash
         .children({
             #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
             { Some(crate::surfaces::sigma::rail(p, s.settings.keep_service_running)) }
-            #[cfg(not(all(feature = "sigma-step1", target_os = "macos")))]
+            #[cfg(all(target_os = "macos", feature = "sigma-dev", not(feature = "sigma-step1")))]
+            { crate::surfaces::sigma_dev::rail(p) }
+            #[cfg(not(all(target_os = "macos", any(feature = "sigma-step1", feature = "sigma-dev"))))]
             { None::<El> }
         })
         .children({
