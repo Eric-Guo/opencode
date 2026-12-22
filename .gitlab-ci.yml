@@ -334,7 +334,7 @@ build:
   dependencies: []
   variables:
     OPENCODE_TARGET: windows-x64
-    OPENCODE_VERSION: "2.6.6"
+    OPENCODE_VERSION: "2.6.7"
     OPENCODE_DESKTOP_EXTENSION: "$CI_PROJECT_DIR/packages/desktop-tab"
   before_script:
     - !reference [default, before_script]
