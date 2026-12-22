@@ -285,10 +285,12 @@ describe("acp prompt turns over the wire", () => {
 
     await acp.prompt(session.sessionId, '/review def greet():\n    return "hello  world"')
     await acp.prompt(session.sessionId, "/review\n  indented first line")
+    await acp.prompt(session.sessionId, "/review \t\r\n\n  second line")
 
     expect(acp.server.submissions).toEqual([
       expect.objectContaining({ kind: "command", name: "review", text: 'def greet():\n    return "hello  world"' }),
       expect.objectContaining({ kind: "command", name: "review", text: "  indented first line" }),
+      expect.objectContaining({ kind: "command", name: "review", text: "\n  second line" }),
     ])
   })
 
