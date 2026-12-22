@@ -53,6 +53,7 @@ struct Bound {
     origin: String,
     stamp: Stamp,
     owned: bool,
+    meeting: std::sync::atomic::AtomicBool,
 }
 #[derive(Clone, Copy)]
 enum Policy {
@@ -274,7 +275,7 @@ fn spawn(g: &Grant, root: &Path, file: &Path, db: &Path, port: u16) -> Check<Sta
     mac::vacant(db, port)?;
     recovery::start(g, root, &env, port)
 }
-fn connect_inner(g: &Grant, root: &Path) -> Check<Bound> {
+fn connect_inner(g: &Grant, root: &Path, meeting: bool) -> Check<Bound> {
     let managed = std::env::args().any(|s| s == "--sigma-managed");
     let port = port(&g.origin)?;
     let file = root.join("state/opencode").join(FILE);
@@ -365,6 +366,12 @@ fn connect_inner(g: &Grant, root: &Path) -> Check<Bound> {
     }
     drop(_lock);
     capabilities(g, root, &info, &stamp, &file)?;
+    let meeting = meeting
+        && identity::authorized("plm-meeting")
+        && capabilities::meeting(g, &global, &info, &stamp, &file, Duration::from_secs(4));
+    if meeting {
+        trace(root, "ready-meeting");
+    }
     if !g.current() || !same(&file, &stamp) {
         return Err(BIND);
     }
@@ -382,12 +389,17 @@ fn connect_inner(g: &Grant, root: &Path) -> Check<Bound> {
         origin: info.url,
         stamp,
         owned,
+        meeting: meeting.into(),
     })
 }
-pub(crate) fn connect(g: &Grant) -> Check<()> {
+pub(crate) fn meeting_available() -> bool {
+    ACTIVE.get().is_some_and(|b| b.meeting.load(std::sync::atomic::Ordering::Acquire))
+}
+
+pub(crate) fn connect(g: &Grant, meeting: bool) -> Check<()> {
     let root = g.scope.join("e");
     directory(&root)?;
-    match connect_inner(g, &root) {
+    match connect_inner(g, &root, meeting) {
         Ok(b) => ACTIVE.set(b).map_err(|_| OWNER),
         Err(e) => {
             trace(
@@ -718,6 +730,7 @@ pub(crate) fn retire(g: &Grant) -> Check<()> {
             stamp,
             origin: g.origin.clone(),
             owned: true,
+            meeting: false.into(),
         },
         Policy::Clear,
         g,

@@ -7,7 +7,10 @@ crate is inactive. Keep it out of the desktop dependency graph.
 ## Building and packaging
 
 Use the exact parent gitlinks, including the 7777 checkout. Run `bun run build:rune` in that
-checkout to build one Solid application for both 7777 and Cybros BI. The ordinary and shared
+checkout to build one Solid application for both 7777 and Cybros BI. Run the same command
+in the separate, ignored `packages/plm-meeting` worktree at the exact commit in
+`scripts/sigma-macos/plm-meeting.rev`. The packager checks both clean revisions and
+rejects redirected build outputs. The ordinary and shared
 Electron entry points remain separate. Build from this desktop workspace with
 `OPENCODE_RUNE_EMBED_PLUGINS=1 cargo build --locked -p opencode-desktop --features sigma-step1`.
 This verifies compilation only. The managed app requires the launcher, the isolated profile,
@@ -15,10 +18,10 @@ a reviewed service pair, the approved tab policy and a compatible Rune browser e
 
 The macOS packager verifies the staged Node service and Rust launcher first. It embeds the
 first-party plugin in the host and copies the Vite output to `Contents/Resources/sigma-web`
-beside `runtime/`. Keep the asset tree read-only and ship it with the same host. The old service
-digests are deliberately invalid here. Release engineering must build and verify the matching
-pair from the current server, Core, protocol, CLI and migration sources before changing those
-pins. Neither a version string nor successful compilation establishes that provenance.
+beside `runtime/`. Meeting has its own `Contents/Resources/sigma-meeting` tree and
+loopback origin. Keep both asset trees read-only. Build and verify the matching service
+pair from the current server, Core, protocol, CLI and migration sources before changing
+the pins. Neither a version string nor successful compilation establishes that provenance.
 The standalone CLI default remains Node.
 
 ## Navigation and trust
@@ -35,6 +38,12 @@ typed messages before VM delivery. It binds requests to the admitted subject, en
 project directory, window and document, and uses the verified service registration internally.
 An agent cannot supply a service URL, arbitrary route, credentials or filesystem destination.
 The service determines import permissions. Only a durable Job link proves a child relationship.
+
+Meeting requires a local, visible policy entry, matching profile keys and welcome,
+an explicit private verifier decision, and a visible primary-capable agent in the
+account's `e/work/agent-plm-meeting` directory. This directory stays reserved even
+without the tab. The issuer seeds missing profiles without replacing local edits.
+Use Electron for project workflows, audio, transcription, minutes and exports.
 
 The Rune bootstrap loads the authorized storage snapshot before importing the normal app.
 Each document has fresh Solid stores, clients and streams. Acknowledged profile writes survive

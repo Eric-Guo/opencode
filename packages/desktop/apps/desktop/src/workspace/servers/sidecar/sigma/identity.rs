@@ -29,6 +29,8 @@ enum Reply {
     Verified {
         subject: String,
         hidden: Vec<String>,
+        #[serde(default)]
+        meeting: bool,
     },
     Rejected,
     Denied,
@@ -143,7 +145,13 @@ fn verify(g: &Grant, token: &Wiped) -> Check<Vec<String>> {
         return Err(BIND);
     }
     match serde_json::from_slice(&out.stdout).map_err(|_| NETWORK)? {
-        Reply::Verified { subject, hidden } if subject == g.subject => Ok(hidden),
+        Reply::Verified { subject, mut hidden, meeting } if subject == g.subject => {
+            // An older verifier removed Meeting from the list. Absence alone grants nothing.
+            if !meeting && !hidden.iter().any(|id| id == "plm-meeting") {
+                hidden.push("plm-meeting".into());
+            }
+            Ok(hidden)
+        }
         Reply::Unavailable => Err(NETWORK),
         Reply::Rejected | Reply::Denied | Reply::Verified { .. } => Err(DENIED),
     }
@@ -295,6 +303,7 @@ pub(crate) fn renew(g: &Grant) -> bool {
     });
     if let Ok(now) = &result
         && now == hidden
+        && super::capabilities::renew(g)
         && boundary::live()
         && disarm(barrier).is_ok()
     {

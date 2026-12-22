@@ -18,9 +18,10 @@ use opencode_ui::palette::Pal;
 use rune::{El, Tx, text};
 use std::sync::Arc;
 
-const AGENTS: [(&str, &str); 2] = [
+const AGENTS: [(&str, &str); 3] = [
     ("draft_sigma_7777", "7777"),
     ("draft_sigma_bi", "cybros-bi"),
+    ("draft_sigma_meeting", "plm-meeting"),
 ];
 const PLUGIN: &str = "sigma";
 static WINDOW: Slot<Window> = Slot::new();
