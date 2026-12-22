@@ -229,6 +229,23 @@ fn tabs() -> Option<Vec<Tab>> {
     Some(list)
 }
 
+pub(super) fn meeting_requested(tabs: &[Tab]) -> bool {
+    tabs.iter().any(|t| {
+        t.id == "plm-meeting"
+            && !t.skip_display
+            && t.kind.as_deref() == Some("local")
+            && t.local_agent.as_deref() == Some("plm-meeting")
+            && t.html.as_deref() == Some("sigma-agents/plm-meeting.html")
+            && t.release_when_lost_focus
+            && t.welcome_text.as_deref().is_some_and(|s| !s.trim().is_empty())
+            && t.storage_keys.as_ref().is_some_and(|keys| {
+                keys.session_id == "opencode.plm-meeting.session.id"
+                    && keys.session_directory == "opencode.plm-meeting.session.directory"
+                    && keys.prompt_draft == "opencode.plm-meeting.prompt.draft"
+            })
+    })
+}
+
 pub(super) fn policy() -> Result<Vec<Tab>, &'static str> {
     tabs().ok_or(POLICY)
 }
@@ -329,15 +346,15 @@ pub(super) fn draft_allowed(agent: &str, directory: &str) -> bool {
 fn clean(dir: &Path) -> bool {
     dir.is_dir() && dir.canonicalize().as_deref().ok() == Some(dir)
 }
-fn visible(tabs: &[Tab], id: &str) -> bool {
-    tabs.iter().any(|t| t.id == id && !t.skip_display)
+fn visible(t: &Tab) -> bool {
+    !t.skip_display && (t.id != "plm-meeting" || sigma::meeting_available())
 }
 pub(super) fn menu() -> Vec<&'static str> {
     ROUTES
         .get()
         .into_iter()
         .flat_map(|b| &b.tabs)
-        .filter(|t| !t.skip_display && sigma::identity::authorized(&t.id))
+        .filter(|t| visible(t) && sigma::identity::authorized(&t.id))
         .map(|t| t.id.as_str())
         .collect()
 }
@@ -370,12 +387,14 @@ impl Binding {
         let (agent, tab) = match name {
             "7777" if dir == self.root.join("7777") => ("7777", "7777"),
             "cybros-bi" if dir == self.root.join("BI") => ("cybros-bi", "cybros-bi"),
-            "build" if dir.starts_with(&self.root) && dir != self.root.join("BI") => {
+            "plm-meeting" if dir == self.root.join("agent-plm-meeting") => ("plm-meeting", "plm-meeting"),
+            "build" if dir.starts_with(&self.root) && dir != self.root.join("BI")
+                && !dir.starts_with(self.root.join("agent-plm-meeting")) => {
                 ("build", "opencode")
             }
             _ => return None,
         };
-        (visible(&self.tabs, tab) && sigma::identity::authorized(agent) && clean(dir))
+        (self.tabs.iter().any(|t| t.id == tab && visible(t)) && sigma::identity::authorized(agent) && clean(dir))
             .then_some(agent)
     }
     fn confirmed(&self, row: &Value) -> Option<Target> {
@@ -435,6 +454,10 @@ impl Binding {
             return Err(());
         }
         if let Some(t) = self.get(id) {
+            // Keep the family for routing even after withdrawal. Never make it a native tab.
+            if t.directory == self.root.join("agent-plm-meeting") && !sigma::meeting_available() {
+                return Ok(None);
+            }
             return Ok(Some(t));
         }
         self.refresh(id, grant)
@@ -520,6 +543,7 @@ pub(super) fn draft(name: &str) -> Option<String> {
     let dir = match name {
         "7777" => b.root.join("7777"),
         "cybros-bi" => b.root.join("BI"),
+        "plm-meeting" => b.root.join("agent-plm-meeting"),
         "build" => b.root.clone(),
         _ => return None,
     };

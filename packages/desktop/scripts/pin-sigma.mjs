@@ -62,6 +62,11 @@ if (reply?.status !== "verified") {
   throw new Error("Employee sign-in failed. Check the build's SSO key and network before pinning.")
 }
 
+if (typeof reply.meeting !== "boolean" || !Array.isArray(reply.hidden) ||
+    reply.meeting === reply.hidden.includes("plm-meeting")) {
+  throw new Error("Missing or inconsistent Meeting restriction in the private verifier")
+}
+
 if (checkOnly) {
   console.log(JSON.stringify({ ...pins, VERSION: release }))
 } else {

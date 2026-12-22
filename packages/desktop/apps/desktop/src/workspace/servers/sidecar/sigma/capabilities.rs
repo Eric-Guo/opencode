@@ -101,3 +101,87 @@ pub(super) fn capabilities(
         delay = (delay * 2).min(Duration::from_millis(500));
     }
 }
+
+// A cold agent list can be incomplete. Missing or inconsistent evidence excludes
+// this optional destination without changing the other startup requirements.
+pub(super) fn meeting(
+    g: &Grant,
+    global: &Value,
+    info: &probe::Info,
+    stamp: &Stamp,
+    file: &Path,
+    wait: Duration,
+) -> bool {
+    let Some(hidden) = global["hide_agents"].as_array() else {
+        return false;
+    };
+    if global["clerk_code"] != g.subject
+        || hidden
+            .iter()
+            .any(|id| id.as_str().is_none_or(|s| s == "plm-meeting"))
+    {
+        return false;
+    }
+    let path = g.scope.join("e/work/agent-plm-meeting");
+    let Some(dir) = path.to_str() else {
+        return false;
+    };
+    if directory(&path).is_err() {
+        return false;
+    }
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("location[directory]", dir)
+        .finish();
+    let url = format!("/api/agent?{query}");
+    let until = Instant::now() + wait;
+    loop {
+        if !g.current() || !same(file, stamp) {
+            return false;
+        }
+        let Ok(reply) = get(info, &url) else {
+            return false;
+        };
+        if reply["location"]["directory"] != dir || reply["location"].get("workspaceID").is_some() {
+            return false;
+        }
+        let Some(list) = reply["data"].as_array() else {
+            return false;
+        };
+        let mut agents = list.iter().filter(|a| a["id"] == "plm-meeting");
+        if let Some(agent) = agents.next() {
+            return agents.next().is_none()
+                && agent["hidden"] == false
+                && matches!(agent["mode"].as_str(), Some("primary" | "all"))
+                && agent.get("disabled").is_none_or(|v| v == false);
+        }
+        if Instant::now() >= until {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(250));
+    }
+}
+
+pub(super) fn renew(g: &Grant) -> bool {
+    let Some(b) = ACTIVE.get() else { return false };
+    if !meeting_available() {
+        return true;
+    }
+    let Ok((info, hash)) = read(&b.file) else {
+        return false;
+    };
+    if info.url != b.origin || hash != b.stamp.registration || !same(&b.file, &b.stamp) {
+        return false;
+    }
+    let Ok(global) = get(&info, "/global/config") else {
+        return false;
+    };
+    if global["clerk_code"] != g.subject {
+        return false;
+    }
+    // A service-side profile removal retires just the optional lease until relaunch.
+    // Changed SSO restrictions still trigger account-wide withdrawal in identity::renew.
+    if !meeting(g, &global, &info, &b.stamp, &b.file, Duration::ZERO) {
+        b.meeting.store(false, std::sync::atomic::Ordering::Release);
+    }
+    true
+}
