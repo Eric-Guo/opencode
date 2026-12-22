@@ -2635,6 +2635,67 @@ describe("targeted prompt Stop", () => {
     }),
   )
 
+  for (const successor of [false, true]) {
+    it.effect(`withdraws B during interrupted A cleanup with successor ${successor}`, () =>
+      Effect.gen(function* () {
+        const database = yield* Database.Service
+        const inbox = yield* SessionInbox.Service
+        const id = Session.ID.make("ses_cleanup")
+        yield* seedSessions(database, [id])
+        yield* seedInbox(database, id, ["steer", "queue"])
+        const [a, b] = yield* inbox.list(id)
+        const ready = yield* Deferred.make<void>()
+        const cleanup = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+        const order: string[] = []
+        const context = yield* buildExecution(yield* Scope.fork(yield* Effect.scope), (input) =>
+          Effect.gen(function* () {
+            order.push("start")
+            yield* inbox.promote(id, "input", {
+              ...input,
+              delivered(items) {
+                input.delivered?.(items)
+                for (const item of items) order.push(item.id)
+              },
+            })
+            if (order.length !== 2) return
+            yield* Deferred.succeed(ready, undefined).pipe(
+              Effect.andThen(Effect.never),
+              Effect.ensuring(Deferred.succeed(cleanup, undefined).pipe(Effect.andThen(Deferred.await(release)))),
+            )
+          }),
+        )
+        const execution = Context.get(context, SessionExecution.Service)
+        const stop = execution.stopPrompt!
+        yield* execution.wake(id)
+        yield* Deferred.await(ready)
+        yield* execution.wake(id)
+        expect(yield* stop(id, a.id)).toBe("interrupted")
+        yield* Deferred.await(cleanup)
+        order.push("cleanup")
+        expect(yield* stop(id, b.id)).toBe("withdrawn")
+        order.push("withdraw")
+        if (successor) {
+          yield* seedInbox(database, id, ["queue"])
+          yield* execution.wake(id)
+        }
+        const [c] = yield* inbox.list(id)
+        yield* Deferred.succeed(release, undefined)
+        yield* execution.awaitIdle(id)
+        const store = yield* SessionStore.Service
+        expect((yield* store.get(id))?.outcome).toBe(successor ? "succeeded" : "interrupted")
+        const sessions = yield* Session.Service
+        const history = yield* sessions.messages({ sessionID: id })
+        expect(history.toReversed().map((m) => m.type === "idle" ? m.outcome : m.id)).toEqual([
+          a.id, "interrupted", ...(successor ? [c.id, "succeeded" as const] : []),
+        ])
+        expect(order).toEqual(["start", a.id, "cleanup", "withdraw", ...(successor ? ["start", c.id] : [])])
+        expect(yield* inbox.list(id)).toEqual([])
+        expect(yield* doorbell(database, id)).toBe(false)
+      }),
+    )
+  }
+
   for (const action of ["stop", "finish", "shared", "withdraw"] as const) {
     it.effect(`protects the successor at handoff after ${action}`, () =>
       Effect.gen(function* () {
