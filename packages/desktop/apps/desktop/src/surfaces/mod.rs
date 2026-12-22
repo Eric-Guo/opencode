@@ -10,6 +10,8 @@ pub mod office;
 pub mod review;
 #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
 pub(crate) mod sigma;
+#[cfg(all(target_os = "macos", feature = "sigma-dev", not(feature = "sigma-step1")))]
+pub(crate) mod sigma_dev;
 pub(crate) mod split;
 pub mod terminal;
 pub mod updater;

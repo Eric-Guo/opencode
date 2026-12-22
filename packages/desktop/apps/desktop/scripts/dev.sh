@@ -2,22 +2,43 @@
 # One-command dev build and install of "OpenCode Dev.app" into ~/Applications.
 #   apps/desktop/scripts/dev.sh              build (dev-fast profile), install, relaunch with --live
 #   apps/desktop/scripts/dev.sh --release    same with the release profile
-# Skips the relaunch when the binary is unchanged.
+#   apps/desktop/scripts/dev.sh --sigma-dev  launch SigmaAgents Rune Dev against the running eric_dev service
+# Regular builds skip relaunching when the binary is unchanged.
 set -uo pipefail
 export PATH="$HOME/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
-APP_NAME=${OPENCODE_RUNE_APP_NAME:-OpenCode Dev}
-APP="$HOME/Applications/$APP_NAME.app"
-INSTALLED="$APP/Contents/MacOS/opencode-desktop"
-STAMP="$HOME/.cache/opencode-rune-build-sha"
 PROFILE=dev-fast; CARGO_FLAGS=(--profile dev-fast)
+SIGMA_DEV=0
 for a in "$@"; do
   case "$a" in
     --release) PROFILE=release; CARGO_FLAGS=(--release) ;;
+    --sigma-dev) SIGMA_DEV=1 ;;
     *) echo "unknown argument: $a" >&2; exit 2 ;;
   esac
 done
+APP_NAME=${OPENCODE_RUNE_APP_NAME:-OpenCode Dev}
+BUNDLE_ID=${OPENCODE_RUNE_BUNDLE_ID:-ai.opencode.desktop.local}
+APP_ARGS=(--live)
+if [ "$SIGMA_DEV" = 1 ]; then
+  if [ "$PROFILE" != dev-fast ]; then
+    echo "--sigma-dev requires the dev-fast profile. Run it without --release." >&2
+    exit 2
+  fi
+  SERVICE_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/opencode/service-eric_dev.json"
+  if [ ! -r "$SERVICE_FILE" ]; then
+    echo "Cannot read the running eric_dev service registration at $SERVICE_FILE" >&2
+    exit 1
+  fi
+  APP_NAME=${OPENCODE_RUNE_APP_NAME:-SigmaAgents Rune Dev}
+  BUNDLE_ID=${OPENCODE_RUNE_BUNDLE_ID:-dev.sigmaagents.rune.local}
+  CARGO_FLAGS+=(--features sigma-dev)
+  APP_ARGS+=(--tab-layout vertical "--dirs-root=$HOME/Library/Application Support/SigmaAgents Rune Dev"
+    --sigma-dev "$SERVICE_FILE")
+fi
+APP="$HOME/Applications/$APP_NAME.app"
+INSTALLED="$APP/Contents/MacOS/opencode-desktop"
+STAMP="$HOME/.cache/opencode-rune-build-sha"
 if [ "$PROFILE" = dev-fast ] \
   && [ "${OPENCODE_RUNE_PACKAGED:-}" != 1 ] \
   && [ "${OPENCODE_RUNE_BUILD_CHANNEL:-local}" = local ]; then
@@ -42,14 +63,19 @@ start=$SECONDS
 bin="$ROOT/target/$PROFILE/opencode-desktop"
 ( cd "$ROOT" && cargo build -p opencode-desktop ${CARGO_FLAGS[@]+"${CARGO_FLAGS[@]}"} ) || { say "build failed"; exit 1; }
 test -x "$bin" || { say "no binary at $bin after build"; exit 1; }
-sha=$(shasum "$bin" | cut -d" " -f1)
-if [ "$(cat "$STAMP" 2>/dev/null)" = "$sha" ] && [ -n "$(pids)" ]; then
-  say "binary unchanged, not relaunching ($((SECONDS - start))s)"
-  exit 0
+if [ "$SIGMA_DEV" = 0 ]; then
+  sha=$(shasum "$bin" | cut -d" " -f1)
+  if [ "$(cat "$STAMP" 2>/dev/null)" = "$sha" ] && [ -n "$(pids)" ]; then
+    say "binary unchanged, not relaunching ($((SECONDS - start))s)"
+    exit 0
+  fi
 fi
 before="$(pids)"
-"$ROOT/apps/desktop/scripts/bundle.sh" "$bin" --live >/dev/null || { say "bundle.sh failed"; exit 1; }
-mkdir -p "$(dirname "$STAMP")"; echo "$sha" > "$STAMP"
+OPENCODE_RUNE_APP_NAME="$APP_NAME" OPENCODE_RUNE_BUNDLE_ID="$BUNDLE_ID" \
+  "$ROOT/apps/desktop/scripts/bundle.sh" "$bin" "${APP_ARGS[@]}" >/dev/null || { say "bundle.sh failed"; exit 1; }
+if [ "$SIGMA_DEV" = 0 ]; then
+  mkdir -p "$(dirname "$STAMP")"; echo "$sha" > "$STAMP"
+fi
 after=""
 for _ in $(seq 1 50); do
   after="$(pids)"

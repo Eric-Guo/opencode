@@ -591,6 +591,11 @@ pub fn run_native() {
     }
     #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
     if !surfaces::sigma::account::enter() { return; }
+    #[cfg(all(target_os = "macos", feature = "sigma-dev", not(feature = "sigma-step1")))]
+    if let Err(reason) = surfaces::sigma_dev::init() {
+        eprintln!("opencode-rune: {reason}");
+        std::process::exit(2);
+    }
     // Drive's runs are their own instance, in folders of their own (`launch::drive`).
     let drive = launch::drive::requested();
     // Prefault launch image pages unless headless/Drive/`--profile-tabs` (explicit env still wins).
