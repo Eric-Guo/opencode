@@ -105,6 +105,7 @@ def package(app, pair, config, revisions):
         CFBundleExecutable=NAME, CFBundlePackageType="APPL", CFBundleIconFile="icon.icns",
         CFBundleShortVersionString=json.loads((ELECTRON / "package.json").read_text())["version"],
         CFBundleVersion=stamp[:8] + "." + stamp[8:], LSMinimumSystemVersion="14.0",
+        NSMicrophoneUsageDescription="PLM Meeting records audio when you start a recording.",
         NSHighResolutionCapable=True,
         SigmaAgentsRevision=run("git", "rev-parse", "--short", "HEAD", capture=True).strip(),
         SigmaMeetingRevision=revisions["plm-meeting"],
