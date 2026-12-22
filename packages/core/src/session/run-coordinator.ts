@@ -74,6 +74,7 @@ type Execution<E, Reason> = {
   readonly done: Deferred.Deferred<void, E>
   owner?: Fiber.Fiber<void>
   stopping: boolean
+  targeted?: boolean
   silenced: boolean
   interruptionReason?: Reason
   recheck: boolean
@@ -230,7 +231,9 @@ export const make = <Key, E, Reason = never>(options: {
       const teardown = Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause) && !execution.stopping
       // A failed or defective drain may already have taken the work its doorbell rang for: with nothing left to
       // drain, a successor would only publish an empty turn over the failure.
-      const failed = Exit.isFailure(exit) && !Cause.hasInterrupts(exit.cause)
+      // A targeted Stop re-rings for queued work. It can be withdrawn while
+      // cleanup runs, so check for actual work before starting its successor.
+      const reconcile = execution.targeted || (Exit.isFailure(exit) && !Cause.hasInterrupts(exit.cause))
       const check = (): Effect.Effect<boolean> =>
         Effect.suspend(() => {
           const epoch = execution.interruptEpoch
@@ -239,7 +242,7 @@ export const make = <Key, E, Reason = never>(options: {
             Effect.flatMap((next) => {
               if (execution.interruptEpoch !== epoch) return check()
               if (!next && execution.recheck) return check()
-              if (!next || !failed || options.silenceIdle === undefined) return Effect.succeed(next)
+              if (!next || !reconcile || options.silenceIdle === undefined) return Effect.succeed(next)
               return options
                 .silenceIdle(key)
                 .pipe(Effect.flatMap((silenced) => (silenced ? check() : Effect.succeed(next))))
@@ -335,6 +338,7 @@ export const make = <Key, E, Reason = never>(options: {
         // Already stopping, or the settlement window: the owner exited but the settled hook has
         // not finished. The terminal outcome is already decided, so no reason attaches.
         if (execution.stopping || execution.owner === undefined) return false
+        execution.targeted = owns !== undefined
         execution.stopping = true
         execution.interruptionReason = reason
         // Fire and forget: nobody benefits from waiting out cleanup here, and callers like
