@@ -453,12 +453,8 @@ impl Binding {
         if !valid_id(id) {
             return Err(());
         }
-        if let Some(t) = self.get(id) {
-            // Keep the family for routing even after withdrawal. Never make it a native tab.
-            if t.directory == self.root.join("agent-plm-meeting") && !sigma::meeting_available() {
-                return Ok(None);
-            }
-            return Ok(Some(t));
+        if let Some(t) = self.indexed(id) {
+            return Ok((!self.withdrawn(&t)).then_some(t));
         }
         self.refresh(id, grant)
     }
@@ -472,7 +468,11 @@ impl Binding {
         if !grant.current() || !boundary::matches(grant) || !boundary::permitted() { return Err(()); }
         let target = proof.map(|p| self.install(p).ok_or(())).transpose()?;
         if target.is_none() {
-            self.targets.write().map_err(|_| ())?.active.retain(|v| v.session != id && v.parent.as_deref() != Some(id));
+            // A peer's active list can still contain running Meeting sessions.
+            // Keep their verified family for routing without admitting the read.
+            self.targets.write().map_err(|_| ())?.active.retain(|v| {
+                (v.session != id && v.parent.as_deref() != Some(id)) || self.withdrawn(v)
+            });
         }
         Ok(target)
     }
@@ -503,7 +503,13 @@ impl Binding {
     fn resolve(&self, id: &str) -> Result<Option<Target>, ()> {
         self.lookup(id, super::account::current().ok_or(())?)
     }
+    fn withdrawn(&self, t: &Target) -> bool {
+        !sigma::meeting_available() && t.directory == self.root.join("agent-plm-meeting")
+    }
     fn get(&self, id: &str) -> Option<Target> {
+        self.indexed(id).filter(|t| !self.withdrawn(t))
+    }
+    fn indexed(&self, id: &str) -> Option<Target> {
         self.targets
             .read()
             .ok()?
@@ -552,9 +558,9 @@ pub(super) fn draft(name: &str) -> Option<String> {
 }
 pub(super) fn family(id: &str) -> Option<&'static str> {
     let b = ROUTES.get()?;
-    let t = b.get(id)?;
+    let t = b.indexed(id)?;
     match t.parent {
-        Some(parent) => Some(b.get(&parent)?.agent),
+        Some(parent) => Some(b.indexed(&parent)?.agent),
         None => Some(t.agent),
     }
 }
