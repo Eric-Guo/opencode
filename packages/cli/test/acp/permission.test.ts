@@ -601,6 +601,7 @@ describe("acp edit previews over the wire", () => {
           ...edit(sessionID, "call_add", "patch", { patchText: patch("*** Add File: added.ts", "+one") }),
           permissionAsked(sessionID, "perm_delete", {
             action: "edit",
+            message: "Flagged by policy",
             metadata: { files: [fileDiff("gone.ts", "gone\n", "", "deleted")] },
           }),
           permissionAsked(sessionID, "perm_stale", {
@@ -632,7 +633,10 @@ describe("acp edit previews over the wire", () => {
       ],
       [{ type: "diff", path: file("written.ts"), oldText: null, newText: "two\n" }],
       [{ type: "diff", path: file("added.ts"), oldText: null, newText: "one\n" }],
-      [{ type: "diff", path: file("gone.ts"), oldText: "gone\n", newText: "" }],
+      [
+        { type: "content", content: { type: "text", text: "Flagged by policy" } },
+        { type: "diff", path: file("gone.ts"), oldText: "gone\n", newText: "" },
+      ],
       undefined,
       undefined,
       undefined,

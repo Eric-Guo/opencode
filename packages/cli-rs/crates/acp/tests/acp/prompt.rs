@@ -220,6 +220,19 @@ async fn routes_slash_commands_and_compact_through_their_session_endpoints() {
     );
 }
 
+#[tokio::test]
+async fn keeps_a_slash_commands_multiline_arguments_verbatim() {
+    let acp = start_session(WireOptions::default(), json!({})).await;
+    acp.prompt(&acp.session_id, "/review def greet():\n    return \"hello  world\"").await.unwrap();
+    acp.prompt(&acp.session_id, "/review\n  indented first line").await.unwrap();
+    acp.prompt(&acp.session_id, "/review \t\r\n\n  second line").await.unwrap();
+
+    let submissions = &acp.server.state().submissions;
+    assert_eq!(submissions[0]["text"], "def greet():\n    return \"hello  world\"");
+    assert_eq!(submissions[1]["text"], "  indented first line");
+    assert_eq!(submissions[2]["text"], "\n  second line");
+}
+
 fn file_url(path: &std::path::Path) -> String {
     url::Url::from_file_path(path).unwrap().to_string()
 }

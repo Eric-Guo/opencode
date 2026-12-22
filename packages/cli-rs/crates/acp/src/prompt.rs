@@ -115,11 +115,13 @@ fn readable(path: &std::path::Path) -> bool {
     std::fs::File::open(path).is_ok()
 }
 
-// JavaScript's white space, for `trim` and `/\s+/`: a byte order mark is one, U+0085 is not.
+// JavaScript treats a byte order mark as whitespace, but not U+0085.
 fn detect_slash_command(text: &str) -> Option<Slash> {
     let value = text.trim_matches(is_whitespace);
     let rest = value.strip_prefix('/')?;
     let name = rest.split(is_whitespace).next().filter(|name| !name.is_empty())?;
-    let args = rest[name.len()..].split(is_whitespace).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ");
-    Some(Slash { name: name.to_owned(), args })
+    // The first newline ends the separator. Indentation and blank lines after it belong to the command.
+    let tail = rest[name.len()..].trim_start_matches(|c| c != '\n' && is_whitespace(c));
+    let args = tail.strip_prefix('\n').unwrap_or(tail);
+    Some(Slash { name: name.to_owned(), args: args.to_owned() })
 }

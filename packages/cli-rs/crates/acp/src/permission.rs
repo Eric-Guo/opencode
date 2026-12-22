@@ -60,7 +60,10 @@ pub async fn ask(input: &Input) -> Result<String, Failure> {
         call.raw_input = None;
     }
     call.locations = permission_locations(tool_name, fields, input, &input.cwd);
-    call.content = previews.into_iter().map(ToolCallContent::Diff).collect();
+    if let Some(message) = ask.message.as_deref().filter(|message| !message.is_empty()) {
+        call.content.push(ToolCallContent::text(Cow::Borrowed(message)));
+    }
+    call.content.extend(previews.into_iter().map(ToolCallContent::Diff));
     let meta = Meta { child: input.child.clone(), ..Meta::default() };
     let mut options = vec![json!({ "optionId": "once", "kind": "allow_once", "name": "Allow once" })];
     if ask.save.as_ref().is_some_and(|save| !save.is_empty()) {
