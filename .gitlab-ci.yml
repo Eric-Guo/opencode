@@ -171,6 +171,8 @@ check-cli-rs:
 
 unit:
   extends: .test
+  # Leave room for the serialized Core and CLI suites alongside dependency installation.
+  timeout: 5400 seconds
   variables:
     # Electron's binary download uses a separate mirror from the npm registry.
     ELECTRON_MIRROR: "https://npmmirror.com/mirrors/electron/"
@@ -191,9 +193,12 @@ unit:
     - runuser -u pwuser -- bun turbo test --filter=@opencode/sdk
     # The extension build tests launch several Bun scripts in sequence and can exceed 5s under load.
     - runuser -u pwuser -- bun turbo test --filter=@opencode/desktop-tab -- --timeout=30000
-    # Nested executor claims and MCP startup can exceed 5s while core tests share the runner.
+    # Nested executor claims and MCP startup can exceed 5s under load.
     - runuser -u pwuser -- bun turbo test --filter=@opencode/nexus-runtime -- --timeout=30000
-    - runuser -u pwuser -- bun turbo test --concurrency=2 --filter='!@opencode/sdk' --filter='!@opencode/desktop-tab' --filter='!@opencode/nexus-runtime'
+    # Core defaults to three shards and CLI to two workers. Run one suite, worker and test at a time
+    # because concurrent service tests each launch several CLI processes with startup deadlines.
+    - runuser -u pwuser -- bun turbo test --concurrency=1 --filter=@opencode/core --filter=@opencode/cli -- --parallel=1 --no-isolate --max-concurrency=1
+    - runuser -u pwuser -- bun turbo test --concurrency=2 --filter='!@opencode/sdk' --filter='!@opencode/desktop-tab' --filter='!@opencode/nexus-runtime' --filter='!@opencode/core' --filter='!@opencode/cli'
 
 .unit-rs:
   extends: .test
