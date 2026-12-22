@@ -39,6 +39,9 @@ const target = cli.rustTarget
 const env = {
   ...process.env,
   OPENCODE_VERSION: version,
+  ...(!prebuilt && {
+    OPENCODE_NATIVE_COMMIT: process.env.OPENCODE_NATIVE_COMMIT || (await $`git rev-parse HEAD`.text()).trim(),
+  }),
   CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS:
     process.env.CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS ?? "-C target-feature=+crt-static",
 }
