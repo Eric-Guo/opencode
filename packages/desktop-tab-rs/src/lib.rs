@@ -23,26 +23,8 @@ pub fn rail<'a>(
     tabs: impl Iterator<Item = (&'static str, &'a str)>,
     bind: impl Fn(Intent, El) -> El,
 ) -> El {
-    let entry = |intent, key: &str, label: &str| {
-        bind(
-            intent,
-            row()
-                .key(key)
-                .role("button")
-                .label(label)
-                .w_full()
-                .h(28.0)
-                .px(8.0)
-                .radius(6.0)
-                .hover(p.hover)
-                .center_y()
-                .child(text(label).color(p.text)),
-        )
-    };
-    let mut rail = col().key("sigma-rail").w_full();
-    for (id, label) in tabs {
-        rail = rail.child(entry(Intent::Destination(id), id, label));
-    }
+    let mut rail = conversation_rail(p, tabs, &bind);
+    let entry = |intent, key: &str, label: &str| bind(intent, rail_button(p, key, label));
     if let Some(label) = proxy {
         rail = rail.child(entry(Intent::Proxy, "sigma-proxy", label));
     }
@@ -66,4 +48,29 @@ pub fn rail<'a>(
         "Exit without signing out",
     ))
     .child(entry(Intent::End, "sigma-end", "End account session"))
+}
+
+pub fn conversation_rail<'a>(
+    p: &Pal,
+    tabs: impl Iterator<Item = (&'static str, &'a str)>,
+    bind: impl Fn(Intent, El) -> El,
+) -> El {
+    col()
+        .key("sigma-rail")
+        .w_full()
+        .children(tabs.map(|(id, label)| bind(Intent::Destination(id), rail_button(p, id, label))))
+}
+
+fn rail_button(p: &Pal, key: &str, label: &str) -> El {
+    row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .w_full()
+        .h(28.0)
+        .px(8.0)
+        .radius(6.0)
+        .hover(p.hover)
+        .center_y()
+        .child(text(label).color(p.text))
 }
