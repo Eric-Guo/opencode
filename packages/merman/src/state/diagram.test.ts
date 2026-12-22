@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import stringWidth from "string-width"
+import { DiagramCanvasSizeError } from "../core/canvas.js"
 import { spatialPathClaim } from "../core/spatial.js"
 import { expectDiagram } from "../test/diagram.js"
 import { renderStateDiagram } from "./diagram.js"
@@ -251,18 +252,21 @@ ${Array.from({ length: 8 }, (_, index) => `  A --> B${index}`).join("\n")}`
   })
 
   test("falls back before allocating an oversized horizontal canvas", () => {
-    const ids = Array.from({ length: 240 }, (_, index) => `S${index}`)
+    // A tall first state pushes the horizontal canvas over the cell limit with only nine transitions.
+    const ids = Array.from({ length: 10 }, (_, index) => `S${index}`)
     const label = "transition label carrying enough context to make the horizontal canvas too large"
     const source = `stateDiagram-v2
   direction LR
+  state "${"line<br/>".repeat(350)}S0" as S0
 ${ids
   .slice(0, -1)
   .map((id, index) => `  ${id} --> ${ids[index + 1]}: ${label}`)
   .join("\n")}`
+    expect(() => renderStateDiagram(source)).toThrow(DiagramCanvasSizeError)
     const output = renderStateDiagram(source, { layoutMaxWidth: 80 })
 
     expect(output).toContain("S0")
-    expect(output).toContain("S239")
+    expect(output).toContain("S9")
     expect(renderedStateDimensions(output).width).toBeLessThanOrEqual(stringWidth(label) + 8)
   })
 
