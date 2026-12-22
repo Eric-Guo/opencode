@@ -36,6 +36,14 @@ function frame(mode: string) {
   })
 }
 
+// Explicit support distinguishes an unrestricted account from a pre-Meeting verifier.
+export function sigmaRestrictions(hidden: readonly string[]) {
+  return {
+    meeting: !hidden.includes("plm-meeting"),
+    hidden: hidden.filter((id) => ["7777", "cybros-bi", "plm-meeting", "build"].includes(id)),
+  }
+}
+
 export async function sigmaChannel() {
   const channel = process.env.SIGMA_RUNE_CHANNEL
   const mode = process.env.SIGMA_RUNE_AUTH
@@ -57,7 +65,7 @@ export async function sigmaChannel() {
   const identity = await desktopIdentity(token, mode).catch(() => ({ status: "unavailable" }) as const)
   if (verify) {
     const reply = identity.status === "verified"
-      ? { ...identity, hidden: identity.hidden.filter((id) => id === "7777" || id === "cybros-bi" || id === "build") }
+      ? { status: identity.status, subject: identity.subject, ...sigmaRestrictions(identity.hidden) }
       : identity
     writeSync(1, JSON.stringify(reply))
     process.exit(0)
