@@ -55,6 +55,7 @@ const it = testEffect(
 describe("Session.revert files", () => {
   it.live(
     "undoes and restores a file rename without losing either path",
+    // Use Core's default timeout. Plugin startup and Git snapshots can exceed 15s on CI.
     () =>
       Effect.gen(function* () {
         const tmp = yield* tmpdirScoped()
@@ -128,8 +129,6 @@ describe("Session.revert files", () => {
           expect((yield* session.get(created.id)).revert).toBeUndefined()
         }).pipe(Effect.provide(LocationServiceMap.Service.get(created.location)))
       }),
-    // Real Location/plugin startup and Git snapshots can exceed five seconds under CI load.
-    { timeout: 15_000 },
   )
 
   it.live("preserves edits made after staging files: false when later staging and clearing a file revert", () =>
