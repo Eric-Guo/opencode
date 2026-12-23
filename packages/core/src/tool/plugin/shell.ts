@@ -60,7 +60,10 @@ const description = (shell?: string, codeMode = false) =>
     "Rely on automatic truncation unless filtering the output is more useful.",
     // Code Mode has no background parameter.
     ...(codeMode
-      ? ["A command still running after its timeout is stopped and the call throws."]
+      ? [
+          "To inspect a file created by a command (e.g. a screenshot), use `if (result.exitCode === 0) return await tools.read({ path })` in the same script.",
+          "A command still running after its timeout is stopped and the call throws.",
+        ]
       : [
           "Commands still running after their timeout move to the background.",
           "Background commands return immediately, and you will be notified when they complete.",

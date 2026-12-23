@@ -48,6 +48,7 @@ export const allowed = [
   "POST /api/session/{sessionID}/compact",
   "POST /api/session/{sessionID}/interrupt",
   "POST /api/session/{sessionID}/generate",
+  "GET /api/experimental/session/{sessionID}/export",
   "POST /api/experimental/session/{sessionID}/wait",
   "GET /api/session/{sessionID}/context",
   "GET /api/session/{sessionID}/diff",
