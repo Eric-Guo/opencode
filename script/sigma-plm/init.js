@@ -4,19 +4,21 @@ const ui = require("@opencode/ui")
 // Each window belongs to one supervised process. Its account and service
 // generation cannot change in place. Capture the routed server on every read.
 module.exports = plugin.defineWindow((ctx) => {
-  const { App, Dialog, I18n, Server, Sessions, Toast } = ctx.services
+  const { App, Dialog, I18n, Server, Sessions, Tabs, Toast } = ctx.services
   const t = (key, args) => I18n.T(key, args)
   let state = { phase: "hidden" }
 
   function target() {
     const route = App.Route()
     if (!route.server || !route.directory) return
-    if (route.kind === "draft") return { server: route.server, directory: route.directory }
+    const tab = Tabs.List().find((item) => item.active)?.id
+    if (route.kind === "draft") return { server: route.server, directory: route.directory, tab }
     if (route.kind !== "session") return
     const session = Sessions.Get(route.sessionId, route.server)
     return {
       server: route.server,
       directory: route.directory,
+      tab,
       session: route.sessionId,
       project: session?.projectId,
     }
@@ -28,6 +30,7 @@ module.exports = plugin.defineWindow((ctx) => {
       active &&
       scope &&
       active.server === scope.server &&
+      active.tab === scope.tab &&
       active.directory === scope.directory &&
       active.session === scope.session &&
       active.project === scope.project
@@ -37,6 +40,10 @@ module.exports = plugin.defineWindow((ctx) => {
   function choose() {
     if (!current(state.scope) || state.phase === "unavailable") return refresh()
     dispatch({ type: "open" })
+  }
+
+  function saving() {
+    return state.phase === "saving" || state.phase === "invalidated"
   }
 
   const changed = ctx.CreateSignal()
@@ -50,11 +57,11 @@ module.exports = plugin.defineWindow((ctx) => {
       }
       if (state.phase === "unsaved") return null
       const name = state.row?.myTodo?.project_name
-      const busy = state.phase === "saving" || state.phase === "loading" || state.phase === "catalog"
+      const busy = saving() || state.phase === "loading" || state.phase === "catalog"
       const text =
         state.phase === "unavailable"
           ? t("retry")
-          : state.phase === "saving"
+          : saving()
             ? t("common.saving")
             : busy
               ? t("common.loading")
@@ -88,8 +95,7 @@ module.exports = plugin.defineWindow((ctx) => {
       if (current(state.scope) && !state.scope.session && state.scope.directory === directory) {
         if (state.phase === "unsaved" || (state.phase === "ready" && state.row.myTodo)) return true
         if (state.phase !== "unavailable") {
-          const key =
-            state.phase === "saving" ? "common.saving" : state.phase === "loading" ? "common.loading" : "required"
+          const key = saving() ? "common.saving" : state.phase === "loading" ? "common.loading" : "required"
           Toast.Show({ title: t(key) })
           return false
         }
@@ -104,12 +110,18 @@ module.exports = plugin.defineWindow((ctx) => {
     dispatch({ type: "route", scope: target() })
   }
   function invalidate(event) {
-    if (event && event.serverId !== state.scope?.server) return
+    // App.Route uses the host key; Server.OnEvent uses the plugin server ID.
+    const server = state.scope?.server
+    if (event && event.serverId !== (server === "sidecar" ? "local" : server)) return
     if (event?.type === "project.updated" && state.row && event.data?.id && event.data.id !== state.row.id) return
-    if (state.phase !== "saving" || !current(state.scope)) refresh()
+    if (saving() && current(state.scope)) return dispatch({ type: "invalidate" })
+    refresh()
   }
 
   App.RouteChanged.Connect(() => task.defer(refresh))
+  Tabs.Changed.Connect(() => {
+    if (state.scope && !current(state.scope)) refresh()
+  })
   Sessions.RoutedChanged.Connect(() => task.defer(refresh))
   Server.OnEvent("project.updated").Connect(invalidate)
   Server.OnEvent("worktree.").Connect(invalidate)
@@ -130,10 +142,13 @@ module.exports = plugin.defineWindow((ctx) => {
     if (["loading", "saving", "picker", "catalog"].includes(next.phase)) {
       perform(next).then(
         (result) => {
+          // An event can arrive after the GET took its snapshot. Drain that
+          // operation, but never expose its result or repeat its PATCH.
+          if (state.pending === next && current(next.scope)) return dispatch({ type: "retry", notice: result?.notice })
           if (result && state === next && current(next.scope)) dispatch(result)
         },
         () => {
-          if (state === next && current(next.scope))
+          if ((state === next || state.pending === next) && current(next.scope))
             dispatch({ type: "failed", notice: next.phase === "saving" ? "saveFailed" : "loadFailed" })
         },
       )
@@ -203,7 +218,7 @@ module.exports = plugin.defineWindow((ctx) => {
     )
     if (!saved.ok || saved.json?.id !== row.id)
       return { type: "retry", notice: saved.status === 412 ? "changed" : "saveFailed" }
-    if (state !== op || !current(scope)) return
+    if ((state !== op && state.pending !== op) || !current(scope)) return
     const fresh = await read(scope)
     if (
       fresh?.id !== row.id ||
@@ -256,6 +271,8 @@ function step(state, event) {
       return { phase: "ready", scope, row: state.row }
     case "choose":
       return { phase: "saving", scope, row: state.row, choice: event.choice }
+    case "invalidate":
+      return state.phase === "saving" ? { phase: "invalidated", scope, row: state.row, pending: state } : state
     default:
       return state
   }
