@@ -487,11 +487,18 @@ pub fn failed(s: &mut App, sid: &str, attempt: u32, e: &opencode_kit::wire_error
     }
 }
 
-/// Each frame: a stop the server hasn't confirmed in time shows the run again and re-reads
-/// what's running. One held for a prompt that can still be delivered keeps waiting, however long
-/// that takes (a slow plugin hook, plugins reloading after a restart). A terminal event is
-/// definitive: an interrupted execution can leave a user prompt or an unfinished assistant at the
-/// tail indefinitely.
+fn unconfirmed(s: &mut App) {
+    if crate::reconnect::down(s) {
+        crate::status_toast::fail(s, opencode_i18n::t!("rune.stop.unreachable"), "");
+        return;
+    }
+    // A late confirmation can still arrive. Don't leave a permanent failure over an idle session.
+    crate::status_toast::say(s, opencode_i18n::t!("rune.stop.unconfirmed"), "");
+}
+
+/// Reconcile a late terminal event with the active list before warning and restoring the run.
+/// A held stop keeps waiting while its prompt can still be delivered.
+/// An interrupted execution can leave an unfinished assistant at the tail indefinitely.
 pub fn poll(s: &mut App) -> bool {
     let stops = rune::Tracked::untracked(&s.stops);
     if stops.is_empty() && !stops.has_expiring_idle_send() {
@@ -509,12 +516,12 @@ pub fn poll(s: &mut App) -> bool {
         let in_flight = held_prompt.as_deref().is_some_and(|pid| is_pending_promotion(rune::Tracked::untracked(&s.unsent), pid));
         for effect in s.stops.step(&sid, Event::Due { now, in_flight }) {
             match effect {
+                Effect::CheckActive => crate::reconnect::request_active(s, false),
                 Effect::Resume { failed: false } => {
                     late = true;
                     s.running.insert(sid.clone());
                     s.tail_moves(&sid);
-                    let why = if crate::reconnect::down(s) { opencode_i18n::t!("rune.stop.unreachable") } else { opencode_i18n::t!("rune.stop.unconfirmed") };
-                    crate::status_toast::fail(s, why, "");
+                    unconfirmed(s);
                 }
                 Effect::HoldExpired => {
                     late = true;
@@ -526,8 +533,7 @@ pub fn poll(s: &mut App) -> bool {
                         )
                     });
                     if still_in_flight {
-                        let why = if crate::reconnect::down(s) { opencode_i18n::t!("rune.stop.unreachable") } else { opencode_i18n::t!("rune.stop.unconfirmed") };
-                        crate::status_toast::fail(s, why, "");
+                        unconfirmed(s);
                     }
                 }
                 Effect::Interrupt(_) | Effect::Resume { failed: true } => {}
