@@ -5,18 +5,15 @@ This is an opt-in Mac development workflow for a trusted, private OS account. Th
 ## Staging
 
 1. Use a new private directory (0700) for each Electron account. Keep it outside all project trees. Launch disposable dev Electron with Desktop Tab enabled, a clean shell environment, the same absolute directory in `OPENCODE_DESKTOP_TEST_ROOT` and `SIGMA_LITE_ROOT`, and protocol registration disabled. Use an isolated home, a private config with a free fixed IPv4 loopback port and normal corporate sign-in. Keep provider variables and saved service environment overrides out of this environment. Electron must have an active account before initializing the managed service. Never point this at an installed profile.
-2. Stage the matching dev CLI as Electron's `resources/opencode-cli`. Build ordinary Rune from `packages/desktop` with `OPENCODE_BROWSER_ENGINE_SOURCE='' OPENCODE_RUNE_SERVICE_FILE=service-eric_dev.json cargo build --offline --locked -p opencode-desktop --bin opencode-desktop`. Neither Sigma feature is required. Place the binary and supervisor in private staging. Treat the supervisor and its receipt as trusted launch inputs.
-3. Beside `sigma-lite.mjs`, create `lite-build.json` from the trusted build, independent of the registration. Use the exact CLI version and the absolute paths and lowercase SHA-256 digests of both staged executables.
+2. Stage the matching dev CLI as Electron's `resources/opencode-cli`. Build ordinary Rune from `packages/desktop` with `OPENCODE_BROWSER_ENGINE_SOURCE='' OPENCODE_RUNE_SERVICE_FILE=service-eric_dev.json cargo build --offline --locked -p opencode-desktop --bin opencode-desktop`. Neither Sigma feature is required.
+3. From the repository root, stage the signed binaries and the matching supervisor and plugin as a single private build. Supply the version from the CLI build output, independent of the service registration. Use a new staging directory outside the account root. The script references the executables in place and copies the launch files.
 
-```json
-{
-  "version": "<dev CLI version>",
-  "service": { "path": "<absolute staged opencode-cli>", "sha256": "<digest>" },
-  "rune": { "path": "<absolute staged native binary>", "sha256": "<digest>" }
-}
+```sh
+node script/stage-sigma-lite.mjs "$stage" "$service" "$rune" "$version"
+node "$stage/sigma-lite.mjs" "$account" "$directory"
 ```
 
-4. Run `node sigma-lite.mjs <private-electron-root> <project-directory>`. The optional final `--inspect` enables Rune's private development inspector. The launcher reports a lock on stderr and exits with 78 if it cannot attach. Resolve connectivity and open Lite again. Account changes require a separate Electron root. Never transplant a profile or run the native binary directly with a managed profile.
+4. Keep the executables, staging directory and `lite-build.json` private. The supervisor checks the executables and four plugin files against their SHA-256 receipt. It passes the plugin directory through Rune's trusted development discovery path (`--plugin-dir`). This path trusts code in the directory. Keep only the staged files there. The plugin declares only `server-write` and runs in each managed window. No global plugin installation is needed. The optional final `--inspect` enables Rune's private development inspector. The launcher reports a lock on stderr and exits with 78 if it cannot attach. Resolve connectivity and open Lite again. Account changes require a separate Electron root. Never transplant a profile or run the native binary directly with a managed profile.
 
 ## Authority and recovery
 
@@ -24,7 +21,17 @@ Electron reads the selected employee through its own network session. Only a dig
 
 The authenticated process-only `GET /_desktop/grant` response is uncached. Verified means the comparison passed. The random account scope selects storage. Each service starts with a new instance, local password and generation. A successful renewal extends the same generation. The 45-second deadline starts before verification, with renewal every 30 seconds and a 10-second verifier timeout. The service checks confirmation on requests and every 100 ms. Electron monitors token replacement and rejection every 100 ms and withdraws confirmation on explicit account exit. Ordinary quit leaves independent renewal running.
 
-Electron’s existing project selector requests the PLM catalog through the service. Only the grant-bound lookup holds the sign-in bearer for this request. It checks authority before and after the lookup. A successful empty list is distinct from missing sign-in, refused access and an unavailable catalog. Select the work project in Electron before using the session in Lite.
+Electron’s existing project selector requests the PLM catalog through the service. Only the grant-bound lookup holds the sign-in bearer for this request. It checks authority before and after the lookup. A successful empty list is distinct from missing sign-in, refused access and an unavailable catalog.
+
+## Starting a conversation
+
+In Lite, choose **Select PLM project** in the title bar or command palette. Search by name, then use the arrow keys and Enter. Escape cancels. Hover over the short label to see the full name. Check the selection before pressing Send. Saving never submits a draft.
+
+Both desktops store the catalog entry on the OpenCode project. A linked worktree uses its owning project. A session uses its saved project ID. The plugin reads raw service responses and uses the work package ID for selection. A conditional update rejects a stale revision. If another window changes the selection, check the new value and choose again.
+
+The supervisor marks Lite requests. On the managed service, a draft lookup resolves the directory without creating a project. Only a confirmed unsaved folder can start without a choice. A failed lookup, pending save or missing plugin blocks a new draft. The native check runs before the composer hands off the draft. The service checks again before creation, including outbox replay. Existing sessions remain usable. The selection grants no access.
+
+## Lock and recovery
 
 An initial failure prevents managed startup. Later denial, missing confirmation, mismatch, unavailability or expiry retires the service through its normal shutdown path. The owner drops connections and releases its registration and database lease. A late success cannot reopen it. Electron can discover or start a fresh instance after successful verification. Reopen Electron if necessary, then reopen Lite. Lite never replaces a service.
 

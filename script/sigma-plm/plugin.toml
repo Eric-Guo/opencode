@@ -1,0 +1,6 @@
+id = "sigma-plm"
+name = "Sigma PLM"
+version = "1.0.0"
+contract = "1.22"
+description = "Choose the PLM work package for this OpenCode project in managed Lite."
+capabilities = ["server-write"]

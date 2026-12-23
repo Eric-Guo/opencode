@@ -1,3 +1,4 @@
+import { MyTodo } from "@opencode/core/my-todo"
 import { FileSystem } from "@opencode/core/filesystem"
 import { Instance } from "@opencode/core/instance/service"
 import { Session } from "@opencode/core/session"
@@ -35,6 +36,7 @@ import {
 } from "@opencode/protocol/errors"
 import { AbsolutePath } from "@opencode/core/schema"
 import { locationErrors } from "../location"
+import { makeDraftProject } from "./project"
 import { failedMessageDecode, failedSnapshot, missingMessage, missingSession, skillLoadFailed } from "./session-error"
 
 const promptErrors = {
@@ -52,6 +54,7 @@ function missingForm(id: Form.ID) {
 export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handlers) =>
   Effect.gen(function* () {
     const session = yield* Session.Service
+    const draftProject = yield* makeDraftProject
     const transfer = yield* SessionTransfer.Service
     const instructions = yield* InstructionEntry.Service
     const instances = yield* Instance.Service
@@ -147,6 +150,16 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.create",
         Effect.fnUntraced(function* (ctx) {
+          // Recheck at creation for managed outbox replays and changes since the draft read.
+          if (ctx.request.headers["x-sigma-lite"] === "1" && !ctx.payload.parentID && (yield* MyTodo.Catalog)) {
+            const existing =
+              ctx.payload.id && (yield* session.get(ctx.payload.id).pipe(Effect.orElseSucceed(() => undefined)))
+            if (existing) return { data: existing }
+            const project = yield* draftProject(ctx.payload.location?.directory ?? AbsolutePath.make(""))
+            if (project === null) return yield* new InvalidRequestError({ message: "Could not verify the project." })
+            if (project && !project.myTodo?.work_package_id)
+              return yield* new InvalidRequestError({ message: "Select a PLM project before starting a new session." })
+          }
           return {
             data: yield* session
               .create({

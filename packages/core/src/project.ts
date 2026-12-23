@@ -161,7 +161,7 @@ export interface ActivateOptions {
 
 export interface Interface {
   readonly list: (input?: ListInput) => Effect.Effect<ReadonlyArray<Info>>
-  readonly update: (input: UpdateInput) => Effect.Effect<Info, NotFoundError>
+  readonly update: (input: UpdateInput, expectedUpdated?: number) => Effect.Effect<Info, NotFoundError>
   /** Records Project activity for recency ordering, at most once per minute per Project. */
   readonly activate: (projectID: ID, options?: ActivateOptions) => Effect.Effect<void>
   /** Resolves the owning Project, persisting it unless `persist` is false. */
@@ -488,7 +488,7 @@ const layer = Layer.effect(
       return rows.map(fromRow)
     })
 
-    const update = Effect.fn("Project.update")(function* (input: UpdateInput) {
+    const update = Effect.fn("Project.update")(function* (input: UpdateInput, expectedUpdated?: number) {
       const row = yield* db
         .update(ProjectTable)
         .set({
@@ -505,9 +505,16 @@ const layer = Layer.effect(
               : input.commands.start
                 ? { start: input.commands.start }
                 : null,
-          time_updated: Date.now(),
+          // Two desktops can choose within one clock tick. Keep the revision distinct.
+          time_updated: input.myTodo ? sql`max(${ProjectTable.time_updated} + 1, ${Date.now()})` : Date.now(),
         })
-        .where(and(visibleProject, eq(ProjectTable.id, input.projectID)))
+        .where(
+          and(
+            visibleProject,
+            eq(ProjectTable.id, input.projectID),
+            expectedUpdated === undefined ? undefined : eq(ProjectTable.time_updated, expectedUpdated),
+          ),
+        )
         .returning()
         .get()
         .pipe(Effect.orDie)

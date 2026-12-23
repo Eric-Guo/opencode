@@ -6,6 +6,7 @@ import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync, exists
 import { Agent, createServer, request } from "node:http"
 import { connect } from "node:net"
 import path from "node:path"
+import { fileURLToPath } from "node:url"
 
 process.umask(0o077)
 const host = "127.0.0.1"
@@ -36,6 +37,15 @@ const project = realpathSync(process.argv[3])
 const build = JSON.parse(readFileSync(new URL("./lite-build.json", import.meta.url)))
 for (const file of [build.service, build.rune]) {
   if (createHash("sha256").update(readFileSync(file.path)).digest("hex") !== file.sha256) lock("build")
+}
+const plugin = fileURLToPath(new URL("./sigma-plm", import.meta.url))
+for (const file of ["init.js", "plugin.toml", "locales/en.json", "locales/zh.json"]) {
+  if (
+    createHash("sha256")
+      .update(readFileSync(path.join(plugin, file)))
+      .digest("hex") !== build.plugin?.[file]
+  )
+    lock("plugin")
 }
 const registration = path.join(root, "state/opencode/service-eric_dev.json")
 const snapshot = () => readFileSync(privatePath(registration, false), "utf8")
@@ -159,7 +169,7 @@ const relay = createServer((req, res) => {
   const call = upstream(
     req.method,
     req.url,
-    req.headers,
+    { ...req.headers, "x-sigma-lite": "1" },
     async (response) => {
       current()
       if (response.statusCode === 401) lock("denied")
@@ -180,7 +190,15 @@ const relay = createServer((req, res) => {
 relay.listen(existsSync(portFile) ? Number(readFileSync(portFile, "utf8")) : 0, host, async () => {
   const address = relay.address()
   if (!existsSync(portFile)) writeFileSync(portFile, String(address.port), { flag: "wx" })
-  const args = ["--server", "http://" + host + ":" + address.port, "--no-local-server", "--directory", project]
+  const args = [
+    "--server",
+    "http://" + host + ":" + address.port,
+    "--no-local-server",
+    "--directory",
+    project,
+    "--plugin-dir",
+    plugin,
+  ]
   if (process.argv[4] === "--inspect") args.push("--inspect-socket", path.join(home, "ui.sock"))
   await verify()
   child = spawn(build.rune.path, args, {
