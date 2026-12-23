@@ -227,12 +227,14 @@ fn header_info_hash(s: &App, i: &SessionInfo) -> u64 {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn header(s: &App, p: &Pal, info: Option<&SessionInfo>, t: Option<&Transcript>, toggle_in_strip: bool) -> El {
-    header_with_context(s, p, info, t, toggle_in_strip, None)
+    let target = info.map_or("none", |i| i.id.as_str());
+    header_with_context(s, p, target, info, t, toggle_in_strip, None)
 }
 
 pub(super) fn header_with_context(
     s: &App,
     p: &Pal,
+    target: &str,
     info: Option<&SessionInfo>,
     t: Option<&Transcript>,
     toggle_in_strip: bool,
@@ -267,7 +269,8 @@ pub(super) fn header_with_context(
             crate::plugin_host::ui::tooltip::slot_version_any(s, &["slot:session.header:"]),
         ),
     );
-    let target = info.map_or("none", |i| i.id.as_str());
+    // A restored tab already knows its session ID before the list arrives. Keep that
+    // region mounted as info_hash changes so Rune never parks a throwaway "none" header.
     with_prefixed_key("session-header-", target, |region_key| {
         rune::region_with(region_key, inputs, || {
             let context = HeaderContext { toggle_in_strip, launch, plugins: ctx_snap, info_hash };

@@ -217,6 +217,7 @@ fn build_header_bar(
     header::header_with_context(
         s,
         p,
+        header_target,
         s.session_untracked(header_target).or(saved.as_ref()),
         t,
         toggle_in_strip,
