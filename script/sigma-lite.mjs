@@ -116,7 +116,7 @@ function read(url) {
   })
 }
 let lease
-async function verify(starting = false) {
+async function verify(starting = false, extend = true) {
   const start = Date.now()
   if (!starting && lease && start >= lease.until) lock("expired")
   const grant = await read("/_desktop/grant")
@@ -135,6 +135,7 @@ async function verify(starting = false) {
     lock("changed")
   const until = Math.min(start + 1500, grant.expires)
   if (Date.now() >= until || (!starting && lease && Date.now() >= lease.until)) lock("expired")
+  if (!extend) return
   lease = { scope: grant.scope, generation: grant.generation, until }
   child?.stdin.write(until + "\n")
 }
@@ -159,9 +160,13 @@ const relay = createServer((req, res) => {
     req.method,
     req.url,
     req.headers,
-    (response) => {
+    async (response) => {
       current()
-      if ([401, 403].includes(response.statusCode)) lock("denied")
+      if (response.statusCode === 401) lock("denied")
+      // The API also uses 403 for permission failures. Verify the original
+      // binding independently without racing the polling loop's deadline.
+      if (response.statusCode === 403) await verify(false, false)
+      if (res.destroyed) return response.destroy()
       res.writeHead(response.statusCode, response.headers)
       response.pipe(res)
     },
