@@ -573,7 +573,7 @@
     },
     "packages/nexus-ui": {
       "name": "@opencode/nexus-ui",
-      "version": "2.6.6",
+      "version": "2.6.7",
       "dependencies": {
         "@cybros/agent": "file:../nexus-runtime/vendor/cybros-agent-0.1.0-history-import.tgz",
         "@dnd-kit/abstract": "0.5.0",
