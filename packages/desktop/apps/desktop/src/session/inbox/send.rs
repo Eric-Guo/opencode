@@ -243,6 +243,11 @@ impl App {
                 return;
             }
         }
+        // Before retry, command expansion, attachment transfer or optimistic tab promotion.
+        #[cfg(not(target_arch = "wasm32"))]
+        if matches!(*self.route, Route::Draft(_)) && !crate::launch::supervised::can_start(self, tx) {
+            return;
+        }
         if matches!(mode, SubmitMode::Default | SubmitMode::InPlace) && self.retry_restored() {
             if session_view::TimelineHost::smooth_timeline(self)
                 && !session_view::TimelineHost::reduced_motion(self)

@@ -1,0 +1,12 @@
+{
+  "select": "Select PLM project",
+  "required": "Select a PLM project before starting a new session.",
+  "loadFailed": "Could not load PLM projects. Please try again.",
+  "saveFailed": "Could not save the selected PLM project. Please try again.",
+  "empty": "No PLM projects available.",
+  "retry": "PLM · Try again",
+  "denied": "PLM access denied",
+  "current": "Current selection",
+  "changed": "The project changed. Check the selection and try again.",
+  "selection": "{{name}}"
+}
