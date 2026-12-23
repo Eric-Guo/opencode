@@ -219,8 +219,8 @@ const startScoped = Effect.fnUntraced(function* <E = never, R = never>(
     ),
   )
 
-  // Retire the entire application (including execution fibers and streams) on
-  // grant loss. Keep the registered listener alive to report the locked state.
+  // Retire the listener through the normal owner shutdown path as well as
+  // dropping streams. A locked listener cannot answer discovery or renew.
   const grant = lifecycle?.grant
   if (grant) {
     const lost = Effect.callback<void>((resume) => {
@@ -232,7 +232,7 @@ const startScoped = Effect.fnUntraced(function* <E = never, R = never>(
     yield* lost.pipe(
       Effect.andThen(Ref.set(application, Option.none())),
       Effect.andThen(Effect.sync(() => bound.server.closeAllConnections())),
-      Effect.andThen(Scope.close(applicationScope, Exit.void)),
+      Effect.andThen(shutdown.open),
       Effect.forkScoped,
     )
   }
