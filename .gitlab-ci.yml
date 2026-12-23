@@ -250,7 +250,8 @@ windows-cli-rs:
 unit-cli-rs:
   extends: .unit-rs
   script:
-    - bun run cargo test --locked --workspace --exclude opencode-tui --exclude opencode-tui-ui --no-fail-fast
+    # Keep the 8-second diagram rendering limit viable on shared runners.
+    - bun run cargo test --config profile.test.package.opencode-mermaid.opt-level=3 --locked --workspace --exclude opencode-tui --exclude opencode-tui-ui --no-fail-fast
     - PARITY_REPORT_DIR="$CI_PROJECT_DIR/reports/cli-rs" bun run parity:phase1
   artifacts:
     when: always
