@@ -8,8 +8,6 @@ import { Bus } from "@opencode/core/bus"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
 import { Automation } from "@opencode/core/automation"
 import { SessionSearchBuild } from "@opencode/core/session/search-build"
-import { Database } from "@opencode/core/database/database"
-import { SessionInboxTable } from "@opencode/core/session/sql"
 import { DatabaseProcessOwner } from "@opencode/core/database/process-owner"
 import { InstallationEvent } from "@opencode/schema/installation-event"
 import { hasPtyConnectTicketURL } from "@opencode/protocol/groups/pty"
@@ -286,22 +284,8 @@ const startScoped = Effect.fnUntraced(function* <E = never, R = never>(
           await (await runtime?.catch(() => undefined))?.close()
         }),
       )
-      if (grant) {
-        // A new grant permits history and draft recovery, never automatic
-        // execution of an interrupted step or a previous grant's queued input.
-        const session = Context.get(context, Session.Service)
-        const database = Context.get(context, Database.Service)
-        const pending = yield* database.db
-          .select({ sessionID: SessionInboxTable.session_id, inboxID: SessionInboxTable.id, type: SessionInboxTable.type })
-          .from(SessionInboxTable)
-          .all()
-          .pipe(Effect.orDie)
-        yield* Effect.forEach(
-          pending.filter((item) => item.type === "user"),
-          (item) => session.cancelInbox(item).pipe(Effect.orDie),
-          { discard: true },
-        )
-      } else yield* installRestartContinuity(context).pipe(Effect.provideService(Scope.Scope, applicationScope))
+      if (grant) yield* Context.get(context, SessionRestart.Service).parkSuspendedSessions
+      else yield* installRestartContinuity(context).pipe(Effect.provideService(Scope.Scope, applicationScope))
     }
     // Automations run from any server process (`service`, `opencode serve`, or `--standalone`); the table holds all their state.
     yield* Effect.forkIn(Context.get(context, Automation.Service).run, applicationScope)
