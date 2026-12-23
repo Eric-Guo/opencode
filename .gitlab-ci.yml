@@ -101,11 +101,13 @@ default:
         install_toolchain() {
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --no-self-update --profile minimal --component "${RUST_COMPONENTS:-rustfmt}"
         }
-        if ! install_toolchain; then
-          echo "Rust installation from $RUSTUP_DIST_SERVER failed, retrying from static.rust-lang.org" >&2
-          unset RUSTUP_DIST_SERVER
-          install_toolchain || exit 1
-        fi
+        install_toolchain && return 0
+        echo "Rust installation failed, retrying $RUSTUP_DIST_SERVER" >&2
+        sleep 5
+        install_toolchain && return 0
+        echo "Rust installation from $RUSTUP_DIST_SERVER failed, retrying from static.rust-lang.org" >&2
+        unset RUSTUP_DIST_SERVER
+        install_toolchain || exit 1
       }
     - setup_rust
 
@@ -154,6 +156,8 @@ check-generated:
 check-cli-rs:
   extends: .ci
   stage: check
+  # The fallback Rust download alone took 44 minutes on the Shanghai runner.
+  timeout: 5400 seconds
   variables:
     RUST_COMPONENTS: rustfmt,clippy
   script:
