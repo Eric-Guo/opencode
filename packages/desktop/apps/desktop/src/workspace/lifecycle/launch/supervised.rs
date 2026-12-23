@@ -19,9 +19,28 @@ fn lock() -> ! {
 }
 
 pub(crate) fn check() {
-    if ORIGIN.get().is_some() && now() >= UNTIL.load(Ordering::Acquire) {
+    if active() && now() >= UNTIL.load(Ordering::Acquire) {
         lock();
     }
+}
+
+pub(crate) fn active() -> bool {
+    ORIGIN.get().is_some()
+}
+
+/// Only a synchronous acceptance can release this draft. A disabled or
+/// still-loading window plugin must leave the composer untouched.
+pub(crate) fn can_start(app: &mut crate::App, tx: &mut rune::Tx) -> bool {
+    if !active() {
+        return true;
+    }
+    check();
+    let directory = app.draft_dir().to_owned();
+    let result = crate::plugin_host::run_slash(app, "sigma-plm.can-start", &directory, tx);
+    if result == crate::plugin_host::SlashRun::NotHandled {
+        crate::status_toast::say(app, opencode_i18n::t!("settings.extensions.plugins.loadFailed"), "Sigma PLM");
+    }
+    result == crate::plugin_host::SlashRun::Ran
 }
 
 fn permit(origin: &str, _: &str, _: &str, phase: access::Phase<'_>) -> bool {

@@ -1,0 +1,12 @@
+{
+  "select": "选择 PLM 项目",
+  "required": "开始新会话前请先选择一个 PLM 项目。",
+  "loadFailed": "无法加载 PLM 项目，请重试。",
+  "saveFailed": "无法保存选中的 PLM 项目，请重试。",
+  "empty": "当前没有可用的 PLM 项目。",
+  "retry": "PLM · 重试",
+  "denied": "无权访问 PLM 项目",
+  "current": "当前选择",
+  "changed": "项目已更改，请确认选择后重试。",
+  "selection": "{{name}}"
+}

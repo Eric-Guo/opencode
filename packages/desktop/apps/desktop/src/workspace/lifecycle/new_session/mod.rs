@@ -575,14 +575,20 @@ impl App {
         self.tail_moves(id);
     }
 
-    /// `Incoming::SendFailed` for a start: the session goes (the server has deleted whatever it
-    /// made), and the new-session page comes back with the prompt in its composer. False when
-    /// `session` no longer holds an unconfirmed start rollback.
+    /// Roll a failed start back to the draft unless the server retained the session.
     pub(crate) fn start_failed(&mut self, session: &str, prompt: &str, error: &opencode_kit::wire_error::WireError, tx: &mut Tx) -> bool {
         if !Tracked::untracked(&self.queue.starts).belongs_to(crate::servers::runtime::active(self), session) {
             return false;
         }
         if !Tracked::untracked(&self.queue.starts).has_rollback(session) {
+            return false;
+        }
+        // Managed start_as keeps the created session on prompt refusal. Retry
+        // must reuse that session and message, not promote a second draft.
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::launch::supervised::active() && error.path.ends_with("/prompt") {
+            self.promote_start(session, None, tx);
+            let _ = self.queue.starts.step(session, Event::CreateAck);
             return false;
         }
         let effects = self.queue.starts.step(session, Event::Failed);
