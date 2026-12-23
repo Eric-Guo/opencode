@@ -4,9 +4,9 @@ use super::*;
 use std::collections::BTreeMap;
 use std::process::{Command, Stdio};
 
-pub(super) const NODE: &str = "06d7a7be8c448f9c4b0fac67d2ce609a02c85d851dfb0fa5d010242ff748a471";
-const RUST: &str = "841791eb15973aecc1cc7c3433a1abc170684afde9a6db006a66e865a0a3269b";
-pub(super) const VERSION: &str = "0.0.0-dev-202612222248";
+pub(super) const NODE: &str = "81d12614b7514bcca2115d55fc3ccb8def1c287b1d8ea9e63b80a2bf483ed386";
+const RUST: &str = "03328848ddd738373e0146d0ca9bd1992b7e1bfa6b9feb550f26010fe65e6eae";
+pub(super) const VERSION: &str = "0.0.0-dev-202612230921";
 pub(super) type Env = BTreeMap<String, String>;
 const PROXY: &[&str] = &[
     "HTTPS_PROXY",
