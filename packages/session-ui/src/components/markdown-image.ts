@@ -168,7 +168,8 @@ export function localLinkPath(href: string) {
   // `app.tsx:42` is a file and line, not a URL scheme. The `.` or `/` keeps `tel:5551234` external.
   const cited = parsePathLineSuffix(target)
   const line = cited.path !== target && /[./]/.test(cited.path) ? cited : undefined
-  const base = localImagePath(line?.path ?? target)
+  // Some models wrap local Windows drive paths in sandbox:/, which otherwise names a paired machine.
+  const base = localImagePath(line?.path ?? target)?.replace(/^sandbox:\/(?=[a-z]:\/)/i, "")
 
   if (!base) return
 
