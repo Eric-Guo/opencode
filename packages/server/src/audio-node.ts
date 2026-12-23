@@ -43,6 +43,13 @@ export function layer(options: Options = {}) {
               yield* Effect.logDebug("audio recording start repeated", { recordingID: current.recordingID })
               return { status: current, created: false }
             }
+            // Starting a new capture discards the addon's retained result, including
+            // one whose Stop reply never reached the client that was saving it.
+            if (current.state === "completed" && current.recordingID)
+              return yield* new AudioRecording.Error({
+                code: "RECORDER_BUSY",
+                message: "Save and release the previous recording before starting another.",
+              })
             const status = yield* Effect.tryPromise({ try: () => recorder.start(), catch: failure })
             yield* Effect.logInfo("audio recording started", {
               recordingID: status.recordingID,
@@ -88,19 +95,19 @@ export function layer(options: Options = {}) {
 
 function shutdown(status: RecorderStatus, service: AudioRecording.Interface, dispose: () => Promise<void>) {
   const persist =
-    status.active && status.recordingID
+    (status.active || status.state === "completed") && status.recordingID
       ? service.stop(status.recordingID).pipe(
           Effect.flatMap((result) =>
             Effect.tryPromise(() => writeFile(path.join(homedir(), "sigma_last_recording.mp3"), result.data)),
           ),
           Effect.tap(() =>
-            Effect.logInfo("persisted active audio recording during shutdown", {
+            Effect.logInfo("persisted unreleased audio recording during shutdown", {
               recordingID: status.recordingID,
               path: path.join(homedir(), "sigma_last_recording.mp3"),
             }),
           ),
           Effect.catchCause((cause) =>
-            Effect.logError("failed to persist active audio recording during shutdown", {
+            Effect.logError("failed to persist unreleased audio recording during shutdown", {
               recordingID: status.recordingID,
               cause,
             }),
