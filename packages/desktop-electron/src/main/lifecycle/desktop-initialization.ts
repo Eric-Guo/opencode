@@ -31,7 +31,13 @@ export const layer = Layer.effect(
     yield* Effect.forkScoped(logging.startNetwork)
 
     if (extension.initialize) yield* Effect.promise(() => extension.initialize!())
-    yield* Effect.promise(() => ensureSsoUsername())
+
+    const root = process.env.SIGMA_LITE_ROOT
+
+    if (root !== undefined) {
+      const { confirmEmployee } = yield* Effect.promise(() => import("./employee"))
+      yield* Effect.promise(() => confirmEmployee(root))
+    } else yield* Effect.promise(() => ensureSsoUsername())
     yield* prepareDesktop
     marks.init = Date.now()
 
