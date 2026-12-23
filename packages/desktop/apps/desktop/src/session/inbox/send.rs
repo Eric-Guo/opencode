@@ -241,6 +241,11 @@ impl App {
                 return;
             }
         }
+        // Before retry, command expansion, attachment transfer or optimistic tab promotion.
+        #[cfg(not(target_arch = "wasm32"))]
+        let Ok(review) = crate::launch::supervised::review(self, tx) else { return };
+        #[cfg(target_arch = "wasm32")]
+        let review: Option<(String, String)> = None;
         if matches!(mode, SubmitMode::Default | SubmitMode::InPlace) && self.retry_restored() {
             if session_view::TimelineHost::smooth_timeline(self)
                 && !session_view::TimelineHost::reduced_motion(self)
@@ -392,7 +397,7 @@ impl App {
         };
         // The server's user message takes this id, so it replaces the local copy below.
         let prompt = Prompt {
-            id: Some(opencode_kit::client::message_id()),
+            id: Some(review.as_ref().map_or_else(opencode_kit::client::message_id, |(_, id)| id.clone())),
             text: text.clone(),
             files: wire
                 .files
@@ -504,9 +509,10 @@ impl App {
         }
         // From the new-session page, the session shows at once under an id chosen here.
         let starting = matches!(*self.route, Route::Draft(_));
+        let reviewed = review.is_some();
         let id = match (*self.route).clone() {
             Route::Session { id, .. } => id,
-            Route::Draft(_) => opencode_kit::client::session_id(),
+            Route::Draft(_) => review.map_or_else(opencode_kit::client::session_id, |(id, _)| id),
             _ => {
                 crate::status_toast::say(self, opencode_i18n::t!("rune.composer.openSession"), "");
                 return;
@@ -535,6 +541,10 @@ impl App {
                 } else {
                     let w = if starting {
                         self.start_write(id.clone(), prompt)
+                    } else if reviewed {
+                        // Overwrite the rejected start under its original IDs even if
+                        // restoration changed a picker default or the draft was edited.
+                        Write::StartAs { session: id.clone(), directory: directory.clone(), prompt }
                     } else if staged {
                         Write::SendFromRevert { session: id.clone(), prompt }
                     } else {
@@ -741,7 +751,7 @@ impl App {
 
     /// Queues a write to the server; false (with a toast that says why) when this build can't write.
     pub fn write(&mut self, w: Write) -> bool {
-        match self.offer(w) {
+        match self.write_quiet(w) {
             Ok(sent) => sent,
             Err(Unsent::ReadOnly) => {
                 crate::status_toast::fail(self, opencode_i18n::t!("rune.send.nothingSent"), opencode_i18n::t!("rune.jobs.readOnly"));
@@ -757,11 +767,6 @@ impl App {
     /// [`Self::write`] that says nothing itself when the write can't go, and hands back why: for
     /// a write whose own machine says so, once, in its own words.
     pub(crate) fn write_quiet(&mut self, w: Write) -> Result<bool, Unsent> {
-        self.offer(w)
-    }
-
-    /// Hands `w` to the server's writer: whether it went, or why this window has none to hand it to.
-    fn offer(&mut self, w: Write) -> Result<bool, Unsent> {
         if self.fixture_run.stage.is_some() {
             // A story's answers go nowhere; it acts as if they were sent.
             *self.diag.status = "Storybook: not sent".into();

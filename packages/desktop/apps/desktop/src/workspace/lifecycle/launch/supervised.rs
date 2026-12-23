@@ -24,6 +24,84 @@ pub(crate) fn active() -> bool {
     ORIGIN.get().is_some()
 }
 
+// Reserve the actual outbox identities before the review GET. A directory alone
+// cannot distinguish two drafts in different windows, or a replay of either.
+type Submission = (String, String);
+#[derive(Default)]
+enum Reservation {
+    #[default]
+    Idle,
+    Draft(Submission),
+    EmptySession(Submission),
+}
+
+static REVIEW: opencode_kernel::Slot<Reservation> = opencode_kernel::Slot::new_untracked_mut();
+
+pub(crate) fn review(app: &mut crate::App, tx: &mut rune::Tx) -> Result<Option<Submission>, ()> {
+    if !active() {
+        return Ok(None);
+    }
+    let submission = match &*app.route {
+        crate::Route::Draft(_) => reserve(app, None),
+        crate::Route::Session { id, .. } => {
+            let sent = app.unsent.latest_for_session(id).and_then(|key| app.unsent.get(key));
+            // Accepted entries stay in the local history even after cancellation.
+            if let Some(sent) = sent.filter(|sent| sent.phase != crate::send_failed::Phase::Accepted) {
+                if !sent.creates() || !matches!(sent.phase, crate::send_failed::Phase::Failed { .. }) {
+                    return Ok(None);
+                }
+                (id.clone(), sent.id.clone())
+            } else {
+                // Removing an admitted first prompt can leave its session empty, even after restart.
+                if app.transcripts.get(id).is_some_and(|t| t.has_user_message()) {
+                    return Ok(None);
+                }
+                reserve(app, Some(id.clone()))
+            }
+        }
+        _ => return Ok(None),
+    };
+    confirm(app, submission, tx).map(Some)
+}
+
+fn reserve(app: &mut crate::App, session: Option<String>) -> Submission {
+    let slot = app.kernel.slots.get_or_default_mut_untracked(&REVIEW);
+    let next = match (&*slot, session) {
+        (Reservation::Draft(pair), None) => return pair.clone(),
+        (Reservation::EmptySession(pair), Some(id)) if pair.0 == id => return pair.clone(),
+        (_, Some(id)) => Reservation::EmptySession((id, opencode_kit::client::message_id())),
+        (_, None) => Reservation::Draft((opencode_kit::client::session_id(), opencode_kit::client::message_id())),
+    };
+    *slot = next;
+    match slot {
+        Reservation::Draft(pair) | Reservation::EmptySession(pair) => pair.clone(),
+        Reservation::Idle => unreachable!(),
+    }
+}
+
+pub(crate) fn allow_retry(app: &mut crate::App, id: &str, tx: &mut rune::Tx) -> bool {
+    if !active() { return true; }
+    let Some(sent) = app.unsent.get(id) else { return false };
+    if !sent.creates() { return true; }
+    confirm(app, (sent.session.clone(), sent.id.clone()), tx).is_ok()
+}
+
+fn confirm(app: &mut crate::App, submission: Submission, tx: &mut rune::Tx) -> Result<Submission, ()> {
+    let (session, message) = &submission;
+    let input = serde_json::json!({
+        "directory": app.composer_directory(), "session": session, "message": message,
+    });
+    let result = crate::plugin_host::run_slash(app, "sigma-plm.can-start", &input.to_string(), tx);
+    if result == crate::plugin_host::SlashRun::NotHandled {
+        crate::status_toast::say(app, opencode_i18n::t!("settings.extensions.plugins.loadFailed"), "Sigma PLM");
+    }
+    if result != crate::plugin_host::SlashRun::Ran {
+        return Err(());
+    }
+    *app.kernel.slots.get_or_default_mut_untracked(&REVIEW) = Reservation::Idle;
+    Ok(submission)
+}
+
 fn permit(origin: &str, _: &str, path: &str, phase: access::Phase<'_>) -> bool {
     if !ORIGIN.get().is_some_and(|base| base == origin.trim_end_matches('/')) {
         return false;
