@@ -154,6 +154,10 @@ export type Interface = Effect.Success<ReturnType<typeof make>>
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/SessionInbox") {}
 
+// Managed boots park old prompts in the existing inbox. The hold lasts only
+// for this database handle and is rebuilt from durable rows on every boot.
+const held = new WeakMap<DatabaseService, Set<SessionMessage.ID>>()
+
 export const make = Effect.fn("SessionInbox.make")(function* () {
   const database = yield* Database.Service
   const db = database.db
@@ -164,7 +168,10 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
     locks.withLock(sessionID)(effect)
 
   const publishMutation = <A, E, R>(input: PendingRef, effect: Effect.Effect<A, E, R>) =>
-    serialized(input.sessionID, effect).pipe(
+    serialized(
+      input.sessionID,
+      effect.pipe(Effect.tap(() => Effect.sync(() => held.get(db)?.delete(input.id)))),
+    ).pipe(
       Effect.asVoid,
       // Bus projectors abort their transaction through the defect channel.
       Effect.catchDefect((defect) => (defect instanceof LifecycleConflict ? Effect.fail(defect) : Effect.die(defect))),
@@ -340,6 +347,7 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
           .pipe(Effect.orDie)
         if (pending?.type === "user") {
           yield* bus.publish(SessionEvent.InboxCancelled, { sessionID: input.sessionID, inboxID: input.id })
+          held.get(db)?.delete(input.id)
           withdrawn()
           return "withdrawn" as const
         }
@@ -354,7 +362,23 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
       }),
     )
 
+  const park = Effect.gen(function* () {
+    const rows = yield* db
+      .select({ sessionID: SessionInboxTable.session_id, id: SessionInboxTable.id, delivery: SessionInboxTable.delivery })
+      .from(SessionInboxTable)
+      .where(eq(SessionInboxTable.type, "user"))
+      .all()
+      .pipe(Effect.orDie)
+    // Both queued and steered submissions now require an explicit Steer
+    // (or Cancel). Never copy their payloads into a newer composer draft.
+    for (const row of rows) {
+      if (row.delivery === "steer") yield* queue(row).pipe(Effect.orDie)
+    }
+    if (rows.length) held.set(db, new Set(rows.map((row) => row.id)))
+  })
+
   return {
+    park,
     list: (sessionID: SessionSchema.ID) => list(db, sessionID),
     serialized,
     stopPrompt,
@@ -521,6 +545,7 @@ export const listPromotable = Effect.fn("SessionInbox.listPromotable")(function*
   if (sessionIDs.length === 0) return []
   const rows = yield* db
     .select({
+      id: SessionInboxTable.id,
       sessionID: SessionInboxTable.session_id,
       type: SessionInboxTable.type,
       delivery: SessionInboxTable.delivery,
@@ -533,6 +558,7 @@ export const listPromotable = Effect.fn("SessionInbox.listPromotable")(function*
     .all()
     .pipe(Effect.orDie)
   return rows.flatMap((row) => {
+    if (held.get(db)?.has(row.id)) return []
     if (row.type !== "user" && row.type !== "synthetic") return []
     if (row.delivery !== "steer" && row.delivery !== "queue") return []
     return [{ sessionID: row.sessionID, type: row.type, delivery: row.delivery }]
@@ -661,6 +687,8 @@ export const has = Effect.fn("SessionInbox.has")(function* (
   sessionID: SessionSchema.ID,
   scope: Scope,
 ) {
+  if (held.get(db)?.size)
+    return (yield* pending(db, sessionID)).some((item) => scope === "input" || item.delivery === scope)
   const row = yield* db
     .select({ id: SessionInboxTable.id })
     .from(SessionInboxTable)
@@ -756,7 +784,13 @@ const pending = (db: DatabaseService, sessionID: SessionSchema.ID) =>
     .where(eq(SessionInboxTable.session_id, sessionID))
     .orderBy(asc(SessionInboxTable.enqueued_seq))
     .all()
-    .pipe(Effect.orDie, Effect.map(Array.map(promotion)))
+    .pipe(
+      Effect.orDie,
+      Effect.map((rows) => {
+        const parked = held.get(db)
+        return (parked?.size ? rows.filter((row) => !parked.has(row.id)) : rows).map(promotion)
+      }),
+    )
 
 const promotion = (
   row: Pick<typeof SessionInboxTable.$inferSelect, "id" | "type" | "delivery" | "payload">,
