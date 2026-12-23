@@ -15,6 +15,8 @@ pub(crate) mod onboarding;
 pub mod saved;
 #[cfg(not(target_arch = "wasm32"))]
 mod shifts;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod supervised;
 pub mod trace;
 mod wake;
 
@@ -49,6 +51,13 @@ use rune::time::Instant;
 
 use crate::reconnect::ServerId;
 use crate::{App, Route, Source};
+
+pub(crate) fn arg(name: &str) -> Option<String> {
+    let args = rune::extra_args();
+    args.iter().position(|x| x == name).and_then(|i| args.get(i + 1).cloned())
+}
+
+pub(crate) fn flag(name: &str) -> bool { rune::extra_args().iter().any(|x| x == name) }
 
 /// A server that didn't answer, trying it again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
