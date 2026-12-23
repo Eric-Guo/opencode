@@ -105,6 +105,7 @@ export interface Interface {
    * the resume path leaves the same orphaned claim for the next boot.
    */
   readonly resumeSuspendedSessions: Effect.Effect<void>
+  readonly parkSuspendedSessions: Effect.Effect<void>
 }
 
 /**
@@ -1134,6 +1135,36 @@ export const layer = (options?: Options) =>
       }
 
       return Service.of({
+        parkSuspendedSessions: Effect.gen(function* () {
+          yield* inbox.park
+          const message = "The managed service stopped. Pending prompts require an explicit Steer or Cancel."
+          for (const job of yield* jobs.pendingBackground) {
+            // Reconcile the original notice in the session inbox without waking
+            // its owner. Admission also recognizes an already projected result.
+            if (job.recovery.kind === "codemode" && job.status !== "running") {
+              yield* recoverToolJob(job, job.recovery, sessions, { resume: false })
+              continue
+            }
+            // Settle child jobs before releasing claims, without waking the parent.
+            if (job.status !== "running" || job.recovery.kind !== "subagent") continue
+            yield* jobs.recordSubagentReport({
+              notificationID: job.notificationID,
+              recovery: job.recovery,
+              status: "cancelled",
+              error: message,
+            })
+          }
+          for (const sessionID of yield* store.listSuspended()) {
+            yield* bus.publish(
+              SessionEvent.Execution.Failed,
+              { sessionID, error: { type: "aborted", message } },
+              { commit: () => SessionDoorbell.abandon(db, sessionID) },
+            )
+          }
+          for (const id of yield* SessionDoorbell.listRinging(db, { includeMuted: true })) {
+            yield* SessionDoorbell.silence(db, id)
+          }
+        }),
         resumeSuspendedSessions: Effect.gen(function* () {
           yield* transferWakeOnRestart()
           const active = yield* execution.active
