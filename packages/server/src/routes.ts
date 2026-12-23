@@ -1,3 +1,4 @@
+import { MyTodo } from "@opencode/core/my-todo"
 import { Database } from "@opencode/core/database/database"
 import { V1Migration } from "@opencode/core/database/v1-migration"
 import { App } from "@opencode/core/app"
@@ -143,6 +144,7 @@ export function createRoutes(
   serviceURLs: () => ReadonlyArray<string> = () => [],
   overrides: LayerNode.Replacements = [],
   nexus?: typeof NexusHost.Service,
+  catalog?: typeof MyTodo.Catalog.Service,
 ) {
   return makeRoutes(
     options.password ? Option.some(options.password) : Option.none(),
@@ -150,6 +152,7 @@ export function createRoutes(
     serviceURLs,
     overrides,
     nexus,
+    catalog,
   )
 }
 
@@ -180,6 +183,7 @@ function makeRoutes(
   // Runtime-profile replacements (e.g. workerd) applied after the standard set, so later entries win.
   overrides: LayerNode.Replacements,
   nexus?: typeof NexusHost.Service,
+  catalog?: typeof MyTodo.Catalog.Service,
 ) {
   const auth = ServerAuth.Config.configLayer({ password })
   // Code Mode `opencode://` fetches go straight to this router, set once the router below is built. They carry the
@@ -282,6 +286,7 @@ function makeRoutes(
         Layer.provide(
           handlers.pipe(
             Layer.provide(services),
+            Layer.provide(Layer.succeed(MyTodo.Catalog, catalog)),
             Layer.provide(Layer.succeed(NexusHost, nexus ?? null)),
             Layer.provide(Layer.succeed(CorsConfig, options)),
             Layer.provide(Layer.succeed(AudioRecording.Config, options.audio)),
