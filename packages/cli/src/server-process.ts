@@ -90,6 +90,9 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
       if (findIncumbent !== undefined && (yield* findIncumbent) !== undefined) return
       // Older Desktop builds launch the service without its saved environment. This covers variables read at runtime;
       // startup-only ones such as NODE_EXTRA_CA_CERTS must already be in the spawn environment.
+      const managed = process.env.SIGMA_LITE_ROOT
+      if (managed !== undefined && config.env)
+        return yield* Effect.fail(new Error("Managed desktop cannot load saved environment overrides"))
       Object.assign(process.env, ServiceConfig.processEnv(config.env))
       // Keep a package-manager or curl install replaceable while the service runs; Desktop updates its own copy.
       if (options.mode === "service" && process.platform === "win32" && RetainedImage.installed(global.home))
@@ -103,13 +106,23 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
       }
       const password =
         options.mode === "service"
-          ? config.password || randomBytes(32).toString("base64url")
+          ? (!managed && config.password) || randomBytes(32).toString("base64url")
           : environmentPassword
             ? Redacted.value(environmentPassword)
             : randomBytes(32).toString("base64url")
       if (!password) return yield* Effect.fail(new Error("Missing server password"))
       const instanceID = randomUUID()
-      const transform = yield* WebUi.handler()
+      const grant = yield* Effect.gen(function* () {
+        if (managed === undefined) return
+        if (!managed || options.mode !== "service" || hostname !== "127.0.0.1" || config.remote)
+          return yield* Effect.fail(new Error("Managed desktop requires a private loopback service"))
+        const { desktopGrant } = yield* Effect.promise(() => import("./services/desktop-grant"))
+        return yield* Effect.acquireRelease(
+          Effect.tryPromise(() => desktopGrant(managed, instanceID)),
+          (grant) => Effect.sync(grant.dispose),
+        )
+      })
+      const transform = grant ? undefined : yield* WebUi.handler()
       const remote = { urls: [] as ReadonlyArray<string> }
       const launch = start(
         {
@@ -126,7 +139,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           pty: { handoff },
           simulation: truthy(process.env.OPENCODE_SIMULATE),
           database: {
-            path: databasePath(global.data),
+            path: grant ? global.data + "/lite-" + grant.scope + ".db" : databasePath(global.data),
           },
           models: {
             url: process.env.OPENCODE_MODELS_URL,
@@ -172,6 +185,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
         registrationFile === undefined
           ? undefined
           : {
+              grant,
               onListen: (address, shutdown) =>
                 Effect.gen(function* () {
                   const registrationInterval = process.env.OPENCODE_TEST_HOME
@@ -188,7 +202,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
                         ? registrationInterval
                         : undefined,
                   })
-                  if (!config.password) yield* ServiceConfig.password(password)
+                  if (!grant && !config.password) yield* ServiceConfig.password(password)
                   return cleanup
                 }),
             },

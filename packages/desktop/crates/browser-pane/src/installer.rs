@@ -377,6 +377,7 @@ pub struct Installed {
 /// builds, and otherwise the newest complete, trusted installed version this build accepts.
 #[cfg(feature = "engine")]
 pub fn installed() -> Option<Installed> {
+    if std::env::var_os("OPENCODE_SUPERVISED").is_some() { return None; }
     if let Some(bin) = dev_override("OPENCODE_BROWSER_ENGINE_BIN").map(PathBuf::from).filter(|p| p.is_file()) {
         return Some(Installed { version: None, bin });
     }

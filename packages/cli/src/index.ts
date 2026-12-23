@@ -171,7 +171,9 @@ Effect.gen(function* () {
     version: OPENCODE_VERSION,
     before: (node, input) => {
       // The CLI has parsed command and flags here; prompt text cannot opt out of SSO.
-      return isWorkspaceClient(node, input) ? Effect.void : Effect.promise(() => ensureSsoUsername())
+      return process.env.SIGMA_LITE_ROOT !== undefined || isWorkspaceClient(node, input)
+        ? Effect.void
+        : Effect.promise(() => ensureSsoUsername())
     },
   })
 }).pipe(

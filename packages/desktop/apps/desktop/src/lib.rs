@@ -384,6 +384,8 @@ pub(crate) fn commit_mono_fonts() -> &'static [&'static [u8]] {
 pub(crate) fn commit_mono_fonts() -> &'static [&'static [u8]] { COMMIT_FONTS }
 
 fn view_app(s: &App, cx: &mut rune::Cx<App>) -> rune::El {
+    #[cfg(not(target_arch = "wasm32"))]
+    launch::supervised::check();
     plugin_host::with_surface_version_cache(|| view::app(s, cx))
 }
 
@@ -528,8 +530,7 @@ pub fn run_native() {
     updater::apply::run_if_asked();
     #[cfg(target_os = "linux")]
     rune::handoff::exit_after_appimage_install_if_asked();
-    // Configure mimalloc on Linux before any `run_native` helper allocates on the main thread so
-    // initial small pages commit in 16 KiB steps on demand (no-op on Windows/macOS system heaps).
+    // Configure Linux mimalloc's 16 KiB commit steps before the first allocation.
     commit_pages_on_demand();
     // Tag the UI thread and register the allocator tagger for workspace worker crates before any
     // long-lived background threads start so `diagnostics.allocator.tags` reports signed net bytes
@@ -551,15 +552,14 @@ pub fn run_native() {
     shell::memory_reclaim::bound_glibc_arenas();
     #[cfg(feature = "alloc-sites")]
     plugin_host::memory::register_reports();
-    // A debug build COM starts for a proof's scratch toast activator (`LocalServer32`, whose
-    // command line is fixed in the registry and whose environment is the user's) takes its
-    // scratch root from the command line: it never runs without one. Release builds ignore it.
+    // Debug COM toast activation inherits the user's environment, so take its scratch root from argv.
     #[cfg(debug_assertions)]
     if let Some(root) = std::env::args().find_map(|a| a.strip_prefix("--dirs-root=").map(str::to_owned)) {
         // SAFETY: the first thing `main` does, before any other thread exists.
         #[allow(unsafe_code)]
         unsafe { std::env::set_var("RUNE_DIRS_ROOT", root) };
     }
+    launch::supervised::enter();
     launch::trace::begin();
     telemetry::launched();
     init_features();

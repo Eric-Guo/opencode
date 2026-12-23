@@ -1,0 +1,74 @@
+//! A supervisor owns the authenticated transport. Its anonymous stdin pipe
+//! carries only absolute display deadlines. Losing it retires every window,
+//! worker and in-flight callback together, without a save or reconnect pass.
+use opencode_kit::client::access;
+use std::io::BufRead;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+static ORIGIN: OnceLock<String> = OnceLock::new();
+static UNTIL: AtomicU64 = AtomicU64::new(0);
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(u64::MAX, |d| d.as_millis() as u64)
+}
+
+fn lock() -> ! {
+    std::process::exit(78)
+}
+
+pub(crate) fn check() {
+    if ORIGIN.get().is_some() && now() >= UNTIL.load(Ordering::Acquire) {
+        lock();
+    }
+}
+
+fn permit(origin: &str, _: &str, _: &str, phase: access::Phase<'_>) -> bool {
+    check();
+    if let access::Phase::Response { status: 401 | 403, .. } = phase {
+        lock();
+    }
+    ORIGIN.get().is_some_and(|base| base == origin.trim_end_matches('/'))
+}
+
+pub(crate) fn enter() {
+    if std::env::var_os("OPENCODE_SUPERVISED").is_none() {
+        return;
+    }
+    let Some(origin) = std::env::args().skip_while(|v| v != "--server").nth(1) else { lock() };
+    if !origin.starts_with("http://127.0.0.1:")
+        || !std::env::args().any(|v| v == "--no-local-server")
+        || std::env::var_os("RUNE_DIRS_ROOT").is_none()
+        || ORIGIN.set(origin).is_err()
+        || !access::install(permit)
+    {
+        lock();
+    }
+    // Cold OS image validation can outlast a display lease. Ask for the
+    // first fresh deadline only once the host is ready to consume it.
+    println!("ready");
+    let (ready, start) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            let Some(end) = line.ok().and_then(|value| value.parse::<u64>().ok()) else { lock() };
+            let time = now();
+            if end <= time || end - time > 2000 {
+                lock();
+            }
+            match UNTIL.swap(end, Ordering::AcqRel) {
+                0 => { let _ = ready.send(()); }
+                previous if previous <= time => lock(),
+                _ => {}
+            }
+        }
+        lock();
+    });
+    if start.recv_timeout(Duration::from_secs(2)).is_err() {
+        lock();
+    }
+    std::thread::spawn(|| loop {
+        check();
+        std::thread::sleep(Duration::from_millis(25));
+    });
+}
