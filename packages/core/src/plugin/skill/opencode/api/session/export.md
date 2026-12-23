@@ -1,0 +1,45 @@
+# session/export
+
+## GET /api/experimental/session/{sessionID}/export (experimental)
+
+Export a complete projected session transcript.
+
+Parameters:
+- `sanitize?: "true" | "false"` Set to true to redact titles, message text, file data, paths and metadata from the export.
+
+Returns: `{ data: SessionTransfer.Data }`
+
+## Types
+
+- `Connection.CredentialInfo`: `{ type: "credential"; id: string; label: string; method: "key" | "oauth" | "external"; status?: Connection.Status; experimental?: { identity } }`
+- `Connection.EnvInfo`: `{ type: "env"; name: string; status?: Connection.Status }`
+- `Connection.Info`: `Connection.CredentialInfo | Connection.EnvInfo`
+- `Connection.Status`: `{ status: "needs_auth"; message: string; url?: string }`
+- `Location.PublicRef`: `{ directory: string }`
+- `Model.Ref`: `{ id: string; providerID: string; variant?: string }`
+- `Prompt.AgentAttachment`: `{ name: string; mention?: Prompt.Mention }` An agent @-mentioned in the prompt, such as @explore, to suggest the model use it. Only the @name in text reaches the model; this records which agent it names and doesn't change the session's own agent.
+- `Prompt.FileAttachment`: `{ data: string; mime: string; source: Prompt.FileSource; name?: string; description?: string; mention?: Prompt.Mention }`
+- `Prompt.FileSource`: `{ type: "inline" } | { type: "uri"; uri: string }`
+- `Prompt.Mention`: `{ start: number; end: number; text: string }`
+- `Prompt.SkillAttachment`: `{ id: string; name: string; text?: string; mention?: Prompt.Mention }`
+- `Session.Error.ConnectionFallbackRecovery`: `{ type: "connection-fallback"; integrationID: string; previous: Connection.Info; promoted: Connection.Info; unavailableUntil: number }`
+- `Session.Error.Recovery`: `Session.Error.ConnectionFallbackRecovery`
+- `Session.Info`: `{ id, parentID, fork, projectID, agent, model, cost, tokens, outcome, time, title, subpath, metadata, permissions, revert, location }`
+- `Session.Message.AgentSelected`: `{ id: string; metadata?: Record<string, unknown>; time: { created }; type: "agent-switched"; agent: string; previous?: string }`
+- `Session.Message.Assistant`: `{ id, metadata, time, type, agent, model, credentialID, content, snapshot, finish, rawFinish, native, cost, tokens, error, retry }`
+- `Session.Message.Compaction`: `Session.Message.Compaction.Running | Session.Message.Compaction.Completed | Session.Message.Compaction.Failed`
+- `Session.Message.Compaction.Completed`: `{ type, id, metadata, time, status, reason, model, credentialID, native, summary, cost, tokens }`
+- `Session.Message.Compaction.Failed`: `{ type: "compaction"; id: string; metadata?: Record<string, unknown>; time: { created }; status: "failed"; reason: "auto" | "manual"; error: Session.StructuredError; cost?: number; tokens?: TokenUsage.Info }`
+- `Session.Message.Compaction.Running`: `{ type: "compaction"; id: string; metadata?: Record<string, unknown>; time: { created }; status: "running"; reason: "auto" | "manual"; summary: string }`
+- `Session.Message.Idle`: `{ id: string; metadata?: Record<string, unknown>; time: { created }; type: "idle"; outcome: "succeeded" | "failed" | "interrupted"; error?: Session.StructuredError }`
+- `Session.Message.Info`: `Session.Message.AgentSelected | Session.Message.ModelSelected | Session.Message.LocationSwitched | Session.Message.User | Session.Message.Synthetic | Session.Message.System | Session.Message.Skill | Session.Message.Shell | Session.Message.Assistant | Session.Message.Compaction | Session.Message.Idle`
+- `Session.Message.LocationSwitched`: `{ id: string; metadata?: Record<string, unknown>; time: { created }; type: "location-switched"; projectID?: string; subpath?: string; location: Location.PublicRef; previous?: { location, projectID, subpath } }`
+- `Session.Message.ModelSelected`: `{ id: string; metadata?: Record<string, unknown>; time: { created }; type: "model-switched"; model: Model.Ref; previous?: Model.Ref }`
+- `Session.Message.Shell`: `{ id, metadata, time, type, shellID, command, status, exit, output }`
+- `Session.Message.Skill`: `{ id: string; metadata?: Record<string, unknown>; time: { created }; type: "skill"; skill: string; name: string; text: string }`
+- `Session.Message.Synthetic`: `{ id: string; metadata?: Record<string, unknown>; time: { created }; text: string; description?: string; type: "synthetic" }`
+- `Session.Message.System`: `{ id: string; metadata?: Record<string, unknown>; time: { created }; type: "system"; text: string; description?: string }`
+- `Session.Message.User`: `{ id: string; metadata?: Record<string, unknown>; time: { created }; text: string; files?: Prompt.FileAttachment[]; agents?: Prompt.AgentAttachment[]; skills?: Prompt.SkillAttachment[]; type: "user" }`
+- `Session.StructuredError`: `{ type: string; message: string; status?: number; response?: { body }; retryAfterMs?: number; recovery?: Session.Error.Recovery }`
+- `SessionTransfer.Data`: `{ info: Session.Info; messages: Session.Message.Info[] }`
+- `TokenUsage.Info`: `{ input: number; output: number; reasoning: number; cache: { read, write } }`

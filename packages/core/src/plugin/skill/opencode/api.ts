@@ -26,20 +26,21 @@ import file21 from "./api/session/command.md" with { type: "text" }
 import file22 from "./api/session/compact.md" with { type: "text" }
 import file23 from "./api/session/context.md" with { type: "text" }
 import file24 from "./api/session/diff.md" with { type: "text" }
-import file25 from "./api/session/fork.md" with { type: "text" }
-import file26 from "./api/session/form.md" with { type: "text" }
-import file27 from "./api/session/generate.md" with { type: "text" }
-import file28 from "./api/session/inbox.md" with { type: "text" }
-import file29 from "./api/session/interrupt.md" with { type: "text" }
-import file30 from "./api/session/message.md" with { type: "text" }
-import file31 from "./api/session/model.md" with { type: "text" }
-import file32 from "./api/session/permission.md" with { type: "text" }
-import file33 from "./api/session/prompt.md" with { type: "text" }
-import file34 from "./api/session/synthetic.md" with { type: "text" }
-import file35 from "./api/session/wait.md" with { type: "text" }
-import file36 from "./api/skill.md" with { type: "text" }
-import file37 from "./api/vcs.md" with { type: "text" }
-import file38 from "./api/worktree.md" with { type: "text" }
+import file25 from "./api/session/export.md" with { type: "text" }
+import file26 from "./api/session/fork.md" with { type: "text" }
+import file27 from "./api/session/form.md" with { type: "text" }
+import file28 from "./api/session/generate.md" with { type: "text" }
+import file29 from "./api/session/inbox.md" with { type: "text" }
+import file30 from "./api/session/interrupt.md" with { type: "text" }
+import file31 from "./api/session/message.md" with { type: "text" }
+import file32 from "./api/session/model.md" with { type: "text" }
+import file33 from "./api/session/permission.md" with { type: "text" }
+import file34 from "./api/session/prompt.md" with { type: "text" }
+import file35 from "./api/session/synthetic.md" with { type: "text" }
+import file36 from "./api/session/wait.md" with { type: "text" }
+import file37 from "./api/skill.md" with { type: "text" }
+import file38 from "./api/vcs.md" with { type: "text" }
+import file39 from "./api/worktree.md" with { type: "text" }
 
 export const files: Record<string, string> = {
   "api.md": file0,
@@ -67,18 +68,19 @@ export const files: Record<string, string> = {
   "api/session/compact.md": file22,
   "api/session/context.md": file23,
   "api/session/diff.md": file24,
-  "api/session/fork.md": file25,
-  "api/session/form.md": file26,
-  "api/session/generate.md": file27,
-  "api/session/inbox.md": file28,
-  "api/session/interrupt.md": file29,
-  "api/session/message.md": file30,
-  "api/session/model.md": file31,
-  "api/session/permission.md": file32,
-  "api/session/prompt.md": file33,
-  "api/session/synthetic.md": file34,
-  "api/session/wait.md": file35,
-  "api/skill.md": file36,
-  "api/vcs.md": file37,
-  "api/worktree.md": file38,
+  "api/session/export.md": file25,
+  "api/session/fork.md": file26,
+  "api/session/form.md": file27,
+  "api/session/generate.md": file28,
+  "api/session/inbox.md": file29,
+  "api/session/interrupt.md": file30,
+  "api/session/message.md": file31,
+  "api/session/model.md": file32,
+  "api/session/permission.md": file33,
+  "api/session/prompt.md": file34,
+  "api/session/synthetic.md": file35,
+  "api/session/wait.md": file36,
+  "api/skill.md": file37,
+  "api/vcs.md": file38,
+  "api/worktree.md": file39,
 }

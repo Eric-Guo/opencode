@@ -62,6 +62,7 @@ const description = (shell?: string, codeMode = false, codeModeTimeout = false, 
     // Code Mode has no background parameter, and no timeout without codemode_shell_timeout.
     ...(codeMode
       ? [
+          "To inspect a file created by a command (e.g. a screenshot), use `if (result.exitCode === 0) return await tools.read({ path })` in the same script.",
           codeModeTimeout
             ? "A command still running after its timeout is stopped and the call throws."
             : "Commands run until they exit.",

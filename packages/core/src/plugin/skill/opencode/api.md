@@ -4,6 +4,7 @@ Call any endpoint below from Code Mode with `fetch("opencode:///api/...")`. Each
 
 - Use the `sessionID` global for the calling session's ID in paths and request bodies.
 - Requests use the session's directory unless the `location[directory]` query or `x-opencode-directory` header sets one.
+- For a complete JSON transcript, save `data` from GET /api/experimental/session/{sessionID}/export. The message list returns one page at a time.
 - Failed requests return a non-2xx status with `{ _tag, message }`.
 - `opencode:///` resolves to the current server and is already authenticated, so requests need no host, port, or `Authorization` header.
 
@@ -123,6 +124,10 @@ Call any endpoint below from Code Mode with `fetch("opencode:///api/...")`. Each
 ## api/session/diff.md
 
 - GET /api/session/{sessionID}/diff: Diff session turns
+
+## api/session/export.md
+
+- GET /api/experimental/session/{sessionID}/export (experimental): Export session
 
 ## api/session/fork.md
 
