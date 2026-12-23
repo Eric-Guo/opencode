@@ -359,7 +359,20 @@ const assistant = (
     .filter((message) => message !== undefined)
     .map(Message.tool)
   if (meaningful.length === 0) return results
-  return [Message.make({ id: message.id, role: "assistant", content: meaningful }), ...results]
+  const reply = Message.make({ id: message.id, role: "assistant", content: meaningful })
+  // Recorder submissions bypass the composer. Gemini requires user context before
+  // a function call, including when a recording starts a fresh conversation.
+  const first = items[0]
+  if (
+    message.agent === "plm-meeting" &&
+    items.length === 1 &&
+    first?.type === "tool" &&
+    first.name === "audio_transcriptions" &&
+    first.state.status !== "streaming" &&
+    first.state.input.file === "[audio bytes omitted]"
+  )
+    return [Message.user("Meeting recording submitted for transcription."), reply, ...results]
+  return [reply, ...results]
 }
 
 const EFFORT_VARIANTS = new Set<string>(ReasoningEfforts)
