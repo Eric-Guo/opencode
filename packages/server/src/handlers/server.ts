@@ -60,7 +60,15 @@ export const ServerHandler = HttpApiBuilder.group(Api, "server.server", (handler
       .handle("server.myTodoProjects", () =>
         MyTodo.list().pipe(
           Effect.mapError(
-            () => new ServiceUnavailableError({ message: "Unable to load PLM projects", service: "plm" }),
+            (reason) =>
+              new ServiceUnavailableError({
+                message: {
+                  missing: "PLM sign-in required",
+                  denied: "PLM access denied",
+                  unavailable: "Unable to load PLM projects",
+                }[reason],
+                service: "plm",
+              }),
           ),
         ),
       )

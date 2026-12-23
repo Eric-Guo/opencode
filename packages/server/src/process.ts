@@ -1,3 +1,4 @@
+import type { MyTodo } from "@opencode/core/my-todo"
 export * as ServerProcess from "./process"
 
 import { NodeHttpServer } from "@effect/platform-node"
@@ -45,6 +46,7 @@ export interface Lifecycle<E = never, R = never> {
   readonly grant?: {
     readonly read: () => { readonly status: string }
     readonly signal: AbortSignal
+    readonly catalog: typeof MyTodo.Catalog.Service
   }
   readonly onListen: (
     address: NetAddress.SocketAddress,
@@ -273,6 +275,7 @@ const startScoped = Effect.fnUntraced(function* <E = never, R = never>(
           ),
         ],
         lifecycle ? { get } : undefined,
+        grant?.catalog,
       ).pipe(Layer.provideMerge(NodeHttpServer.layerHttpServices)),
       applicationScope,
     )

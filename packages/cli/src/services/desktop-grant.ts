@@ -1,3 +1,4 @@
+import { MyTodo } from "@opencode/core/my-todo"
 import { desktopIdentity } from "@opencode/thape/sso"
 import { randomUUID } from "node:crypto"
 import { readFileSync } from "node:fs"
@@ -82,5 +83,6 @@ export async function desktopGrant(root: string, instance: string) {
     clearInterval(renewal)
   }
   loss.signal.addEventListener("abort", dispose, { once: true })
-  return { scope: owner.scope, read, signal: loss.signal, dispose }
+  const catalog = () => MyTodo.lookup(token, { read, signal: loss.signal })
+  return { scope: owner.scope, read, signal: loss.signal, dispose, catalog }
 }
