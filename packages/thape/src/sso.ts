@@ -183,6 +183,26 @@ const currentUser = "https://cybros.thape.com.cn/api/sigma_agents/me.json"
 const Member = Schema.Struct({ clerk_code: Schema.NonEmptyString })
 
 let desktopKey: string | undefined
+let transcriptionKey: string | undefined
+
+// The packaged Meeting service never exports provider credentials to the plugin environment.
+export async function desktopTranscription(audio: Blob, filename: string, signal: AbortSignal) {
+  if (!transcriptionKey) throw new Error("Meeting transcription is unavailable for this account.")
+  const form = new FormData()
+  form.append("file", audio, filename)
+  form.append("model", "XingChenAGI/XingChenASR-Diarize-V3.0")
+  const response = await fetch("https://api.siliconflow.cn/v1/audio/transcriptions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${transcriptionKey}` },
+    redirect: "error",
+    body: form,
+    signal: AbortSignal.any([signal, AbortSignal.timeout(300_000)]),
+  })
+  if (!response.ok) throw new Error(`Transcription failed (HTTP ${response.status}).`)
+  const result = Schema.decodeUnknownSync(Schema.Struct({ text: Schema.String }))(await response.json())
+  if (!result.text.trim()) throw new Error("The transcription service returned no speech.")
+  return result.text
+}
 
 export function desktopProviderEnabled(provider: string) {
   return desktopKey !== undefined && (provider === "opencode" || provider === "opencode-go")
@@ -223,6 +243,7 @@ export async function desktopIdentity(
   if (mode === "serve") {
     // One account per service process. Never serialize this key into the verification reply or environment.
     desktopKey = info.opencode_api_key
+    transcriptionKey = hidden.includes("plm-meeting") ? undefined : info.siliconflow_cn_api_key ?? undefined
     hideAgents = hidden.slice()
     setRuntimeEnv("THAPE_SSO_CLERK_CODE", subject)
   }
