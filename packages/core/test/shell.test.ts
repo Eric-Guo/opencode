@@ -61,7 +61,9 @@ describe("shell", () => {
         "-NoProfile",
         "-NonInteractive",
         "-Command",
-        "Write-Output hi",
+        shell === "pwsh"
+          ? "Write-Output hi"
+          : "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)\nWrite-Output hi",
       ])
   })
 

@@ -173,7 +173,12 @@ function info(file: string, options?: Options, bin?: string): Item {
 export function args(file: string, command: string) {
   const n = name(file)
   if (n === "cmd") return ["/c", command]
-  if (ps(file)) return ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command]
+  if (ps(file)) {
+    // Shell capture reads UTF-8. Windows PowerShell defaults to the console code page, unlike pwsh.
+    const script =
+      n === "powershell" ? `[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n${command}` : command
+    return ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script]
+  }
   // zsh aborts the whole line on an unmatched glob; pass it through literally as bash does.
   if (n === "zsh") return ["+o", "nomatch", "-c", command]
   return ["-c", command]
