@@ -161,6 +161,9 @@ pub(super) fn meeting(
     }
 }
 
+// A withdrawal must observe even a Start already dispatched by a different window.
+pub(crate) static RECORDING_START: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub(super) fn renew(g: &Grant) -> bool {
     let Some(b) = ACTIVE.get() else { return false };
     if !meeting_available() {
@@ -182,6 +185,41 @@ pub(super) fn renew(g: &Grant) -> bool {
     // Changed SSO restrictions still trigger account-wide withdrawal in identity::renew.
     if !meeting(g, &global, &info, &b.stamp, &b.file, Duration::ZERO) {
         b.meeting.store(false, std::sync::atomic::Ordering::Release);
+        if b.owned {
+            let Ok(_guard) = RECORDING_START.lock() else { return false };
+            return stop_recording(&info, b).is_some();
+        }
     }
     true
+}
+
+// The document is already retired. Leave the result in the service for the next
+// authorized Stop or the service shutdown finalizer. A failed stop falls through
+// to the normal account withdrawal and verified owned-service shutdown.
+fn stop_recording(info: &probe::Info, b: &Bound) -> Option<()> {
+    let status = get(info, "/api/audio/recording/status").ok()?;
+    if !status["active"].as_bool()? {
+        return Some(());
+    }
+    let id = status["recordingID"].as_str()?;
+    if id.len() != 36 || !id.bytes().all(|v| v.is_ascii_hexdigit() || v == b'-')
+        || !same(&b.file, &b.stamp)
+    {
+        return None;
+    }
+    let http = net_trust::build_agent(
+        net_trust::agent_config_for(&info.url)
+            .proxy(None)
+            .max_redirects(0)
+            .timeout_global(Some(Duration::from_secs(5)))
+            .build(),
+    );
+    let mut response = http
+        .post(format!("{}/api/audio/recording/{id}/stop", info.url))
+        .header("Authorization", probe::auth_header(info.password.as_deref())?)
+        .send_empty()
+        .ok()?;
+    (response.status().as_u16() == 200).then_some(())?;
+    std::io::copy(&mut response.body_mut().as_reader(), &mut std::io::sink()).ok()?;
+    Some(())
 }

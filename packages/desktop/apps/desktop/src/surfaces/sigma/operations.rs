@@ -94,7 +94,7 @@ impl Call {
     }
 
     pub(super) fn stop(&self) -> bool {
-        matches!(self.op, Op::Stop | Op::StopPrompt)
+        matches!(self.op, Op::Stop | Op::StopPrompt | Op::MeetingRecordingStop)
     }
 
     pub(super) fn save(&self) -> bool {
@@ -115,7 +115,7 @@ impl Call {
     // Keep capacity for the interrupt and its successor while cancelled reads unwind.
     pub(super) fn capacity(&self) -> usize {
         match self.op {
-            Op::Stop | Op::StopPrompt => 8,
+            Op::Stop | Op::StopPrompt | Op::MeetingRecordingStop => 8,
             Op::Send | Op::Bootstrap | Op::Save => 7,
             _ => 6,
         }
