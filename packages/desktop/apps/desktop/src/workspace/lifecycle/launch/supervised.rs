@@ -26,7 +26,8 @@ pub(crate) fn check() {
 
 fn permit(origin: &str, _: &str, _: &str, phase: access::Phase<'_>) -> bool {
     check();
-    if let access::Phase::Response { status: 401 | 403, .. } = phase {
+    // The relay forwards a 403 only after rechecking the original grant.
+    if let access::Phase::Response { status: 401, .. } = phase {
         lock();
     }
     ORIGIN.get().is_some_and(|base| base == origin.trim_end_matches('/'))
