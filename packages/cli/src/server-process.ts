@@ -116,7 +116,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
         if (managed === undefined) return
         if (!managed || options.mode !== "service" || hostname !== "127.0.0.1" || config.remote)
           return yield* Effect.fail(new Error("Managed desktop requires a private loopback service"))
-        const { desktopGrant } = yield* Effect.promise(() => import("./services/desktop-grant"))
+        const { desktopGrant } = yield* Effect.promise(() => import("@opencode/server/desktop-grant"))
         return yield* Effect.acquireRelease(
           Effect.tryPromise(() => desktopGrant(managed, instanceID)),
           (grant) => Effect.sync(grant.dispose),
