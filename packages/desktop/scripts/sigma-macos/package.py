@@ -67,6 +67,26 @@ def build_pair():
     return pair
 
 
+def meeting_tools(config, dest):
+    # Bundle only the Meeting dependencies. The full Electron plugin also activates
+    # unrelated integrations. The editor reads its description beside import.meta.url.
+    plugins = dest / "plugins"
+    plugins.mkdir()
+    with tempfile.TemporaryDirectory() as staging:
+        root = Path(staging)
+        for folder in ("tools", "node_modules"):
+            (root / folder).symlink_to((config / folder).resolve(), target_is_directory=True)
+        entry = root / "meeting-tools.js"
+        shutil.copyfile(HERE / entry.name, entry)
+        run("bun", "build", entry, "--target=node", "--format=esm", "--outfile", plugins / entry.name)
+    shutil.copyfile(config / "tools/edit_html.txt", plugins / "edit_html.txt")
+    skill = Path("skills/plm-transcription-summary")
+    for file in ("SKILL.md", "templates/A.html", "templates/B.html", "templates/C.html", "templates/D.html"):
+        target = dest / skill / file
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(config / skill / file, target)
+
+
 def package(app, pair, config, revisions):
     contents = app / "Contents"
     resources = contents / "Resources"
@@ -98,6 +118,8 @@ def package(app, pair, config, revisions):
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(config / filename, dest)
     (resources / "config/opencode.json").write_text('{"model":"opencode/gemini-4-neon"}\n')
+
+    meeting_tools(config, resources / "config")
 
     stamp = version.split("-")[-1]
     info = dict(

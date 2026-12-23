@@ -198,6 +198,7 @@ fn authenticated(info: &probe::Info) -> Check<()> {
     Ok(())
 }
 mod capabilities;
+pub(crate) use capabilities::RECORDING_START;
 use capabilities::capabilities;
 
 fn lease(root: &Path) -> PathBuf {

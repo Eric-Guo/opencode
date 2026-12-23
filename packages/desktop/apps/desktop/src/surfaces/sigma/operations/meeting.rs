@@ -216,7 +216,10 @@ pub(super) fn files(
         if !current() {
             return None;
         }
-        save_recording(&path, bytes.as_slice()).ok()?;
+        if bytes.len() > (24 << 20) - 1024 || !audio_header(extension, &bytes) {
+            return send(400, br#"{"message":"Invalid audio upload"}"#, false, None);
+        }
+        save_recording(&path, bytes.as_slice(), bytes.len() as u64).ok()?;
         if !current() {
             return None;
         }
@@ -306,6 +309,15 @@ struct AudioUpload {
     base64: String,
 }
 
+fn audio_header(extension: &str, bytes: &[u8]) -> bool {
+    match extension {
+        "mp3" => bytes.len() > 10 && (bytes.starts_with(b"ID3") || bytes[0] == 0xff && bytes[1] & 0xe0 == 0xe0),
+        "wav" => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE"),
+        "m4a" => bytes.get(4..8) == Some(b"ftyp"),
+        _ => false,
+    }
+}
+
 fn workspace_path(workspace: &Path, relative: &str) -> Option<PathBuf> {
     if relative.contains('\\') || !Path::new(relative).components().all(|component| {
         matches!(component, Component::Normal(name) if !name.to_string_lossy().starts_with('.'))
@@ -327,12 +339,14 @@ pub(super) fn recording(
         return None;
     }
     let (origin, auth) = sigma::web_service()?;
+    // The configured transcription provider allows five minutes.
+    let timeout = if call.op == MeetingRecordingTranscribe { 310 } else { 50 };
     let http = net_trust::build_agent(
         net_trust::agent_config_for(origin)
             .proxy(None)
             .max_redirects(0)
             .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(50)))
+            .timeout_global(Some(Duration::from_secs(timeout)))
             .build(),
     );
     let target = call.session.as_deref();
@@ -346,6 +360,10 @@ pub(super) fn recording(
                     .call()
                     .ok()?
             } else {
+                let _guard = sigma::RECORDING_START.lock().ok()?;
+                if !current() {
+                    return None;
+                }
                 http.post(format!("{origin}/api/audio/recording/start"))
                     .header("Authorization", &auth)
                     .send_empty()
@@ -366,18 +384,19 @@ pub(super) fn recording(
                     if status != 200 {
                         return recording_error(status, &mut audio, current, send);
                     }
-                    if !current() {
-                        return None;
-                    }
-                    // Keep the service's retained MP3 on failure. Only publish a complete file.
-                    save_recording(&file, audio.body_mut().as_reader()).ok()?;
+                    // Finish an admitted Stop even if the document departs. Only the
+                    // publisher can initiate automatic transcription, never a peer retry.
+                    let size = audio.headers().get("x-opencode-recording-size")?.to_str().ok()?.parse().ok()?;
+                    let Ok(created) = save_recording(&file, audio.body_mut().as_reader(), size) else {
+                        return send(500, br#"{"message":"Recording retained. Retry Stop to save it."}"#, false, None);
+                    };
                     if !current() {
                         return None;
                     }
                     return send(
                         200,
                         &serde_json::to_vec(
-                            &json!({"recordingID": id, "path": file.file_name()?.to_str()?}),
+                            &json!({"recordingID": id, "path": file.file_name()?.to_str()?, "created": created}),
                         )
                         .ok()?,
                         false,
@@ -425,7 +444,22 @@ pub(super) fn recording(
     }
     match call.op {
         MeetingRecordingRelease => send(status, b"", false, None),
-        MeetingRecordingTranscribe => send(status, b"{}", false, target),
+        MeetingRecordingTranscribe => {
+            let bytes = net_trust::read_body_bytes_limited(response.body_mut(), 32 << 20).ok()?;
+            let reply: Value = serde_json::from_slice(&bytes).ok()?;
+            let message = &reply["data"];
+            let id = message["id"].as_str()?;
+            if message["type"] != "assistant" || !message["content"].as_array()?.iter().any(|part| {
+                part["type"] == "tool" && part["name"] == "audio_transcriptions"
+                    && part["state"]["status"] == "completed"
+                    && part["state"]["content"].as_array().is_some_and(|content| content.iter().any(|item| {
+                        item["type"] == "text" && item["text"].as_str().is_some_and(|s| !s.trim().is_empty())
+                    }))
+            }) {
+                return send(502, br#"{"message":"No completed transcript"}"#, false, target);
+            }
+            send(status, &serde_json::to_vec(&json!({"messageID": id})).ok()?, false, target)
+        }
         _ => {
             let bytes = net_trust::read_body_bytes_limited(response.body_mut(), 65536).ok()?;
             if !current() {
@@ -458,10 +492,24 @@ fn open_recording(path: &Path) -> std::io::Result<File> {
     Ok(file)
 }
 
-fn save_recording(path: &Path, mut source: impl std::io::Read) -> std::io::Result<()> {
+fn save_recording(path: &Path, mut source: impl Read, size: u64) -> std::io::Result<bool> {
     use std::io::{Error, ErrorKind};
-    if open_recording(path).is_ok() {
-        return Ok(());
+    if let Ok(mut saved) = open_recording(path) {
+        let mut block = [0; 8192];
+        let mut incoming = [0; 8192];
+        if saved.metadata()?.len() != size {
+            return Err(Error::new(ErrorKind::InvalidData, "Recording size mismatch"));
+        }
+        loop {
+            let n = saved.read(&mut block)?;
+            if n == 0 {
+                return Ok(false);
+            }
+            source.read_exact(&mut incoming[..n])?;
+            if block[..n] != incoming[..n] {
+                return Err(Error::new(ErrorKind::InvalidData, "Recording mismatch"));
+            }
+        }
     }
     let mut nonce = [0; 16];
     getrandom::fill(&mut nonce).map_err(Error::other)?;
@@ -472,14 +520,14 @@ fn save_recording(path: &Path, mut source: impl std::io::Read) -> std::io::Resul
         .mode(0o600)
         .open(&temporary)?;
     let result = std::io::copy(&mut source, &mut file).and_then(|written| {
-        if written == 0 {
-            return Err(Error::new(ErrorKind::InvalidData, "Empty recording"));
+        if written == 0 || written != size {
+            return Err(Error::new(ErrorKind::InvalidData, "Incomplete recording"));
         }
         file.sync_all()?;
         fs::hard_link(&temporary, path)
     });
     let removed = fs::remove_file(&temporary);
-    result.and(removed)
+    result.and(removed).map(|()| true)
 }
 
 fn recording_error(
