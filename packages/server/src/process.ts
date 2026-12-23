@@ -7,6 +7,8 @@ import { Bus } from "@opencode/core/bus"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
 import { Automation } from "@opencode/core/automation"
 import { SessionSearchBuild } from "@opencode/core/session/search-build"
+import { Database } from "@opencode/core/database/database"
+import { SessionInboxTable } from "@opencode/core/session/sql"
 import { DatabaseProcessOwner } from "@opencode/core/database/process-owner"
 import { InstallationEvent } from "@opencode/schema/installation-event"
 import { hasPtyConnectTicketURL } from "@opencode/protocol/groups/pty"
@@ -40,6 +42,10 @@ import { AudioRecording } from "./audio"
 import { AudioRecordingNode } from "./audio-node"
 
 export interface Lifecycle<E = never, R = never> {
+  readonly grant?: {
+    readonly read: () => { readonly status: string }
+    readonly signal: AbortSignal
+  }
   readonly onListen: (
     address: NetAddress.SocketAddress,
     shutdown: Effect.Effect<void>,
@@ -173,6 +179,7 @@ const startScoped = Effect.fnUntraced(function* <E = never, R = never>(
     options.app?.version ?? "unknown",
     urls,
     Global.Path.tmp,
+    lifecycle?.grant,
   )
   // Request fibers may continue inbound trace context, but must not inherit the server startup parent.
   yield* bound.http
@@ -211,6 +218,24 @@ const startScoped = Effect.fnUntraced(function* <E = never, R = never>(
       Effect.andThen(Effect.sync(() => bound.server.closeAllConnections())),
     ),
   )
+
+  // Retire the entire application (including execution fibers and streams) on
+  // grant loss. Keep the registered listener alive to report the locked state.
+  const grant = lifecycle?.grant
+  if (grant) {
+    const lost = Effect.callback<void>((resume) => {
+      const revoke = () => resume(Effect.void)
+      if (grant.signal.aborted) return revoke()
+      grant.signal.addEventListener("abort", revoke, { once: true })
+      return Effect.sync(() => grant.signal.removeEventListener("abort", revoke))
+    })
+    yield* lost.pipe(
+      Effect.andThen(Ref.set(application, Option.none())),
+      Effect.andThen(Effect.sync(() => bound.server.closeAllConnections())),
+      Effect.andThen(Scope.close(applicationScope, Exit.void)),
+      Effect.forkScoped,
+    )
+  }
 
   // Built without the startup span: route handlers and background fibers capture this context, and would
   // otherwise nest every request and session turn for the life of the process under one trace.
@@ -258,7 +283,22 @@ const startScoped = Effect.fnUntraced(function* <E = never, R = never>(
           await (await runtime?.catch(() => undefined))?.close()
         }),
       )
-      yield* installRestartContinuity(context).pipe(Effect.provideService(Scope.Scope, applicationScope))
+      if (grant) {
+        // A new grant permits history and draft recovery, never automatic
+        // execution of an interrupted step or a previous grant's queued input.
+        const session = Context.get(context, Session.Service)
+        const database = Context.get(context, Database.Service)
+        const pending = yield* database.db
+          .select({ sessionID: SessionInboxTable.session_id, inboxID: SessionInboxTable.id, type: SessionInboxTable.type })
+          .from(SessionInboxTable)
+          .all()
+          .pipe(Effect.orDie)
+        yield* Effect.forEach(
+          pending.filter((item) => item.type === "user"),
+          (item) => session.cancelInbox(item).pipe(Effect.orDie),
+          { discard: true },
+        )
+      } else yield* installRestartContinuity(context).pipe(Effect.provideService(Scope.Scope, applicationScope))
     }
     // Automations run from any server process (`service`, `opencode serve`, or `--standalone`); the table holds all their state.
     yield* Effect.forkIn(Context.get(context, Automation.Service).run, applicationScope)
@@ -346,11 +386,20 @@ function dispatch(
   version: string,
   urls: () => ReadonlyArray<string>,
   tmp: string,
+  grant?: Lifecycle["grant"],
 ): App {
   const auth = ServerAuth.Config.of({ password: Option.some(password), username: "opencode" })
   return Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest
     const url = rawRequestURL(request.url)
+    if (grant) {
+      if (!(yield* authorizedRequest(request, auth))) return unauthorizedResponse(request)
+      const state = grant.read()
+      const headers = { "cache-control": "no-store" }
+      if (request.method === "GET" && request.url === "/_desktop/grant")
+        return HttpServerResponse.jsonUnsafe(state, { headers })
+      if (state.status !== "verified") return HttpServerResponse.empty({ status: 403, headers })
+    }
     const publicAudioStatus = request.method === "GET" && url?.pathname === "/api/audio/recording/status"
     const state = yield* status.current
     const app = yield* Ref.get(application)
@@ -378,7 +427,11 @@ function dispatch(
       !(yield* authorizedRequest(request, auth))
     )
       return unauthorizedResponse(request)
-    if (ready) return yield* app.value
+    if (ready) {
+      const response = yield* app.value
+      if (grant && grant.read().status !== "verified") return HttpServerResponse.empty({ status: 403 })
+      return response
+    }
     return unavailable(state)
   })
 }

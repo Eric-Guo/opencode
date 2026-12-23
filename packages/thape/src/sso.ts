@@ -213,6 +213,25 @@ export function desktopProviderKey(provider: string, baseURL: unknown) {
   if (baseURL.startsWith("https://opencode.ai/inference/")) return desktopKey
 }
 
+function employeeSubject(code: string) {
+  return createHash("sha256").update("sigma.rune.dev/v1/" + code).digest("hex")
+}
+
+// Electron reads the account selected by its extension, independently of the
+// service's decrypted Sigma entitlement and current-user checks.
+export async function desktopEmployee(token: string, request: (url: string, init: RequestInit) => Promise<Response>) {
+  const response = await request(currentUser, {
+    headers: { Accept: "application/json", Authorization: "Bearer " + token },
+    redirect: "error",
+    cache: "no-store",
+    signal: AbortSignal.timeout(10000),
+  })
+  if (!response.ok) throw new Error("Employee verification failed")
+  const member = Schema.decodeUnknownSync(Member)(await response.json())
+  if (!member.clerk_code.trim()) throw new Error("Missing employee")
+  return employeeSubject(member.clerk_code)
+}
+
 export async function desktopIdentity(
   token: string,
   mode: "verify" | "serve" = "verify",
@@ -239,7 +258,7 @@ export async function desktopIdentity(
   if (!member.clerk_code.trim() || member.clerk_code !== info.clerk_code || !info.opencode_api_key?.trim())
     return { status: "denied" } as const
   const hidden = restrictions(info)
-  const subject = createHash("sha256").update("sigma.rune.dev/v1/" + member.clerk_code).digest("hex")
+  const subject = employeeSubject(member.clerk_code)
   if (mode === "serve") {
     // One account per service process. Never serialize this key into the verification reply or environment.
     desktopKey = info.opencode_api_key

@@ -15,6 +15,8 @@ pub(crate) mod onboarding;
 pub mod saved;
 #[cfg(not(target_arch = "wasm32"))]
 mod shifts;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod supervised;
 pub mod trace;
 mod wake;
 
