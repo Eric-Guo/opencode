@@ -115,6 +115,10 @@ const finish = (
 /** The deliveries a session's settled jobs are writing, so a wait sees a notice without polling the job table. */
 const deliveries = new Map<SessionSchema.ID, Set<Deferred.Deferred<void>>>()
 
+// Includes the gap between terminal persistence and synthetic admission.
+// The delivery fiber removes itself only after acknowledgement or teardown.
+export const delivering = () => deliveries.size > 0
+
 /**
  * Waits for a script's notice to be admitted, and says whether the session had a delivery to wait for. A job settles
  * before its delivery runs, so the outbox row alone cannot tell an `agent()` wait that the script's result reached

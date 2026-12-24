@@ -1080,16 +1080,20 @@ describe("Job", () => {
     }),
   )
 
-  it.live("sends no notice for a Code Mode script whose worker closed before it settled", () =>
+  const delivery = (closed: boolean) =>
     Effect.gen(function* () {
       const jobs = yield* Job.Service
       const scope = yield* Scope.Scope
       const sessionID = SessionSchema.ID.make("ses_codemode_closed_worker")
       const notices: Array<string> = []
+      const admitted = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
       const run = yield* CodeModeJob.make(
         jobs,
         (input) =>
           Effect.sync(() => notices.push(input.text)).pipe(
+            Effect.andThen(Deferred.succeed(admitted, undefined)),
+            Effect.andThen(Deferred.await(release)),
             Effect.as({
               type: "synthetic" as const,
               payload: { text: input.text, description: input.description, metadata: input.metadata },
@@ -1122,14 +1126,24 @@ describe("Job", () => {
           ),
         { background: true },
       )
-      const waiting = yield* CodeModeJob.waitBackground(sessionID).pipe(Effect.forkChild({ startImmediately: true }))
-      CodeModeAgents.releaseWorker(sessionID)
+      const waiting = yield* CodeModeJob.waitBackground(sessionID).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      )
+      if (closed) CodeModeAgents.releaseWorker(sessionID)
       yield* Deferred.succeed(gate, undefined)
-      // The delivery ran and settled the job, but a closed worker must not be woken by its notice.
+      if (!closed) {
+        yield* Deferred.await(admitted)
+        expect(yield* jobs.executing).toBe(false)
+        expect(CodeModeJob.delivering()).toBe(true)
+        yield* Deferred.succeed(release, undefined)
+      }
       expect(yield* Fiber.join(waiting)).toBe(true)
-      expect(notices).toEqual([])
-    }),
-  )
+      expect(notices).toHaveLength(closed ? 0 : 1)
+      expect(CodeModeJob.delivering()).toBe(false)
+    })
+
+  it.live("a closed worker gets no Code Mode notice", () => delivery(true))
+  it.live("live delivery lasts through Code Mode acknowledgement", () => delivery(false))
 })
 
 describe("Job quiescence helpers", () => {
