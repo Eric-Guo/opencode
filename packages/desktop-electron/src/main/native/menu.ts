@@ -1,5 +1,6 @@
 import { BrowserWindow, Menu } from "electron"
 import type { MenuItemConstructorOptions } from "electron"
+import type { MenubarItem } from "@opencode/plugin/gui/main"
 import {
   DESKTOP_MENU_HISTORY_LIMIT,
   DESKTOP_MENU,
@@ -40,7 +41,7 @@ type Deps = {
 
 /** A GUI plugin's contribution to the native menu, already translated by the plugin. */
 export type MenubarEntry = {
-  readonly menu: string
+  readonly menu: MenubarItem["menu"]
   readonly id: string
   readonly label: string
   /** A built-in item's command, action, or role, or another contribution's id. */
@@ -71,6 +72,13 @@ export function refreshMenu() {
 
 export function createMenu(deps: Deps) {
   dispatch({ type: "installed", deps })
+}
+
+/** Windows renders the host action alongside contributions in the in-window menu. */
+export function windowsLiteMenuItem() {
+  const state = installation.state
+
+  return process.platform === "win32" && state.status === "installed" ? state.deps.lite?.() : undefined
 }
 
 /** Later contributions and translations no longer rebuild the menu. */

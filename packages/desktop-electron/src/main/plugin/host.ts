@@ -48,7 +48,7 @@ import {
 import { CHANNEL, VERSION } from "../constants"
 import { emitIpcEvent } from "../ipc-events"
 import { isQuitting, type Handoff, type State } from "../lifecycle/machine"
-import { refreshMenu, setMenubarProvider } from "../native/menu"
+import { refreshMenu, setMenubarProvider, windowsLiteMenuItem } from "../native/menu"
 import {
   formatNativeTemplate,
   nativeLocale,
@@ -285,6 +285,9 @@ export function createHost(input: {
       return isMenubarItem(item) ? [{ id: `${entry.plugin}.${item.id}`, plugin: entry.plugin, item }] : []
     })
 
+    const lite = windowsLiteMenuItem()
+
+    if (lite) items.unshift({ id: lite.id, plugin: "sigma", item: lite })
     const published = new Set(items.map((item) => item.id))
 
     // `after` names a sibling from the same plugin by its local id, or a built-in item.
