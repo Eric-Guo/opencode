@@ -11,6 +11,7 @@ import { desktopEmployee } from "@opencode/thape/sso"
 import { Schema } from "effect"
 import { spawnServiceContender } from "../../../../client/src/service-contender"
 import { ownerAlive } from "../../../../client/src/service-provenance"
+import { signInLog } from "../lifecycle/sign-in-log"
 
 export { WithdrawalError } from "@opencode/thape/managed"
 
@@ -35,16 +36,16 @@ const receipt = Schema.decodeUnknownSync(
   ),
 )
 
+const processFields = {
+  url: Schema.String,
+  windowsStarted: Schema.optional(Schema.String),
+  pid: Schema.Int.check(Schema.isGreaterThan(1)),
+}
+
+const previousRegistration = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct(processFields)))
+
 const registration = Schema.decodeUnknownSync(
-  Schema.fromJsonString(
-    Schema.Struct({
-      id: uuid,
-      version: Schema.String,
-      url: Schema.String,
-      windowsStarted: Schema.optional(Schema.String),
-      pid: Schema.Int.check(Schema.isGreaterThan(1)),
-    }),
-  ),
+  Schema.fromJsonString(Schema.Struct({ ...processFields, id: uuid, version: Schema.String })),
 )
 
 const health = Schema.decodeUnknownSync(
@@ -149,7 +150,8 @@ export async function attach(
 
   if (build.packaged && existsSync(path.join(root, "../.thape-sso-bearer-api-key")))
     throw new Error("Verify the previous desktop account in Electron")
-  const owner = enrollment(root, build.adapter.path)
+  const home = build.packaged ? homedir() : root
+  const owner = enrollment(root, build.adapter.path, home)
 
   if (!owner) throw new Error("Sign in with Electron first")
   const token = credential(build.adapter.path, "read", owner.id)
@@ -167,12 +169,24 @@ export async function attach(
     throw new Error("Different employee")
   }
 
-  const home = owner.isolated ? path.join(root, "workspace-" + owner.scope) : build.packaged ? homedir() : root
+  if (build.packaged) {
+    // Previous CLI releases do not participate in the shared database lock.
+    // Check on attach, not just at enrollment, including a Lite-first launch.
+    const previous = path.join(home, ".local/state/opencode/service-eric_dev.json")
 
-  if (owner.isolated) {
-    mkdirSync(home, { recursive: true, mode: 0o700 })
+    if (existsSync(previous)) {
+      const info = previousRegistration(readFileSync(previous, "utf8"))
 
-    if (realpathSync.native(home) !== home) throw new Error("Invalid managed workspace")
+      if ((await ownerAlive(info)) !== false) {
+        signInLog(root, "legacy-service-active")
+        throw new Error("Stop the previous desktop service before upgrading")
+      }
+    }
+
+    const database = lstatSync(owner.database, { throwIfNoEntry: false })
+
+    if (database && (!database.isFile() || database.nlink > 1)) throw new Error("Invalid desktop database")
+    signInLog(root, "shared-history")
   }
 
   const file = path.join(root, "state/opencode/service-eric_dev.json")

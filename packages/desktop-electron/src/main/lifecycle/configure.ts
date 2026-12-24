@@ -1,10 +1,9 @@
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, realpathSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, rmSync } from "node:fs"
 import { enableCompileCache } from "node:module"
 import { homedir, tmpdir } from "node:os"
 import path from "node:path"
 import { app } from "electron"
-import { desktopOwner } from "@opencode/thape/managed"
 import { debugBuild, memoryLogInterval } from "@opencode/gui-plugins/debug/options"
 import { APP_ID, APP_NAME, APP_USER_MODEL_ID, CHANNEL } from "../constants"
 import { debuggingSwitches } from "../diagnostics/options"
@@ -106,36 +105,17 @@ export function acquireApplicationLock() {
     return false
   }
 
-  // Keep the normal single-instance lock across enrollment and relaunch.
-  // Select renderer storage before Chromium creates any persistent partition.
+  // Use the original desktop store so 7777 cannot restore a directory from
+  // the previous isolated workspace. Enrollment still runs in its own session.
   const root = process.env.SIGMA_LITE_ROOT
 
-  if (app.isPackaged && import.meta.env.OPENCODE_SIGMA_MANAGED && root) {
-    const desktop = managedDesktop(root)
-
-    if (desktop !== app.getPath("userData")) {
-      mkdirSync(desktop, { recursive: true, mode: 0o700 })
-
-      if (realpathSync.native(desktop) !== desktop) throw new Error("Invalid managed desktop directory")
-      app.setPath("userData", desktop)
-      app.setPath("sessionData", desktop)
-    } else if (!existsSync(path.join(root, "owner"))) {
-      // Chromium creates Local Storage even for an empty sign-in dialog. Keep
-      // it away from both first-install detection and unverified browser state.
-      const login = path.join(desktop, "enrollment-session")
-      mkdirSync(login, { recursive: true, mode: 0o700 })
-      app.setPath("sessionData", login)
-    }
+  if (app.isPackaged && import.meta.env.OPENCODE_SIGMA_MANAGED && root && !existsSync(path.join(root, "owner"))) {
+    const login = path.join(app.getPath("userData"), "enrollment-session")
+    mkdirSync(login, { recursive: true, mode: 0o700 })
+    app.setPath("sessionData", login)
   }
 
   return true
-}
-
-export function managedDesktop(root: string) {
-  const file = path.join(root, "owner")
-  const owner = existsSync(file) ? desktopOwner(file) : undefined
-
-  return owner?.isolated ? path.join(root, "desktop-" + owner.scope) : path.dirname(root)
 }
 
 function createTestRoot() {

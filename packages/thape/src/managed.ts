@@ -19,7 +19,6 @@ const owner = Schema.decodeUnknownOption(
     Schema.Struct({
       subject: Schema.NonEmptyString,
       scope: Schema.String.check(Schema.isUUID()),
-      isolated: Schema.optional(Schema.Literal(true)),
     }),
   ),
 )
@@ -64,19 +63,27 @@ function active(marker: string) {
   return !!stat?.isFile() && stat.size === 0
 }
 
-export function enrollment(root: string, adapter?: string) {
+export function enrollment(root: string, adapter?: string, home = root) {
   const file = profile(root, adapter)
   const markers = readdirSync(root).filter((name) => name.startsWith("enrolled-"))
   if (!markers.length) return
   const id = Schema.decodeUnknownSync(Schema.String.check(Schema.isUUID()))(markers[0].slice(9))
   if (markers.length !== 1) throw new Error("Ambiguous managed enrollment")
   const binding = desktopOwner(file)
+  // The unpackaged development launcher uses its private root as HOME.
+  // Packaged builds always use the same history as the normal dev CLI,
+  // even when an earlier enrollment recorded an isolated workspace.
+  const database =
+    home === root
+      ? path.join(root, "data/opencode/lite-" + binding.scope + ".db")
+      : path.join(home, ".local/share/opencode/opencode-eric_dev.db")
   const marker = path.join(root, markers[0])
   if (!active(marker)) throw new WithdrawalError()
   return {
     ...binding,
     id,
-    lease: path.join(root, "data/opencode/lite-" + binding.scope + ".db.owner"),
+    database,
+    lease: database + ".owner",
     current: () => active(marker),
     // A relay denial must let the window server repaint while deletion is pending.
     async deny(adapter: string) {

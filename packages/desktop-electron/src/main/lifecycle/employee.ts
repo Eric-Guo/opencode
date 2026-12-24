@@ -7,7 +7,6 @@ import { enrollment, logoutEnrollment, profile, replaceEnrollment, WithdrawalErr
 import { desktopEmployee } from "@opencode/thape/sso"
 import { Option, Predicate, Schema } from "effect"
 import { APP_ID } from "../constants"
-import { managedDesktop } from "./configure"
 import { signInLog } from "./sign-in-log"
 import { bindEmployee, legacyBearer } from "./upgrade"
 import { transition, type State } from "./account-machine"
@@ -91,7 +90,7 @@ export async function prepareManaged(root: string) {
     if (
       !import.meta.env.OPENCODE_SIGMA_MANAGED ||
       root !== path.join(app.getPath("appData"), APP_ID, "managed") ||
-      app.getPath("userData") !== managedDesktop(root)
+      app.getPath("userData") !== desktop
     )
       throw new Error("Invalid managed desktop profile")
 
@@ -263,19 +262,7 @@ async function signInEmployee(root: string, adapter: string, user: { username: s
   })
 
   signInLog(root, "profile")
-  await bindEmployee(
-    profile(root, adapter),
-    employee.subject,
-    request,
-    app.isPackaged
-      ? {
-          desktop: path.dirname(root),
-          home: app.getPath("home"),
-          data: process.env.XDG_DATA_HOME || path.join(app.getPath("home"), ".local/share"),
-          state: process.env.XDG_STATE_HOME || path.join(app.getPath("home"), ".local/state"),
-        }
-      : undefined,
-  )
+  await bindEmployee(profile(root, adapter), employee.subject, request, app.isPackaged ? path.dirname(root) : undefined)
   signInLog(root, "configuration")
   const config = path.join(root, "config/opencode/service-eric_dev.json")
 
