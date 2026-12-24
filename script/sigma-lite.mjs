@@ -4,6 +4,7 @@ import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync, existsSync } from "node:fs"
 import path from "node:path"
+import { homedir } from "node:os"
 import { fileURLToPath } from "node:url"
 
 process.umask(0o077)
@@ -53,6 +54,9 @@ const build = JSON.parse(readFileSync(new URL("./lite-build.json", import.meta.u
 const files = [build.rune, build.launcher]
 if (build.runtime) {
   const suffix = windows ? ".exe" : ""
+  const data = windows ? process.env.APPDATA : path.join(homedir(), "Library/Application Support")
+  if (root !== path.join(data, "ai.opencode.desktop", "managed")) lock("profile")
+  if (process.argv[3] !== "--logout" && existsSync(path.join(root, "../.thape-sso-bearer-api-key"))) lock("enrollment")
   if (
     build.runtime.path !== "node" + suffix ||
     build.rune.path !== "opencode-desktop" + suffix ||
@@ -93,10 +97,10 @@ if (process.argv[3] === "--logout") {
 const service = await attach(root, directory).catch((error) =>
   lock(error instanceof WithdrawalError ? "withdrawal incomplete, restore profile write access and retry --logout" : "unavailable"),
 )
-const project = build.runtime ? path.join(root, "agent7777") : realpathSync(process.argv[3])
+const project = build.runtime ? path.join(homedir(), "agent7777") : realpathSync(process.argv[3])
 if (build.runtime) {
   mkdirSync(project, { recursive: true, mode: 0o700 })
-  privatePath(project, true)
+  if (!lstatSync(project).isDirectory() || realpathSync(project) !== project) lock("project")
 }
 async function verify(starting = false, extend = true) {
   const until = await service.verify(starting, extend)

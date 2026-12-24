@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { Agent, createServer, request } from "node:http"
 import { connect, type Socket } from "node:net"
+import { homedir } from "node:os"
 import path from "node:path"
 import { setTimeout } from "node:timers/promises"
 import { credential, enrollment, instancePassword, logoutEnrollment } from "@opencode/thape/managed"
@@ -25,6 +26,9 @@ const receipt = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
       version: Schema.NonEmptyString,
+      runtime: Schema.optional(binary),
+      target: Schema.optional(Schema.String),
+      appID: Schema.optional(Schema.String),
       service: binary,
       adapter: binary,
     }),
@@ -62,7 +66,16 @@ const grant = Schema.decodeUnknownSync(
 export function staged(directory: string) {
   const manifest = receipt(readFileSync(path.join(directory, "lite-build.json"), "utf8"))
 
+  if (
+    manifest.runtime &&
+    (manifest.appID !== "ai.opencode.desktop" ||
+      manifest.target !== process.platform + "-" + process.arch ||
+      !/^0\.0\.0-dev-\d+(?:\.\d+)?$/.test(manifest.version))
+  )
+    throw new Error("Incompatible managed desktop build")
+
   const build = {
+    packaged: !!manifest.runtime,
     version: manifest.version,
     adapter: { ...manifest.adapter, path: path.resolve(directory, manifest.adapter.path) },
     service: { ...manifest.service, path: path.resolve(directory, manifest.service.path) },
@@ -107,7 +120,7 @@ function peer(adapter: string, pid: number, socket: Socket) {
   )
 }
 
-export function windowsEnvironment(root: string) {
+export function windowsEnvironment(root: string, home = root) {
   const system = process.env.SystemRoot
 
   if (!system) throw new Error("Windows system directory unavailable")
@@ -115,7 +128,7 @@ export function windowsEnvironment(root: string) {
   return {
     SystemRoot: system,
     PATH: path.join(system, "System32"),
-    USERPROFILE: root,
+    USERPROFILE: home,
     APPDATA: path.join(root, "config"),
     LOCALAPPDATA: path.join(root, "data"),
     TEMP: path.join(root, "cache"),
@@ -133,12 +146,15 @@ export async function attach(
   fetchEmployee: Parameters<typeof desktopEmployee>[1] = fetch,
 ) {
   const build = staged(directory)
+
+  if (build.packaged && existsSync(path.join(root, "../.thape-sso-bearer-api-key")))
+    throw new Error("Verify the previous desktop account in Electron")
   const owner = enrollment(root, build.adapter.path)
 
   if (!owner) throw new Error("Sign in with Electron first")
   const token = credential(build.adapter.path, "read", owner.id)
 
-  const subject = await desktopEmployee(token, async (url, init) => {
+  const employee = await desktopEmployee(token, async (url, init) => {
     const result = await fetchEmployee(url, init)
 
     if (result.status === 401 || result.status === 403) owner.retire(build.adapter.path)
@@ -146,7 +162,7 @@ export async function attach(
     return result
   })
 
-  if (subject !== owner.subject) {
+  if (employee.subject !== owner.subject) {
     owner.retire(build.adapter.path)
     throw new Error("Different employee")
   }
@@ -166,6 +182,7 @@ export async function attach(
     return readFileSync(file, "utf8")
   }
 
+  mkdirSync(path.join(root, "cache"), { recursive: true, mode: 0o700 })
   const deadline = Date.now() + 20000
 
   const contender = () => {
@@ -173,8 +190,12 @@ export async function attach(
 
     return spawnServiceContender(build.adapter.path, ["serve", owner.lease, build.service.path], {
       ...Object.fromEntries(Object.keys(process.env).map((key) => [key, undefined])),
-      HOME: root,
-      ...(windows ? windowsEnvironment(root) : { SHELL: "/bin/sh", PATH: "/usr/bin:/bin:/usr/sbin:/sbin" }),
+      // location.get defaults to the service home. Keep 7777's existing
+      // project path independent of which client wins election.
+      HOME: build.packaged ? homedir() : root,
+      ...(windows
+        ? windowsEnvironment(root, build.packaged ? homedir() : root)
+        : { SHELL: "/bin/sh", PATH: "/usr/bin:/bin:/usr/sbin:/sbin" }),
       TMPDIR: path.join(root, "cache"),
       XDG_CONFIG_HOME: path.join(root, "config"),
       XDG_STATE_HOME: path.join(root, "state"),
@@ -190,6 +211,7 @@ export async function attach(
   }
 
   const attempts: ReturnType<typeof contender>[] = []
+  const retire = new Set<string>()
 
   try {
     while (Date.now() < deadline && owner.current()) {
@@ -200,8 +222,23 @@ export async function attach(
       if (attempt?.error() || (attempt?.exited() && attempt.child.exitCode)) throw new Error("Managed startup failed")
 
       if (info && (await ownerAlive(info)) !== false) {
-        if (info.version !== build.version || info.url !== "http://" + host + ":" + config.port)
-          throw new Error("Incompatible managed service")
+        if (info.url !== "http://" + host + ":" + config.port) throw new Error("Incompatible managed service")
+
+        if (info.version !== build.version) {
+          if (!build.packaged) throw new Error("Incompatible managed service")
+          // Ask this instance to retire only when the usual peer, job and
+          // execution checks allow it. Never authenticate to an older image.
+          const marker = path.join(root, "retire-" + info.id)
+
+          if (!retire.has(marker)) {
+            writeFileSync(marker, "", { mode: 0o600 })
+            retire.add(marker)
+          }
+
+          await setTimeout(250)
+          continue
+        }
+
         const binding = () => owner.current() && snapshot() === original
 
         const connection = await ready(
@@ -214,7 +251,7 @@ export async function attach(
           instancePassword(token, info.id),
         )
 
-        if (connection) return connection
+        if (connection) return { ...connection, user: employee.user }
       } else if (!attempt || (attempt.exited() && attempts.length < 2)) {
         attempts.push(contender())
       }
@@ -225,6 +262,7 @@ export async function attach(
     throw new Error("Managed startup timed out")
   } finally {
     attempts.forEach((attempt) => attempt.release())
+    retire.forEach((marker) => rmSync(marker, { force: true }))
   }
 }
 

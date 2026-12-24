@@ -1,12 +1,11 @@
-import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { lstatSync, mkdirSync, realpathSync, rmSync } from "node:fs"
+import { mkdirSync, rmSync } from "node:fs"
 import { enableCompileCache } from "node:module"
 import { homedir, tmpdir } from "node:os"
 import path from "node:path"
 import { app } from "electron"
 import { debugBuild, memoryLogInterval } from "@opencode/gui-plugins/debug/options"
-import { APP_ID, APP_NAME, APP_USER_MODEL_ID, CHANNEL, PRIVATE_QA } from "../constants"
+import { APP_ID, APP_NAME, APP_USER_MODEL_ID, CHANNEL } from "../constants"
 import { debuggingSwitches } from "../diagnostics/options"
 import { applySmoothScrolling } from "../native/smooth-scrolling"
 
@@ -18,39 +17,21 @@ const jsCallStackFeature = "DocumentPolicyIncludeJSCallStacksInCrashReports"
 // take effect before ready, the single-instance lock is scoped to userData, and the early window
 // needs userData to find the persisted window list and state.
 export function configureApplication() {
-  if (PRIVATE_QA) {
+  if (app.isPackaged && import.meta.env.OPENCODE_SIGMA_MANAGED) {
     if (testOnboarding || CHANNEL !== "dev" || !import.meta.env.OPENCODE_DESKTOP_EXTENSION)
-      throw new Error("Invalid private desktop build")
-    const root = path.join(homedir(), ".sigmaagents-qa")
-
-    if (process.platform === "win32") {
-      execFileSync(path.join(process.resourcesPath, "sigma-lite/sigma-windows.exe"), ["profile", root], {
-        windowsHide: true,
-      })
-      process.env.USERPROFILE = root
-      process.env.APPDATA = path.join(root, "config")
-      process.env.LOCALAPPDATA = path.join(root, "data")
-    }
-
-    mkdirSync(root, { recursive: true, mode: 0o700 })
-    const stat = lstatSync(root)
-
-    if (
-      !stat.isDirectory() ||
-      realpathSync(root) !== root ||
-      (process.platform !== "win32" && (stat.uid !== process.getuid?.() || stat.mode & 0o077))
-    )
-      throw new Error("Private desktop requires a dedicated profile")
-    process.env.HOME = root
-    process.env.SIGMA_LITE_ROOT = root
-    process.env.OPENCODE_DESKTOP_TEST_ROOT = root
+      throw new Error("Invalid SigmaAgents desktop build")
+    // The production desktop keeps its existing lock, draft store, cookies and home.
+    // Only the managed registration, lease and enrollment have a private subdirectory.
 
     for (const key of Object.keys(process.env)) {
       if (key.endsWith("_RENDERER_URL") || key.startsWith("NEXUS_") || key.startsWith("THAPE_")) delete process.env[key]
     }
 
+    delete process.env.OPENCODE_DESKTOP_TEST_ROOT
+    delete process.env.OPENCODE_DESKTOP_USER_DATA
     delete process.env.OPENCODE_CONFIG_DIR
     delete process.env.OPENCODE_DB
+    process.env.SIGMA_LITE_ROOT = path.join(app.getPath("appData"), APP_ID, "managed")
   }
 
   try {
@@ -110,7 +91,7 @@ export function configureApplication() {
     app.setPath("sessionData", path.join(testRoot, "session"))
 
     if (testOnboarding || process.env.SIGMA_LITE_ROOT !== undefined) {
-      if (process.platform === "darwin" || PRIVATE_QA) app.setPath("home", testRoot)
+      if (process.platform === "darwin") app.setPath("home", testRoot)
       app.setPath("documents", path.join(testRoot, "documents"))
     }
   }
@@ -127,6 +108,8 @@ export function acquireApplicationLock() {
 }
 
 function createTestRoot() {
+  if (app.isPackaged && import.meta.env.OPENCODE_SIGMA_MANAGED) return
+
   const root = testOnboarding
     ? path.join(tmpdir(), `opencode-onboarding-${randomUUID()}`)
     : process.env.OPENCODE_DESKTOP_TEST_ROOT
