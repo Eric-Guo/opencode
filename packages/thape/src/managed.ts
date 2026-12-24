@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process"
+import { execFile, spawnSync } from "node:child_process"
 import { createHmac, randomUUID } from "node:crypto"
 import {
   existsSync,
@@ -52,7 +52,7 @@ export function enrollment(root: string) {
 }
 
 // The pending file is a single-use publication right. Logout and publication
-// compete for the same rename, even when Keychain has blocked Electron's thread.
+// compete for the same rename, even while the credential adapter is busy.
 export async function replaceEnrollment(
   root: string,
   adapter: string,
@@ -71,8 +71,14 @@ export async function replaceEnrollment(
   })
   try {
     if (!current() || !existsSync(pending)) throw new Error("Sign-in ended")
-    credential(adapter, "add", id, token)
-    if (!current()) throw new Error("Sign-in ended")
+    // Keep the host's grant poll running while Keychain is awaiting approval.
+    await new Promise<void>((resolve, reject) => {
+      const child = execFile(adapter, ["add", id], { timeout: 10000, env: {} }, (error) =>
+        error ? reject(new Error("Managed Keychain unavailable")) : resolve(),
+      )
+      child.stdin?.on("error", reject).end(token)
+    })
+    if (!current() || !existsSync(pending)) throw new Error("Sign-in ended")
     replace()
     renameSync(pending, marker)
   } catch (error) {
@@ -82,10 +88,6 @@ export async function replaceEnrollment(
     rmSync(pending, { force: true })
     cleanup(root, adapter, id)
     throw error
-  }
-  return () => {
-    withdraw(root, marker, id)
-    cleanup(root, adapter, id)
   }
 }
 
@@ -104,7 +106,7 @@ function cleanup(root: string, adapter: string, id: string) {
   rmSync(file, { force: true })
 }
 
-export function logoutEnrollment(root: string, adapter: string) {
+export function logoutEnrollment(root: string, adapter: string, generation?: string) {
   profile(root)
   // Re-scan after revoking pending rights. A winning publication is now
   // visible in the second pass. Withdraw everything before blocking on I/O.
@@ -112,15 +114,18 @@ export function logoutEnrollment(root: string, adapter: string) {
     for (const name of readdirSync(root)) {
       if (!name.startsWith(prefix)) continue
       const id = Schema.decodeUnknownSync(Schema.String.check(Schema.isUUID()))(name.slice(prefix.length))
+      // An Electron window can sign out only its own published generation.
+      // The standalone launcher deliberately signs out the current account.
+      if (prefix === "enrolled-" && generation && id !== generation) continue
       if (prefix === "cleanup-") cleanup(root, adapter, id)
       else withdraw(root, path.join(root, name), id)
     }
   }
 }
 
-export function credential(adapter: string, action: "read" | "add" | "delete", id: string, input?: string) {
+export function credential(adapter: string, action: "read" | "delete", id: string) {
   const result = spawnSync(adapter, [action, id], {
-    input: input ?? "",
+    input: "",
     encoding: "utf8",
     timeout: 10000,
     env: {},

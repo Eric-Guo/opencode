@@ -327,6 +327,7 @@ async function ready(
     port,
     verify,
     scope: owner.scope,
+    enrollmentID: owner.id,
     current: () => Date.now() < until && current(),
     withdraw: () => owner.retire(adapter),
   }

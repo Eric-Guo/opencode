@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { enrollment } from "../src/managed"
+import { enrollment, logoutEnrollment, replaceEnrollment } from "../src/managed"
 
 test.skipIf(process.platform !== "darwin")("withdrawal survives deletion failure and cannot retire a successor", () => {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), "managed-")))
@@ -18,9 +18,55 @@ test.skipIf(process.platform !== "darwin")("withdrawal survives deletion failure
     const next = randomUUID()
     writeFileSync(path.join(root, "enrolled-" + next), "")
     previous?.retire("/usr/bin/true")
+    logoutEnrollment(root, "/usr/bin/true", id)
     expect(enrollment(root)?.id).toBe(next)
     expect(existsSync(path.join(root, "cleanup-" + id))).toBe(false)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test.skipIf(process.platform !== "darwin")(
+  "a pending add yields to withdrawal and cleans up only its own generation",
+  async () => {
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "managed-")))
+    try {
+      const adapter = path.join(root, "adapter")
+      writeFileSync(
+        adapter,
+        `#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+if [ "$1" = add ]; then
+  touch started
+  while [ ! -f release ]; do sleep 0.01; done
+  touch "item-$2"
+else
+  if [ -f "item-$2" ]; then unlink "item-$2"; fi
+fi
+`,
+        { mode: 0o700 },
+      )
+      const next = randomUUID()
+      writeFileSync(path.join(root, "owner"), JSON.stringify({ subject: "fixture", scope: randomUUID() }))
+      const result = replaceEnrollment(
+        root,
+        adapter,
+        async () => "fixture",
+        () => true,
+        () => {},
+      ).catch(() => "withdrawn")
+      const started = path.join(root, "started")
+      const deadline = Date.now() + 2000
+      while (!existsSync(started) && Date.now() < deadline) await Bun.sleep(5)
+      expect(existsSync(started)).toBe(true)
+      logoutEnrollment(root, adapter)
+      writeFileSync(path.join(root, "enrolled-" + next), "")
+      writeFileSync(path.join(root, "release"), "")
+      expect(await result).toBe("withdrawn")
+      expect(enrollment(root)?.id).toBe(next)
+      expect(readdirSync(root).sort()).toEqual(["adapter", "enrolled-" + next, "owner", "release", "started"])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  },
+)

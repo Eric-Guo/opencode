@@ -35,17 +35,12 @@ export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     if (process.env.SIGMA_LITE_ROOT !== undefined) {
-      const { managedConnection } = yield* Effect.promise(() => import("../lifecycle/employee"))
+      const { lockManaged, managedConnection } = yield* Effect.promise(() => import("../lifecycle/employee"))
       const active = managedConnection()
       const { relay } = yield* Effect.promise(() => import("./managed"))
       const renderer = "Bearer " + randomUUID()
 
-      const server = relay(
-        active,
-        () => process.pid,
-        () => app.exit(78),
-        renderer,
-      )
+      const server = relay(active, () => process.pid, lockManaged, renderer)
 
       yield* Effect.acquireRelease(
         Effect.promise(
