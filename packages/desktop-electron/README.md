@@ -113,12 +113,7 @@ OPENCODE_DESKTOP_EXTENSION=../desktop-tab bun run pack
 
 Set `OPENCODE_TARGET` for the desired platform and architecture. Packaging consumes the current `out` directory, so build with the extension selected before packaging; setting the variable only on the packaging command does not rebuild a base desktop bundle into the tab version.
 
-For production tab builds, also set `OPENCODE_CHANNEL=prod` on both commands:
-
-```bash
-OPENCODE_CHANNEL=prod OPENCODE_DESKTOP_EXTENSION=../desktop-tab bun run build
-OPENCODE_CHANNEL=prod OPENCODE_DESKTOP_EXTENSION=../desktop-tab bun run pack
-```
+SigmaAgents ships from `eric_dev` with `OPENCODE_CHANNEL=dev`. Keep one generated dev version for the Electron bundle, CLI, service and Lite. Follow the [SigmaAgents packaging instructions](../../script/sigma-lite.md#normal-sigmaagents-release) for the paired Windows x64 and Apple Silicon builds, including native dependencies and signing order.
 
 Both read the same environment as every other release package:
 
