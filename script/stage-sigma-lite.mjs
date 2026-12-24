@@ -76,7 +76,7 @@ else {
   execFileSync("/usr/bin/clang", [
     "-fobjc-arc",
     "-framework",
-    "Foundation",
+    "AppKit",
     "-framework",
     "Security",
     fileURLToPath(new URL("./sigma-mac.m", import.meta.url)),

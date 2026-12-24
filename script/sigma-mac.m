@@ -1,12 +1,36 @@
 // The same signed adapter owns Keychain access for both desktops and the service.
 // Only the opaque enrollment ID travels on argv. Credentials travel on pipes.
-#import <Foundation/Foundation.h>
+#import <AppKit/AppKit.h>
 #import <Security/Security.h>
 #include <fcntl.h>
 #include <unistd.h>
 
+static int focusLite(void) {
+  NSString *directory = NSProcessInfo.processInfo.arguments.firstObject.stringByDeletingLastPathComponent;
+  NSString *lite = [directory stringByAppendingPathComponent:@"opencode-desktop"];
+  for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
+    if (![app.executableURL.path isEqualToString:lite]) continue;
+    // Rune handles a Dock reopen by restoring its window, including after Hide or Minimize.
+    if (app.hidden) [app unhide];
+    NSAppleEventDescriptor *event = [NSAppleEventDescriptor
+        appleEventWithEventClass:kCoreEventClass
+                         eventID:kAEReopenApplication
+                targetDescriptor:[NSAppleEventDescriptor descriptorWithProcessIdentifier:app.processIdentifier]
+                        returnID:kAutoGenerateReturnID
+                   transactionID:kAnyTransactionID];
+    NSError *error = nil;
+    [event sendEventWithOptions:kAENoReply | kAENeverInteract timeout:1 error:&error];
+    if (error) return 1;
+    puts("focused");
+    return 0;
+  }
+  puts("absent");
+  return 0;
+}
+
 int main(int argc, char **argv) {
   @autoreleasepool {
+    if (argc == 2 && !strcmp(argv[1], "focus-lite")) return focusLite();
     if (argc == 4 && !strcmp(argv[1], "serve")) {
       // ProcessOwner's directory lease is Linux-only. Carry a macOS exclusive
       // lock through exec and all the way through registration cleanup.
