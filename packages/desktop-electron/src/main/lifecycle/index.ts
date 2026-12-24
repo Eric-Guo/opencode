@@ -212,7 +212,18 @@ const runtime = Layer.effect(
     const activate = () => {
       if (!restoresWindows(driver.state())) return
 
-      if (getMainWindows().length === 0) restoreWindows()
+      const first = getMainWindows()[0]
+
+      if (!first) {
+        restoreWindows()
+
+        return
+      }
+
+      // Lite opens this bundle through Launch Services. Reopening can leave a
+      // hidden window invisible, even though the application is already active.
+      if (process.platform === "darwin" && import.meta.env.OPENCODE_SIGMA_MANAGED && !BrowserWindow.getFocusedWindow())
+        focusWindow(getLastFocusedWindow() ?? first)
     }
 
     let windowsWired = false
