@@ -304,7 +304,9 @@ fn plugin_sections_for_page_impl(s: &App, p: &Pal, page_id: &str) -> Vec<El> {
 }
 
 fn about_info_impl(s: &App) -> AboutInfo {
-    AboutInfo { version: crate::updater::display_version(s), other_contributors: about_other_contributors(s) }
+    let version = option_env!("OPENCODE_RUNE_DISPLAY_VERSION")
+        .map_or_else(|| crate::updater::display_version(s), str::to_owned);
+    AboutInfo { version, other_contributors: about_other_contributors(s) }
 }
 
 fn spawn_job_impl(s: &mut App, job: SettingsJob) {

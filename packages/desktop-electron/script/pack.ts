@@ -6,6 +6,7 @@ import path from "node:path"
 import { serverVersion, verifyWindowsCli, windowsCliDir, windowsServer } from "./windows-cli"
 import { packLite, verifyLite } from "./pack-lite"
 import { readCliAssets } from "../src/shared/cli-assets"
+import { sigmaService } from "../src/shared/sigma.mjs"
 import { getConfig } from "../electron-builder.config"
 import { parseCliVersion } from "../src/main/service/cli-version"
 import { resolveBuildBranch } from "../../script/src/branch"
@@ -60,7 +61,10 @@ const windowsCli = os === "win" && cli.cpu === "x64" && branch === "eric_dev" &&
 const nodeOnly = process.env.OPENCODE_DESKTOP_CLI === "node"
 
 // A prepackaged app may already be signed. Reject incomplete inputs before deleting any prior installer.
-if (app && windowsCli && !nodeOnly) await verifyWindowsCli(path.join(app, "resources"))
+if (app && windowsCli && !nodeOnly) {
+  const resources = path.join(app, "resources")
+  await verifyWindowsCli(resources, sigma ? path.join(resources, sigmaService(true)) : undefined)
+}
 
 if (!app && windowsCli && (!nodeOnly || resolveChannel() !== "dev")) {
   const server = windowsServer()

@@ -2,6 +2,7 @@ import type { ElectronNative } from "../preload/types"
 
 declare global {
   interface ImportMetaEnv {
+    readonly OPENCODE_ABOUT_VERSION?: string
     readonly OPENCODE_TEST_ONBOARDING: boolean
   }
 

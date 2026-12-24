@@ -1,9 +1,10 @@
 import { $ } from "bun"
-import { cp, mkdtemp, rm } from "node:fs/promises"
+import { cp, mkdtemp, rename, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { NODE_VERSION } from "../../cli/script/node-version"
 import { NativeArch } from "../../../script/native-arch"
+import { sigmaService, sigmaVersion } from "../src/shared/sigma.mjs"
 
 const script = path.resolve(import.meta.dir, "../../../script")
 
@@ -21,7 +22,8 @@ export async function packLite(resources: string, version: string, windows: bool
   )
 
   if (!(await Bun.file(path.join(runtime, ".verified")).exists())) throw new Error("Missing verified Node runtime")
-  const service = path.resolve(resources, windows ? "opencode-cli.exe" : "opencode-cli")
+  const service = path.resolve(resources, sigmaService(windows))
+  await rename(path.resolve(resources, windows ? "opencode-cli.exe" : "opencode-cli"), service)
   const stage = path.resolve(resources, "sigma-lite")
   const launcher = windows ? "SigmaAgents Lite.cmd" : "SigmaAgents Lite.command"
   // cargo-xwin launches rustc from PATH. Select the pinned workspace toolchain
@@ -35,6 +37,7 @@ export async function packLite(resources: string, version: string, windows: bool
       .filter(Boolean)
       .join(path.delimiter),
     OPENCODE_RUNE_VERSION: version,
+    OPENCODE_RUNE_DISPLAY_VERSION: sigmaVersion,
     OPENCODE_RUNE_WINDOW_TITLE: "SigmaAgents Lite",
     OPENCODE_RUNE_SERVICE_FILE: "service-eric_dev.json",
     // The Electron updater owns this installation. Rune must not fetch a separate browser engine.
@@ -79,7 +82,7 @@ export async function packLite(resources: string, version: string, windows: bool
 
   const files = windows
     ? ["node.exe", "opencode-desktop.exe", "opencode-desktop.dll", "sigma-windows.exe"]
-    : ["node", "opencode-desktop", "sigma-mac"]
+    : ["node", "SigmaAgents Lite", "sigma-mac"]
 
   for (const file of files) await NativeArch.verify(path.join(stage, file), windows ? "x64" : "arm64")
   await verifyLite(resources, version)

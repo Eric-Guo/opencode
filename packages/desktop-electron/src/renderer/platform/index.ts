@@ -23,6 +23,7 @@ export function createDesktopPlatform(api: ElectronAPI, windowState: DesktopWind
     platform: "desktop",
     os,
     version: windowState.version,
+    aboutVersion: import.meta.env.OPENCODE_ABOUT_VERSION,
     windowID: windowState.id,
     settingsWindow: windowState.settingsWindow,
     openSettingsWindow: (url) => api.openSettingsWindow(url),

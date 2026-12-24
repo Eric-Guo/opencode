@@ -4,6 +4,7 @@ import { desktopExtension } from "./script/extension"
 import { resolve } from "node:path"
 import { pickerPlugin } from "./script/picker"
 import { getCurrentCli, nodePtyPackage } from "./script/utils"
+import { sigmaVersion } from "./src/shared/sigma.mjs"
 
 function resolveChannel() {
   const raw = process.env.OPENCODE_CHANNEL
@@ -143,6 +144,8 @@ export async function createDesktopConfig({ command, mode }: ConfigEnv, root = p
         },
         define: {
           "import.meta.env.OPENCODE_VERSION": JSON.stringify(process.env.OPENCODE_VERSION),
+          "import.meta.env.OPENCODE_ABOUT_VERSION":
+            managed && command === "build" ? JSON.stringify(sigmaVersion) : "undefined",
           "import.meta.env.VITE_OPENCODE_CHANNEL": JSON.stringify(channel),
           "import.meta.env.OPENCODE_TEST_ONBOARDING": JSON.stringify(
             command === "serve" && process.env.OPENCODE_TEST_ONBOARDING === "1",

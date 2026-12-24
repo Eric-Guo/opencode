@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url"
 import { createHash } from "node:crypto"
 import { copyFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import path from "node:path"
+import { sigmaService } from "../packages/desktop-electron/src/shared/sigma.mjs"
 
 process.umask(0o077)
 const [output, service, rune, version, runtime, windowsAdapter, dll] = process.argv.slice(2)
@@ -29,8 +30,8 @@ if (output === "--verify" || output === "--finalize") {
     version: rune,
     target: win ? "win32-x64" : "darwin-arm64",
     appID: "ai.opencode.desktop",
-    service: entry("../opencode-cli" + suffix),
-    rune: entry("opencode-desktop" + suffix),
+    service: entry("../" + sigmaService(win)),
+    rune: entry(win ? "opencode-desktop.exe" : "SigmaAgents Lite"),
     runtime: entry("node" + suffix),
     ...(win ? { library: entry("opencode-desktop.dll") } : {}),
     adapter: entry(win ? "sigma-windows.exe" : "sigma-mac"),
@@ -46,17 +47,18 @@ if (output === "--verify" || output === "--finalize") {
 mkdirSync(output, { mode: 0o700 })
 const windows = !!windowsAdapter
 const executable = windows ? ".exe" : ""
+const desktop = path.join(output, windows ? "opencode-desktop.exe" : "SigmaAgents Lite")
 if (windows && (!runtime || !dll)) throw Error("Missing Windows runtime or Rune library")
 if (runtime) {
   copyFileSync(runtime, path.join(output, "node" + executable))
-  copyFileSync(rune, path.join(output, "opencode-desktop" + executable))
+  copyFileSync(rune, desktop)
   if (windows) copyFileSync(dll, path.join(output, "opencode-desktop.dll"))
-  else execFileSync("/usr/bin/codesign", ["-fs", "-", path.join(output, "opencode-desktop")])
+  else execFileSync("/usr/bin/codesign", ["-fs", "-", desktop])
 }
 const build = {
   version,
   service: binary(service),
-  rune: binary(runtime ? path.join(output, "opencode-desktop" + executable) : rune),
+  rune: binary(runtime ? desktop : rune),
   plugin: {},
 }
 if (runtime) {
@@ -67,9 +69,9 @@ if (runtime) {
 }
 if (
   realpathSync(output) !== path.join(path.dirname(realpathSync(service)), "sigma-lite") ||
-  path.basename(build.service.path) !== "opencode-cli" + executable
+  path.basename(build.service.path) !== (runtime ? sigmaService(windows) : "opencode-cli" + executable)
 )
-  throw Error("Stage beside the managed opencode-cli")
+  throw Error("Stage beside the managed service")
 const adapter = path.join(output, windows ? "sigma-windows.exe" : "sigma-mac")
 if (windows) copyFileSync(windowsAdapter, adapter)
 else {

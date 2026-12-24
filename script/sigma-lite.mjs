@@ -59,7 +59,7 @@ if (build.runtime) {
   if (process.argv[3] !== "--logout" && existsSync(path.join(root, "../.thape-sso-bearer-api-key"))) lock("enrollment")
   if (
     build.runtime.path !== "node" + suffix ||
-    build.rune.path !== "opencode-desktop" + suffix ||
+    build.rune.path !== (windows ? "opencode-desktop.exe" : "SigmaAgents Lite") ||
     build.launcher.path !== "managed.mjs" ||
     build.entry.path !== "sigma-lite.mjs" ||
     process.execPath !== path.join(directory, build.runtime.path)

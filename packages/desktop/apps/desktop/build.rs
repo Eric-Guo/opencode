@@ -21,6 +21,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=OPENCODE_RUNE_PACKAGED");
     println!("cargo:rerun-if-env-changed=OPENCODE_RUNE_WINDOW_TITLE");
     println!("cargo:rerun-if-env-changed=OPENCODE_RUNE_VERSION");
+    println!("cargo:rerun-if-env-changed=OPENCODE_RUNE_DISPLAY_VERSION");
     println!("cargo:rerun-if-env-changed=OPENCODE_RUNE_BUNDLE_ID");
     println!("cargo:rerun-if-env-changed=OPENCODE_RUNE_URL_SCHEME");
     println!("cargo:rerun-if-env-changed=OPENCODE_RUNE_TRACK_GIT_HEAD");
@@ -62,6 +63,20 @@ fn main() {
     let out_dir = env("OUT_DIR").unwrap_or_default();
     let manifest_path = std::path::Path::new(&manifest_dir);
     let out_path = std::path::Path::new(&out_dir);
+    // The supervisor starts a standalone Mach-O. Give AppKit its own About metadata
+    // without registering a second launchable bundle or changing the service build ID.
+    if env("CARGO_CFG_TARGET_OS").as_deref() == Some("macos")
+        && let Some(version) = env("OPENCODE_RUNE_DISPLAY_VERSION")
+    {
+        assert!(version.bytes().all(|c| c.is_ascii_digit() || c == b'.'));
+        let plist = out_path.join("Info.plist");
+        std::fs::write(&plist, format!(r#"<plist version="1.0"><dict>
+            <key>CFBundleName</key><string>SigmaAgents Lite</string>
+            <key>CFBundleDisplayName</key><string>SigmaAgents Lite</string>
+            <key>CFBundleShortVersionString</key><string>{version}</string>
+        </dict></plist>"#)).expect("write Lite application metadata");
+        println!("cargo:rustc-link-arg-bin=opencode-desktop=-Wl,-sectcreate,__TEXT,__info_plist,{}", plist.display());
+    }
     let packaged = env("OPENCODE_RUNE_BUILD_CHANNEL").is_some_and(|c| c != "local")
         || env("OPENCODE_RUNE_PACKAGED").as_deref() == Some("1");
     let track_git_head = packaged || env("OPENCODE_RUNE_TRACK_GIT_HEAD").as_deref() == Some("1");
