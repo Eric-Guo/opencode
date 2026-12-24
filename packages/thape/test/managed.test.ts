@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { enrollment, logoutEnrollment, replaceEnrollment } from "../src/managed"
@@ -66,6 +66,34 @@ fi
       expect(enrollment(root)?.id).toBe(next)
       expect(readdirSync(root).sort()).toEqual(["adapter", "enrolled-" + next, "owner", "release", "started"])
     } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  },
+)
+
+test.skipIf(process.platform !== "darwin")(
+  "a refused marker rename locks peers before credential cleanup",
+  async () => {
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "managed-")))
+    const id = randomUUID()
+    try {
+      writeFileSync(path.join(root, "owner"), JSON.stringify({ subject: "fixture", scope: randomUUID() }))
+      writeFileSync(path.join(root, "enrolled-" + id), "")
+      const previous = enrollment(root)!
+      const peer = enrollment(root)!
+      chmodSync(root, 0o500)
+      await expect(previous.deny("/usr/bin/false")).rejects.toThrow()
+      expect(peer.current()).toBe(false)
+      expect(() => enrollment(root)).toThrow("withdrawal")
+      expect(existsSync(path.join(root, "cleanup-" + id))).toBe(false)
+      chmodSync(root, 0o700)
+      logoutEnrollment(root, "/usr/bin/true", id)
+      const next = randomUUID()
+      writeFileSync(path.join(root, "enrolled-" + next), "")
+      await previous.deny("/usr/bin/false")
+      expect(enrollment(root)?.id).toBe(next)
+    } finally {
+      chmodSync(root, 0o700)
       rmSync(root, { recursive: true, force: true })
     }
   },

@@ -18,7 +18,16 @@ const owner = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ subject: Schema.NonEmptyString, scope: Schema.String.check(Schema.isUUID()) })),
 )
 
-export function profile(root: string) {
+export function profile(root: string, adapter?: string) {
+  if (process.platform === "win32") {
+    if (
+      !adapter ||
+      spawnSync(adapter, ["profile", root], { timeout: 3000, windowsHide: true }).status !== 0 ||
+      realpathSync.native(root) !== root
+    )
+      throw new Error("Managed desktop requires a private Windows profile")
+    return path.join(root, "owner")
+  }
   const stat = lstatSync(root)
   if (
     process.platform !== "darwin" ||
@@ -31,25 +40,38 @@ export function profile(root: string) {
   return path.join(root, "owner")
 }
 
-export function enrollment(root: string) {
-  const file = profile(root)
+export class WithdrawalError extends Error {
+  constructor(options?: ErrorOptions) {
+    super("Managed enrollment withdrawal incomplete", options)
+  }
+}
+
+// A nonempty marker is quarantined. Only explicit logout may finish its withdrawal.
+function active(marker: string) {
+  const stat = lstatSync(marker, { throwIfNoEntry: false })
+  return !!stat?.isFile() && stat.size === 0
+}
+
+export function enrollment(root: string, adapter?: string) {
+  const file = profile(root, adapter)
   const markers = readdirSync(root).filter((name) => name.startsWith("enrolled-"))
   if (!markers.length) return
   const id = Schema.decodeUnknownSync(Schema.String.check(Schema.isUUID()))(markers[0].slice(9))
   if (markers.length !== 1) throw new Error("Ambiguous managed enrollment")
   const binding = owner(readFileSync(file, "utf8"))
   const marker = path.join(root, markers[0])
+  if (!active(marker)) throw new WithdrawalError()
   return {
     ...binding,
     id,
     lease: path.join(root, "data/opencode/lite-" + binding.scope + ".db.owner"),
-    current: () => existsSync(marker),
+    current: () => active(marker),
     // A relay denial must let the window server repaint while deletion is pending.
     async deny(adapter: string) {
       withdraw(root, marker, id)
       const file = path.join(root, "cleanup-" + id)
       if (!existsSync(file)) return
-      const deletion = promisify(execFile)(adapter, ["delete", id], { timeout: 10000, env: {} })
+      const deletion = promisify(execFile)(adapter, ["delete", id], { timeout: 10000, windowsHide: true, env: {} })
       deletion.child.stdin?.end()
       await deletion
       rmSync(file, { force: true })
@@ -71,7 +93,7 @@ export async function replaceEnrollment(
   current: () => boolean,
   replace: () => void,
 ) {
-  profile(root)
+  profile(root, adapter)
   const id = randomUUID()
   const pending = path.join(root, "pending-" + id)
   const marker = path.join(root, "enrolled-" + id)
@@ -81,15 +103,15 @@ export async function replaceEnrollment(
     throw error
   })
   try {
-    if (!current() || !existsSync(pending)) throw new Error("Sign-in ended")
+    if (!current() || !active(pending)) throw new Error("Sign-in ended")
     // Keep the host's grant poll running while Keychain is awaiting approval.
     await new Promise<void>((resolve, reject) => {
-      const child = execFile(adapter, ["add", id], { timeout: 10000, env: {} }, (error) =>
+      const child = execFile(adapter, ["add", id], { timeout: 10000, windowsHide: true, env: {} }, (error) =>
         error ? reject(new Error("Managed Keychain unavailable")) : resolve(),
       )
       child.stdin?.on("error", reject).end(token)
     })
-    if (!current() || !existsSync(pending)) throw new Error("Sign-in ended")
+    if (!current() || !active(pending)) throw new Error("Sign-in ended")
     replace()
     renameSync(pending, marker)
   } catch (error) {
@@ -106,7 +128,15 @@ function withdraw(root: string, marker: string, id: string) {
   try {
     renameSync(marker, path.join(root, "cleanup-" + id))
   } catch (error) {
-    if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return
+    // Directory writes can fail while the existing marker is still writable. Invalidate
+    // this generation for peers and cold starts without ever creating a missing marker.
+    try {
+      writeFileSync(marker, "withdrawn", { flag: "r+", flush: true })
+    } catch (cause) {
+      throw new WithdrawalError({ cause })
+    }
+    throw new WithdrawalError({ cause: error })
   }
 }
 
@@ -118,7 +148,7 @@ function cleanup(root: string, adapter: string, id: string) {
 }
 
 export function logoutEnrollment(root: string, adapter: string, generation?: string) {
-  profile(root)
+  profile(root, adapter)
   // Re-scan after revoking pending rights. A winning publication is now
   // visible in the second pass. Withdraw everything before blocking on I/O.
   for (const prefix of ["pending-", "enrolled-", "cleanup-"]) {
@@ -139,6 +169,7 @@ export function credential(adapter: string, action: "read" | "delete", id: strin
     input: "",
     encoding: "utf8",
     timeout: 10000,
+    windowsHide: true,
     env: {},
   })
   if (result.status !== 0 || (action === "read" && !result.stdout)) throw new Error("Managed Keychain unavailable")
