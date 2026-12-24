@@ -20,7 +20,7 @@ import { verifyArtifact } from "./verify-artifact"
 import { NativeArch } from "../../../script/native-arch"
 import { bundledModelsSnapshot, compiledModelsSnapshotModule } from "../../core/script/models-snapshot"
 
-const NODE_VERSION = "26.15.1"
+import { NODE_VERSION } from "./node-version"
 const dir = path.resolve(import.meta.dirname, "..")
 const outdir = path.resolve(
   dir,
@@ -157,7 +157,8 @@ for (const target of targets) {
   }
   await writeFile("dist-node/sea.json", `${JSON.stringify(config, null, 2)}\n`)
   run(builder, ["--build-sea", "dist-node/sea.json"])
-  if (target.platform !== "win32") await chmod(output, 0o755)
+  if (target.platform === "win32") await finalizeWindowsSea(output, config.executable)
+  else await chmod(output, 0o755)
   await NativeArch.verify(output, target.arch)
   if (target.platform === "darwin" && process.platform === "darwin") run("codesign", ["--sign", "-", output])
   if (target.platform === "darwin" && process.platform !== "darwin") {
@@ -180,6 +181,29 @@ for (const target of targets) {
   )
   await verifyArtifact(path.join(outdir, name))
   if (host) await smoke(output)
+}
+
+// Node 26 SEA rebuilds the PE sections but leaves the input certificate directory
+// pointing into the new image. Only clear the copied header on our unsigned output.
+// Never truncate the file at the old offset, which is now part of the SEA payload.
+async function finalizeWindowsSea(output: string, source: string) {
+  const image = await readFile(output)
+  const header = image.readUInt32LE(60) + 24
+  if (image.readUInt16LE(header) !== 0x20b) throw new Error("Expected a PE32+ Node image")
+  const directory = header + 144
+  const offset = image.readUInt32LE(directory)
+  if (!offset) return
+  const original = await readFile(source)
+  const input = original.readUInt32LE(60) + 24 + 144
+  if (
+    original.readBigUInt64LE(input) !== image.readBigUInt64LE(directory) ||
+    offset + image.readUInt32LE(directory + 4) !== original.length ||
+    image.readBigUInt64LE(offset) !== 0n
+  )
+    throw new Error("Unexpected Windows SEA certificate directory")
+  image.writeBigUInt64LE(0n, directory)
+  image.writeUInt32LE(0, header + 64)
+  await writeFile(output, image)
 }
 
 async function resolveHostNode() {
