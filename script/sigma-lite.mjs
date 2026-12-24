@@ -97,7 +97,7 @@ if (process.argv[3] === "--logout") {
 const service = await attach(root, directory).catch((error) =>
   lock(error instanceof WithdrawalError ? "withdrawal incomplete, restore profile write access and retry --logout" : "unavailable"),
 )
-const project = build.runtime ? path.join(homedir(), "agent7777") : realpathSync(process.argv[3])
+const project = build.runtime ? path.join(service.home, "agent7777") : realpathSync(process.argv[3])
 if (build.runtime) {
   mkdirSync(project, { recursive: true, mode: 0o700 })
   if (!lstatSync(project).isDirectory() || realpathSync(project) !== project) lock("project")

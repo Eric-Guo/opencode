@@ -167,6 +167,14 @@ export async function attach(
     throw new Error("Different employee")
   }
 
+  const home = owner.isolated ? path.join(root, "workspace-" + owner.scope) : build.packaged ? homedir() : root
+
+  if (owner.isolated) {
+    mkdirSync(home, { recursive: true, mode: 0o700 })
+
+    if (realpathSync.native(home) !== home) throw new Error("Invalid managed workspace")
+  }
+
   const file = path.join(root, "state/opencode/service-eric_dev.json")
 
   const config = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ port: Schema.Int })))(
@@ -192,10 +200,8 @@ export async function attach(
       ...Object.fromEntries(Object.keys(process.env).map((key) => [key, undefined])),
       // location.get defaults to the service home. Keep 7777's existing
       // project path independent of which client wins election.
-      HOME: build.packaged ? homedir() : root,
-      ...(windows
-        ? windowsEnvironment(root, build.packaged ? homedir() : root)
-        : { SHELL: "/bin/sh", PATH: "/usr/bin:/bin:/usr/sbin:/sbin" }),
+      HOME: home,
+      ...(windows ? windowsEnvironment(root, home) : { SHELL: "/bin/sh", PATH: "/usr/bin:/bin:/usr/sbin:/sbin" }),
       TMPDIR: path.join(root, "cache"),
       XDG_CONFIG_HOME: path.join(root, "config"),
       XDG_STATE_HOME: path.join(root, "state"),
@@ -251,7 +257,7 @@ export async function attach(
           instancePassword(token, info.id),
         )
 
-        if (connection) return { ...connection, user: employee.user }
+        if (connection) return { ...connection, user: employee.user, home }
       } else if (!attempt || (attempt.exited() && attempts.length < 2)) {
         attempts.push(contender())
       }

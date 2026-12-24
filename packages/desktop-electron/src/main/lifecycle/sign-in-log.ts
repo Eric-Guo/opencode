@@ -1,0 +1,40 @@
+import { appendFileSync, lstatSync, writeFileSync } from "node:fs"
+import path from "node:path"
+
+// Enrollment runs before desktop logging starts. Only fixed events and HTTP
+// status codes may reach disk, never exceptions, identities or response bodies.
+type Event =
+  | "begin"
+  | "sso"
+  | "employee"
+  | "profile"
+  | "owner-mismatch"
+  | "legacy-employee"
+  | "legacy-mismatch"
+  | "legacy-expired"
+  | "legacy-preserved"
+  | "legacy-service-active"
+  | "snapshot"
+  | "configuration"
+  | "credential-store"
+  | "publish"
+  | "enrolled"
+  | "failed"
+  | "startup-failed"
+  | "attach"
+  | "attached"
+
+export function signInLog(root: string, event: Event, status?: number) {
+  try {
+    const file = path.join(root, "sign-in.log")
+    const stat = lstatSync(file, { throwIfNoEntry: false })
+
+    if (stat && !stat.isFile()) return
+    const line = JSON.stringify({ time: new Date().toISOString(), event, status }) + "\n"
+
+    if (stat && stat.size > 65536) writeFileSync(file, line, { mode: 0o600 })
+    else appendFileSync(file, line, { mode: 0o600 })
+  } catch {
+    // A read-only profile must not mask the original sign-in outcome.
+  }
+}

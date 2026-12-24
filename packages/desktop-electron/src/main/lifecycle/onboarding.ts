@@ -67,10 +67,14 @@ export const finishFirstLaunchOnboarding = Effect.fn("Onboarding.finish")(functi
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
 
+  const managed = process.env.SIGMA_LITE_ROOT ? yield* Effect.promise(() => import("./employee")) : undefined
+
   const defaultProject = createDefaultProject
-    ? process.platform === "darwin"
-      ? path.join(app.getPath("home"), "agent7777")
-      : path.join(app.getPath("documents"), nativeT("desktop.onboarding.defaultProject"))
+    ? managed && app.isPackaged
+      ? path.join(managed.managedConnection().home, "agent7777")
+      : process.platform === "darwin"
+        ? path.join(app.getPath("home"), "agent7777")
+        : path.join(app.getPath("documents"), nativeT("desktop.onboarding.defaultProject"))
     : null
 
   // Claimed before the first await, so a second window finishing meanwhile neither creates the project nor opens a draft.
