@@ -12,11 +12,23 @@ import {
 } from "node:fs"
 import path from "node:path"
 import { promisify } from "node:util"
-import { Schema } from "effect"
+import { Option, Schema } from "effect"
 
-const owner = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Struct({ subject: Schema.NonEmptyString, scope: Schema.String.check(Schema.isUUID()) })),
+const owner = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      subject: Schema.NonEmptyString,
+      scope: Schema.String.check(Schema.isUUID()),
+      isolated: Schema.optional(Schema.Literal(true)),
+    }),
+  ),
 )
+
+export function desktopOwner(file: string) {
+  const value = owner(readFileSync(file, "utf8"))
+  if (Option.isNone(value)) throw new Error("Invalid managed desktop binding")
+  return value.value
+}
 
 export function profile(root: string, adapter?: string) {
   if (process.platform === "win32") {
@@ -58,7 +70,7 @@ export function enrollment(root: string, adapter?: string) {
   if (!markers.length) return
   const id = Schema.decodeUnknownSync(Schema.String.check(Schema.isUUID()))(markers[0].slice(9))
   if (markers.length !== 1) throw new Error("Ambiguous managed enrollment")
-  const binding = owner(readFileSync(file, "utf8"))
+  const binding = desktopOwner(file)
   const marker = path.join(root, markers[0])
   if (!active(marker)) throw new WithdrawalError()
   return {

@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto"
-import { mkdirSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, realpathSync, rmSync } from "node:fs"
 import { enableCompileCache } from "node:module"
 import { homedir, tmpdir } from "node:os"
 import path from "node:path"
 import { app } from "electron"
+import { desktopOwner } from "@opencode/thape/managed"
 import { debugBuild, memoryLogInterval } from "@opencode/gui-plugins/debug/options"
 import { APP_ID, APP_NAME, APP_USER_MODEL_ID, CHANNEL } from "../constants"
 import { debuggingSwitches } from "../diagnostics/options"
@@ -20,8 +21,6 @@ export function configureApplication() {
   if (app.isPackaged && import.meta.env.OPENCODE_SIGMA_MANAGED) {
     if (testOnboarding || CHANNEL !== "dev" || !import.meta.env.OPENCODE_DESKTOP_EXTENSION)
       throw new Error("Invalid SigmaAgents desktop build")
-    // The production desktop keeps its existing lock, draft store, cookies and home.
-    // Only the managed registration, lease and enrollment have a private subdirectory.
 
     for (const key of Object.keys(process.env)) {
       if (key.endsWith("_RENDERER_URL") || key.startsWith("NEXUS_") || key.startsWith("THAPE_")) delete process.env[key]
@@ -101,10 +100,42 @@ export function configureApplication() {
 }
 
 export function acquireApplicationLock() {
-  if (app.requestSingleInstanceLock()) return true
-  app.quit()
+  if (!app.requestSingleInstanceLock()) {
+    app.quit()
 
-  return false
+    return false
+  }
+
+  // Keep the normal single-instance lock across enrollment and relaunch.
+  // Select renderer storage before Chromium creates any persistent partition.
+  const root = process.env.SIGMA_LITE_ROOT
+
+  if (app.isPackaged && import.meta.env.OPENCODE_SIGMA_MANAGED && root) {
+    const desktop = managedDesktop(root)
+
+    if (desktop !== app.getPath("userData")) {
+      mkdirSync(desktop, { recursive: true, mode: 0o700 })
+
+      if (realpathSync.native(desktop) !== desktop) throw new Error("Invalid managed desktop directory")
+      app.setPath("userData", desktop)
+      app.setPath("sessionData", desktop)
+    } else if (!existsSync(path.join(root, "owner"))) {
+      // Chromium creates Local Storage even for an empty sign-in dialog. Keep
+      // it away from both first-install detection and unverified browser state.
+      const login = path.join(desktop, "enrollment-session")
+      mkdirSync(login, { recursive: true, mode: 0o700 })
+      app.setPath("sessionData", login)
+    }
+  }
+
+  return true
+}
+
+export function managedDesktop(root: string) {
+  const file = path.join(root, "owner")
+  const owner = existsSync(file) ? desktopOwner(file) : undefined
+
+  return owner?.isolated ? path.join(root, "desktop-" + owner.scope) : path.dirname(root)
 }
 
 function createTestRoot() {

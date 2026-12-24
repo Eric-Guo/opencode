@@ -6,6 +6,9 @@ import path from "node:path"
 import { enrollment, logoutEnrollment, profile, replaceEnrollment, WithdrawalError } from "@opencode/thape/managed"
 import { desktopEmployee } from "@opencode/thape/sso"
 import { Option, Predicate, Schema } from "effect"
+import { APP_ID } from "../constants"
+import { managedDesktop } from "./configure"
+import { signInLog } from "./sign-in-log"
 import { bindEmployee, legacyBearer } from "./upgrade"
 import { transition, type State } from "./account-machine"
 import { windowBootstrapArgument, type WindowBootstrap } from "../../shared/window-bootstrap"
@@ -80,12 +83,16 @@ const request = (url: string, init: RequestInit) => net.fetch(url, { ...init, cr
 
 // Run before registering the storage snapshot handler or restoring any window.
 export async function prepareManaged(root: string) {
-  const desktop = app.getPath("userData")
+  const desktop = app.isPackaged ? path.dirname(root) : app.getPath("userData")
 
   if (!import.meta.env.OPENCODE_DESKTOP_EXTENSION) throw new Error("Missing desktop extension")
 
   if (app.isPackaged) {
-    if (!import.meta.env.OPENCODE_SIGMA_MANAGED || root !== path.join(desktop, "managed"))
+    if (
+      !import.meta.env.OPENCODE_SIGMA_MANAGED ||
+      root !== path.join(app.getPath("appData"), APP_ID, "managed") ||
+      app.getPath("userData") !== managedDesktop(root)
+    )
       throw new Error("Invalid managed desktop profile")
 
     if (process.platform !== "win32") mkdirSync(root, { recursive: true, mode: 0o700 })
@@ -122,7 +129,9 @@ export async function prepareManaged(root: string) {
     return false
   }
 
+  signInLog(root, "attach")
   connection = await attach(root, stage, request)
+  signInLog(root, "attached")
   syncKeepRunning(root, getKeepServiceRunning())
   const active = connection
 
@@ -190,13 +199,17 @@ export async function enroll(root: string, adapter: string, input: unknown, curr
   if (account.status !== "open" || Option.isNone(credentials)) throw new Error("MANAGED_SIGN_IN_FAILED")
 
   // Never return network errors, Keychain diagnostics or schema input to the dialog.
+  signInLog(root, "begin")
+
   const pending = replaceEnrollment(
     root,
     adapter,
     () => signInEmployee(root, adapter, credentials.value),
     () => account.status === "signing" && current(),
     () => {
-      if (app.isPackaged) rmSync(legacyBearer(app.getPath("userData")), { force: true })
+      signInLog(root, "publish")
+
+      if (app.isPackaged) rmSync(legacyBearer(path.dirname(root)), { force: true })
 
       if (!connection) return
       // The old item can block on Keychain approval. Close authenticated
@@ -215,38 +228,55 @@ export async function enroll(root: string, adapter: string, input: unknown, curr
     .finally(() => {
       account = transition(account, { type: "settled" })
     })
+    .then(() => signInLog(root, "enrolled"))
     .catch(() => {
+      signInLog(root, "failed")
       throw new Error("MANAGED_SIGN_IN_FAILED")
     })
 }
 
 async function signInEmployee(root: string, adapter: string, user: { username: string; password: string }) {
+  signInLog(root, "sso")
+
   const response = await request("https://sso.thape.com.cn/users/sign_in", {
     method: "POST",
     redirect: "error",
     signal: AbortSignal.timeout(60000),
     headers: { Accept: "application/json", "Content-Type": "application/json", "JWT-AUD": "opencode" },
-    body: JSON.stringify({ user }),
+    body: JSON.stringify({ user: { ...user, username: user.username.trim() } }),
   })
+
+  signInLog(root, "sso", response.status)
 
   if (!response.ok) throw new Error("SSO sign-in failed")
   const data = Schema.decodeUnknownOption(Schema.Struct({ jwt_token: Schema.NonEmptyString }))(await response.json())
 
   if (Option.isNone(data)) throw new Error("SSO sign-in failed")
   const token = data.value.jwt_token.trim()
-  const employee = await desktopEmployee(token, request)
+  signInLog(root, "employee")
+
+  const employee = await desktopEmployee(token, async (url, init) => {
+    const result = await request(url, init)
+    signInLog(root, "employee", result.status)
+
+    return result
+  })
+
+  signInLog(root, "profile")
   await bindEmployee(
     profile(root, adapter),
     employee.subject,
     request,
     app.isPackaged
       ? {
-          desktop: app.getPath("userData"),
+          desktop: path.dirname(root),
+          home: app.getPath("home"),
           data: process.env.XDG_DATA_HOME || path.join(app.getPath("home"), ".local/share"),
           state: process.env.XDG_STATE_HOME || path.join(app.getPath("home"), ".local/state"),
         }
       : undefined,
   )
+  signInLog(root, "configuration")
   const config = path.join(root, "config/opencode/service-eric_dev.json")
 
   if (!existsSync(config)) {
@@ -259,6 +289,8 @@ async function signInEmployee(root: string, adapter: string, user: { username: s
     if (!address || Predicate.isString(address)) throw new Error("Missing managed port")
     writeFileSync(config, JSON.stringify({ port: address.port }), { flag: "wx", mode: 0o600 })
   }
+
+  signInLog(root, "credential-store")
 
   return token
 }
