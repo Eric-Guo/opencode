@@ -9,12 +9,17 @@ import { fileURLToPath } from "node:url"
 process.umask(0o077)
 const host = "127.0.0.1"
 let child
-function lock(reason = "unavailable") {
+let retiring = false
+async function lock(reason = "unavailable", withdraw) {
+  // Rune exit and failed heartbeats must not interrupt an in-flight withdrawal.
+  if (retiring) return
+  retiring = true
   child?.kill("SIGKILL")
   console.error(
     new Date().toLocaleString("en-AU", { timeZone: "Australia/Perth" }),
     "Lite locked (" + reason + "). Verify sign-in in Electron and reopen Lite.",
   )
+  if (withdraw) await withdraw()
   process.exit(78)
 }
 process.on("uncaughtException", () => lock())
@@ -102,6 +107,7 @@ server.listen(saved ? Number(readFileSync(portFile, "utf8")) : 0, host, async ()
   })
   child.once("exit", (code) => {
     child = undefined
+    if (retiring) return
     if (code !== 0) lock("disconnected")
     process.exit(0)
   })

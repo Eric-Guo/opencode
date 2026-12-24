@@ -11,6 +11,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import path from "node:path"
+import { promisify } from "node:util"
 import { Schema } from "effect"
 
 const owner = Schema.decodeUnknownSync(
@@ -43,6 +44,16 @@ export function enrollment(root: string) {
     id,
     lease: path.join(root, "data/opencode/lite-" + binding.scope + ".db.owner"),
     current: () => existsSync(marker),
+    // A relay denial must let the window server repaint while deletion is pending.
+    async deny(adapter: string) {
+      withdraw(root, marker, id)
+      const file = path.join(root, "cleanup-" + id)
+      if (!existsSync(file)) return
+      const deletion = promisify(execFile)(adapter, ["delete", id], { timeout: 10000, env: {} })
+      deletion.child.stdin?.end()
+      await deletion
+      rmSync(file, { force: true })
+    },
     retire(adapter: string) {
       // Never unlink a later login, even for the same employee.
       withdraw(root, marker, id)

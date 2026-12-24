@@ -35,8 +35,10 @@ function retire() {
   return previous.status === "signing" ? previous.pending.catch(() => undefined) : Promise.resolve()
 }
 
-export function lockManaged() {
-  void retire()?.then(() => app.exit(78))
+export function lockManaged(_reason?: string, withdraw?: () => Promise<void>) {
+  const pending = retire()
+
+  if (pending) void Promise.all([pending, withdraw?.()]).then(() => app.exit(78))
 }
 
 function quitDuringLogin(event: Electron.Event) {
