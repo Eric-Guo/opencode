@@ -84,7 +84,10 @@ export const prepareDesktop = Effect.gen(function* () {
   const path = yield* Path.Path
   const paths = yield* DesktopPaths.resolve(app.getAppPath())
 
-  if (app.isPackaged || process.env.OPENCODE_DESKTOP_DISABLE_PROTOCOL_REGISTRATION !== "1")
+  if (
+    !process.env.SIGMA_LITE_ROOT &&
+    (app.isPackaged || process.env.OPENCODE_DESKTOP_DISABLE_PROTOCOL_REGISTRATION !== "1")
+  )
     app.setAsDefaultProtocolClient("opencode")
   const runFork = Effect.runForkWith(yield* Effect.context())
   setProtocolReporter((level, message, data) =>
@@ -93,7 +96,8 @@ export const prepareDesktop = Effect.gen(function* () {
   registerRendererProtocol(paths.rendererRoot)
   setDockIcon(path, paths)
   applySpellcheck()
-  yield* removeCollidingDevShortcut
+
+  if (!process.env.SIGMA_LITE_ROOT) yield* removeCollidingDevShortcut
 })
 
 // Earlier unpackaged dev runs shared `ai.opencode.desktop.dev`, so Electron's Windows toast

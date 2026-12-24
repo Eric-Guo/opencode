@@ -70,6 +70,7 @@ export function Enrollment(props: { api: ElectronAPI; version: string }) {
         "signed-in": "dialog.userLogin.success",
         "signed-out": "dialog.userLogin.signedOut",
         cleanup: "dialog.userLogin.cleanup",
+        withdrawal: "dialog.userLogin.withdrawal",
       } as const
 
       return (

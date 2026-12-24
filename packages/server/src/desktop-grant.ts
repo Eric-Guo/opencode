@@ -11,15 +11,16 @@ type State =
   | { status: Failure }
 
 export async function desktopGrant(root: string, instance: string) {
-  const owner = enrollment(root)
+  const windows = process.platform === "win32"
+  const adapter = path.join(path.dirname(process.execPath), "sigma-lite", windows ? "sigma-windows.exe" : "sigma-mac")
+  const owner = enrollment(root, adapter)
   const epoch = process.env.SIGMA_LITE_ENROLLMENT
   delete process.env.SIGMA_LITE_ENROLLMENT
   delete process.env.SIGMA_LITE_ROOT
   if (!owner || owner.id !== epoch) throw new Error("Missing managed enrollment")
-  const lease = statSync(owner.lease)
-  const inherited = fstatSync(3)
+  const lease = statSync(owner.lease, { bigint: true })
+  const inherited = fstatSync(windows ? 0 : 3, { bigint: true })
   if (lease.dev !== inherited.dev || lease.ino !== inherited.ino) throw new Error("Missing account lease")
-  const adapter = path.join(path.dirname(process.execPath), "sigma-lite/sigma-mac")
   const token = credential(adapter, "read", owner.id)
   if (
     process.env.XDG_STATE_HOME !== path.join(root, "state") ||
