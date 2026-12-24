@@ -154,7 +154,8 @@ fn items_in(app: Option<&App>) -> Vec<MenuItem<App>> {
     .collect()
 }
 
-/// The app menu after About: plugin items with `after` omitted or `"about"` (the Updater's Check
+/// The app menu after About: Lite's full desktop shortcut, then plugin items with
+/// `after` omitted or `"about"` (the Updater's Check
 /// for Updates, Desktop's `MenubarItem { menu: "app", after: "about" }`), then Install CLI,
 /// Settings, Reload Webview, Restart, and Export Logs, followed by any remaining app-menu plugin
 /// items whose `after` targets one of those built-in items.
@@ -169,9 +170,12 @@ fn app(
             .filter(|a| !a.is_empty())
             .is_none_or(|a| a.eq_ignore_ascii_case("about"))
     });
-    before_settings
+    let plugins = before_settings
         .into_iter()
-        .map(|e| build_plugin_native_item(e, all_plugins))
+        .map(|e| build_plugin_native_item(e, all_plugins));
+    #[cfg(target_os = "macos")]
+    let plugins = full_desktop().into_iter().chain(plugins);
+    plugins
         .chain([
             act_item(None, "App/InstallCli", t!("desktop.menu.installCli"), Act::InstallCli),
             keyed(act_item(None, "App/Settings", t!("desktop.menu.settings"), Act::Settings), Bind::Settings).keys_first(),
@@ -184,6 +188,73 @@ fn app(
         ])
         .chain(after_builtin.into_iter().map(|e| build_plugin_native_item(e, all_plugins)))
         .collect()
+}
+
+#[cfg(target_os = "macos")]
+fn desktop_target(exe: &std::path::Path) -> Option<std::path::PathBuf> {
+    let bundle = exe.ancestors().find(|p| p.extension().is_some_and(|ext| ext == "app"))?;
+    if exe != bundle.join("Contents/Resources/sigma-lite/SigmaAgents Lite")
+        || !bundle.join("Contents/MacOS/SigmaAgents").is_file()
+    {
+        return None;
+    }
+    Some(bundle.to_owned())
+}
+
+#[cfg(windows)]
+fn desktop_target(exe: &std::path::Path) -> Option<std::path::PathBuf> {
+    let install = exe.ancestors().nth(3)?;
+    let adapter = exe.with_file_name("sigma-windows.exe");
+    if exe != install.join("resources/sigma-lite/opencode-desktop.exe")
+        || !install.join("SigmaAgents.exe").is_file()
+        || !adapter.is_file()
+    {
+        return None;
+    }
+    Some(adapter)
+}
+
+#[cfg(any(target_os = "macos", windows))]
+pub(super) fn full_desktop() -> Option<MenuItem<App>> {
+    if !crate::launch::supervised::active() {
+        return None;
+    }
+    let target = desktop_target(&std::env::current_exe().ok()?)?;
+    let label = format!("{} SigmaAgents", t!("common.open"));
+    Some(MenuItem::with_action(label, move |app: &mut App, tx| {
+        if harness_log::record("launchApp", &[("app", "SigmaAgents")]) {
+            return;
+        }
+        // Both launch paths keep Lite's private profile and supervisor pipe out of Electron.
+        #[cfg(target_os = "macos")]
+        let mut open = {
+            let mut command = std::process::Command::new("/usr/bin/open");
+            command.arg(&target).env_clear();
+            command
+        };
+        #[cfg(windows)]
+        let mut open = {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let mut command = std::process::Command::new(&target);
+            command.arg("open-full").creation_flags(CREATE_NO_WINDOW);
+            command
+        };
+        let handle = app.app_handle();
+        let failed = |app: &mut App, _: &mut Tx| {
+            crate::status_toast::fail(app, t!("rune.openIn.failed"), "SigmaAgents");
+        };
+        let launch = std::thread::Builder::new().spawn(move || {
+            if !open.output().is_ok_and(|out| out.status.success())
+                && let Some(handle) = handle
+            {
+                handle.update(failed);
+            }
+        });
+        if launch.is_err() {
+            failed(app, tx);
+        }
+    }).id("App/OpenSigmaAgents"))
 }
 
 fn build_plugin_native_item(
