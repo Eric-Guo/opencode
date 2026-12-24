@@ -83,14 +83,14 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
         options.port ??
         config.port ??
         (sharing ? 0 : options.mode === "service" ? ServiceConfig.defaultPort() : undefined)
+      const managed = process.env.SIGMA_LITE_ROOT
       const findIncumbent =
-        registrationFile !== undefined && port !== undefined
+        managed === undefined && registrationFile !== undefined && port !== undefined
           ? Service.incumbent({ file: registrationFile, url: serviceURL(hostname, port) })
           : undefined
       if (findIncumbent !== undefined && (yield* findIncumbent) !== undefined) return
       // Older Desktop builds launch the service without its saved environment. This covers variables read at runtime;
       // startup-only ones such as NODE_EXTRA_CA_CERTS must already be in the spawn environment.
-      const managed = process.env.SIGMA_LITE_ROOT
       if (managed !== undefined && config.env)
         return yield* Effect.fail(new Error("Managed desktop cannot load saved environment overrides"))
       Object.assign(process.env, ServiceConfig.processEnv(config.env))
@@ -114,7 +114,16 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
       const instanceID = randomUUID()
       const grant = yield* Effect.gen(function* () {
         if (managed === undefined) return
-        if (!managed || options.mode !== "service" || hostname !== "127.0.0.1" || config.remote)
+        if (
+          !managed ||
+          options.mode !== "service" ||
+          hostname !== "127.0.0.1" ||
+          config.remote ||
+          config.password ||
+          !config.port ||
+          port !== config.port ||
+          OPENCODE_CHANNEL !== "dev"
+        )
           return yield* Effect.fail(new Error("Managed desktop requires a private loopback service"))
         const { desktopGrant } = yield* Effect.promise(() => import("@opencode/server/desktop-grant"))
         return yield* Effect.acquireRelease(
@@ -135,7 +144,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           port,
           cors: options.cors ?? config.cors,
           audio: { allowRemote: options.allowRemoteAudio },
-          password,
+          password: grant?.password ?? password,
           pty: { handoff },
           simulation: truthy(process.env.OPENCODE_SIMULATE),
           database: {
@@ -193,7 +202,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
                     : Number.NaN
                   const cleanup = yield* ServiceRegistration.register({
                     address,
-                    password,
+                    password: grant ? undefined : password,
                     id: instanceID,
                     file: registrationFile,
                     shutdown,

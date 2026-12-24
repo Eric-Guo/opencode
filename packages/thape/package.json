@@ -18,6 +18,7 @@
   ],
   "exports": {
     "./sso": "./src/sso.ts",
+    "./managed": "./src/managed.ts",
     "./sso-protection": "./src/sso-protection.ts",
     "./cybros": "./src/cybros.ts",
     "./desktop-renderer": "./src/desktop-renderer.ts",
