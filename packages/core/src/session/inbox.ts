@@ -20,6 +20,7 @@ import {
   UserPayload,
 } from "@opencode/schema/session-inbox"
 import { Database } from "../database/database.js"
+import { ProjectReview } from "../project/review.js"
 import { Bus } from "../bus.js"
 import { KeyedMutex } from "../effect/keyed-mutex.js"
 import { SessionDoorbell } from "./doorbell.js"
@@ -212,7 +213,12 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
           sessionID: request.sessionID,
           item: request.item,
         },
-        request.wake ? { commit: () => SessionDoorbell.ring(db, request.sessionID) } : undefined,
+        {
+          commit: () =>
+            ProjectReview.check(db, request.sessionID, request.id).pipe(
+              Effect.andThen(request.wake ? SessionDoorbell.ring(db, request.sessionID) : Effect.void),
+            ),
+        },
       )
       .pipe(
         Effect.map((event) =>

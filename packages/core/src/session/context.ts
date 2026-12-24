@@ -23,6 +23,8 @@ import { FileWrite } from "../file-write.js"
 import { Flag } from "../flag.js"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { InstructionDiscovery } from "../instruction-discovery.js"
+import { ProjectReview } from "../project/review.js"
+import { InstructionVariable } from "../instruction-variable.js"
 import { Instructions } from "../instructions/index.js"
 import { AgentInstructions } from "../instructions/agent.js"
 import { InstructionBuiltIns } from "../instructions/builtins.js"
@@ -87,7 +89,7 @@ export interface Loaded {
  */
 export interface Interface {
   /** Selects the Session, agent, instructions, and tools used by subsequent work. */
-  readonly select: (sessionID: SessionSchema.ID) => Effect.Effect<Selection, AgentNotFoundError>
+  readonly select: (sessionID: SessionSchema.ID, user?: SessionMessage.ID) => Effect.Effect<Selection, AgentNotFoundError>
   /** Replay a primary checkpoint without tool or instruction preflight. A skipped native checkpoint returns undefined. */
   readonly replay: (
     sessionID: SessionSchema.ID,
@@ -163,6 +165,14 @@ const layer = Layer.effect(
       request: { readonly kind: SessionRequestKind; readonly agent: Agent.ID },
     ) => models.resolve(session, model.available, request).pipe(Effect.map(signatures.apply))
 
+    const resolveAgentSystem = Effect.fnUntraced(function* (agent: Agent.Info, review?: ProjectReview.Choice) {
+      if (!agent.system?.includes("{project:")) return agent
+
+      // Resolve a copy per selection so project changes never get baked into agent state.
+      const substitute = yield* InstructionVariable.load(db, location.project.id, review)
+      return { ...agent, system: substitute(agent.system) }
+    })
+
     const selectTitle = Effect.fn("SessionContext.selectTitle")(function* (session: SessionSchema.Info) {
       const agent = yield* agents.get(Agent.ID.make("title"))
       if (!agent) return
@@ -200,9 +210,14 @@ const layer = Layer.effect(
           },
           { kind: "title", agent: agent.id },
         ).pipe(Effect.orElseSucceed(() => undefined)))
-      const selected = preferred ?? primary
+      const fallback = primary && Model.supportsText(primary) ? primary : undefined
+      const selected = preferred && Model.supportsText(preferred) ? preferred : fallback
       if (!selected) return
-      return { agent, primary, selected }
+      return {
+        agent: yield* resolveAgentSystem(agent, yield* ProjectReview.latest(db, session)),
+        primary: fallback,
+        selected,
+      }
     })
 
     const selectSession = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
@@ -219,7 +234,7 @@ const layer = Layer.effect(
       return { ...agent, info: agent.info }
     })
 
-    const select = Effect.fn("SessionContext.select")(function* (sessionID: SessionSchema.ID) {
+    const select = Effect.fn("SessionContext.select")(function* (sessionID: SessionSchema.ID, user?: SessionMessage.ID) {
       const session = yield* selectSession(sessionID)
       yield* mcpTools.flush
       const agent = yield* selectAgent(session)
@@ -275,11 +290,12 @@ const layer = Layer.effect(
           ? snapshot
           : { ...snapshot, definitions: snapshot.definitions.filter((definition) => !added.includes(definition)) }
       const cwd = yield* sessionCwd.current(session.id)
+      const review = yield* ProjectReview.latest(db, session, user)
       const loaded = yield* Effect.all(
         {
           builtins: builtins.load({ cwd: cwd && SessionCwd.describe(cwd, environment.id) }),
           cwd: cwdInstructions.load(cwd, session.id),
-          discovery: discovery.load(),
+          discovery: discovery.load(review),
           skills: skillInstructions.load(policy),
           references: referenceInstructions.load(),
           mcp: mcpInstructions.load(tools),
@@ -290,7 +306,7 @@ const layer = Layer.effect(
       )
       return {
         session,
-        agent,
+        agent: { ...agent, info: yield* resolveAgentSystem(agent.info, review) },
         // Ordered from most to least shared across sessions so the baseline stays a reusable
         // prompt-cache prefix: user-level catalog and guidance, then project instructions, then
         // the date and environment, which vary by day and directory.

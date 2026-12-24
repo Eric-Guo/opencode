@@ -5,7 +5,11 @@ import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { LineDiff } from "@opencode/util/line-diff"
 import { formatPatch } from "diff"
 import { Bus } from "./bus.js"
+import { Database } from "./database/database.js"
+import type { ProjectReview } from "./project/review.js"
+import { InstructionVariable } from "./instruction-variable.js"
 import { Instructions } from "./instructions/index.js"
+import { Location } from "./location.js"
 import { State } from "./state.js"
 
 export class File extends Schema.Class<File>("InstructionDiscovery.File")({
@@ -44,7 +48,7 @@ export interface Interface extends State.Transformable<Editor> {
   // Read CLAUDE.md where no AGENTS.md exists, and ~/.claude/CLAUDE.md when the global AGENTS.md is missing.
   readonly claude: boolean
   readonly list: () => Effect.Effect<File[] | Instructions.Unavailable>
-  readonly load: () => Effect.Effect<Instructions.List>
+  readonly load: (review?: ProjectReview.Choice) => Effect.Effect<Instructions.List>
 }
 
 export const Options = Schema.Struct({
@@ -61,6 +65,8 @@ export const layer = (options?: Options) =>
     Service,
     Effect.gen(function* () {
       const bus = yield* Bus.Service
+      const database = yield* Database.Service
+      const location = yield* Location.Service
       const state = State.create<Data, Editor>({
         name: "instruction-discovery",
         initial: () => ({ files: new Map(), available: true }),
@@ -106,10 +112,14 @@ export const layer = (options?: Options) =>
         transform: state.transform,
         reload: state.reload,
         list,
-        load: Effect.fn("InstructionDiscovery.load")(function* () {
+        load: Effect.fn("InstructionDiscovery.load")(function* (review?: ProjectReview.Choice) {
           const files = yield* list()
           if (!Array.isArray(files)) return source(files)
-          return source(files.length === 0 ? Instructions.removed : files)
+          if (files.length === 0) return source(Instructions.removed)
+
+          // Keep templates in discovery state so a new selection is reflected on the next load.
+          const substitute = yield* InstructionVariable.load(database.db, location.project.id, review)
+          return source(files.map((file) => new File({ path: file.path, content: substitute(file.content) })))
         }),
       })
     }),
@@ -119,7 +129,7 @@ export function configured(options?: Options) {
   return makeLocationNode({
     service: Service,
     layer: layer(options),
-    deps: [Bus.node],
+    deps: [Bus.node, Database.node, Location.node],
   })
 }
 
