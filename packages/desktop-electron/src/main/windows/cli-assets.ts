@@ -5,6 +5,7 @@ import { buffer } from "node:stream/consumers"
 import { promisify } from "node:util"
 import { brotliDecompress } from "node:zlib"
 import { assetTypes, readCliAssets, type CliAsset } from "../../shared/cli-assets"
+import { sigmaService } from "../../shared/sigma.mjs"
 
 const decompress = promisify(brotliDecompress)
 
@@ -15,7 +16,12 @@ export function cliAssets(main: string, resources: string) {
 
   if (!index) return
 
-  const binary = path.join(resources, process.platform === "win32" ? "opencode-cli.exe" : "opencode-cli")
+  const windows = process.platform === "win32"
+
+  const binary = path.join(
+    resources,
+    import.meta.env.OPENCODE_SIGMA_MANAGED ? sigmaService(windows) : windows ? "opencode-cli.exe" : "opencode-cli",
+  )
 
   return (file: string, request: Request) => {
     const type = assetTypes.get(path.extname(file))

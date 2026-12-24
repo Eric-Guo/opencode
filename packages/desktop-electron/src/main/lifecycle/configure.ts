@@ -4,6 +4,7 @@ import { enableCompileCache } from "node:module"
 import { homedir, tmpdir } from "node:os"
 import path from "node:path"
 import { app } from "electron"
+import { sigmaVersion } from "../../shared/sigma.mjs"
 import { debugBuild, memoryLogInterval } from "@opencode/gui-plugins/debug/options"
 import { APP_ID, APP_NAME, APP_USER_MODEL_ID, CHANNEL } from "../constants"
 import { debuggingSwitches } from "../diagnostics/options"
@@ -20,6 +21,8 @@ export function configureApplication() {
   if (app.isPackaged && import.meta.env.OPENCODE_SIGMA_MANAGED) {
     if (testOnboarding || CHANNEL !== "dev" || !import.meta.env.OPENCODE_DESKTOP_EXTENSION)
       throw new Error("Invalid SigmaAgents desktop build")
+
+    app.setAboutPanelOptions({ applicationName: APP_NAME, applicationVersion: sigmaVersion, version: "" })
 
     for (const key of Object.keys(process.env)) {
       if (key.endsWith("_RENDERER_URL") || key.startsWith("NEXUS_") || key.startsWith("THAPE_")) delete process.env[key]

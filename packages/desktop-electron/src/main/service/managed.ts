@@ -12,6 +12,7 @@ import { Schema } from "effect"
 import { spawnServiceContender } from "../../../../client/src/service-contender"
 import { ownerAlive } from "../../../../client/src/service-provenance"
 import { signInLog } from "../lifecycle/sign-in-log"
+import { sigmaService } from "../../shared/sigma.mjs"
 
 export { WithdrawalError } from "@opencode/thape/managed"
 
@@ -84,7 +85,7 @@ export function staged(directory: string) {
 
   if (
     build.adapter.path !== path.join(directory, windows ? "sigma-windows.exe" : "sigma-mac") ||
-    build.service.path !== path.join(directory, windows ? "../opencode-cli.exe" : "../opencode-cli")
+    build.service.path !== path.join(directory, "..", build.packaged ? sigmaService(windows) : "opencode-cli")
   )
     throw new Error("Invalid managed stage")
 

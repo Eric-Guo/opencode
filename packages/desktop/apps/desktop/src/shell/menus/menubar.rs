@@ -193,7 +193,7 @@ fn app(
 #[cfg(target_os = "macos")]
 fn desktop_target(exe: &std::path::Path) -> Option<std::path::PathBuf> {
     let bundle = exe.ancestors().find(|p| p.extension().is_some_and(|ext| ext == "app"))?;
-    if exe != bundle.join("Contents/Resources/sigma-lite/opencode-desktop")
+    if exe != bundle.join("Contents/Resources/sigma-lite/SigmaAgents Lite")
         || !bundle.join("Contents/MacOS/SigmaAgents").is_file()
     {
         return None;
