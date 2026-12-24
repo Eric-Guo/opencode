@@ -28,6 +28,7 @@ import { nativeT } from "./translations"
 type Deps = {
   /** The window a menu command goes to; the renderer decides what it does there. */
   commandWindow: () => BrowserWindow | null
+  lite?: () => MenubarEntry
   installCli: () => void
   createWindow: () => void
   openExternal: (url: string) => void
@@ -82,7 +83,8 @@ export function disposeMenu() {
 function build(deps: Deps, provider: MenubarProvider) {
   if (process.platform !== "darwin") return
 
-  const extra = provider()
+  // The last contribution after About appears first, ahead of the updater.
+  const extra = deps.lite ? [...provider(), deps.lite()] : provider()
 
   const template = DESKTOP_MENU.filter((menu) => desktopMenuVisible(menu, "macos")).map((menu) =>
     nativeMenu(
