@@ -392,6 +392,8 @@ export function relay(
 
         if (res.destroyed) return response.destroy()
         res.writeHead(response.statusCode ?? 502, response.headers)
+        // A truncated event stream must wake its subscriber so it can reconnect.
+        response.on("error", () => res.destroy())
         response.pipe(res)
       },
     )
