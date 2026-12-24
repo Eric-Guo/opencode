@@ -5,7 +5,7 @@ import { Agent, createServer, request } from "node:http"
 import { connect, type Socket } from "node:net"
 import path from "node:path"
 import { setTimeout } from "node:timers/promises"
-import { credential, enrollment, instancePassword } from "@opencode/thape/managed"
+import { credential, enrollment, instancePassword, logoutEnrollment } from "@opencode/thape/managed"
 import { desktopEmployee } from "@opencode/thape/sso"
 import { Schema } from "effect"
 import { spawnServiceContender } from "../../../../client/src/service-contender"
@@ -89,7 +89,7 @@ function peer(pid: number, socket: Socket) {
 }
 
 export function logout(root: string, directory: string) {
-  enrollment(root)?.retire(staged(directory).adapter.path)
+  logoutEnrollment(root, staged(directory).adapter.path)
 }
 
 export async function attach(

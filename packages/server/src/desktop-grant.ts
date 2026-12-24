@@ -44,7 +44,14 @@ export async function desktopGrant(root: string, instance: string) {
   const lock = (status: Failure) => {
     state = { status }
     loss.abort()
-    if (owner.current()) owner.retire(adapter)
+    // Retirement already revoked the grant. Leave a failed deletion for explicit logout.
+    if (owner.current()) {
+      try {
+        owner.retire(adapter)
+      } catch {
+        return state
+      }
+    }
     return state
   }
   const read = (): State => {
