@@ -4,6 +4,7 @@ export * as ServerProcess from "./process"
 import { NodeHttpServer } from "@effect/platform-node"
 import { NodeHttpCompression, NodeStream } from "@effect/platform-node-shared"
 import { BrowserTunnelGateway } from "@opencode/core/experimental/browser-tunnel"
+import { CodeModeJob } from "@opencode/core/codemode/job"
 import { Job } from "@opencode/core/job"
 import { Bus } from "@opencode/core/bus"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
@@ -310,7 +311,8 @@ const startScoped = Effect.fnUntraced(function* <E = never, R = never>(
         Effect.gen(function* () {
           while (true) {
             yield* Effect.sleep("1 second")
-            if (!grant.idle() || (yield* jobs.executing) || (yield* sessions.active).size) continue
+            if (!grant.idle() || (yield* jobs.executing) || CodeModeJob.delivering() || (yield* sessions.active).size)
+              continue
             if (grant.idle()) return yield* shutdown.open
           }
         }),
