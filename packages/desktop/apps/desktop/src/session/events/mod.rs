@@ -347,6 +347,11 @@ impl App {
                     done.inbox = true;
                 }
                 crate::stop::send_failed(self, sid, id);
+                // A first prompt may already have left the outbox before withdrawal.
+                #[cfg(not(target_arch = "wasm32"))]
+                if crate::launch::supervised::active() {
+                    opencode_feature_inbox::send_failed::SendFailedHost::remove_transcript_echo(self, sid, id);
+                }
             } else if ty == "session.inbox.enqueued"
                 && data["item"]["type"] == "user"
                 && let Some(id) = data["inboxID"].as_str().filter(|id| !id.is_empty())

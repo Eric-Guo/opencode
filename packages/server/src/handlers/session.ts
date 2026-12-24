@@ -14,7 +14,7 @@ import { SessionTitle } from "@opencode/core/session/title"
 import { SessionTransfer } from "@opencode/core/session/transfer"
 import { InstructionEntry } from "@opencode/core/session/instruction-entry"
 import { Form } from "@opencode/core/form"
-import { DateTime, Effect, Stream } from "effect"
+import { DateTime, Effect, Record, Stream } from "effect"
 import { HttpServerResponse } from "effect/http"
 import { HttpApiBuilder, HttpApiSchema } from "effect/http-api"
 import { SessionMediaMessageResponse } from "@opencode/protocol/groups/message"
@@ -383,16 +383,17 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
           const info = entries && (yield* requireSession(id))
           const first = info && !info.parentID ? info.metadata?.sigmaDraft : undefined
           const review = entries?.get(id)
-          // A previously unsaved folder may have acquired a selection between
-          // create and admission. Allow a fresh review of that same failed start.
-          const reviewed = message && review?.message === message && (first === message || first === null)
+          // An empty session can outlive the original inbox item. Only a fresh
+          // review can bind a different first ID to an assigned project.
+          const reviewed = message && review?.message === message ? review : undefined
           const condition =
             first === undefined
               ? undefined
               : {
                   session: id,
                   message: reviewed || first === message ? message : undefined,
-                  choice: reviewed ? review.choice : first === null ? null : undefined,
+                  choice: reviewed ? reviewed.choice : first === null ? null : undefined,
+                  expires: reviewed?.expires,
                 }
           return {
             data: yield* session
@@ -405,7 +406,9 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                 skills: ctx.payload.skills,
                 metadata: condition?.choice
                   ? { ...ctx.payload.metadata, sigmaPLM: condition.choice }
-                  : ctx.payload.metadata,
+                  : condition && ctx.payload.metadata
+                    ? Record.remove(ctx.payload.metadata, "sigmaPLM")
+                    : ctx.payload.metadata,
                 delivery: ctx.payload.delivery,
                 resume: ctx.payload.resume,
               })
