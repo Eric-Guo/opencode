@@ -404,6 +404,8 @@ pub(super) fn show_with(s: &mut App, at: MenuAt, anchor: PopupAnchor, drawn: boo
                 }
                 if let (Some(sid), Some(mid)) = (&at.session, &at.message) {
                     if id.starts_with("outbox-") {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if id == "outbox-retry" && !crate::launch::supervised::allow_retry(s, mid, tx) { return; }
                         s.outbox_action(mid,id);
                         if id=="outbox-retry" { crate::launch::network_available(s,tx); }
                         return;

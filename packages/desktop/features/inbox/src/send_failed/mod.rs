@@ -88,6 +88,8 @@ pub trait SendFailedHost: opencode_kernel::AppEnv + opencode_kernel::AppFeedback
     fn is_transcript_cold(&self, _session: &str) -> bool { false }
     /// Whether the live server connection permits sending prompts (`allow_send`).
     fn live_allow_send(&self) -> bool { false }
+    /// Let the host review a failed first submission before the footer retries it.
+    fn allow_retry(&mut self, _id: &str, _tx: &mut rune::Tx) -> bool { true }
     /// Live server write channel sender, if connected and writable.
     fn live_writer(&self) -> Option<AsyncQueue<Write>> { None }
     /// Queues a write directly on the host (used by local non-journaled retry).

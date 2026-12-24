@@ -231,7 +231,8 @@ const layer = Layer.effect(
                 Effect.gen(function* () {
                   // Context is prepared before delivery. Resolve project variables against
                   // the user input about to be promoted, not the previous message.
-                  const user = pending._tag === "Promote" ? pending.items.findLast((item) => item.type === "user") : undefined
+                  const user =
+                    pending._tag === "Promote" ? pending.items.findLast((item) => item.type === "user") : undefined
                   const selected = yield* prepareContext(sessionID, user?.id)
                   // Before the prompt this step delivers, so taking back an interrupted prompt still finds it unanswered.
                   yield* recordStep(
@@ -240,10 +241,19 @@ const layer = Layer.effect(
                   )
                   hooked = true
                   // Delivery re-plans after preparation; only a fresh turn's entry may take a queued prompt.
+                  const delivered = { user: user?.id }
                   const promoted = yield* inbox.promote(
                     sessionID,
                     entering && at._tag !== "Continue" ? promotable : "steer",
-                    input,
+                    selected.session.metadata?.sigmaDraft === undefined
+                      ? input
+                      : {
+                          ...input,
+                          delivered(items) {
+                            input.delivered?.(items)
+                            delivered.user = items.findLast((item) => item.type === "user")?.id
+                          },
+                        },
                   )
                   // A control admitted during context preparation owns this boundary.
                   if (promoted === undefined) return undefined
@@ -253,11 +263,14 @@ const layer = Layer.effect(
                     promoted === 0 &&
                     at._tag !== "Continue" &&
                     pending._tag === "Promote" &&
-                    input.withdrawals?.() !== withdrawals
+                    (input.withdrawals?.() !== withdrawals || selected.session.metadata?.sigmaDraft !== undefined)
                   )
                     return undefined
-                  // Resolves the primary model first, so an unavailable model fails before any title request.
-                  const loaded = yield* loadContext(selected)
+                  // A steer can join during preparation. Match the attribution
+                  // hook, which reads the last user actually projected.
+                  const loaded = yield* loadContext(
+                    delivered.user === user?.id ? selected : yield* prepareContext(sessionID),
+                  )
                   if (promoted > 0 && !selected.session.parentID && SessionTitle.isUntitled(selected.session))
                     yield* FiberMap.run(titles, sessionID, title.generate(sessionID), {
                       onlyIfMissing: true,

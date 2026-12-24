@@ -339,6 +339,11 @@ impl App {
                 crate::stop::send_settled(self, sid, id);
             } else if ty == "session.inbox.cancelled" && let Some(id) = data["inboxID"].as_str().filter(|id| !id.is_empty()) {
                 crate::stop::send_failed(self, sid, id);
+                // A first prompt may already have left the outbox before withdrawal.
+                #[cfg(not(target_arch = "wasm32"))]
+                if crate::launch::supervised::active() {
+                    opencode_feature_inbox::send_failed::SendFailedHost::remove_transcript_echo(self, sid, id);
+                }
             }
         }
         if ty.starts_with("session.revert.") && !sid.is_empty() { (done.revert, done.reread_inbox) = self.apply_revert(ty, data, sid); }
