@@ -1,8 +1,11 @@
 #!/usr/bin/env bun
 import { $ } from "bun"
+import { existsSync } from "node:fs"
 import { cp, mkdir, readdir, rm, stat, unlink } from "node:fs/promises"
 import path from "node:path"
 import { serverVersion, verifyWindowsCli, windowsCliDir, windowsServer } from "./windows-cli"
+import { packLite, verifyLite } from "./pack-lite"
+import { readCliAssets } from "../src/shared/cli-assets"
 import { getConfig } from "../electron-builder.config"
 import { parseCliVersion } from "../src/main/service/cli-version"
 import { resolveBuildBranch } from "../../script/src/branch"
@@ -31,29 +34,24 @@ process.chdir(dir)
 
 const branch = resolveBuildBranch((await $`git branch --show-current`.quiet().nothrow().text()).trim())
 
-// Private images have their own inputs and output. Never touch dist, installer
-// state or updater metadata when staging these unpacked builds.
-const qa = process.env.OPENCODE_SIGMA_QA_STAGE
+const sigma =
+  resolveChannel() === "dev" &&
+  ["darwin-arm64", "windows-x64"].includes(cli.target) &&
+  (existsSync("out/renderer/sigma-agents") ||
+    process.env.OPENCODE_DESKTOP_EXTENSION === "../desktop-tab" ||
+    (app && existsSync(path.join(app, "resources/sigma-lite"))))
 
-if (qa) {
-  if (
-    app ||
-    branch !== "eric_dev" ||
-    !path.isAbsolute(qa) ||
-    !((os === "win" && cli.cpu === "x64") || (os === "mac" && cli.cpu === "arm64"))
-  )
-    throw new Error("Unsupported private stage")
-  const destination = path.join(qa, "image")
-  await mkdir(destination)
-  const signing = os === "mac" ? ["-c.mac.identity=null"] : []
-  await $`bunx --no-install electron-builder ${flags} --dir ${signing} -c.directories.output=${destination}`.env({
-    ...process.env,
-    CSC_IDENTITY_AUTO_DISCOVERY: "false",
-  })
-  const folder = path.join(destination, os === "mac" ? "mac-arm64" : "win-unpacked")
-  const shortcut = os === "mac" ? "command" : "cmd"
-  await cp(path.join(dir, "../../script/sigma-lite." + shortcut), path.join(folder, "SigmaAgents Lite QA." + shortcut))
-  process.exit(0)
+const version = readCliAssets(path.resolve("out/main"))?.version
+
+if (sigma) {
+  if (!version || (process.env.OPENCODE_VERSION && process.env.OPENCODE_VERSION !== version))
+    throw new Error("Build SigmaAgents with the matching dev CLI before packaging")
+  process.env.OPENCODE_VERSION = version
+
+  for (const name of ["7777", "plm-meeting", "nexus-ui"])
+    await stat(path.resolve("out/renderer/sigma-agents", name + ".html"))
+
+  if (app) await verifyLite(path.join(app, "resources"), version)
 }
 
 const windowsCli = os === "win" && cli.cpu === "x64" && branch === "eric_dev" && !process.env.OPENCODE_CLI_DIST
@@ -111,6 +109,14 @@ if (!app && os === "mac") {
   await writeUpdateConfig(resources)
   await packMacCli(resources)
 
+  if (sigma && version) {
+    await packLite(resources, version, false)
+    const bundle = path.join(parent, bundles[0])
+    await $`codesign --force --sign - ${bundle}`
+    await $`codesign --verify --deep --strict ${bundle}`
+    await verifyLite(resources, version)
+  }
+
   await $`tar -cf ${path.join(out, `opencode-desktop-mac-${cli.cpu}.app.tar`)} -C ${parent} ${bundles[0]}`
 }
 
@@ -127,6 +133,7 @@ if (!app && os === "win") {
       await cp(path.join(windowsCliDir(), "opencode-native.exe"), path.join(resources, "opencode-native.exe"))
   }
 
+  if (sigma && version) await packLite(resources, version, true)
   await cp(unpacked, path.join(out, "app"), { recursive: true })
 }
 

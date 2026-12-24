@@ -1,5 +1,6 @@
 // Run on the build host after signing both executables. Never derive a
 // trusted version or file path from a running service registration.
+import { isDeepStrictEqual } from "node:util"
 import { execFileSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
 import { createHash } from "node:crypto"
@@ -8,12 +9,40 @@ import path from "node:path"
 
 process.umask(0o077)
 const [output, service, rune, version, runtime, windowsAdapter, dll] = process.argv.slice(2)
-if (!version) throw Error("Expected a new directory, service binary, Rune binary and CLI version")
+if (output !== "--verify" && output !== "--finalize" && !version) throw Error("Expected a new directory, service binary, Rune binary and CLI version")
 const digest = (file) => createHash("sha256").update(readFileSync(file)).digest("hex")
 const binary = (file) => ({
   path: runtime ? path.relative(realpathSync(output), realpathSync(file)) : realpathSync(file),
   sha256: digest(file),
 })
+const pluginFiles = ["init.js", "plugin.toml", "locales/en.json", "locales/zh.json"]
+// An authorized signer can refresh the hashes after signing nested code, before
+// sealing the outer app. Reconstruct fixed paths instead of trusting receipt paths.
+if (output === "--verify" || output === "--finalize") {
+  const stage = realpathSync(service)
+  const receipt = path.join(stage, "lite-build.json")
+  const saved = JSON.parse(readFileSync(receipt))
+  const win = saved.target === "win32-x64"
+  const suffix = win ? ".exe" : ""
+  const entry = (name) => ({ path: name, sha256: digest(path.join(stage, name)) })
+  const expected = {
+    version: rune,
+    target: win ? "win32-x64" : "darwin-arm64",
+    appID: "ai.opencode.desktop",
+    service: entry("../opencode-cli" + suffix),
+    rune: entry("opencode-desktop" + suffix),
+    runtime: entry("node" + suffix),
+    ...(win ? { library: entry("opencode-desktop.dll") } : {}),
+    adapter: entry(win ? "sigma-windows.exe" : "sigma-mac"),
+    launcher: entry("managed.mjs"),
+    entry: entry("sigma-lite.mjs"),
+    plugin: Object.fromEntries(pluginFiles.map((file) => [file, digest(path.join(stage, "sigma-plm", file))])),
+  }
+  if (saved.version !== rune || !/^0\.0\.0-dev-\d+(?:\.\d+)?$/.test(rune)) throw Error("Unexpected service version")
+  if (output === "--finalize") writeFileSync(receipt, JSON.stringify(expected, null, 2))
+  else if (!isDeepStrictEqual(saved, expected)) throw Error("Packaged component receipt mismatch")
+  process.exit(0)
+}
 mkdirSync(output, { mode: 0o700 })
 const windows = !!windowsAdapter
 const executable = windows ? ".exe" : ""
@@ -22,6 +51,7 @@ if (runtime) {
   copyFileSync(runtime, path.join(output, "node" + executable))
   copyFileSync(rune, path.join(output, "opencode-desktop" + executable))
   if (windows) copyFileSync(dll, path.join(output, "opencode-desktop.dll"))
+  else execFileSync("/usr/bin/codesign", ["-fs", "-", path.join(output, "opencode-desktop")])
 }
 const build = {
   version,
@@ -30,6 +60,8 @@ const build = {
   plugin: {},
 }
 if (runtime) {
+  build.target = windows ? "win32-x64" : "darwin-arm64"
+  build.appID = "ai.opencode.desktop"
   build.runtime = binary(path.join(output, "node" + executable))
   if (windows) build.library = binary(path.join(output, "opencode-desktop.dll"))
 }
@@ -43,7 +75,6 @@ if (windows) copyFileSync(windowsAdapter, adapter)
 else {
   execFileSync("/usr/bin/clang", [
     "-fobjc-arc",
-    ...(runtime ? ["-DSIGMA_QA"] : []),
     "-framework",
     "Foundation",
     "-framework",
@@ -67,7 +98,7 @@ build.launcher = binary(launcher)
 copyFileSync(new URL("./sigma-lite.mjs", import.meta.url), path.join(output, "sigma-lite.mjs"))
 if (runtime) build.entry = binary(path.join(output, "sigma-lite.mjs"))
 mkdirSync(path.join(output, "sigma-plm/locales"), { recursive: true })
-for (const file of ["init.js", "plugin.toml", "locales/en.json", "locales/zh.json"]) {
+for (const file of pluginFiles) {
   const target = path.join(output, "sigma-plm", file)
   copyFileSync(new URL("./sigma-plm/" + file, import.meta.url), target)
   build.plugin[file] = digest(target)
