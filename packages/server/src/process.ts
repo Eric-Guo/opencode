@@ -44,6 +44,7 @@ import { AudioRecordingNode } from "./audio-node"
 
 export interface Lifecycle<E = never, R = never> {
   readonly grant?: {
+    readonly scope: string
     readonly read: () => { readonly status: string }
     readonly renew: () => Promise<unknown>
     readonly pulse: (starting: boolean) => void
@@ -270,11 +271,14 @@ const startScoped = Effect.fnUntraced(function* <E = never, R = never>(
         urls,
         [
           AudioRecording.node.replace(
-            AudioRecordingNode.layer({
-              nativeAddonPath: process.env.OPENCODE_AUDIO_RECORDER_PATH,
-              maxDurationMs: options.audio?.maxDurationMs,
-              remoteEnvironmentHint: options.audio?.remoteEnvironmentHint,
-            }).pipe(Layer.orDie),
+            AudioRecordingNode.layer(
+              {
+                nativeAddonPath: process.env.OPENCODE_AUDIO_RECORDER_PATH,
+                maxDurationMs: options.audio?.maxDurationMs,
+                remoteEnvironmentHint: options.audio?.remoteEnvironmentHint,
+              },
+              grant?.scope,
+            ).pipe(Layer.orDie),
           ),
         ],
         lifecycle ? { get } : undefined,
