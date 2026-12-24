@@ -91,15 +91,22 @@ export async function desktopGrant(root: string, instance: string) {
   const pulse = () => {
     last = Date.now()
   }
+  // A verified attach needs time to start its first heartbeat. A periodic
+  // renewal alone must never extend presence or claim an abandoned service.
+  const attach = async () => {
+    await renew()
+    if (read().status === "verified" && last !== undefined) pulse()
+  }
   const idle = () =>
-    last === undefined
+    !pending &&
+    (last === undefined
       ? Date.now() - start > 30000
-      : Date.now() - last > 5000 && existsSync(path.join(root, "stop-idle"))
+      : Date.now() - last > 5000 && existsSync(path.join(root, "stop-idle")))
   return {
     scope: owner.scope,
     password: instancePassword(token, instance),
     read,
-    renew,
+    renew: attach,
     pulse,
     idle,
     signal: loss.signal,

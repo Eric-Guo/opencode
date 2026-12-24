@@ -1192,10 +1192,12 @@ describe("Job quiescence helpers", () => {
         run: Deferred.await(latch).pipe(Effect.as("")),
       })
       if (!job.notificationID) return yield* Effect.die("background marker missing")
+      expect(yield* jobs.executing).toBe(true)
       yield* jobs.hold(job.id)
       yield* Deferred.succeed(latch, undefined)
       yield* Effect.yieldNow
       expect((yield* jobs.get(job.id))?.status).toBe("running")
+      expect(yield* jobs.executing).toBe(false)
       yield* jobs.completeBackground(job.notificationID)
       yield* jobs.wait({ id: job.id })
       expect(yield* jobs.get(job.id)).toBeUndefined()
