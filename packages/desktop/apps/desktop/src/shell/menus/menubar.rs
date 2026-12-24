@@ -191,28 +191,56 @@ fn app(
 }
 
 #[cfg(target_os = "macos")]
-fn full_desktop() -> Option<MenuItem<App>> {
-    if !crate::launch::supervised::active() {
-        return None;
-    }
-    let exe = std::env::current_exe().ok()?;
+fn desktop_target(exe: &std::path::Path) -> Option<std::path::PathBuf> {
     let bundle = exe.ancestors().find(|p| p.extension().is_some_and(|ext| ext == "app"))?;
     if exe != bundle.join("Contents/Resources/sigma-lite/opencode-desktop")
         || !bundle.join("Contents/MacOS/SigmaAgents").is_file()
     {
         return None;
     }
-    let bundle = bundle.to_owned();
+    Some(bundle.to_owned())
+}
+
+#[cfg(windows)]
+fn desktop_target(exe: &std::path::Path) -> Option<std::path::PathBuf> {
+    let install = exe.ancestors().nth(3)?;
+    let adapter = exe.with_file_name("sigma-windows.exe");
+    if exe != install.join("resources/sigma-lite/opencode-desktop.exe")
+        || !install.join("SigmaAgents.exe").is_file()
+        || !adapter.is_file()
+    {
+        return None;
+    }
+    Some(adapter)
+}
+
+#[cfg(any(target_os = "macos", windows))]
+pub(super) fn full_desktop() -> Option<MenuItem<App>> {
+    if !crate::launch::supervised::active() {
+        return None;
+    }
+    let target = desktop_target(&std::env::current_exe().ok()?)?;
     let label = format!("{} SigmaAgents", t!("common.open"));
     Some(MenuItem::with_action(label, move |app: &mut App, tx| {
         crate::launch::supervised::check();
         if harness_log::record("launchApp", &[("app", "SigmaAgents")]) {
             return;
         }
-        // Launch Services activates an existing window or starts this exact bundle.
-        // Keep Lite's private HOME, supervisor pipe and relay settings out of Electron.
-        let mut open = std::process::Command::new("/usr/bin/open");
-        open.arg(&bundle).env_clear();
+        // Both launch paths keep Lite's private profile and supervisor pipe out of Electron.
+        #[cfg(target_os = "macos")]
+        let mut open = {
+            let mut command = std::process::Command::new("/usr/bin/open");
+            command.arg(&target).env_clear();
+            command
+        };
+        #[cfg(windows)]
+        let mut open = {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let mut command = std::process::Command::new(&target);
+            command.arg("open-full").creation_flags(CREATE_NO_WINDOW);
+            command
+        };
         let handle = app.app_handle();
         let failed = |app: &mut App, _: &mut Tx| {
             crate::status_toast::fail(app, t!("rune.openIn.failed"), "SigmaAgents");
