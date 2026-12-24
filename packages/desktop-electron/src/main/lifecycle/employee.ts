@@ -88,9 +88,12 @@ export async function prepareManaged(root: string) {
   syncKeepRunning(root, getKeepServiceRunning())
   const active = connection
 
-  const poll = async () => {
-    await active.verify()
-    setTimeout(() => void poll().catch(lockManaged), 250).unref()
+  const poll = async (previous?: NodeJS.Timeout) => {
+    const until = await active.verify()
+    clearTimeout(previous)
+    // Keep the display deadline armed while the next grant read is in flight.
+    const deadline = setTimeout(lockManaged, until - Date.now()).unref()
+    setTimeout(() => void poll(deadline).catch(lockManaged), 250).unref()
   }
 
   await poll()
