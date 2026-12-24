@@ -1,11 +1,12 @@
 import { app, BrowserWindow, ipcMain, net } from "electron"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import path from "node:path"
 import { enrollment, logoutEnrollment, profile, replaceEnrollment, WithdrawalError } from "@opencode/thape/managed"
 import { desktopEmployee } from "@opencode/thape/sso"
 import { Option, Predicate, Schema } from "effect"
+import { bindEmployee, legacyBearer } from "./upgrade"
 import { transition, type State } from "./account-machine"
 import { windowBootstrapArgument, type WindowBootstrap } from "../../shared/window-bootstrap"
 import { attach, staged } from "../service/managed"
@@ -79,13 +80,17 @@ const request = (url: string, init: RequestInit) => net.fetch(url, { ...init, cr
 
 // Run before registering the storage snapshot handler or restoring any window.
 export async function prepareManaged(root: string) {
-  if (
-    (app.isPackaged && import.meta.env.OPENCODE_SIGMA_QA !== "1") ||
-    !import.meta.env.OPENCODE_DESKTOP_EXTENSION ||
-    app.getPath("userData") !== path.join(root, "desktop") ||
-    existsSync(path.join(app.getPath("userData"), ".thape-sso-bearer-api-key"))
-  )
-    throw new Error("Use a dedicated managed desktop profile")
+  const desktop = app.getPath("userData")
+
+  if (!import.meta.env.OPENCODE_DESKTOP_EXTENSION) throw new Error("Missing desktop extension")
+
+  if (app.isPackaged) {
+    if (!import.meta.env.OPENCODE_SIGMA_MANAGED || root !== path.join(desktop, "managed"))
+      throw new Error("Invalid managed desktop profile")
+
+    if (process.platform !== "win32") mkdirSync(root, { recursive: true, mode: 0o700 })
+  } else if (desktop !== path.join(root, "desktop") || existsSync(legacyBearer(desktop)))
+    throw new Error("Use a dedicated development profile")
   app.on("before-quit", quitDuringLogin)
 
   const stage = app.isPackaged
@@ -94,14 +99,17 @@ export async function prepareManaged(root: string) {
 
   const build = staged(stage)
 
-  if (
-    app.isPackaged &&
-    (build.version !== app.getVersion() || existsSync(path.join(process.resourcesPath, "app-update.yml")))
-  )
-    throw new Error("Invalid private desktop package")
+  if (app.isPackaged && (build.version !== app.getVersion() || !build.packaged))
+    throw new Error("Invalid managed desktop package")
 
   try {
-    if (!enrollment(root, build.adapter.path)) {
+    const current = enrollment(root, build.adapter.path)
+    // A rollback may have signed in to a different account. Require a new
+    // comparison before restoring even the first window.
+
+    if (current && existsSync(legacyBearer(desktop))) current.retire(build.adapter.path)
+
+    if (!current || !current.current()) {
       if (readdirSync(root).some((name) => name.startsWith("cleanup-"))) accountWindow("cleanup")
       else signIn(root, build.adapter.path)
 
@@ -188,6 +196,8 @@ export async function enroll(root: string, adapter: string, input: unknown, curr
     () => signInEmployee(root, adapter, credentials.value),
     () => account.status === "signing" && current(),
     () => {
+      if (app.isPackaged) rmSync(legacyBearer(app.getPath("userData")), { force: true })
+
       if (!connection) return
       // The old item can block on Keychain approval. Close authenticated
       // windows first and report only the settled replacement outcome.
@@ -224,18 +234,19 @@ async function signInEmployee(root: string, adapter: string, user: { username: s
 
   if (Option.isNone(data)) throw new Error("SSO sign-in failed")
   const token = data.value.jwt_token.trim()
-  const subject = await desktopEmployee(token, request)
-  const file = profile(root, adapter)
-
-  if (!existsSync(file))
-    writeFileSync(file, JSON.stringify({ subject, scope: randomUUID() }), { mode: 0o600, flag: "wx" })
-
-  if (
-    Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ subject: Schema.String })))(
-      readFileSync(file, "utf8"),
-    ).subject !== subject
+  const employee = await desktopEmployee(token, request)
+  await bindEmployee(
+    profile(root, adapter),
+    employee.subject,
+    request,
+    app.isPackaged
+      ? {
+          desktop: app.getPath("userData"),
+          data: process.env.XDG_DATA_HOME || path.join(app.getPath("home"), ".local/share"),
+          state: process.env.XDG_STATE_HOME || path.join(app.getPath("home"), ".local/state"),
+        }
+      : undefined,
   )
-    throw new Error("A different employee requires a separate profile")
   const config = path.join(root, "config/opencode/service-eric_dev.json")
 
   if (!existsSync(config)) {

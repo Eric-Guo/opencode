@@ -3,7 +3,7 @@ import { loadConfigFromFile, mergeConfig, type ConfigEnv, type Plugin } from "vi
 import { desktopExtension } from "./script/extension"
 import { resolve } from "node:path"
 import { pickerPlugin } from "./script/picker"
-import { nodePtyPackage } from "./script/utils"
+import { getCurrentCli, nodePtyPackage } from "./script/utils"
 
 function resolveChannel() {
   const raw = process.env.OPENCODE_CHANNEL
@@ -39,10 +39,11 @@ export async function createDesktopConfig({ command, mode }: ConfigEnv, root = p
   const extension = desktopExtension(root)
   const channel = resolveChannel()
   const nodePtyPkg = nodePtyPackage()
-  const qa = !!process.env.OPENCODE_SIGMA_QA_STAGE
 
-  if (qa && (channel !== "dev" || !extension || command !== "build"))
-    throw new Error("Private QA requires a dev extension build")
+  const managed =
+    channel === "dev" &&
+    extension?.main === resolve("../desktop-tab/src/main/index.ts") &&
+    ["windows-x64", "darwin-arm64"].includes(getCurrentCli().target)
 
   const renderer = extension?.rendererConfig
     ? await loadConfigFromFile({ command, mode }, extension.rendererConfig)
@@ -57,7 +58,7 @@ export async function createDesktopConfig({ command, mode }: ConfigEnv, root = p
         alias: { "#desktop-main-extension": extension?.main ?? resolve("src/main/extension.ts") },
       },
       define: {
-        "import.meta.env.OPENCODE_SIGMA_QA": JSON.stringify(qa ? "1" : "0"),
+        "import.meta.env.OPENCODE_SIGMA_MANAGED": JSON.stringify(managed),
         "import.meta.env.OPENCODE_DESKTOP_EXTENSION": JSON.stringify(!!extension),
         // Local renderer/server mode still uses the dev application identity and updater policy.
         "import.meta.env.OPENCODE_CHANNEL": JSON.stringify(channel === "local" ? "dev" : channel),

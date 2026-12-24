@@ -56,7 +56,7 @@ static int profile(const wchar_t *path, PSID sid) {
 static int credential(const wchar_t *action, const wchar_t *id) {
   wchar_t target[96];
   if (wcslen(id) != 36 || wcsspn(id, L"0123456789abcdef-") != 36) return 1;
-  swprintf_s(target, 96, L"SigmaAgents QA/%ls", id);
+  swprintf_s(target, 96, L"SigmaAgents/%ls", id);
   DWORD count;
   if (!wcscmp(action, L"delete"))
     return !CredDeleteW(target, CRED_TYPE_GENERIC, 0) && GetLastError() != ERROR_NOT_FOUND;
