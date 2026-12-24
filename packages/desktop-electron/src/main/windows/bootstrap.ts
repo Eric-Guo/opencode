@@ -27,6 +27,7 @@ export function windowBootstrap(id: string, options?: WindowBootstrapOptions): W
 
   return {
     id,
+    managed: process.env.SIGMA_LITE_ROOT !== undefined,
     firstLaunchPending: Predicate.isBoolean(complete) ? !complete : undefined,
     packaged: app.isPackaged,
   }
