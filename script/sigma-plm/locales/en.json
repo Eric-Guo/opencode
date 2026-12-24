@@ -8,5 +8,7 @@
   "denied": "PLM access denied",
   "current": "Current selection",
   "changed": "The project changed. Check the selection and try again.",
+  "confirm": "Send again to confirm {{name}}.",
+  "reconcile": "Project changed to {{name}}. Check it and press Send again.",
   "selection": "{{name}}"
 }
