@@ -90,7 +90,8 @@ export type DesktopExtension = {
   apiVersion: 1
   /** Apply distribution defaults after the user's shell environment has been loaded. */
   environment?(host: { resourcesPath: string }): void
-  initialize?(): Promise<void>
+  /** Return only the verified display identity, never a service or SSO credential. */
+  initialize?(account?: () => { chinese_name: string; clerk_code: string }): Promise<void>
   beforeQuit?(host: { stopService(): Promise<void> }): Promise<void>
   serviceCors?(): string[]
   request?(contents: WebContents, method: string, input?: unknown): Promise<unknown>

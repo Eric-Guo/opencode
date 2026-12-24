@@ -30,7 +30,10 @@ export const layer = Layer.effect(
     yield* Effect.promise(() => proxy.prepare(session.defaultSession))
     yield* Effect.forkScoped(logging.startNetwork)
 
-    if (extension.initialize) yield* Effect.promise(() => extension.initialize!())
+    if (extension.initialize) {
+      const managed = process.env.SIGMA_LITE_ROOT ? yield* Effect.promise(() => import("./employee")) : undefined
+      yield* Effect.promise(() => extension.initialize!(managed ? () => managed.managedConnection().user : undefined))
+    }
 
     if (process.env.SIGMA_LITE_ROOT === undefined) yield* Effect.promise(() => ensureSsoUsername())
     yield* prepareDesktop

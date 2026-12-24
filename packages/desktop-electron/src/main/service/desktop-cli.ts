@@ -44,7 +44,8 @@ export const layer = Layer.effect(
     )
 
     const install = Effect.gen(function* () {
-      if (process.env.SIGMA_LITE_ROOT) return yield* Effect.fail(new Error("Managed desktop cannot install the CLI"))
+      if (!app.isPackaged && process.env.SIGMA_LITE_ROOT)
+        return yield* Effect.fail(new Error("Managed desktop cannot install the CLI"))
 
       if (process.platform !== "darwin") return yield* Effect.fail(new Error("CLI installation requires macOS"))
       const cli = yield* resolve
@@ -104,7 +105,7 @@ const resolveBundledCli = Effect.fn("DesktopCli.resolveBundled")(function* (isol
   const version = parseCliVersion(yield* run(bundled, ["--version"]))
   yield* Effect.logInfo("v2 CLI executable verified", { version })
 
-  if (process.env.SIGMA_LITE_ROOT) return { version, binary: bundled, ...cliInvocation(bundled) }
+  if (!app.isPackaged && process.env.SIGMA_LITE_ROOT) return { version, binary: bundled, ...cliInvocation(bundled) }
 
   const binary = app.isPackaged
     ? yield* installCli(bundled, app.getVersion(), version)

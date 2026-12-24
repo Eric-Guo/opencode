@@ -180,7 +180,10 @@ function restrictions(payload: ReturnType<typeof decodeIdentity>) {
 // Return only a stable opaque scope and the two relevant entitlements. No provider keys enter
 // process.env, plugin payloads or terminal environments on this path.
 const currentUser = "https://cybros.thape.com.cn/api/sigma_agents/me.json"
-const Member = Schema.Struct({ clerk_code: Schema.NonEmptyString })
+const Member = Schema.Struct({
+  clerk_code: Schema.NonEmptyString,
+  chinese_name: Schema.optional(Schema.NullOr(Schema.String)),
+})
 
 let desktopKey: string | undefined
 let transcriptionKey: string | undefined
@@ -229,7 +232,10 @@ export async function desktopEmployee(token: string, request: (url: string, init
   if (!response.ok) throw new Error("Employee verification failed")
   const member = Schema.decodeUnknownSync(Member)(await response.json())
   if (!member.clerk_code.trim()) throw new Error("Missing employee")
-  return employeeSubject(member.clerk_code)
+  return {
+    subject: employeeSubject(member.clerk_code),
+    user: { clerk_code: member.clerk_code, chinese_name: member.chinese_name ?? "" },
+  }
 }
 
 export async function desktopIdentity(

@@ -103,7 +103,8 @@ export async function desktopGrant(root: string, instance: string) {
     !pending &&
     (last === undefined
       ? Date.now() - start > 30000
-      : Date.now() - last > 5000 && existsSync(path.join(root, "stop-idle")))
+      : Date.now() - last > 5000 &&
+        (existsSync(path.join(root, "stop-idle")) || existsSync(path.join(root, "retire-" + instance))))
   return {
     scope: owner.scope,
     password: instancePassword(token, instance),
