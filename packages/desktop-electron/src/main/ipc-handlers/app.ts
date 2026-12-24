@@ -86,15 +86,9 @@ export const appHandlers = AppRpcs.toLayer(
       AppRelaunch: () => Effect.sync(lifecycle.relaunch),
       AppQuit: () =>
         promise(async () => {
-          if (process.env.SIGMA_LITE_ROOT !== undefined) {
-            const { withdraw } = await import("../lifecycle/employee")
-            withdraw()
-          }
-
+          if (process.env.SIGMA_LITE_ROOT !== undefined) return
           await extension.beforeQuit?.({ stopService: () => runPromise(background.stop) })
-        }).pipe(
-          Effect.ensuring(Effect.sync(lifecycle.quit)),
-        ),
+        }).pipe(Effect.ensuring(Effect.sync(lifecycle.quit))),
     })
   }),
 )

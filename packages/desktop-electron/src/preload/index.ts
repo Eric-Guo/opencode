@@ -26,6 +26,7 @@ const snapshot: Promise<WindowSnapshot> =
     : ipcRenderer.invoke(WindowSnapshotChannel, storageSnapshotNames(bootstrap.id)).catch(() => ({ storage: {} }))
 
 contextBridge.exposeInMainWorld("electron", {
+  signOut: bootstrap.managed ? () => ipcRenderer.invoke("desktop-tabs-account", "sign-out") : undefined,
   windowID: bootstrap.id,
   bootstrap,
   storageSnapshot: snapshot.then((snapshot) => snapshot.storage),

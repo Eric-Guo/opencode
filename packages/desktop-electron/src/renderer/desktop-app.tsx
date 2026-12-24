@@ -18,6 +18,7 @@ import {
   type LayoutRoute,
   type Platform,
 } from "@opencode/app/desktop"
+import { Button } from "@opencode/ui/button"
 import { useDialog } from "@opencode/ui/context/dialog"
 import extension from "#desktop-renderer-extension"
 import { useTheme } from "@opencode/ui/theme/context"
@@ -61,6 +62,26 @@ export function Enrollment(props: { api: ElectronAPI; version: string }) {
 
   function Login() {
     const close = () => window.close()
+    const result = window.electron.bootstrap.accountResult
+    const language = useLanguage()
+
+    if (result) {
+      const message = {
+        "signed-in": "dialog.userLogin.success",
+        "signed-out": "dialog.userLogin.signedOut",
+        cleanup: "dialog.userLogin.cleanup",
+      } as const
+
+      return (
+        <main class="flex h-screen flex-col items-center justify-center gap-5 p-8 text-center text-text-strong">
+          <p role="status">{language.t(message[result])}</p>
+          <Button variant="contrast" onClick={close}>
+            {language.t("dialog.userLogin.finish")}
+          </Button>
+        </main>
+      )
+    }
+
     useLogin(close, close)?.command("sso.login")
 
     return null
@@ -320,7 +341,15 @@ function useLogin(onExit: () => void, onCancel?: () => void) {
           throw error
         })
 
-      void dialog.show(() => <DialogUserLogin onLogin={onLogin} onExit={onExit} onCancel={onCancel} />)
+      void dialog.show(() => (
+        <DialogUserLogin
+          onLogin={onLogin}
+          onExit={onExit}
+          onCancel={onCancel}
+          managed={window.electron.bootstrap.id === "enrollment" || window.electron.bootstrap.managed}
+          onSignOut={window.electron.signOut}
+        />
+      ))
     },
   })
 }

@@ -136,7 +136,7 @@ export const registerIpcHandlers = Effect.gen(function* () {
   const root = process.env.SIGMA_LITE_ROOT
 
   if (root) {
-    const { enroll, managedConnection } = yield* Effect.promise(() => import("./lifecycle/employee"))
+    const { enroll, managedConnection, signOut } = yield* Effect.promise(() => import("./lifecycle/employee"))
     handlers["desktop-tabs-account"] = (event, action, input) => {
       const win = getWindowFromWebContents(event.sender)
 
@@ -149,6 +149,8 @@ export const registerIpcHandlers = Effect.gen(function* () {
         throw new Error("Invalid account sender")
 
       if (action === "current-user") return null
+
+      if (action === "sign-out") return signOut(root)
 
       if (action !== "sign-in") throw new Error("Invalid account request")
       const active = managedConnection()

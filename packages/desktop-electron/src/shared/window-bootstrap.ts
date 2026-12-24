@@ -4,6 +4,8 @@ export type WindowKind = "main" | "settings"
 // preload's argv so the shell can mount before the IPC port exists. Undefined means "ask over IPC".
 export type WindowBootstrap = {
   id: string
+  managed?: boolean
+  accountResult?: "signed-in" | "signed-out" | "cleanup"
   kind?: WindowKind
   initialUrl?: string
   firstLaunchPending?: boolean

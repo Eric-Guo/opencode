@@ -1,31 +1,67 @@
 import { app, BrowserWindow, ipcMain, net } from "electron"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import path from "node:path"
-import { enrollment, profile, replaceEnrollment } from "@opencode/thape/managed"
+import { enrollment, logoutEnrollment, profile, replaceEnrollment } from "@opencode/thape/managed"
 import { desktopEmployee } from "@opencode/thape/sso"
 import { Option, Predicate, Schema } from "effect"
-import { windowBootstrapArgument } from "../../shared/window-bootstrap"
+import { transition, type State } from "./account-machine"
+import { windowBootstrapArgument, type WindowBootstrap } from "../../shared/window-bootstrap"
 import { attach, staged } from "../service/managed"
 import { getKeepServiceRunning, syncKeepRunning } from "../service/keep-running"
 import { registerRendererProtocol } from "../windows/protocol"
 
+let account: State = { status: "open" }
+
 let connection: Awaited<ReturnType<typeof attach>> | undefined
 
 export function managedConnection() {
-  if (!connection?.current()) throw new Error("Managed desktop locked")
+  if (account.status === "locked" || !connection?.current()) throw new Error("Managed desktop locked")
 
   return connection
 }
 
-// Account Exit can arrive after reauthentication has replaced the relay's
-// enrollment. Only that action owns the replacement, never a late relay callback.
-let exitAccount: (() => void) | undefined
+// Only the host that claims retirement may report an outcome. Tear down every
+// authenticated window immediately, even if a credential write is still draining.
+function retire() {
+  const previous = account
+  account = transition(account, { type: "retire" })
 
-export function withdraw() {
-  if (exitAccount) return exitAccount()
-  connection?.withdraw()
+  if (previous === account) return
+  app.removeListener("before-quit", quitDuringLogin)
+  BrowserWindow.getAllWindows().forEach((win) => win.destroy())
+
+  return previous.status === "signing" ? previous.pending.catch(() => undefined) : Promise.resolve()
+}
+
+export function lockManaged() {
+  void retire()?.then(() => app.exit(78))
+}
+
+function quitDuringLogin(event: Electron.Event) {
+  if (account.status !== "signing") return
+  event.preventDefault()
+  void retire()?.then(() => app.exit(0))
+}
+
+export async function signOut(root: string) {
+  const active = managedConnection()
+  const pending = retire()
+
+  try {
+    logoutEnrollment(root, active.adapter, active.enrollmentID)
+    await pending
+
+    // A cancelled add can finish after the first delete and need compensation.
+    if (readdirSync(root).some((name) => name.startsWith("cleanup-"))) throw new Error("Pending credential cleanup")
+  } catch {
+    await pending
+    accountWindow("cleanup")
+    throw new Error("MANAGED_SIGN_OUT_FAILED")
+  }
+
+  accountWindow("signed-out")
 }
 
 const request = (url: string, init: RequestInit) => net.fetch(url, { ...init, credentials: "omit" })
@@ -39,6 +75,7 @@ export async function prepareManaged(root: string) {
     existsSync(path.join(app.getPath("userData"), ".thape-sso-bearer-api-key"))
   )
     throw new Error("Use a dedicated managed development profile")
+  app.on("before-quit", quitDuringLogin)
   const stage = path.join(app.getAppPath(), "resources/sigma-lite")
 
   if (!enrollment(root)) {
@@ -53,7 +90,7 @@ export async function prepareManaged(root: string) {
 
   const poll = async () => {
     await active.verify()
-    setTimeout(() => void poll().catch(() => app.exit(78)), 250).unref()
+    setTimeout(() => void poll().catch(lockManaged), 250).unref()
   }
 
   await poll()
@@ -63,7 +100,7 @@ export async function prepareManaged(root: string) {
 
 // The existing account dialog runs alone in a temporary partition. No desktop
 // storage, plugin, renderer RPC port or legacy bearer-file writer is attached.
-function signIn(root: string, adapter: string) {
+function accountWindow(accountResult?: WindowBootstrap["accountResult"]) {
   const win = new BrowserWindow({
     width: 540,
     height: 470,
@@ -73,7 +110,7 @@ function signIn(root: string, adapter: string) {
       contextIsolation: true,
       nodeIntegration: false,
       preload: path.join(app.getAppPath(), "out/preload/index.cjs"),
-      additionalArguments: [windowBootstrapArgument({ id: "enrollment" })],
+      additionalArguments: [windowBootstrapArgument({ id: "enrollment", accountResult })],
     },
   })
 
@@ -82,6 +119,14 @@ function signIn(root: string, adapter: string) {
   contents.setWindowOpenHandler(() => ({ action: "deny" }))
   contents.on("will-navigate", (event) => event.preventDefault())
   registerRendererProtocol(path.join(app.getAppPath(), "out/renderer"), contents.session.protocol)
+  win.once("closed", () => (accountResult ? app.exit(0) : app.quit()))
+  void win.loadURL(url)
+
+  return { win, contents, url }
+}
+
+function signIn(root: string, adapter: string) {
+  const { win, contents, url } = accountWindow()
   ipcMain.handle("desktop-tabs-account", async (event, action, input) => {
     if (
       event.sender !== contents ||
@@ -93,8 +138,6 @@ function signIn(root: string, adapter: string) {
 
     return enroll(root, adapter, input, () => !win.isDestroyed() && !enrollment(root))
   })
-  win.once("closed", () => app.quit())
-  void win.loadURL(url)
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Decode untrusted IPC input here.
@@ -103,18 +146,27 @@ export async function enroll(root: string, adapter: string, input: unknown, curr
     Schema.Struct({ username: Schema.NonEmptyString, password: Schema.NonEmptyString }),
   )(input)
 
-  if (Option.isNone(credentials)) throw new Error("MANAGED_SIGN_IN_FAILED")
+  if (account.status !== "open" || Option.isNone(credentials)) throw new Error("MANAGED_SIGN_IN_FAILED")
 
   // Never return network errors, Keychain diagnostics or schema input to the dialog.
-  exitAccount = await replaceEnrollment(
+  const pending = replaceEnrollment(
     root,
     adapter,
     () => signInEmployee(root, credentials.value),
-    current,
+    () => account.status === "signing" && current(),
     () => connection?.withdraw(),
-  ).catch(() => {
-    throw new Error("MANAGED_SIGN_IN_FAILED")
-  })
+  )
+
+  account = transition(account, { type: "begin", pending })
+  await pending
+    .finally(() => {
+      account = transition(account, { type: "settled" })
+    })
+    .catch(() => {
+      throw new Error("MANAGED_SIGN_IN_FAILED")
+    })
+
+  if (connection && retire()) accountWindow("signed-in")
 }
 
 async function signInEmployee(root: string, user: { username: string; password: string }) {
