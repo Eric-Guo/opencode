@@ -1,14 +1,29 @@
 import { MyTodo } from "@opencode/core/my-todo"
+import type { ProjectReview } from "@opencode/core/project/review"
+import { Session } from "@opencode/schema/session"
+import { SessionMessage } from "@opencode/schema/session-message"
 import { Project } from "@opencode/core/project"
 import { AbsolutePath } from "@opencode/core/schema"
 import { ProjectNotFoundError } from "@opencode/protocol/errors"
 import { FSUtil } from "@opencode/util/fs-util"
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
 import { HttpServerResponse } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
 import { isAbsolute } from "node:path"
 import { Api } from "../api"
 import { requestRef } from "../location"
+
+// The managed catalog is unique to one employee grant and service instance.
+// Losing that instance invalidates unadmitted reviews, including outbox replays.
+const reviews = new WeakMap<NonNullable<typeof MyTodo.Catalog.Service>, Map<Session.ID, ProjectReview.Review>>()
+
+export function draftReviews(catalog: NonNullable<typeof MyTodo.Catalog.Service>) {
+  const current = reviews.get(catalog)
+  if (current) return current
+  const entries = new Map<Session.ID, ProjectReview.Review>()
+  reviews.set(catalog, entries)
+  return entries
+}
 
 export const ProjectHandler = HttpApiBuilder.group(Api, "server.project", (handlers) =>
   Effect.gen(function* () {
@@ -17,11 +32,28 @@ export const ProjectHandler = HttpApiBuilder.group(Api, "server.project", (handl
       .handle("project.list", (ctx) =>
         Effect.gen(function* () {
           const projects = yield* Project.Service
-          if (ctx.request.headers["x-sigma-draft"] !== "1" || !(yield* MyTodo.Catalog))
-            return yield* projects.list(ctx.query)
+          const catalog = yield* MyTodo.Catalog
+          if (ctx.request.headers["x-sigma-draft"] !== "1" || !catalog) return yield* projects.list(ctx.query)
           const directory = requestRef(ctx.request, "").directory
           const project = yield* draftProject(directory)
           if (project === null) return HttpServerResponse.empty({ status: 503 })
+          const session = ctx.request.headers["x-sigma-session"]
+          const message = ctx.request.headers["x-sigma-message"]
+          if (ctx.request.headers["x-sigma-lite"] === "1" && session && message) {
+            if (!Schema.is(Session.ID)(session) || !Schema.is(SessionMessage.ID)(message))
+              return HttpServerResponse.empty({ status: 400 })
+            const entries = draftReviews(catalog)
+            entries.delete(session)
+            if (project?.myTodo) {
+              // Abandoned reviews need no timer. Eviction fails closed.
+              if (entries.size >= 128) entries.delete(entries.keys().next().value!)
+              entries.set(session, {
+                session,
+                message,
+                choice: { project: project.id, revision: project.time.updated, ...project.myTodo },
+              })
+            }
+          }
           return HttpServerResponse.jsonUnsafe(project ? [project] : [], { headers: { "cache-control": "no-store" } })
         }),
       )

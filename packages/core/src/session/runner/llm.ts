@@ -229,7 +229,10 @@ const layer = Layer.effect(
               }
               const ready = yield* restore(
                 Effect.gen(function* () {
-                  const selected = yield* prepareContext(sessionID)
+                  // Context is prepared before delivery. Resolve project variables against
+                  // the user input about to be promoted, not the previous message.
+                  const user = pending._tag === "Promote" ? pending.items.findLast((item) => item.type === "user") : undefined
+                  const selected = yield* prepareContext(sessionID, user?.id)
                   // Before the prompt this step delivers, so taking back an interrupted prompt still finds it unanswered.
                   yield* recordStep(
                     sessionID,
@@ -295,10 +298,13 @@ const layer = Layer.effect(
       return event.messages.length > 0
     })
 
-    const prepareContext = Effect.fn("SessionRunner.prepareContext")(function* (sessionID: SessionSchema.ID) {
+    const prepareContext = Effect.fn("SessionRunner.prepareContext")(function* (
+      sessionID: SessionSchema.ID,
+      user?: SessionMessage.ID,
+    ) {
       // Plugins can reload mid-turn; each step and retry must read the settled agents, models and skills.
       yield* plugins.awaitActivation
-      const selected = yield* context.select(sessionID)
+      const selected = yield* context.select(sessionID, user)
       // A blocked initial instruction baseline must leave admitted input pending.
       yield* InstructionState.prepare(db, bus, selected.instructions, sessionID)
       return selected

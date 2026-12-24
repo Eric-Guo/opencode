@@ -5,6 +5,7 @@ import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { createPatch } from "diff"
 import { Bus } from "./bus.js"
 import { Database } from "./database/database.js"
+import type { ProjectReview } from "./project/review.js"
 import { InstructionVariable } from "./instruction-variable.js"
 import { Instructions } from "./instructions/index.js"
 import { Location } from "./location.js"
@@ -46,7 +47,7 @@ export interface Interface extends State.Transformable<Editor> {
   // Read CLAUDE.md where no AGENTS.md exists, and ~/.claude/CLAUDE.md when the global AGENTS.md is missing.
   readonly claude: boolean
   readonly list: () => Effect.Effect<File[] | Instructions.Unavailable>
-  readonly load: () => Effect.Effect<Instructions.List>
+  readonly load: (review?: ProjectReview.Choice) => Effect.Effect<Instructions.List>
 }
 
 export const Options = Schema.Struct({
@@ -110,13 +111,13 @@ export const layer = (options?: Options) =>
         transform: state.transform,
         reload: state.reload,
         list,
-        load: Effect.fn("InstructionDiscovery.load")(function* () {
+        load: Effect.fn("InstructionDiscovery.load")(function* (review?: ProjectReview.Choice) {
           const files = yield* list()
           if (!Array.isArray(files)) return source(files)
           if (files.length === 0) return source(Instructions.removed)
 
           // Keep templates in discovery state so a new selection is reflected on the next load.
-          const substitute = yield* InstructionVariable.load(database.db, location.project.id)
+          const substitute = yield* InstructionVariable.load(database.db, location.project.id, review)
           return source(files.map((file) => new File({ path: file.path, content: substitute(file.content) })))
         }),
       })

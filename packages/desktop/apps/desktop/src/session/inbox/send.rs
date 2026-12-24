@@ -245,9 +245,9 @@ impl App {
         }
         // Before retry, command expansion, attachment transfer or optimistic tab promotion.
         #[cfg(not(target_arch = "wasm32"))]
-        if matches!(*self.route, Route::Draft(_)) && !crate::launch::supervised::can_start(self, tx) {
-            return;
-        }
+        let Ok(review) = crate::launch::supervised::review(self, tx) else { return };
+        #[cfg(target_arch = "wasm32")]
+        let review: Option<(String, String)> = None;
         if matches!(mode, SubmitMode::Default | SubmitMode::InPlace) && self.retry_restored() {
             if session_view::TimelineHost::smooth_timeline(self)
                 && !session_view::TimelineHost::reduced_motion(self)
@@ -388,7 +388,7 @@ impl App {
         let (agent, model) = self.picked_choice();
         // The server's user message takes this id, so it replaces the local copy below.
         let prompt = Prompt {
-            id: Some(opencode_kit::client::message_id()),
+            id: Some(review.as_ref().map_or_else(opencode_kit::client::message_id, |(_, id)| id.clone())),
             text: text.clone(),
             files: wire
                 .files
@@ -498,9 +498,10 @@ impl App {
         }
         // From the new-session page, the session shows at once under an id chosen here.
         let starting = matches!(*self.route, Route::Draft(_));
+        let reviewed = review.is_some();
         let id = match (*self.route).clone() {
             Route::Session { id, .. } => id,
-            Route::Draft(_) => opencode_kit::client::session_id(),
+            Route::Draft(_) => review.map_or_else(opencode_kit::client::session_id, |(id, _)| id),
             _ => {
                 crate::status_toast::say(self, opencode_i18n::t!("rune.composer.openSession"), "");
                 return;
@@ -529,6 +530,10 @@ impl App {
                 } else {
                     let w = if starting {
                         self.start_write(id.clone(), prompt)
+                    } else if reviewed {
+                        // Overwrite the rejected start under its original IDs even if
+                        // restoration changed a picker default or the draft was edited.
+                        Write::StartAs { session: id.clone(), directory: directory.clone(), prompt }
                     } else if staged {
                         Write::SendFromRevert { session: id.clone(), prompt }
                     } else {
