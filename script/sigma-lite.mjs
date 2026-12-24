@@ -105,10 +105,14 @@ server.listen(saved ? Number(readFileSync(portFile, "utf8")) : 0, host, async ()
     if (code !== 0) lock("disconnected")
     process.exit(0)
   })
+  // Keep an existing owner present during image validation, without issuing
+  // display deadlines or claiming a service that has never had a ready client.
+  const presence = setInterval(() => void service.verify(true, false).catch(() => lock()), 2000)
   const startup = setTimeout(() => lock("startup"), 15000)
   await new Promise((resolve) => {
     child.stdout.once("data", (message) => {
       if (message.toString().trim() !== "ready") lock("unsupported")
+      clearInterval(presence)
       clearTimeout(startup)
       resolve()
     })
