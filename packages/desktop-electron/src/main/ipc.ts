@@ -1,6 +1,6 @@
 export * as Ipc from "./ipc"
 
-import { BrowserWindow, ipcMain, MessageChannelMain, powerMonitor } from "electron"
+import { app, BrowserWindow, ipcMain, MessageChannelMain, powerMonitor } from "electron"
 import type { WebContents } from "electron"
 import { Effect, Layer } from "effect"
 import { RpcServer } from "effect/rpc"
@@ -19,6 +19,7 @@ import { windowHandlers } from "./ipc-handlers/window"
 import { IpcPortHandoff, IpcServerProtocolLive } from "./ipc-transport"
 import { ApplicationLifecycle } from "./lifecycle"
 import { createCliInstaller } from "./native/install-cli"
+import { createLiteMenuItem } from "./native/lite"
 import { createMenu, disposeMenu, refreshMenu } from "./native/menu"
 import { onNativeTranslations } from "./native/translations"
 import { emitIpcEvent } from "./ipc-events"
@@ -63,9 +64,15 @@ export const registerIpcHandlers = Effect.gen(function* () {
   const desktopCli = yield* DesktopCli.Service
   const host = yield* extensionServices
   const runFork = Effect.runForkWith(yield* Effect.context())
+  const root = process.env.SIGMA_LITE_ROOT
+  const managed = root ? yield* Effect.promise(() => import("./lifecycle/employee")) : undefined
 
   const menu = {
     commandWindow: () => BrowserWindow.getFocusedWindow() ?? getLastFocusedWindow(),
+    lite:
+      managed && process.platform === "darwin" && app.isPackaged && import.meta.env.OPENCODE_SIGMA_MANAGED
+        ? createLiteMenuItem(managed.managedConnection().current)
+        : undefined,
     installCli: yield* createCliInstaller(desktopCli),
     createWindow: lifecycle.createWindow,
     openExternal: (url: string) => runFork(openExternalURL(url)),
@@ -133,10 +140,9 @@ export const registerIpcHandlers = Effect.gen(function* () {
   const handlers = extension.ipc?.(host) ?? {}
 
   // Keep managed sign-in away from the extension's plaintext writer.
-  const root = process.env.SIGMA_LITE_ROOT
+  if (root && managed) {
+    const { enroll, managedConnection, signOut } = managed
 
-  if (root) {
-    const { enroll, managedConnection, signOut } = yield* Effect.promise(() => import("./lifecycle/employee"))
     handlers["desktop-tabs-account"] = (event, action, input) => {
       const win = getWindowFromWebContents(event.sender)
 
