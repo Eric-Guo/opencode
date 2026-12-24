@@ -1167,9 +1167,14 @@ export const layer = (options?: Options) =>
         parkSuspendedSessions: Effect.gen(function* () {
           yield* inbox.park
           const message = "The managed service stopped. Pending prompts require an explicit Steer or Cancel."
-          // Settle child jobs before releasing claims. No synthetic completion
-          // is admitted here because it would wake the parent under a new grant.
           for (const job of yield* jobs.pendingBackground) {
+            // Reconcile the original notice in the session inbox without waking
+            // its owner. Admission also recognizes an already projected result.
+            if (job.recovery.kind === "codemode" && job.status !== "running") {
+              yield* recoverToolJob(job, job.recovery, sessions, { resume: false })
+              continue
+            }
+            // Settle child jobs before releasing claims, without waking the parent.
             if (job.status !== "running" || job.recovery.kind !== "subagent") continue
             yield* jobs.recordSubagentReport({
               notificationID: job.notificationID,
