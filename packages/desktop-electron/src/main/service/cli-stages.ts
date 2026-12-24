@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto"
+import { createReadStream } from "node:fs"
 import { Effect, FileSystem, Path } from "effect"
 
 // Each version and architecture stages its own copy of the CLI, and only the current one (plus any adopted
@@ -37,11 +39,38 @@ export function stageWindowsNative(source: string, server: string) {
   return stageExecutable(source, server.replace(/\.exe$/i, "-native.exe"))
 }
 
-export const stageExecutable = Effect.fn("DesktopCli.stageExecutable")(function* (source: string, destination: string) {
+async function digest(file: string) {
+  const hash = createHash("sha256")
+  for await (const chunk of createReadStream(file)) hash.update(chunk)
+  return hash.digest("hex")
+}
+
+// Multiple dev builds share a Sigma release name. Compare the actual bytes before
+// reusing either the Node binary or its Windows native companion.
+export function stageSigma(source: string, destination: string) {
+  return stageExecutable(source, destination, true).pipe(
+    Effect.catch((error) =>
+      // A previous Windows CLI may still have the destination open.
+      Effect.logWarning("Using packaged SigmaAgents executable", { source, error }).pipe(Effect.as(source)),
+    ),
+  )
+}
+
+export const stageExecutable = Effect.fn("DesktopCli.stageExecutable")(function* (
+  source: string,
+  destination: string,
+  verify = false,
+) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
 
-  if (yield* fs.exists(destination)) {
+  const installed = yield* fs.exists(destination)
+
+  const reuse =
+    installed &&
+    (!verify || (yield* Effect.tryPromise(async () => (await digest(source)) === (await digest(destination)))))
+
+  if (reuse) {
     yield* Effect.logInfo("v2 CLI staged executable reused", { path: destination })
 
     return destination

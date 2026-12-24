@@ -7,7 +7,7 @@
 
 static int focusLite(void) {
   NSString *directory = NSProcessInfo.processInfo.arguments.firstObject.stringByDeletingLastPathComponent;
-  NSString *lite = [directory stringByAppendingPathComponent:@"opencode-desktop"];
+  NSString *lite = [directory stringByAppendingPathComponent:@"SigmaAgents Lite"];
   for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
     if (![app.executableURL.path isEqualToString:lite]) continue;
     // Rune handles a Dock reopen by restoring its window, including after Hide or Minimize.
