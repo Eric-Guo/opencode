@@ -143,6 +143,7 @@ import { WellKnownPlugin } from "../wellknown/plugin.js"
 import { Project } from "../project.js"
 import { CybrosTrace } from "@opencode/thape/cybros"
 import pkg from "../../package.json" with { type: "json" }
+import { ProjectReview } from "../project/review.js"
 import { MyTodo } from "../my-todo.js"
 
 const nodes = [
@@ -252,10 +253,12 @@ const pre = [
       const session = yield* sessions.get(sessionID)
       if (!session) return
 
+      const database = yield* Database.Service
+      const reviewed = yield* ProjectReview.latest(database.db, session)
       return {
         session,
         messages: yield* sessions.context(sessionID),
-        workPackageID: (yield* MyTodo.selected(session.projectID))?.work_package_id,
+        workPackageID: (reviewed ?? (yield* MyTodo.selected(session.projectID)))?.work_package_id,
       }
     }),
   }),

@@ -25,7 +25,9 @@ export function substitute(content: string, variables: Variables = {}) {
 export const load = Effect.fn("InstructionVariable.load")(function* (
   db: Database.Interface["db"],
   projectID: ProjectSchema.ID,
+  reviewed?: Variables["project"],
 ) {
+  if (reviewed !== undefined) return (content: string) => substitute(content, { project: reviewed })
   const project = yield* db
     .select({
       project_id: ProjectTable.project_id,

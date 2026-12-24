@@ -5,6 +5,7 @@ import { AI } from "@opencode/ai/effect"
 import { Clock, DateTime, Effect, Layer, Context, Option, Stream } from "effect"
 import { ListAnchor, ListCursor, ListFilter } from "@opencode/schema/session"
 import { and, desc, eq } from "drizzle-orm"
+import { ProjectReview } from "./project/review.js"
 import { Project } from "./project.js"
 import { Model } from "./model.js"
 import { Location } from "./location.js"
@@ -385,7 +386,7 @@ const layer = (options?: Options) =>
                 permissions: input.permissions ?? parent?.permissions,
                 model: input.model,
               },
-              { location },
+              { location, commit: () => ProjectReview.check(db, sessionID) },
             )
             .pipe(
               Effect.as({ type: "created" } as const),

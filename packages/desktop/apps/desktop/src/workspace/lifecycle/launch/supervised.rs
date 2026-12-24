@@ -28,19 +28,46 @@ pub(crate) fn active() -> bool {
     ORIGIN.get().is_some()
 }
 
-/// Only a synchronous acceptance can release this draft. A disabled or
-/// still-loading window plugin must leave the composer untouched.
-pub(crate) fn can_start(app: &mut crate::App, tx: &mut rune::Tx) -> bool {
+// Reserve the actual outbox identities before the review GET. A directory alone
+// cannot distinguish two drafts in different windows, or a replay of either.
+type Submission = (String, String);
+static REVIEW: opencode_kernel::Slot<Option<Submission>> = opencode_kernel::Slot::new_untracked_mut();
+
+pub(crate) fn review(app: &mut crate::App, tx: &mut rune::Tx) -> Result<Option<Submission>, ()> {
     if !active() {
-        return true;
+        return Ok(None);
     }
     check();
-    let directory = app.draft_dir().to_owned();
-    let result = crate::plugin_host::run_slash(app, "sigma-plm.can-start", &directory, tx);
+    let (session, message) = match &*app.route {
+        crate::Route::Draft(_) => app.kernel.slots.get_or_default_mut_untracked(&REVIEW)
+            .get_or_insert_with(|| (opencode_kit::client::session_id(), opencode_kit::client::message_id()))
+            .clone(),
+        crate::Route::Session { id, .. } => {
+            // A create may have succeeded before the first admission was refused.
+            let Some(sent) = app.unsent.latest_for_session(id).and_then(|key| app.unsent.get(key)) else {
+                return Ok(None);
+            };
+            if !sent.creates() || !matches!(sent.phase, crate::send_failed::Phase::Failed { .. }) {
+                return Ok(None);
+            }
+            (id.clone(), sent.id.clone())
+        }
+        _ => return Ok(None),
+    };
+    let input = serde_json::json!({
+        "directory": app.composer_directory(), "session": session, "message": message,
+    });
+    let result = crate::plugin_host::run_slash(app, "sigma-plm.can-start", &input.to_string(), tx);
     if result == crate::plugin_host::SlashRun::NotHandled {
         crate::status_toast::say(app, opencode_i18n::t!("settings.extensions.plugins.loadFailed"), "Sigma PLM");
     }
-    result == crate::plugin_host::SlashRun::Ran
+    if result != crate::plugin_host::SlashRun::Ran {
+        return Err(());
+    }
+    if matches!(*app.route, crate::Route::Draft(_)) {
+        app.kernel.slots.get_or_default_mut_untracked(&REVIEW).take();
+    }
+    Ok(Some((session, message)))
 }
 
 fn permit(origin: &str, _: &str, _: &str, phase: access::Phase<'_>) -> bool {

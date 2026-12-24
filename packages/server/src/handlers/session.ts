@@ -1,3 +1,4 @@
+import { ProjectReview } from "@opencode/core/project/review"
 import { MyTodo } from "@opencode/core/my-todo"
 import { FileSystem } from "@opencode/core/filesystem"
 import { Instance } from "@opencode/core/instance/service"
@@ -36,8 +37,12 @@ import {
 } from "@opencode/protocol/errors"
 import { AbsolutePath } from "@opencode/core/schema"
 import { locationErrors } from "../location"
-import { makeDraftProject } from "./project"
+import { draftReviews, makeDraftProject } from "./project"
 import { failedMessageDecode, failedSnapshot, missingMessage, missingSession, skillLoadFailed } from "./session-error"
+
+const changed = () => new InvalidRequestError({ message: "The project changed. Review the selection and send again." })
+const rejected = (error: unknown) =>
+  error instanceof ProjectReview.Changed ? Effect.fail(changed()) : Effect.die(error)
 
 const promptErrors = {
   "Session.AttachmentError": (error: Session.AttachmentError) =>
@@ -150,15 +155,18 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.create",
         Effect.fnUntraced(function* (ctx) {
-          // Recheck at creation for managed outbox replays and changes since the draft read.
-          if (ctx.request.headers["x-sigma-lite"] === "1" && !ctx.payload.parentID && (yield* MyTodo.Catalog)) {
-            const existing =
-              ctx.payload.id && (yield* session.get(ctx.payload.id).pipe(Effect.orElseSucceed(() => undefined)))
+          const catalog = yield* MyTodo.Catalog
+          const id = ctx.payload.id
+          const managed = ctx.request.headers["x-sigma-lite"] === "1" && !ctx.payload.parentID && catalog
+          const review = managed && id ? draftReviews(managed).get(id) : undefined
+          const unsaved = managed && id && !review ? { session: id, choice: null } : undefined
+          if (managed) {
+            const existing = id && (yield* session.get(id).pipe(Effect.orElseSucceed(() => undefined)))
             if (existing) return { data: existing }
-            const project = yield* draftProject(ctx.payload.location?.directory ?? AbsolutePath.make(""))
-            if (project === null) return yield* new InvalidRequestError({ message: "Could not verify the project." })
-            if (project && !project.myTodo?.work_package_id)
-              return yield* new InvalidRequestError({ message: "Select a PLM project before starting a new session." })
+            if (!review) {
+              const project = yield* draftProject(ctx.payload.location?.directory ?? AbsolutePath.make(""))
+              if (project !== undefined) return yield* changed()
+            }
           }
           return {
             data: yield* session
@@ -167,13 +175,18 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                 title: ctx.payload.title,
                 agent: ctx.payload.agent,
                 model: ctx.payload.model,
-                metadata: ctx.payload.metadata,
+                metadata:
+                  review || unsaved
+                    ? { ...ctx.payload.metadata, sigmaDraft: review?.message ?? null }
+                    : ctx.payload.metadata,
                 permissions: ctx.payload.permissions,
                 ...(ctx.payload.parentID === undefined
                   ? { location: ctx.payload.location ?? { directory: AbsolutePath.make(process.cwd()) } }
                   : { parentID: ctx.payload.parentID }),
               })
               .pipe(
+                Effect.provideService(ProjectReview.Current, review ?? unsaved),
+                Effect.catchDefect(rejected),
                 Effect.catchTag("Session.NotFoundError", missingSession),
                 Effect.catchTag(
                   "Session.FolderNotFoundError",
@@ -363,6 +376,24 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.prompt",
         Effect.fnUntraced(function* (ctx) {
+          const catalog = yield* MyTodo.Catalog
+          const id = ctx.params.sessionID
+          const message = ctx.payload.id
+          const entries = catalog && ctx.request.headers["x-sigma-lite"] === "1" ? draftReviews(catalog) : undefined
+          const info = entries && (yield* requireSession(id))
+          const first = info && !info.parentID ? info.metadata?.sigmaDraft : undefined
+          const review = entries?.get(id)
+          // A previously unsaved folder may have acquired a selection between
+          // create and admission. Allow a fresh review of that same failed start.
+          const reviewed = message && review?.message === message && (first === message || first === null)
+          const condition =
+            first === undefined
+              ? undefined
+              : {
+                  session: id,
+                  message: reviewed || first === message ? message : undefined,
+                  choice: reviewed ? review.choice : first === null ? null : undefined,
+                }
           return {
             data: yield* session
               .prompt({
@@ -372,11 +403,20 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                 files: ctx.payload.files,
                 agents: ctx.payload.agents,
                 skills: ctx.payload.skills,
-                metadata: ctx.payload.metadata,
+                metadata: condition?.choice
+                  ? { ...ctx.payload.metadata, sigmaPLM: condition.choice }
+                  : ctx.payload.metadata,
                 delivery: ctx.payload.delivery,
                 resume: ctx.payload.resume,
               })
               .pipe(
+                Effect.provideService(ProjectReview.Current, condition),
+                Effect.catchDefect(rejected),
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    if (review && entries?.get(id) === review) entries.delete(id)
+                  }),
+                ),
                 Effect.catchTag("Session.NotFoundError", missingSession),
                 Effect.catchTag("Session.ClosedError", closedSession),
                 Effect.catchTag("Session.PromptConflictError", (error) =>

@@ -13,12 +13,14 @@ import type { FileAccess } from "../file-access.js"
 import { InstructionDiscovery } from "../instruction-discovery.js"
 import { Instructions } from "../instructions/index.js"
 import { InstructionVariable } from "../instruction-variable.js"
+import { ProjectReview } from "../project/review.js"
 import { Location } from "../location.js"
 import { SessionEvent } from "./event.js"
 import { MessageDecodeError } from "./error.js"
 import { SessionHistory } from "./history.js"
 import { SessionMessage } from "./message.js"
 import { SessionSchema } from "./schema.js"
+import { SessionStore } from "./store.js"
 
 // Guidance belongs in context; a file this large is not guidance, so it is skipped instead of crowding out history.
 export const MAX_BYTES = 512 * 1024
@@ -118,6 +120,7 @@ const layer = Layer.effect(
   Effect.gen(function* () {
     const bus = yield* Bus.Service
     const database = yield* Database.Service
+    const sessions = yield* SessionStore.Service
     const environment = yield* Environment.Service
     const fs = yield* FSUtil.Service
     const location = yield* Location.Service
@@ -207,7 +210,11 @@ const layer = Layer.effect(
           (item): item is InstructionDiscovery.File => item instanceof InstructionDiscovery.File,
         )
         if (readable.length === 0) return
-        const substitute = yield* InstructionVariable.load(database.db, location.project.id)
+        const session = readable.some((file) => file.content.includes("{project:"))
+          ? yield* sessions.get(input.sessionID)
+          : undefined
+        const review = session && (yield* ProjectReview.latest(database.db, session))
+        const substitute = yield* InstructionVariable.load(database.db, location.project.id, review)
         const substituted = readable.map((file) =>
           new InstructionDiscovery.File({ path: file.path, content: substitute(file.content) }),
         )
@@ -281,5 +288,5 @@ function describePath(root: string, filepath: string, rules: PlatformPath) {
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Bus.node, Database.node, Environment.node, FSUtil.node, Location.node],
+  deps: [Bus.node, Database.node, SessionStore.node, Environment.node, FSUtil.node, Location.node],
 })
