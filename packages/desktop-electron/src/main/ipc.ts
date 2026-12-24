@@ -70,8 +70,12 @@ export const registerIpcHandlers = Effect.gen(function* () {
   const menu = {
     commandWindow: () => BrowserWindow.getFocusedWindow() ?? getLastFocusedWindow(),
     lite:
-      managed && process.platform === "darwin" && app.isPackaged && import.meta.env.OPENCODE_SIGMA_MANAGED
-        ? createLiteMenuItem(managed.managedConnection().current)
+      root &&
+      managed &&
+      (process.platform === "darwin" || process.platform === "win32") &&
+      app.isPackaged &&
+      import.meta.env.OPENCODE_SIGMA_MANAGED
+        ? createLiteMenuItem(managed.managedConnection().current, root)
         : undefined,
     installCli: yield* createCliInstaller(desktopCli),
     createWindow: lifecycle.createWindow,

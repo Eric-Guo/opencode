@@ -18,6 +18,8 @@ use crate::popup::{self, Item, Menu};
 
 /// The button's key, which the menu opens under.
 const KEY: &str = "app-menu";
+#[cfg(windows)]
+const FULL_DESKTOP: &str = "app-menu-open-sigma-agents";
 /// The menu's width (`.desktop-app-menu`).
 const W: f32 = 160.0;
 
@@ -236,6 +238,13 @@ fn on_menu_bar_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 /// Opens the menu under its button.
 fn open_menu(s: &mut App, tx: &mut Tx) {
     popup::open_drawn(s, menu(s), KEY, tx, |s: &mut App, picked, tx| {
+        #[cfg(windows)]
+        if picked == Some(FULL_DESKTOP) {
+            if let Some(item) = super::menubar::full_desktop() {
+                item.invoke(s, tx);
+            }
+            return;
+        }
         if let Some(key) = picked.and_then(|p| p.strip_prefix(PLUGIN)) {
             crate::plugin_host::run_menubar(s, key, tx);
             return;
@@ -297,6 +306,10 @@ fn menu(s: &App) -> Menu {
             match row {
                 None => sub = sub.separator(),
                 Some((row_title, act, keys)) => {
+                    #[cfg(windows)]
+                    if *act == Act::CheckForUpdates && let Some(item) = super::menubar::full_desktop() {
+                        sub = sub.item(Item::new(FULL_DESKTOP, item.title().to_owned()));
+                    }
                     sub = sub.item(Item::new(id(m, r), opencode_i18n::I18N.text(*row_title)).keycaps(caps(*keys)).shortcut(label(*keys)).enabled(enabled(s, *act)));
                     let slug = act_slug(*act);
                     for (idx, entry) in theirs.iter().enumerate() {

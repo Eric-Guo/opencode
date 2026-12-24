@@ -7,6 +7,7 @@
 #include <iphlpapi.h>
 #include <wincred.h>
 #include <aclapi.h>
+#include <userenv.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -133,10 +134,101 @@ static int socketOwner(DWORD pid, int local, int remote) {
   return 1;
 }
 
+typedef struct {
+  const wchar_t *image;
+  PSID sid;
+  HWND window;
+  int rank;
+} Desktop;
+
+// EnumWindows is in Z order on this desktop. Keep a minimized or hidden frame
+// as a fallback, ignoring Chromium utility windows and owned popups.
+static BOOL CALLBACK findDesktop(HWND window, LPARAM data) {
+  Desktop *target = (Desktop *)data;
+  LONG extended = GetWindowLongW(window, GWL_EXSTYLE);
+  if (GetWindow(window, GW_OWNER) || (extended & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE))) return TRUE;
+  LONG style = GetWindowLongW(window, GWL_STYLE);
+  if (style & WS_CHILD) return TRUE;
+  // Fullscreen Rune removes its frame but retains its taskbar entry.
+  if (!(extended & WS_EX_APPWINDOW) && !(style & (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU))) return TRUE;
+  RECT rect;
+  if (!GetWindowRect(window, &rect) || IsRectEmpty(&rect)) return TRUE;
+  int rank = !IsWindowVisible(window) ? 1 : IsIconic(window) ? 2 : 3;
+  if (rank <= target->rank) return TRUE;
+
+  DWORD pid;
+  if (!GetWindowThreadProcessId(window, &pid)) return TRUE;
+  HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (!process) return TRUE;
+  wchar_t image[32768];
+  DWORD size = _countof(image);
+  if (QueryFullProcessImageNameW(process, 0, image, &size) && !_wcsicmp(image, target->image)) {
+    BYTE buffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+    PSID sid = user(process, buffer);
+    if (sid && EqualSid(sid, target->sid)) {
+      target->window = window;
+      target->rank = rank;
+    }
+  }
+  CloseHandle(process);
+  return TRUE;
+}
+
+// Lite runs with redirected profile directories. Start Electron with the normal
+// Windows user's environment and no inherited handles, including supervisor pipes.
+static int startFull(const wchar_t *image, const wchar_t *directory) {
+  wchar_t command[32768];
+  if (swprintf_s(command, _countof(command), L"\"%ls\"", image) < 0) return 1;
+  HANDLE token;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &token)) return 1;
+  LPVOID env;
+  BOOL ok = CreateEnvironmentBlock(&env, token, FALSE);
+  CloseHandle(token);
+  if (!ok) return 1;
+  STARTUPINFOW startup = {0};
+  startup.cb = sizeof(startup);
+  PROCESS_INFORMATION child;
+  ok = CreateProcessW(image, command, NULL, NULL, FALSE, CREATE_UNICODE_ENVIRONMENT, env, directory, &startup, &child);
+  DestroyEnvironmentBlock(env);
+  if (!ok) return 1;
+  CloseHandle(child.hThread);
+  CloseHandle(child.hProcess);
+  return 0;
+}
+
+static int desktop(PSID sid, BOOL lite) {
+  // The adapter is installed at resources\sigma-lite\sigma-windows.exe.
+  wchar_t directory[32768], image[32768];
+  DWORD size = GetModuleFileNameW(NULL, directory, _countof(directory));
+  if (!size || size >= _countof(directory)) return 1;
+  for (int i = 0; i < (lite ? 1 : 3); i++) {
+    wchar_t *end = wcsrchr(directory, L'\\');
+    if (!end) return 1;
+    *end = 0;
+  }
+  const wchar_t *name = lite ? L"opencode-desktop.exe" : L"SigmaAgents.exe";
+  if (swprintf_s(image, _countof(image), L"%ls\\%ls", directory, name) < 0) return 1;
+  Desktop target = { image, sid, NULL, 0 };
+  if (!EnumWindows(findDesktop, (LPARAM)&target)) return 1;
+  HWND window = target.window;
+  if (!window) {
+    if (!lite) return startFull(image, directory);
+    puts("absent");
+    return 0;
+  }
+  if (IsIconic(window)) ShowWindow(window, SW_RESTORE);
+  if (!IsWindowVisible(window)) ShowWindow(window, SW_SHOW);
+  if (!SetForegroundWindow(window) && GetForegroundWindow() != window) return 1;
+  if (lite) puts("focused");
+  return 0;
+}
+
 int wmain(int argc, wchar_t **argv) {
   BYTE self[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE], other[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
   PSID sid = user(GetCurrentProcess(), self);
   if (!sid) return 1;
+  if (argc == 2 && !wcscmp(argv[1], L"focus-lite")) return desktop(sid, TRUE);
+  if (argc == 2 && !wcscmp(argv[1], L"open-full")) return desktop(sid, FALSE);
   if (argc == 3 && !wcscmp(argv[1], L"profile")) return profile(argv[2], sid);
   if (argc == 3) return credential(argv[1], argv[2]);
   if (argc == 4 && !wcscmp(argv[1], L"serve")) return serve(argv[2], argv[3]);
