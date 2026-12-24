@@ -3,6 +3,7 @@ import { desktopIdentity } from "@opencode/thape/sso"
 import { randomUUID } from "node:crypto"
 import { existsSync, fstatSync, statSync } from "node:fs"
 import { credential, enrollment, instancePassword } from "@opencode/thape/managed"
+import { homedir } from "node:os"
 import path from "node:path"
 
 type Failure = "denied" | "expired" | "unavailable" | "mismatch" | "missing"
@@ -13,7 +14,7 @@ type State =
 export async function desktopGrant(root: string, instance: string) {
   const windows = process.platform === "win32"
   const adapter = path.join(path.dirname(process.execPath), "sigma-lite", windows ? "sigma-windows.exe" : "sigma-mac")
-  const owner = enrollment(root, adapter)
+  const owner = enrollment(root, adapter, homedir())
   const epoch = process.env.SIGMA_LITE_ENROLLMENT
   delete process.env.SIGMA_LITE_ENROLLMENT
   delete process.env.SIGMA_LITE_ROOT
@@ -107,6 +108,7 @@ export async function desktopGrant(root: string, instance: string) {
         (existsSync(path.join(root, "stop-idle")) || existsSync(path.join(root, "retire-" + instance))))
   return {
     scope: owner.scope,
+    database: owner.database,
     password: instancePassword(token, instance),
     read,
     renew: attach,
