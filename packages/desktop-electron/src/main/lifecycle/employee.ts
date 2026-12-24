@@ -154,7 +154,17 @@ export async function enroll(root: string, adapter: string, input: unknown, curr
     adapter,
     () => signInEmployee(root, credentials.value),
     () => account.status === "signing" && current(),
-    () => connection?.withdraw(),
+    () => {
+      if (!connection) return
+      // The old item can block on Keychain approval. Close authenticated
+      // windows first and report only the settled replacement outcome.
+      retire()
+      void pending.then(
+        () => accountWindow("signed-in"),
+        () => accountWindow("cleanup"),
+      )
+      connection.withdraw()
+    },
   )
 
   account = transition(account, { type: "begin", pending })
@@ -165,8 +175,6 @@ export async function enroll(root: string, adapter: string, input: unknown, curr
     .catch(() => {
       throw new Error("MANAGED_SIGN_IN_FAILED")
     })
-
-  if (connection && retire()) accountWindow("signed-in")
 }
 
 async function signInEmployee(root: string, user: { username: string; password: string }) {
