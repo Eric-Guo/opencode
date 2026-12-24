@@ -16,7 +16,12 @@ const Choice = Schema.Struct({
   ...MyTodo.Project.fields,
 })
 export type Choice = typeof Choice.Type
-export type Review = { session: Session.ID; message?: SessionMessage.ID; choice: Choice | null | undefined }
+export type Review = {
+  session: Session.ID
+  message?: SessionMessage.ID
+  expires?: number
+  choice: Choice | null | undefined
+}
 
 // Only installed around the two writes of a supervised start. A missing
 // review on replay is distinct from a positively verified unsaved folder.
@@ -57,6 +62,7 @@ export const check = Effect.fn("ProjectReview.check")(function* (
   if (
     !row ||
     choice === undefined ||
+    (review.expires !== undefined && Date.now() >= review.expires) ||
     (choice
       ? row.project.id !== choice.project ||
         row.project.time_updated !== choice.revision ||
@@ -75,20 +81,18 @@ export const latest = Effect.fn("ProjectReview.latest")(function* (
   session: Session.Info,
   user?: SessionMessage.ID,
 ) {
-  const first = session.metadata?.sigmaDraft
-  if (first === undefined || session.parentID) return
-  if (user && first !== null && user !== first) return
+  // sigmaDraft identifies the supervised session. Withdrawal can leave the
+  // original ID unused. The admitted message itself carries the checked choice.
+  if (session.metadata?.sigmaDraft === undefined || session.parentID) return
   const query = user
     ? db
         .select({
-          id: SessionInboxTable.id,
           choice: sql<string>`json_extract(${SessionInboxTable.payload}, '$.metadata.sigmaPLM')`,
         })
         .from(SessionInboxTable)
         .where(and(eq(SessionInboxTable.session_id, session.id), eq(SessionInboxTable.id, user)))
     : db
         .select({
-          id: SessionMessageTable.id,
           choice: sql<string>`json_extract(${SessionMessageTable.data}, '$.metadata.sigmaPLM')`,
         })
         .from(SessionMessageTable)
@@ -96,6 +100,6 @@ export const latest = Effect.fn("ProjectReview.latest")(function* (
         .orderBy(desc(SessionMessageTable.seq))
         .limit(1)
   const row = yield* query.get().pipe(Effect.orDie)
-  if (!row?.choice || (first !== null && row.id !== first)) return
+  if (!row?.choice) return
   return Schema.decodeUnknownOption(Schema.fromJsonString(Choice))(row.choice).pipe(Option.getOrUndefined)
 })

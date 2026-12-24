@@ -80,7 +80,7 @@ fn on_outbox_retry(host: &mut dyn SendFailedHost, id: &str, tx: &mut Tx) {
     #[cfg(target_arch = "wasm32")]
     crate::ui_split_bridge::outbox_action(host, id, "outbox-retry");
     #[cfg(not(target_arch = "wasm32"))]
-    super::outbox_action(host, id, "outbox-retry");
+    if host.allow_retry(id, tx) { super::outbox_action(host, id, "outbox-retry"); }
 }
 
 fn on_retry_send(host: &mut dyn SendFailedHost, id: &str, tx: &mut Tx) {

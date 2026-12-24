@@ -105,6 +105,10 @@ pub(crate) fn outbox_server_for(active: &ServerKey, server: &Server) -> Option<S
 }
 
 impl SendFailedHost for App {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn allow_retry(&mut self, id: &str, tx: &mut Tx) -> bool {
+        crate::launch::supervised::allow_retry(self, id, tx)
+    }
     fn unsent(&self) -> &Log { &self.unsent }
     fn unsent_untracked(&self) -> &Log { rune::Tracked::untracked(&self.unsent) }
     fn unsent_mut(&mut self) -> &mut Log { &mut self.unsent }

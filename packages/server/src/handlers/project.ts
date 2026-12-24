@@ -50,6 +50,7 @@ export const ProjectHandler = HttpApiBuilder.group(Api, "server.project", (handl
               entries.set(session, {
                 session,
                 message,
+                expires: Date.now() + 10_000,
                 choice: { project: project.id, revision: project.time.updated, ...project.myTodo },
               })
             }
