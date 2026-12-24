@@ -1,6 +1,6 @@
 export * as Devices from "./devices.js"
 
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 import { Machine } from "@opencode/schema/machine"
 import { Workspace } from "@opencode/schema/workspace"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
@@ -290,11 +290,15 @@ function rowToLegacy(row: DeviceRow): LegacyTokenDevice {
   }
 }
 
-const layer = Layer.effect(
-  Service,
+const make = (tokenKey?: string) =>
   Effect.gen(function* () {
     const database = yield* Database.Service
     const db = database.db
+    // A managed desktop can reuse the database across enrollments. A device token
+    // issued under an earlier enrollment must stop working when its key rotates.
+    const digest = tokenKey
+      ? (token: string) => createHmac("sha256", tokenKey).update(token).digest("hex")
+      : hashToken
     const lock = Semaphore.makeUnsafe(1)
     const lastSeenPersisted = new Map<string, number>()
     const revocationHooks = new Set<RevocationHook>()
@@ -347,7 +351,7 @@ const layer = Layer.effect(
         const now = yield* Clock.currentTimeMillis
         const id = generateDeviceId()
         const token = generateClientToken()
-        const tokenHash = hashToken(token)
+        const tokenHash = digest(token)
         const name = normalizeOptionalString(input?.name)
         const platform = normalizeOptionalString(input?.platform) ?? normalizeOptionalString(input?.userAgent)
 
@@ -677,7 +681,7 @@ const layer = Layer.effect(
 
       verifyClientToken: Effect.fn("Devices.verifyClientToken")(function* (token) {
         if (!token.startsWith(TOKEN_PREFIX) || token.length <= TOKEN_PREFIX.length) return undefined
-        const hash = hashToken(token)
+        const hash = digest(token)
         const row = yield* db
           .select()
           .from(DeviceTable)
@@ -965,7 +969,9 @@ const layer = Layer.effect(
         return row && isClientRow(row) ? rowToClient(row) : undefined
       }),
     })
-  }),
-)
+  })
 
-export const node = makeGlobalNode({ service: Service, layer, deps: [Database.node] })
+export const configured = (tokenKey?: string) =>
+  makeGlobalNode({ service: Service, layer: Layer.effect(Service, make(tokenKey)), deps: [Database.node] })
+
+export const node = configured()

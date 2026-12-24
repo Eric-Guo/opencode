@@ -1316,11 +1316,6 @@ describe("DatabaseMigration", () => {
 
         yield* DatabaseMigration.applyOnly(db, migrations.slice(targetIdx))
 
-        const oldTables = yield* db.all<{ name: string }>(sql`
-          SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('machine', 'device_client', 'device_legacy_token')
-        `)
-        expect(oldTables).toEqual([{ name: "machine" }])
-
         const rows = yield* db.all<Record<string, unknown>>(
           sql`SELECT * FROM device ORDER BY time_created, capability`,
         )
@@ -1419,6 +1414,29 @@ describe("DatabaseMigration", () => {
           "device_token_hash_idx",
           "device_worker_name_idx",
         ])
+
+        // The previous SigmaAgents server loads all three tables and can revoke devices during rollback.
+        expect(yield* db.get(sql`SELECT key FROM machine WHERE id = 'mac-studio'`)).toEqual({ key: "wkey-linked-fresh" })
+        expect(yield* db.get(sql`SELECT revoked_at FROM device_legacy_token WHERE id = 'old_revoked'`)).toEqual({
+          revoked_at: 300,
+        })
+        yield* db.run(sql`DELETE FROM device WHERE id = 'dev_phone'`)
+        expect(yield* db.get(sql`SELECT id FROM device_client WHERE id = 'dev_phone'`)).toBeUndefined()
+        yield* db.run(sql`UPDATE device_legacy_token SET revoked_at = 400 WHERE id = 'old_active'`)
+        expect(yield* db.get(sql`SELECT time_revoked FROM device WHERE id = 'old_active'`)).toEqual({ time_revoked: 400 })
+        // A client can relink a worker during rollback. Removing that worker in Link must detach it on both versions.
+        yield* db.run(sql`
+          UPDATE device_client SET worker_id = 'mac-studio', worker_key = 'wkey-linked-fresh' WHERE id = 'dev_linked'
+        `)
+        yield* db.run(sql`DELETE FROM device WHERE worker_name = 'mac-studio'`)
+        expect(yield* db.get(sql`SELECT worker_id, worker_key FROM device_client WHERE id = 'dev_linked'`)).toEqual({
+          worker_id: null,
+          worker_key: null,
+        })
+        expect(yield* db.get(sql`SELECT id FROM machine WHERE id = 'mac-studio'`)).toBeUndefined()
+        yield* db.run(sql`DELETE FROM machine WHERE id = 'apollo'`)
+        expect(yield* db.get(sql`SELECT id FROM device WHERE worker_name = 'apollo'`)).toBeUndefined()
+        expect(yield* db.get(sql`SELECT id FROM device WHERE id = 'dev_linked'`)).toEqual({ id: "dev_linked" })
       }),
     )
   })

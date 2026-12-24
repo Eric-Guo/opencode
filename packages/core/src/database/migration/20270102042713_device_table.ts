@@ -106,11 +106,9 @@ const migration: DatabaseMigration.Migration = {
           \`last_seen\`
         FROM \`device_legacy_token\`;
       `,
-    `DROP TABLE \`device_client\`;`,
-    `DROP TABLE \`device_legacy_token\`;`,
-    // Keep `machine` so downgrading to v2.7.0 (which reads it on startup) still boots; drop with IF EXISTS later.
+    // SigmaAgents also needs the two client tables when rolling back to the pre-Link server.
     `CREATE UNIQUE INDEX \`device_worker_name_idx\` ON \`device\` (\`worker_name\`);`,
-    `CREATE UNIQUE INDEX \`device_client_key_idx\` ON \`device\` (\`client_key\`);`,
+    `CREATE UNIQUE INDEX \`device_combined_client_key_idx\` ON \`device\` (\`client_key\`);`,
     `CREATE UNIQUE INDEX \`device_worker_key_idx\` ON \`device\` (\`worker_key\`);`,
     `CREATE UNIQUE INDEX \`device_token_hash_idx\` ON \`device\` (\`token_hash\`);`,
   ],

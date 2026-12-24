@@ -6,6 +6,7 @@ import type { SqlClient } from "effect/sql"
 import { EffectDrizzleSqlite } from "./drizzle.js"
 import { migrations } from "./migration.gen.js"
 import legacyCredentials from "./migration/20260805200742_import_legacy_credentials.js"
+import deviceRollback from "./migration/20270102110000_device_rollback.js"
 import schema from "./schema.gen.js"
 import { Global } from "@opencode/util/global"
 
@@ -55,6 +56,7 @@ export function apply(db: Database, options = { legacyCredentials: true }) {
     yield* db.transaction((tx) =>
       Effect.gen(function* () {
         yield* schema.up(tx)
+        yield* execute(deviceRollback, tx)
         if (options.legacyCredentials) yield* execute(legacyCredentials, tx)
         yield* tx.run(
           sql`CREATE TABLE ${sql.identifier("migration")} (id TEXT PRIMARY KEY, time_completed INTEGER NOT NULL)`,

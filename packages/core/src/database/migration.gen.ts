@@ -91,6 +91,7 @@ import m88 from "./migration/20270101011822_device_linked_worker.js"
 import m89 from "./migration/20270101023548_session_v2_indexes.js"
 import m90 from "./migration/20270102042713_device_table.js"
 import m91 from "./migration/20270102054232_device_separate_rows.js"
+import m92 from "./migration/20270102110000_device_rollback.js"
 
 export const migrations = [
   m00,
@@ -185,4 +186,5 @@ export const migrations = [
   m89,
   m90,
   m91,
+  m92,
 ] satisfies DatabaseMigration.Migration[]

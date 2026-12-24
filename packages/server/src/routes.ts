@@ -248,6 +248,7 @@ function makeRoutes(
         content: options.config?.content,
       }),
     ),
+    Devices.node.replace(Devices.configured(clientPassword)),
     DevicesFlag.node.replace(DevicesFlag.configured(options.config?.content)),
     InstructionDiscovery.node.replace(
       InstructionDiscovery.configured({
