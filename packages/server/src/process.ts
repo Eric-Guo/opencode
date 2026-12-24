@@ -46,7 +46,7 @@ export interface Lifecycle<E = never, R = never> {
   readonly grant?: {
     readonly read: () => { readonly status: string }
     readonly renew: () => Promise<unknown>
-    readonly pulse: () => void
+    readonly pulse: (starting: boolean) => void
     readonly idle: () => boolean
     readonly signal: AbortSignal
     readonly catalog: typeof MyTodo.Catalog.Service
@@ -406,7 +406,8 @@ function dispatch(
       const state = grant.read()
       const headers = { "cache-control": "no-store" }
       if (attach || (request.method === "GET" && request.url === "/_desktop/grant")) {
-        if (request.headers["x-sigma-presence"] === "1") grant.pulse()
+        const presence = request.headers["x-sigma-presence"]
+        if (presence === "1" || presence === "starting") grant.pulse(presence === "starting")
         return HttpServerResponse.jsonUnsafe(state, { headers })
       }
       if (state.status !== "verified") return HttpServerResponse.empty({ status: 403, headers })

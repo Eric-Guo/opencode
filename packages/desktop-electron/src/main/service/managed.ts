@@ -259,10 +259,10 @@ async function ready(
   })
   const authorization = "Basic " + Buffer.from("opencode:" + password).toString("base64")
 
-  const read = (method: string, url: string, pulse = false) =>
+  const read = (method: string, url: string, presence = "0") =>
     new Promise<string | undefined>((resolve, reject) => {
       const signal = AbortSignal.timeout(method === "POST" ? 11000 : 900)
-      const headers = { authorization, "x-sigma-presence": pulse ? "1" : "0" }
+      const headers = { authorization, "x-sigma-presence": presence }
       request({ host, port, agent, method, headers, path: url, signal }, (response) => {
         const chunks: Buffer[] = []
         response.on("data", (chunk: Buffer) => chunks.push(chunk))
@@ -297,7 +297,7 @@ async function ready(
 
   async function verify(starting = false, extend = true) {
     const start = Date.now()
-    const state = grant(await read("GET", "/_desktop/grant", extend && !starting))
+    const state = grant(await read("GET", "/_desktop/grant", starting ? "starting" : extend ? "1" : "0"))
     const next = Math.min(start + 1500, state.expires)
 
     if (
