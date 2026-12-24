@@ -313,7 +313,9 @@ async function ready(
 
     if (extend) until = next
 
-    return until
+    // Start closing before the grant deadline. Rune polls every 25 ms and
+    // macOS can keep a destroyed window visible for several more frames.
+    return until - 125
   }
 
   await verify(true)
@@ -330,6 +332,8 @@ async function ready(
     enrollmentID: owner.id,
     current: () => Date.now() < until && current(),
     withdraw: () => owner.retire(adapter),
+    // A failed deletion leaves its cleanup marker for explicit logout.
+    deny: () => owner.deny(adapter).catch(() => undefined),
   }
 }
 
@@ -338,7 +342,7 @@ async function ready(
 export function relay(
   service: Awaited<ReturnType<typeof attach>>,
   pid: () => number | undefined,
-  lock: (reason: string) => void,
+  lock: (reason: string, withdraw?: () => Promise<void>) => void,
   renderer?: string,
 ) {
   const seen = new WeakSet<Socket>()
@@ -374,11 +378,7 @@ export function relay(
       async (response) => {
         if (!service.current()) return lock("expired")
 
-        if (response.statusCode === 401) {
-          service.withdraw()
-
-          return lock("denied")
-        }
+        if (response.statusCode === 401) return lock("denied", service.deny)
 
         // A permission denial is local to the action if the original
         // grant is still live. Never extend presence on this check.
