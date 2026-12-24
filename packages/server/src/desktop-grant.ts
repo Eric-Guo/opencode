@@ -88,14 +88,15 @@ export async function desktopGrant(root: string, instance: string) {
   // Only a ready desktop renews presence. A contender whose launcher
   // disappeared during startup must not become a permanent background owner.
   let last: number | undefined
-  const pulse = () => {
+  const pulse = (starting = false) => {
+    if (starting && last === undefined) return
     last = Date.now()
   }
   // A verified attach needs time to start its first heartbeat. A periodic
   // renewal alone must never extend presence or claim an abandoned service.
   const attach = async () => {
     await renew()
-    if (read().status === "verified" && last !== undefined) pulse()
+    if (read().status === "verified") pulse(true)
   }
   const idle = () =>
     !pending &&
