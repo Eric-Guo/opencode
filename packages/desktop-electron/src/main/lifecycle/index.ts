@@ -168,6 +168,9 @@ const runtime = Layer.effect(
     })
 
     const beforeQuit = (event: Event) => {
+      // A managed sign-in can own this quit until its pending add is cleaned up.
+      if (event.defaultPrevented) return
+
       // Only a quit the user starts gets the notice: relaunches, update handoffs and OS signals are already stopping.
       if (!isQuitting(driver.state()) && notice.holdsQuit()) {
         event.preventDefault()
