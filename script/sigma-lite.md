@@ -1,4 +1,6 @@
-# SigmaAgents Lite on macOS
+# SigmaAgents Lite
+
+For packaged desktop installation and upgrades, see [Normal SigmaAgents release](#normal-sigmaagents-release). The walkthrough below is for isolated development on macOS.
 
 This opt-in development setup uses the full Electron app with Desktop Tab for enrollment. Afterwards either desktop can start the same detached Node service. Lite uses ordinary Rune, the staged PLM GUI plugin and a small Node supervisor. It needs no running Electron, Chromium, service, port argument or token argument.
 
@@ -101,15 +103,33 @@ In the running Electron desktop, open the sign-in dialog and choose **Sign out**
 
 Use `sigma_lite --logout` with the same account and trusted stage to sign out even when both apps are closed. If deletion fails, a cleanup marker records the remaining Keychain work and cannot authorize startup. Retry `sigma_lite --logout` before signing in again. This command also withdraws any current enrollment. Wait for both clients to close and for the service to release its registration and listener. Verify the scoped processes and the configured port before cleanup. The database, persisted drafts and profile stay private to that OS user for the same employee's next verified login. This workflow adds no database encryption or OS sandbox.
 
-For a disposable setup, log out each enrolled root before removing the old stage. Resolve any Keychain deletion failure using the dedicated **SigmaAgents Lite dev** item for that enrollment only. Once all owners have exited, remove only the disposable account directories and build directory you created. Leave any installed desktop, service, CLI, credentials and other projects alone.
+For a disposable setup, log out each enrolled root before removing the old stage. Resolve any Keychain deletion failure using the dedicated **SigmaAgents** item for that enrollment only. Once all owners have exited, remove only the disposable account directories and build directory you created. Leave any installed desktop, service, CLI, credentials and other projects alone.
 
-## Private desktop images
+## Normal SigmaAgents release
 
-Use a new private staging directory for each target and version on the Mac. Keep controls, employee data and credentials out of this directory. Use the normal dev Node builder on eric_dev, the same version of opencode-native and the standard native Rune build with both Sigma features disabled. The Windows thin executable needs its matching library. Preserve the pinned toolchain, SDK and native dependency receipts with the build. Only the Node builder needs the approved Sigma build environment.
+Use `eric_dev`, the normal approved build environment and the existing dev channel. Record the independent Nexus UI, PLM Meeting and thape-config trees alongside the gitlinks. Include the Meeting recovery fix from `2e9f35ed` and the Desktop Tab managed identity change from `e4e3dee`. Use the pinned workspace Rust toolchain, cargo-xwin cache and matching Ghostty library. The CLI builder requires its usual entitlement build environment. Keep secrets out of command lines. From the repository root, generate a single version and reuse it for both builds.
 
-1. Export `OPENCODE_SIGMA_QA_STAGE` as the absolute staging path, `OPENCODE_DESKTOP_EXTENSION=../desktop-tab`, `OPENCODE_CHANNEL=dev`, `OPENCODE_TARGET` and the matched `OPENCODE_VERSION`. From packages/desktop-electron, use `bunx --no-install electron-vite build --outDir "$OPENCODE_SIGMA_QA_STAGE/out"`. Verify the main, preload, desktop and three extension renderers. Keep the base desktop build independent.
-2. In the stage's resources directory, place the target service as opencode-cli and the native CLI as opencode-native, adding .exe on Windows. Supply approved thape-config defaults and runtime dependencies from a clean distribution checkout. Exclude service registrations, credentials, machine-local config and package-manager shims.
-3. From the repository root, run `node script/stage-sigma-lite.mjs "$resources/sigma-lite" "$resources/opencode-cli" "$rune" "$OPENCODE_VERSION" "$node"` for Apple Silicon. Use the matching standalone Node executable from the service builder's verified Node cache and include its license. For Windows, use the .exe paths and append the adapter and matching Rune DLL as the last two arguments. Build the adapter with `bash script/build-sigma-windows.sh "$output/sigma-windows.exe"` using clang-cl and the Rune xwin cache. The receipt binds relative paths and digests to the unpacked layout. Stage after signing the individual binaries. Changing their bytes requires a fresh receipt.
-4. In packages/desktop-electron, run `bun script/pack.ts` with the same environment. The private path creates a new image directory with Electron and the Lite shortcut together. It does not create a public installer, configure the production updater or install the CLI. Verify all receipt hashes against the resulting image, check platform signatures separately, and retain a digest of the entire image. A local receipt alone does not authenticate a distribution.
+```bash
+set -eu
+export OPENCODE_CHANNEL=dev OPENCODE_DESKTOP_EXTENSION=../desktop-tab
+OPENCODE_VERSION=$(bun -e 'import {Script} from "./packages/script/src/index.ts"; console.log(Script.version)' | tail -1)
+export OPENCODE_VERSION
+cd packages/desktop-electron
+export OPENCODE_TARGET=windows-x64
+bun run build
+bun run build:windows-cli
+bun run pack
+# Complete applicable nested signing and verify resources before wrapping the installer.
+OPENCODE_DESKTOP_APP="$PWD/../../dist/desktop/app" bun run pack
+export OPENCODE_TARGET=darwin-arm64
+bun run build
+bun run pack
+```
 
-Use a dedicated OS login and retain the layout. Launch SigmaAgents QA first to enroll, then reopen it or use the adjacent SigmaAgents Lite QA launcher independently. The private profile is .sigmaagents-qa under the OS user's home. The standalone launcher takes the optional argument `--logout`. If enrollment withdrawal fails, restore profile write access and retry logout. If credential deletion fails after withdrawal, retry cleanup before enrolling. Keep the previous version and a closed-profile backup for rollback. Close both clients and verify idle retirement before switching images. Never merge a backup into a live profile or restore withdrawn enrollment markers. Use only approved accounts and endpoints. Unsigned and ad hoc images require separate trust review before distribution.
+The packer stages a matched Node runtime, service, credential adapter, native Rune and PLM GUI plugin. Electron owns updates. Rune's local build setting disables separate downloads. Keep the default standalone CLI assets. On a signing host, sign nested code first. From the repository root run `node script/stage-sigma-lite.mjs --finalize "$resources/sigma-lite" "$OPENCODE_VERSION"` on the trusted output after any nested signature changes. Run the same command with `--verify` before sealing the outer bundle and after extraction. Repack the sealed app and sign the installer or complete Mac notarization through the normal release process. A receipt checks consistency. Distribution still requires the normal platform trust checks.
+
+Install the complete Windows installer or unpack the Mac archive to the usual supported location. Use **SigmaAgents** to sign in. Start **SigmaAgents Lite** from the Windows Start menu or the adjacent `SigmaAgents Lite.cmd`. On macOS use `SigmaAgents.app/Contents/Resources/SigmaAgents Lite.command` or a Finder alias to it. Lite can run independently after enrollment. If Lite alone is unavailable, open the full desktop. The launcher accepts `--logout` for credential cleanup.
+
+Before upgrading, close both desktops and let active work finish. Stop the previous service through its normal controls. Preserve a complete previous release and a consistent offline data backup. The existing `ai.opencode.desktop` directory retains desktop state and drafts. Its private `managed` directory holds the owner binding, service registration and scoped data. Fresh corporate authentication must match the verified prior employee before importing the old `opencode-eric_dev.db` snapshot. The legacy login file is removed after enrollment. Missing proof with existing desktop state, expired proof or an account mismatch requires recovery through the previous desktop with the rightful account. Never delete profile data to force enrollment.
+
+To roll back, sign out, confirm retirement, then restore the complete previous application with its prior compatible data. Authenticate again. Never restore credentials, grants or service registrations from backup. The initial snapshot leaves the old database in place. Re-upgrade reuses the managed database and does not merge later edits made in the old version. Keep both data sets and resolve divergent work before switching versions.
