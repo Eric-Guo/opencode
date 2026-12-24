@@ -11,6 +11,10 @@ import { Schema } from "effect"
 import { spawnServiceContender } from "../../../../client/src/service-contender"
 import { ownerAlive } from "../../../../client/src/service-provenance"
 
+export { WithdrawalError } from "@opencode/thape/managed"
+
+const windows = process.platform === "win32"
+
 const host = "127.0.0.1"
 
 const uuid = Schema.String.check(Schema.isUUID())
@@ -33,6 +37,7 @@ const registration = Schema.decodeUnknownSync(
       id: uuid,
       version: Schema.String,
       url: Schema.String,
+      windowsStarted: Schema.optional(Schema.String),
       pid: Schema.Int.check(Schema.isGreaterThan(1)),
     }),
   ),
@@ -55,11 +60,17 @@ const grant = Schema.decodeUnknownSync(
 )
 
 export function staged(directory: string) {
-  const build = receipt(readFileSync(path.join(directory, "lite-build.json"), "utf8"))
+  const manifest = receipt(readFileSync(path.join(directory, "lite-build.json"), "utf8"))
+
+  const build = {
+    version: manifest.version,
+    adapter: { ...manifest.adapter, path: path.resolve(directory, manifest.adapter.path) },
+    service: { ...manifest.service, path: path.resolve(directory, manifest.service.path) },
+  }
 
   if (
-    build.adapter.path !== path.join(directory, "sigma-mac") ||
-    build.service.path !== path.join(directory, "../opencode-cli")
+    build.adapter.path !== path.join(directory, windows ? "sigma-windows.exe" : "sigma-mac") ||
+    build.service.path !== path.join(directory, windows ? "../opencode-cli.exe" : "../opencode-cli")
   )
     throw new Error("Invalid managed stage")
 
@@ -75,17 +86,41 @@ export function staged(directory: string) {
 }
 
 function command(file: string, ...args: string[]) {
-  return execFileSync(file, args, { encoding: "utf8", timeout: 750, stdio: ["ignore", "pipe", "ignore"] }).trim()
+  return execFileSync(file, args, {
+    encoding: "utf8",
+    timeout: 750,
+    windowsHide: true,
+    stdio: ["ignore", "pipe", "ignore"],
+  }).trim()
 }
 
 function sockets(pid: number, state: string) {
   return command("/usr/sbin/lsof", "-nP", "-a", "-p", String(pid), "-iTCP", "-sTCP:" + state, "-Fn").split("\n")
 }
 
-function peer(pid: number, socket: Socket) {
+function peer(adapter: string, pid: number, socket: Socket) {
+  if (windows)
+    return command(adapter, "peer", String(pid), String(socket.remotePort), String(socket.localPort)) === "accepted"
+
   return sockets(pid, "ESTABLISHED").includes(
     "n" + host + ":" + socket.remotePort + "->" + host + ":" + socket.localPort,
   )
+}
+
+export function windowsEnvironment(root: string) {
+  const system = process.env.SystemRoot
+
+  if (!system) throw new Error("Windows system directory unavailable")
+
+  return {
+    SystemRoot: system,
+    PATH: path.join(system, "System32"),
+    USERPROFILE: root,
+    APPDATA: path.join(root, "config"),
+    LOCALAPPDATA: path.join(root, "data"),
+    TEMP: path.join(root, "cache"),
+    TMP: path.join(root, "cache"),
+  }
 }
 
 export function logout(root: string, directory: string) {
@@ -98,7 +133,7 @@ export async function attach(
   fetchEmployee: Parameters<typeof desktopEmployee>[1] = fetch,
 ) {
   const build = staged(directory)
-  const owner = enrollment(root)
+  const owner = enrollment(root, build.adapter.path)
 
   if (!owner) throw new Error("Sign in with Electron first")
   const token = credential(build.adapter.path, "read", owner.id)
@@ -125,7 +160,8 @@ export async function attach(
   const snapshot = () => {
     const stat = lstatSync(file)
 
-    if (stat.uid !== process.getuid?.() || stat.mode & 0o077 || !stat.isFile()) throw new Error("Invalid registration")
+    if (!stat.isFile() || (!windows && (stat.uid !== process.getuid?.() || stat.mode & 0o077)))
+      throw new Error("Invalid registration")
 
     return readFileSync(file, "utf8")
   }
@@ -138,8 +174,7 @@ export async function attach(
     return spawnServiceContender(build.adapter.path, ["serve", owner.lease, build.service.path], {
       ...Object.fromEntries(Object.keys(process.env).map((key) => [key, undefined])),
       HOME: root,
-      SHELL: "/bin/sh",
-      PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+      ...(windows ? windowsEnvironment(root) : { SHELL: "/bin/sh", PATH: "/usr/bin:/bin:/usr/sbin:/sbin" }),
       TMPDIR: path.join(root, "cache"),
       XDG_CONFIG_HOME: path.join(root, "config"),
       XDG_STATE_HOME: path.join(root, "state"),
@@ -173,6 +208,7 @@ export async function attach(
           info,
           config.port,
           build.service.path,
+          build.adapter.path,
           owner,
           binding,
           instancePassword(token, info.id),
@@ -196,12 +232,22 @@ async function ready(
   info: ReturnType<typeof registration>,
   port: number,
   binary: string,
+  adapter: string,
   owner: NonNullable<ReturnType<typeof enrollment>>,
   current: () => boolean,
   password: string,
 ) {
   const identity = () => {
     const pid = String(info.pid)
+
+    if (windows) {
+      const started = command(adapter, "owner", pid, String(port), binary)
+
+      if (!current() || !started || info.windowsStarted !== started) throw new Error("Managed owner changed")
+
+      return started
+    }
+
     const value = command("/bin/ps", "-p", pid, "-o", "uid=,lstart=,comm=")
 
     if (
@@ -216,10 +262,14 @@ async function ready(
   }
 
   const original = identity()
-  const files = command("/usr/sbin/lsof", "-nP", "-a", "-p", String(info.pid), "-d", "txt,3", "-Ffin").split("\n")
 
-  if (!files.includes("i" + statSync(binary).ino) || !files.includes("n" + owner.lease))
-    throw new Error("Wrong service image or lease")
+  if (!windows) {
+    const files = command("/usr/sbin/lsof", "-nP", "-a", "-p", String(info.pid), "-d", "txt,3", "-Ffin").split("\n")
+
+    if (!files.includes("i" + statSync(binary).ino) || !files.includes("n" + owner.lease))
+      throw new Error("Wrong service image or lease")
+  }
+
   const agent = new Agent({ keepAlive: true })
   // Authenticate the actual socket before sending credentials, including on reconnect.
   Object.assign(agent, {
@@ -236,7 +286,7 @@ async function ready(
           if (socket.destroyed) return
 
           try {
-            if (current() && peer(info.pid, socket)) {
+            if (current() && peer(adapter, info.pid, socket)) {
               socket.off("error", done)
 
               return done(null, socket)
@@ -319,7 +369,6 @@ async function ready(
   }
 
   await verify(true)
-  const adapter = path.join(path.dirname(binary), "sigma-lite/sigma-mac")
 
   return {
     ...info,
@@ -332,8 +381,7 @@ async function ready(
     enrollmentID: owner.id,
     current: () => Date.now() < until && current(),
     withdraw: () => owner.retire(adapter),
-    // A failed deletion leaves its cleanup marker for explicit logout.
-    deny: () => owner.deny(adapter).catch(() => undefined),
+    deny: () => owner.deny(adapter),
   }
 }
 
@@ -355,7 +403,7 @@ export function relay(
 
     if (!renderer || req.headers.authorization !== renderer) {
       try {
-        if (!seen.has(req.socket) && !peer(client, req.socket)) return res.destroy()
+        if (!seen.has(req.socket) && !peer(service.adapter, client, req.socket)) return res.destroy()
       } catch {
         return res.destroy()
       }

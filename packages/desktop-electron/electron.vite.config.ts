@@ -39,6 +39,10 @@ export async function createDesktopConfig({ command, mode }: ConfigEnv, root = p
   const extension = desktopExtension(root)
   const channel = resolveChannel()
   const nodePtyPkg = nodePtyPackage()
+  const qa = !!process.env.OPENCODE_SIGMA_QA_STAGE
+
+  if (qa && (channel !== "dev" || !extension || command !== "build"))
+    throw new Error("Private QA requires a dev extension build")
 
   const renderer = extension?.rendererConfig
     ? await loadConfigFromFile({ command, mode }, extension.rendererConfig)
@@ -53,6 +57,7 @@ export async function createDesktopConfig({ command, mode }: ConfigEnv, root = p
         alias: { "#desktop-main-extension": extension?.main ?? resolve("src/main/extension.ts") },
       },
       define: {
+        "import.meta.env.OPENCODE_SIGMA_QA": JSON.stringify(qa ? "1" : "0"),
         "import.meta.env.OPENCODE_DESKTOP_EXTENSION": JSON.stringify(!!extension),
         // Local renderer/server mode still uses the dev application identity and updater policy.
         "import.meta.env.OPENCODE_CHANNEL": JSON.stringify(channel === "local" ? "dev" : channel),

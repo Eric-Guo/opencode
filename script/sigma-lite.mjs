@@ -1,4 +1,4 @@
-// Development supervisor. Run from a private installation with a trusted
+// Native supervisor. Run from a private installation with a trusted
 // build receipt next to this file. Never give Rune a service credential.
 import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -19,7 +19,14 @@ async function lock(reason = "unavailable", withdraw) {
     new Date().toLocaleString("en-AU", { timeZone: "Australia/Perth" }),
     "Lite locked (" + reason + "). Verify sign-in in Electron and reopen Lite.",
   )
-  if (withdraw) await withdraw()
+  if (withdraw)
+    await withdraw().catch((error) => {
+      console.error(
+        error instanceof WithdrawalError
+          ? "Enrollment withdrawal failed. Restore profile write access and retry --logout."
+          : "Credential cleanup incomplete. Retry --logout.",
+      )
+    })
   process.exit(78)
 }
 process.on("uncaughtException", () => lock())
@@ -27,17 +34,42 @@ process.on("unhandledRejection", () => lock())
 process.on("SIGTERM", () => lock("closed"))
 process.on("SIGINT", () => lock("closed"))
 
+const windows = process.platform === "win32"
 function privatePath(file, directory) {
   const stat = lstatSync(file)
-  if (stat.uid !== process.getuid() || stat.mode & 0o077 || !(directory ? stat.isDirectory() : stat.isFile()))
+  if (
+    (!windows && (stat.uid !== process.getuid() || stat.mode & 0o077)) ||
+    !(directory ? stat.isDirectory() : stat.isFile())
+  )
     lock("ownership")
   return file
 }
 
-const root = privatePath(realpathSync(process.argv[2]), true)
+const root = privatePath(process.argv[2], true)
+if (root !== realpathSync(root)) lock("profile")
+const directory = path.dirname(fileURLToPath(import.meta.url))
 
 const build = JSON.parse(readFileSync(new URL("./lite-build.json", import.meta.url)))
-for (const file of [build.rune, build.launcher]) {
+const files = [build.rune, build.launcher]
+if (build.runtime) {
+  const suffix = windows ? ".exe" : ""
+  if (
+    build.runtime.path !== "node" + suffix ||
+    build.rune.path !== "opencode-desktop" + suffix ||
+    build.launcher.path !== "managed.mjs" ||
+    build.entry.path !== "sigma-lite.mjs" ||
+    process.execPath !== path.join(directory, build.runtime.path)
+  )
+    lock("runtime")
+  files.push(build.entry, build.runtime)
+  if (windows) {
+    if (build.library.path !== "opencode-desktop.dll") lock("library")
+    files.push(build.library)
+  }
+}
+for (const file of files) {
+  file.path = path.resolve(directory, file.path)
+  if (realpathSync(file.path) !== file.path) lock("build")
   if (createHash("sha256").update(readFileSync(file.path)).digest("hex") !== file.sha256) lock("build")
 }
 const plugin = fileURLToPath(new URL("./sigma-plm", import.meta.url))
@@ -49,13 +81,23 @@ for (const file of ["init.js", "plugin.toml", "locales/en.json", "locales/zh.jso
   )
     lock("plugin")
 }
-const { attach, relay, logout } = await import("./managed.mjs")
+const { attach, relay, logout, WithdrawalError, windowsEnvironment } = await import("./managed.mjs")
 if (process.argv[3] === "--logout") {
-  logout(root, path.dirname(plugin))
+  try {
+    logout(root, directory)
+  } catch (error) {
+    await lock(error instanceof WithdrawalError ? "withdrawal incomplete, restore profile write access" : "sign-out incomplete")
+  }
   process.exit(0)
 }
-const project = realpathSync(process.argv[3])
-const service = await attach(root, path.dirname(plugin))
+const service = await attach(root, directory).catch((error) =>
+  lock(error instanceof WithdrawalError ? "withdrawal incomplete, restore profile write access and retry --logout" : "unavailable"),
+)
+const project = build.runtime ? path.join(root, "agent7777") : realpathSync(process.argv[3])
+if (build.runtime) {
+  mkdirSync(project, { recursive: true, mode: 0o700 })
+  privatePath(project, true)
+}
 async function verify(starting = false, extend = true) {
   const until = await service.verify(starting, extend)
   if (extend) child?.stdin.write(until + "\n")
@@ -64,6 +106,7 @@ async function verify(starting = false, extend = true) {
 const home = path.join(root, "lite-" + service.scope)
 mkdirSync(home, { recursive: true, mode: 0o700 })
 privatePath(home, true)
+if (windows) mkdirSync(path.join(home, "cache"), { recursive: true })
 const portFile = path.join(home, "port")
 const saved = existsSync(portFile)
 const server = relay(service, () => child?.pid, lock)
@@ -80,16 +123,16 @@ server.listen(saved ? Number(readFileSync(portFile, "utf8")) : 0, host, async ()
     "--plugin-dir",
     plugin,
   ]
-  if (process.argv[4] === "--inspect") args.push("--inspect-socket", path.join(home, "ui.sock"))
+  if (!build.runtime && process.argv[4] === "--inspect") args.push("--inspect-socket", path.join(home, "ui.sock"))
   await verify(true)
   child = spawn(build.rune.path, args, {
     cwd: project,
     stdio: ["pipe", "pipe", "ignore"],
     env: {
       HOME: home,
-      CFFIXED_USER_HOME: home,
-      PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
-      SHELL: "/bin/sh",
+      ...(windows
+        ? windowsEnvironment(home)
+        : { CFFIXED_USER_HOME: home, PATH: "/usr/bin:/bin:/usr/sbin:/sbin", SHELL: "/bin/sh" }),
       TMPDIR: home,
       RUNE_DIRS_ROOT: path.join(home, "profile"),
       XDG_STATE_HOME: path.join(home, "state"),

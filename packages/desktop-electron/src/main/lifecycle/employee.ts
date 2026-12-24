@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import path from "node:path"
-import { enrollment, logoutEnrollment, profile, replaceEnrollment } from "@opencode/thape/managed"
+import { enrollment, logoutEnrollment, profile, replaceEnrollment, WithdrawalError } from "@opencode/thape/managed"
 import { desktopEmployee } from "@opencode/thape/sso"
 import { Option, Predicate, Schema } from "effect"
 import { transition, type State } from "./account-machine"
@@ -38,7 +38,16 @@ function retire() {
 export function lockManaged(_reason?: string, withdraw?: () => Promise<void>) {
   const pending = retire()
 
-  if (pending) void Promise.all([pending, withdraw?.()]).then(() => app.exit(78))
+  if (!pending) return
+  void Promise.all([pending, withdraw?.().catch(recovery)]).then(([, result]) => {
+    if (result) return accountWindow(result)
+    app.exit(78)
+  })
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Only the typed withdrawal error distinguishes these recovery states.
+function recovery(error: unknown) {
+  return error instanceof WithdrawalError ? ("withdrawal" as const) : ("cleanup" as const)
 }
 
 function quitDuringLogin(event: Electron.Event) {
@@ -57,9 +66,9 @@ export async function signOut(root: string) {
 
     // A cancelled add can finish after the first delete and need compensation.
     if (readdirSync(root).some((name) => name.startsWith("cleanup-"))) throw new Error("Pending credential cleanup")
-  } catch {
+  } catch (error) {
     await pending
-    accountWindow("cleanup")
+    accountWindow(recovery(error))
     throw new Error("MANAGED_SIGN_OUT_FAILED")
   }
 
@@ -71,17 +80,36 @@ const request = (url: string, init: RequestInit) => net.fetch(url, { ...init, cr
 // Run before registering the storage snapshot handler or restoring any window.
 export async function prepareManaged(root: string) {
   if (
-    app.isPackaged ||
+    (app.isPackaged && import.meta.env.OPENCODE_SIGMA_QA !== "1") ||
     !import.meta.env.OPENCODE_DESKTOP_EXTENSION ||
     app.getPath("userData") !== path.join(root, "desktop") ||
     existsSync(path.join(app.getPath("userData"), ".thape-sso-bearer-api-key"))
   )
-    throw new Error("Use a dedicated managed development profile")
+    throw new Error("Use a dedicated managed desktop profile")
   app.on("before-quit", quitDuringLogin)
-  const stage = path.join(app.getAppPath(), "resources/sigma-lite")
 
-  if (!enrollment(root)) {
-    signIn(root, staged(stage).adapter.path)
+  const stage = app.isPackaged
+    ? path.join(process.resourcesPath, "sigma-lite")
+    : path.join(app.getAppPath(), "resources/sigma-lite")
+
+  const build = staged(stage)
+
+  if (
+    app.isPackaged &&
+    (build.version !== app.getVersion() || existsSync(path.join(process.resourcesPath, "app-update.yml")))
+  )
+    throw new Error("Invalid private desktop package")
+
+  try {
+    if (!enrollment(root, build.adapter.path)) {
+      if (readdirSync(root).some((name) => name.startsWith("cleanup-"))) accountWindow("cleanup")
+      else signIn(root, build.adapter.path)
+
+      return false
+    }
+  } catch (error) {
+    if (!(error instanceof WithdrawalError)) throw error
+    accountWindow("withdrawal")
 
     return false
   }
@@ -141,7 +169,7 @@ function signIn(root: string, adapter: string) {
     )
       throw new Error("Invalid account request")
 
-    return enroll(root, adapter, input, () => !win.isDestroyed() && !enrollment(root))
+    return enroll(root, adapter, input, () => !win.isDestroyed() && !enrollment(root, adapter))
   })
 }
 
@@ -157,7 +185,7 @@ export async function enroll(root: string, adapter: string, input: unknown, curr
   const pending = replaceEnrollment(
     root,
     adapter,
-    () => signInEmployee(root, credentials.value),
+    () => signInEmployee(root, adapter, credentials.value),
     () => account.status === "signing" && current(),
     () => {
       if (!connection) return
@@ -166,7 +194,7 @@ export async function enroll(root: string, adapter: string, input: unknown, curr
       retire()
       void pending.then(
         () => accountWindow("signed-in"),
-        () => accountWindow("cleanup"),
+        (error) => accountWindow(recovery(error)),
       )
       connection.withdraw()
     },
@@ -182,7 +210,7 @@ export async function enroll(root: string, adapter: string, input: unknown, curr
     })
 }
 
-async function signInEmployee(root: string, user: { username: string; password: string }) {
+async function signInEmployee(root: string, adapter: string, user: { username: string; password: string }) {
   const response = await request("https://sso.thape.com.cn/users/sign_in", {
     method: "POST",
     redirect: "error",
@@ -197,7 +225,7 @@ async function signInEmployee(root: string, user: { username: string; password: 
   if (Option.isNone(data)) throw new Error("SSO sign-in failed")
   const token = data.value.jwt_token.trim()
   const subject = await desktopEmployee(token, request)
-  const file = profile(root)
+  const file = profile(root, adapter)
 
   if (!existsSync(file))
     writeFileSync(file, JSON.stringify({ subject, scope: randomUUID() }), { mode: 0o600, flag: "wx" })

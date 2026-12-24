@@ -31,6 +31,31 @@ process.chdir(dir)
 
 const branch = resolveBuildBranch((await $`git branch --show-current`.quiet().nothrow().text()).trim())
 
+// Private images have their own inputs and output. Never touch dist, installer
+// state or updater metadata when staging these unpacked builds.
+const qa = process.env.OPENCODE_SIGMA_QA_STAGE
+
+if (qa) {
+  if (
+    app ||
+    branch !== "eric_dev" ||
+    !path.isAbsolute(qa) ||
+    !((os === "win" && cli.cpu === "x64") || (os === "mac" && cli.cpu === "arm64"))
+  )
+    throw new Error("Unsupported private stage")
+  const destination = path.join(qa, "image")
+  await mkdir(destination)
+  const signing = os === "mac" ? ["-c.mac.identity=null"] : []
+  await $`bunx --no-install electron-builder ${flags} --dir ${signing} -c.directories.output=${destination}`.env({
+    ...process.env,
+    CSC_IDENTITY_AUTO_DISCOVERY: "false",
+  })
+  const folder = path.join(destination, os === "mac" ? "mac-arm64" : "win-unpacked")
+  const shortcut = os === "mac" ? "command" : "cmd"
+  await cp(path.join(dir, "../../script/sigma-lite." + shortcut), path.join(folder, "SigmaAgents Lite QA." + shortcut))
+  process.exit(0)
+}
+
 const windowsCli = os === "win" && cli.cpu === "x64" && branch === "eric_dev" && !process.env.OPENCODE_CLI_DIST
 
 const nodeOnly = process.env.OPENCODE_DESKTOP_CLI === "node"
