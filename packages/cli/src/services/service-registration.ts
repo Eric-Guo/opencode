@@ -14,7 +14,7 @@ const decodeInfo = Schema.decodeUnknownEffect(infoJson)
 
 export const register = Effect.fnUntraced(function* (options: {
   readonly address: NetAddress.SocketAddress
-  readonly password: string
+  readonly password?: string
   readonly id: string
   readonly file: string
   readonly shutdown: Effect.Effect<void>

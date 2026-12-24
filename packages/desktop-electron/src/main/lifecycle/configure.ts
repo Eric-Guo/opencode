@@ -30,11 +30,20 @@ export function configureApplication() {
 
   const build = { packaged: app.isPackaged, channel: CHANNEL }
 
-  const debug = debuggingSwitches(build, process.env.OPENCODE_DESKTOP_REMOTE_DEBUGGING_PORT,
-    app.commandLine.hasSwitch("remote-debugging-port") ? app.commandLine.getSwitchValue("remote-debugging-port") : undefined,
-    app.commandLine.hasSwitch("remote-debugging-pipe"))
+  const debug =
+    process.env.SIGMA_LITE_ROOT !== undefined
+      ? { pipe: false, port: undefined }
+      : debuggingSwitches(
+          build,
+          process.env.OPENCODE_DESKTOP_REMOTE_DEBUGGING_PORT,
+          app.commandLine.hasSwitch("remote-debugging-port")
+            ? app.commandLine.getSwitchValue("remote-debugging-port")
+            : undefined,
+          app.commandLine.hasSwitch("remote-debugging-pipe"),
+        )
 
-  for (const name of ["remote-debugging-port", "remote-debugging-pipe", "remote-debugging-address"]) app.commandLine.removeSwitch(name)
+  for (const name of ["remote-debugging-port", "remote-debugging-pipe", "remote-debugging-address"])
+    app.commandLine.removeSwitch(name)
 
   if (debug.pipe) app.commandLine.appendSwitch("remote-debugging-pipe")
 
@@ -64,7 +73,7 @@ export function configureApplication() {
   if (testRoot) {
     app.setPath("sessionData", path.join(testRoot, "session"))
 
-    if (testOnboarding) {
+    if (testOnboarding || process.env.SIGMA_LITE_ROOT !== undefined) {
       if (process.platform === "darwin") app.setPath("home", testRoot)
       app.setPath("documents", path.join(testRoot, "documents"))
     }
@@ -85,6 +94,12 @@ function createTestRoot() {
   const root = testOnboarding
     ? path.join(tmpdir(), `opencode-onboarding-${randomUUID()}`)
     : process.env.OPENCODE_DESKTOP_TEST_ROOT
+
+  if (process.env.SIGMA_LITE_ROOT !== undefined) {
+    if (!root || root !== process.env.SIGMA_LITE_ROOT || root !== homedir())
+      throw new Error("Managed desktop requires an isolated home")
+    delete process.env.THAPE_SSO_BEARER_API_KEY
+  }
 
   if (!root) return undefined
 

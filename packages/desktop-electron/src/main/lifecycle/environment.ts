@@ -63,7 +63,7 @@ export const prepareApplicationEnvironment = Effect.gen(function* () {
 export const preferApplicationEnvironment = Effect.gen(function* () {
   if (extension.apiVersion !== 1) throw new Error("Unsupported desktop extension API")
   const paths = yield* DesktopPaths.resolve(app.getAppPath())
-  const shell = process.platform === "win32" ? null : getUserShell()
+  const shell = process.platform === "win32" || process.env.SIGMA_LITE_ROOT !== undefined ? null : getUserShell()
   const shellEnv = shell ? yield* loadShellEnv(shell) : null
   yield* Effect.sync(() => {
     if (!shellEnv?.XDG_STATE_HOME && !process.env.OPENCODE_DESKTOP_TEST_ROOT) delete process.env.XDG_STATE_HOME

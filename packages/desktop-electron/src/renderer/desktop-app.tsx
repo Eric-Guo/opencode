@@ -56,6 +56,25 @@ const offline = { url: "http://127.0.0.1:0" }
 
 const MigrationStatus = lazy(() => import("./migration-status").then((module) => ({ default: module.MigrationStatus })))
 
+export function Enrollment(props: { api: ElectronAPI; version: string }) {
+  const platform = createDesktopPlatform(props.api, { id: "enrollment", version: props.version, settingsWindow: false })
+
+  function Login() {
+    const close = () => window.close()
+    useLogin(close, close)?.command("sso.login")
+
+    return null
+  }
+
+  return (
+    <PlatformProvider value={platform}>
+      <AppBaseProviders>
+        <Login />
+      </AppBaseProviders>
+    </PlatformProvider>
+  )
+}
+
 export function DesktopApp(props: { api: ElectronAPI; version: string }) {
   const bootstrap = props.api.getWindowBootstrap()
   const settingsWindow = bootstrap.kind === "settings"
@@ -288,15 +307,27 @@ function DesktopStartupReady(props: { dispatch: (event: StartupEvent) => void })
   return null
 }
 
-function DesktopEffects(props: { api: ElectronAPI; os: "macos" | "windows" | "linux" | undefined }) {
-  const command = useCommand()
+function useLogin(onExit: () => void, onCancel?: () => void) {
   const dialog = useDialog()
+  const language = useLanguage()
 
-  const effects = extension.setup?.({
-    showLogin: (onLogin) => {
-      void dialog.show(() => <DialogUserLogin onLogin={onLogin} onExit={() => props.api.quit()} />)
+  return extension.setup?.({
+    showLogin: (login) => {
+      const onLogin = (credentials: Parameters<typeof login>[0]) =>
+        login(credentials).catch((error) => {
+          if (error instanceof Error && error.message.includes("MANAGED_SIGN_IN_FAILED"))
+            throw new Error(language.t("provider.connect.console.statusFailed"))
+          throw error
+        })
+
+      void dialog.show(() => <DialogUserLogin onLogin={onLogin} onExit={onExit} onCancel={onCancel} />)
     },
   })
+}
+
+function DesktopEffects(props: { api: ElectronAPI; os: "macos" | "windows" | "linux" | undefined }) {
+  const command = useCommand()
+  const effects = useLogin(() => props.api.quit())
 
   onCleanup(
     bindDesktopMenu((id) => {

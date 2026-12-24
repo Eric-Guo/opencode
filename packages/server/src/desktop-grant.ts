@@ -1,18 +1,9 @@
 import { MyTodo } from "@opencode/core/my-todo"
 import { desktopIdentity } from "@opencode/thape/sso"
 import { randomUUID } from "node:crypto"
-import { readFileSync } from "node:fs"
+import { existsSync, fstatSync, statSync } from "node:fs"
+import { credential, enrollment, instancePassword } from "@opencode/thape/managed"
 import path from "node:path"
-import { Schema } from "effect"
-
-const binding = Schema.decodeUnknownSync(
-  Schema.fromJsonString(
-    Schema.Struct({
-      subject: Schema.String,
-      scope: Schema.String.check(Schema.isUUID()),
-    }),
-  ),
-)
 
 type Failure = "denied" | "expired" | "unavailable" | "mismatch" | "missing"
 type State =
@@ -20,10 +11,16 @@ type State =
   | { status: Failure }
 
 export async function desktopGrant(root: string, instance: string) {
-  const token = process.env.THAPE_SSO_BEARER_API_KEY
-  delete process.env.THAPE_SSO_BEARER_API_KEY
+  const owner = enrollment(root)
+  const epoch = process.env.SIGMA_LITE_ENROLLMENT
+  delete process.env.SIGMA_LITE_ENROLLMENT
   delete process.env.SIGMA_LITE_ROOT
-  if (!token) throw new Error("Missing corporate sign-in")
+  if (!owner || owner.id !== epoch) throw new Error("Missing managed enrollment")
+  const lease = statSync(owner.lease)
+  const inherited = fstatSync(3)
+  if (lease.dev !== inherited.dev || lease.ino !== inherited.ino) throw new Error("Missing account lease")
+  const adapter = path.join(path.dirname(process.execPath), "sigma-lite/sigma-mac")
+  const token = credential(adapter, "read", owner.id)
   if (
     process.env.XDG_STATE_HOME !== path.join(root, "state") ||
     process.env.XDG_DATA_HOME !== path.join(root, "data") ||
@@ -31,51 +28,48 @@ export async function desktopGrant(root: string, instance: string) {
   )
     throw new Error("Invalid managed directories")
 
-  const owner = binding(readFileSync(path.join(root, "owner"), "utf8"))
-  const receipt = path.join(root, "employee")
-  function current() {
-    try {
-      return readFileSync(receipt, "utf8")
-    } catch {
-      return ""
-    }
-  }
-  const employee = current()
-  if (!employee || employee !== owner.subject) throw new Error("Missing employee confirmation")
   const start = Date.now()
   const verified = await desktopIdentity(token, "serve").catch(() => ({ status: "unavailable" }) as const)
   delete process.env.THAPE_SSO_CLERK_CODE
-  if (verified.status !== "verified") throw new Error("Corporate verification " + verified.status)
-  if (verified.subject !== employee || current() !== employee) throw new Error("Employee mismatch")
+  if (!owner.current()) throw new Error("Enrollment withdrawn")
+  if (verified.status !== "verified" || verified.subject !== owner.subject) {
+    if (verified.status !== "unavailable") owner.retire(adapter)
+    throw new Error("Corporate verification failed")
+  }
 
   const hidden = JSON.stringify(verified.hidden)
   const generation = randomUUID()
   let state: State = { status: "verified", scope: owner.scope, instance, generation, expires: start + 45000 }
   const loss = new AbortController()
-  function lock(status: Failure) {
+  const lock = (status: Failure) => {
     state = { status }
     loss.abort()
+    if (owner.current()) owner.retire(adapter)
     return state
   }
-  function read(): State {
+  const read = (): State => {
     if (state.status !== "verified") return state
     if (Date.now() >= state.expires) return lock("expired")
-    const active = current()
-    if (!active) return lock("missing")
-    if (active !== employee) return lock("mismatch")
+    if (!owner.current()) return lock("missing")
     return state
   }
-  const renew = async () => {
+  const check = async () => {
     const previous = read()
     if (previous.status !== "verified") return
     const started = Date.now()
     const next = await desktopIdentity(token, "verify").catch(() => ({ status: "unavailable" }) as const)
     if (read() !== previous) return
     if (next.status !== "verified") return lock(next.status === "rejected" ? "denied" : next.status)
-    if (next.subject !== employee) return lock("mismatch")
+    if (next.subject !== owner.subject) return lock("mismatch")
     if (JSON.stringify(next.hidden) !== hidden) return lock("denied")
     state = { ...previous, expires: started + 45000 }
   }
+  // An attaching desktop and the timer can share one in-flight check.
+  let pending: Promise<void | State> | undefined
+  const renew = () =>
+    (pending ??= check().finally(() => {
+      pending = undefined
+    }))
   const monitor = setInterval(read, 100)
   const renewal = setInterval(renew, 30000)
   function dispose() {
@@ -84,5 +78,25 @@ export async function desktopGrant(root: string, instance: string) {
   }
   loss.signal.addEventListener("abort", dispose, { once: true })
   const catalog = () => MyTodo.lookup(token, { read, signal: loss.signal })
-  return { scope: owner.scope, read, signal: loss.signal, dispose, catalog }
+  // Only a ready desktop renews presence. A contender whose launcher
+  // disappeared during startup must not become a permanent background owner.
+  let last: number | undefined
+  const pulse = () => {
+    last = Date.now()
+  }
+  const idle = () =>
+    last === undefined
+      ? Date.now() - start > 30000
+      : Date.now() - last > 5000 && existsSync(path.join(root, "stop-idle"))
+  return {
+    scope: owner.scope,
+    password: instancePassword(token, instance),
+    read,
+    renew,
+    pulse,
+    idle,
+    signal: loss.signal,
+    dispose,
+    catalog,
+  }
 }

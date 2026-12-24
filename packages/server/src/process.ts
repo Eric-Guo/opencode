@@ -43,6 +43,9 @@ import { AudioRecordingNode } from "./audio-node"
 export interface Lifecycle<E = never, R = never> {
   readonly grant?: {
     readonly read: () => { readonly status: string }
+    readonly renew: () => Promise<unknown>
+    readonly pulse: () => void
+    readonly idle: () => boolean
     readonly signal: AbortSignal
     readonly catalog: typeof MyTodo.Catalog.Service
   }
@@ -299,6 +302,18 @@ const startScoped = Effect.fnUntraced(function* <E = never, R = never>(
     }
     yield* Ref.set(machinesFlag, yield* machinesEnabled.pipe(Effect.provide(context)))
     yield* Ref.set(application, Option.some(Context.get(context, HttpRouter.HttpRouter).asHttpEffect()))
+    if (grant) {
+      const sessions = Context.get(context, Session.Service)
+      yield* Effect.forkIn(
+        Effect.gen(function* () {
+          while (true) {
+            yield* Effect.sleep("1 second")
+            if (grant.idle() && !(yield* sessions.active).size && grant.idle()) return yield* shutdown.open
+          }
+        }),
+        applicationScope,
+      )
+    }
     yield* status.ready
     const bus = Context.get(context, Bus.Service)
     return {
@@ -313,7 +328,7 @@ const startScoped = Effect.fnUntraced(function* <E = never, R = never>(
   }).pipe(
     withoutParentSpan,
     Effect.catchCause((cause) => {
-      if (!lifecycle || Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause)
+      if (!lifecycle || grant || Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause)
       return status.fail.pipe(
         Effect.andThen(
           Scope.close(applicationScope, Exit.failCause(cause)).pipe(
@@ -381,10 +396,14 @@ function dispatch(
     const url = rawRequestURL(request.url)
     if (grant) {
       if (!(yield* authorizedRequest(request, auth))) return unauthorizedResponse(request)
+      const attach = request.method === "POST" && request.url === "/_desktop/grant"
+      if (attach) yield* Effect.promise(grant.renew)
       const state = grant.read()
       const headers = { "cache-control": "no-store" }
-      if (request.method === "GET" && request.url === "/_desktop/grant")
+      if (attach || (request.method === "GET" && request.url === "/_desktop/grant")) {
+        if (request.headers["x-sigma-presence"] === "1") grant.pulse()
         return HttpServerResponse.jsonUnsafe(state, { headers })
+      }
       if (state.status !== "verified") return HttpServerResponse.empty({ status: 403, headers })
     }
     const publicAudioStatus = request.method === "GET" && url?.pathname === "/api/audio/recording/status"

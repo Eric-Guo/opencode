@@ -1,44 +1,98 @@
-# SigmaAgents Lite managed development attachment
+# SigmaAgents Lite on macOS
 
-This is an opt-in Mac development workflow for a trusted, private OS account. The Rune host guard uses portable Rust. The supervisor uses macOS process and socket tools. It never starts or stops a service. Ordinary launches have no supervisor or grant route.
+This opt-in development setup uses the full Electron app with Desktop Tab for enrollment. Afterwards either desktop can start the same detached Node service. Lite uses ordinary Rune, the staged PLM GUI plugin and a small Node supervisor. It needs no running Electron, Chromium, service, port argument or token argument.
 
-## Staging
+## Stage one private build
 
-1. Use a new private directory (0700) for each Electron account. Keep it outside all project trees. Launch disposable dev Electron with Desktop Tab enabled, a clean shell environment, the same absolute directory in `OPENCODE_DESKTOP_TEST_ROOT` and `SIGMA_LITE_ROOT`, and protocol registration disabled. Use an isolated home, a private config with a free fixed IPv4 loopback port and normal corporate sign-in. Keep provider variables and saved service environment overrides out of this environment. Electron must have an active account before initializing the managed service. Never point this at an installed profile.
-2. Stage the matching dev CLI as Electron's `resources/opencode-cli`. Build ordinary Rune from `packages/desktop` with `OPENCODE_BROWSER_ENGINE_SOURCE='' OPENCODE_RUNE_SERVICE_FILE=service-eric_dev.json cargo build --offline --locked -p opencode-desktop --bin opencode-desktop`. Neither Sigma feature is required.
-3. From the repository root, stage the signed binaries and the matching supervisor and plugin as a single private build. Supply the version from the CLI build output, independent of the service registration. Use a new staging directory outside the account root. The script references the executables in place and copies the launch files.
+Use this checkout's dev CLI, a matching Desktop Tab build with its 7777 renderer assets, and the normal trusted distribution defaults. Keep the installation outside project directories and separate from account storage. Do not reuse installed profiles, old bearer files, cookies or saved service environments. Use a dedicated macOS login for testing. Anyone able to run arbitrary code as this OS user or modify the staging directory is inside the trust boundary.
 
-```sh
-node script/stage-sigma-lite.mjs "$stage" "$service" "$rune" "$version"
-node "$stage/sigma-lite.mjs" "$account" "$directory"
+From the repository root, with the existing build dependencies, cached SEA inputs, corporate build configuration, Node, Bun, Rust and Xcode command-line tools available, run the following in Bash. Supply the build-time entitlement configuration via the usual trusted build environment. Never put it in the launch commands or the account directory. Use a fresh version per build. The CLI build uses its own normal scratch output in packages/cli.
+
+```bash
+set -eu
+umask 077
+repo=$(pwd -P)
+install=$(mktemp -d "$HOME/SigmaBuild.XXXXXXXX")
+app="$install/desktop"
+mkdir -p "$app/resources"
+version="0.0.0-dev-$(date -u +%Y%m%d%H%M%S)"
+(
+  cd packages/cli
+  OPENCODE_CHANNEL=dev OPENCODE_VERSION="$version" \
+    bun script/build-node.ts --single --skip-install --skip-web-ui --outdir="$install/cli"
+)
+cp "$install"/cli/cli-node-darwin-*/bin/opencode2-node "$app/resources/opencode-cli"
+(
+  cd packages/desktop
+  OPENCODE_BROWSER_ENGINE_SOURCE='' OPENCODE_RUNE_SERVICE_FILE=service-eric_dev.json \
+    cargo build --locked --offline -p opencode-desktop --bin opencode-desktop
+  cp target/debug/opencode-desktop "$install/rune"
+)
+(
+  cd packages/desktop-electron
+  cp package.json "$app/"
+  ln -s "$PWD/node_modules" "$app/node_modules"
+  cp -R resources/icons resources/thape-config "$app/resources/"
+  OPENCODE_DESKTOP_EXTENSION=../desktop-tab OPENCODE_CHANNEL=dev OPENCODE_VERSION="$version" \
+    bunx --no-install electron-vite build --outDir "$app/out"
+)
+service="$app/resources/opencode-cli"
+codesign --force --sign - "$service"
+codesign --force --sign - "$install/rune"
+stage="$app/resources/sigma-lite"
+node script/stage-sigma-lite.mjs "$stage" "$service" "$install/rune" "$version"
 ```
 
-4. Keep the executables, staging directory and `lite-build.json` private. The supervisor checks the executables and four plugin files against their SHA-256 receipt. It passes the plugin directory through Rune's trusted development discovery path (`--plugin-dir`). This path trusts code in the directory. Keep only the staged files there. The plugin declares only `server-write` and runs in each managed window. No global plugin installation is needed. The optional final `--inspect` enables Rune's private development inspector. The launcher reports a lock on stderr and exits with 78 if it cannot attach. Resolve connectivity and open Lite again. Account changes require a separate Electron root. Never transplant a profile or run the native binary directly with a managed profile.
+Leave both Rust Sigma features off. For an optimized build add `--profile release-quick` to Cargo and copy from `target/release-quick`. The staging script builds and ad-hoc signs the macOS Keychain and lock adapter, bundles the shared launcher and records absolute paths and SHA-256 digests. Keep these paths stable. The service version comes from the build. Keep the four staged plugin files together. Rune discovers the plugin through its trusted development directory with only the server-write capability. No global plugin install is needed.
 
-## Authority and recovery
+## Enroll once
 
-Electron reads the selected employee through its own network session. Only a digest stays in private owner and confirmation files. The CLI independently checks current membership, decrypts Sigma entitlement, requires matching employee codes and provider access, and compares its digest before opening the account database. This establishes employee equality only. Provider ownership is a separate question.
+For each employee make a separate private root. Save the nonsecret paths to the installation, account and working directory for later launches. Use the canonical absolute paths, including for macOS home and Documents. Set `directory` to the folder you want to work in.
 
-The authenticated process-only `GET /_desktop/grant` response is uncached. Verified means the comparison passed. The random account scope selects storage. Each service starts with a new instance, local password and generation. A successful renewal extends the same generation. The 45-second deadline starts before verification, with renewal every 30 seconds and a 10-second verifier timeout. The service checks confirmation on requests and every 100 ms. Electron monitors token replacement and rejection every 100 ms and withdraws confirmation on explicit account exit. Ordinary quit leaves independent renewal running.
+```bash
+account=$(mktemp -d "$HOME/SigmaAccount.XXXXXXXX")
+account=$(cd "$account" && pwd -P)
+mkdir -m 700 "$account/cache" "$account/documents"
+directory="$account/agent7777"
+mkdir -m 700 "$directory"
+electron="$repo/packages/desktop-electron/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"
+nodebin=$(command -v node)
+function sigma_desktop() {
+  env -i HOME="$account" CFFIXED_USER_HOME="$account" TMPDIR="$account/cache" \
+    PATH=/usr/bin:/bin:/usr/sbin:/sbin SHELL=/bin/sh LANG=en_US.UTF-8 \
+    OPENCODE_DESKTOP_DISABLE_PROTOCOL_REGISTRATION=1 OPENCODE_DESKTOP_REMOTE_DEBUGGING_PORT=off \
+    OPENCODE_DESKTOP_TEST_ROOT="$account" SIGMA_LITE_ROOT="$account" "$electron" "$app"
+}
+function sigma_lite() {
+  env -i HOME="$account" CFFIXED_USER_HOME="$account" TMPDIR="$account/cache" \
+    PATH=/usr/bin:/bin:/usr/sbin:/sbin SHELL=/bin/sh LANG=en_US.UTF-8 \
+    OPENCODE_DESKTOP_TEST_ROOT="$account" SIGMA_LITE_ROOT="$account" \
+    "$nodebin" "$stage/sigma-lite.mjs" "$account" "$@"
+}
+sigma_desktop
+```
 
-Electron’s existing project selector requests the PLM catalog through the service. Only the grant-bound lookup holds the sign-in bearer for this request. It checks authority before and after the lookup. A successful empty list is distinct from missing sign-in, refused access and an unavailable catalog.
+Check that home is the account root, Documents is its `documents` directory, and Electron uses its `desktop` and `session` subdirectories. The first launch opens the existing sign-in dialog in a temporary partition before any stored window is restored. Sign in, then choose **Exit SigmaAgents**. This creates a Keychain item for this enrollment, a private owner digest and storage scope, an enrollment marker and an automatically selected fixed loopback port. The marker and digest cannot authorize a launch. Never copy them to another root. If the root is bound to another employee, use that employee's own root or create a fresh one.
 
-## Starting a conversation
+## Launch and use
 
-In Lite, choose **Select PLM project** in the title bar or command palette. Search by name, then use the arrow keys and Enter. Escape cancels. Hover over the short label to see the full name. Check the selection before pressing Send. Saving never submits a draft.
+Run `sigma_lite "$directory"` for a normal launch. Run `sigma_desktop` to open Electron, first or later. Use separate shells with the same path variables and functions, or background the first command. Only append `--inspect` to the Lite command for private native diagnostics. Never launch Rune directly against managed data.
 
-Both desktops store the catalog entry on the OpenCode project. A linked worktree uses its owning project. A session uses its saved project ID. The plugin reads raw service responses and uses the work package ID for selection. A conditional update rejects a stale revision. If another window changes the selection, check the new value and choose again.
+Select the same folder in both clients. In Lite, choose **Select PLM project**, search, then use the arrow keys and Enter. Escape cancels. Hover for the full name. The saved choice belongs to the OpenCode project, including linked worktrees. A conditional save rejects stale revisions. The catalog uses the service's verified account and distinguishes denial, unavailability and an empty result.
 
-The supervisor marks Lite requests. On the managed service, a draft lookup resolves the directory without creating a project. Only a confirmed unsaved folder can start without a choice. A failed lookup, pending save or missing plugin blocks a new draft. The native check runs before the composer hands off the draft. The service checks again before creation, including outbox replay. Existing sessions remain usable. The selection grants no access.
+On an assigned new draft the first Send reads the project again even on a healthy event stream. Check the displayed name, especially after a peer edit. Press Send again within ten seconds to confirm. The draft stays in the composer during review. A refresh or invalidation can require another review. Existing sessions keep their usual Send behavior. The choice grants no access. Only a verified unsaved folder can start without a choice. Failed reads, pending saves, unassigned saved projects and missing plugins block new drafts. The service also checks assignment at creation and replay.
 
-## Lock and recovery
+## Ownership, quit and recovery
 
-An initial failure prevents managed startup. Later denial, missing confirmation, mismatch, unavailability or expiry retires the service through its normal shutdown path. The owner drops connections and releases its registration and database lease. A late success cannot reopen it. Electron can discover or start a fresh instance after successful verification. Reopen Electron if necessary, then reopen Lite. Lite never replaces a service.
+* Each launcher checks the trusted stage and verifies current membership against the enrolled employee. The service independently reads the enrollment, checks membership and decrypts the matching Sigma entitlement before opening the scoped database. Every attach requires a current service check. Neither desktop reads credentials from a registration.
+* A detached contender takes an exclusive macOS lock on the account database's `.owner` file before executing the CLI. The descriptor lives through service cleanup. Contenders use at most two starts each and poll for up to 20 seconds plus any in-flight verification. The owner uses the standard dev registration at `state/opencode/service-eric_dev.json`. Discovery checks the local user, process, image, lease, listener, accepted socket, version, registration, instance, scope and grant generation. A dead owner's registration can be superseded. A busy port or incompatible live owner blocks launch. Close a duplicate Lite window or resolve the conflict with the known owner. Never delete a live registration, kill an unknown process or switch databases to work around a lock.
+* Each desktop owns its own HTTP and event-stream relay. Lite restricts sockets to the supervised Rune process. Electron uses the main process and a transient header added by the host for trusted top-level renderer requests. Neither relay offers WebSocket upgrades. The service password is derived per instance and stays behind the relays. The service checks withdrawal every 100 ms and renews every 30 seconds against a 45-second deadline. Clients poll every 250 ms with a 900 ms read timeout and a maximum 1.5-second validity window. Rune must receive a fresh deadline before restore.
+* Normal macOS Quit closes only that client. The service keeps running by default after the last quit. Turn off **Keep running in the background** in Electron to let it stop once client heartbeats have been absent for five seconds and no sessions are active. A service that never receives a ready client retires when idle after 30 seconds. There is no automatic relaunch daemon.
+* Lite lock exits with status 78. For a temporary initial verification outage restore connectivity and reopen. For missing, expired or rejected credentials, reopen Electron to sign in. If access to the Keychain item is unavailable, restore Keychain access or explicitly log out and enroll again. A 401 retires the enrollment. A 403 stays local to the action only after a fresh check of the original binding. Terminal loss closes both clients and retires the service. A late check cannot restore a withdrawn generation.
+* After a crash, reopen either desktop for fresh verification. Only persisted drafts survive. Interrupted claims end as aborted and running child Jobs are cancelled. Pending user prompts and steers remain parked with their IDs and attachments. Inspect the original session. Select **Send** or **Steer** once to retry, or **Remove** to discard. Sending another message leaves parked prompts alone.
 
-On a managed restart, interrupted claims end as aborted and running child Jobs are cancelled. Pending user prompts, including steers, return to the queue with their original IDs and attachments. They stay parked even when you send another message. Review each entry in the original session. Use its Send or Steer action to deliver it, or Remove to discard it. The composer draft stays separate.
+## Logout and cleanup
 
-A 401 locks Lite. For a 403 the relay first checks the current grant, owner, registration and instance again. If these still match, the client receives the original denial and you can decide whether to retry. Failed verification locks Lite.
+Use `sigma_lite --logout` with the same account and trusted stage, even when both apps are closed. This withdraws that enrollment and requests deletion of its Keychain item. Explicit Electron account exit also withdraws the active enrollment. Wait for both clients to close and for the service to release its registration and listener. Verify the scoped processes and the configured port before cleanup. The database, persisted drafts and profile stay private to that OS user for the same employee's next verified login. This workflow adds no database encryption or OS sandbox.
 
-The supervisor checks the service owner, listener, peer sockets, registration and build. It gives Rune a dedicated loopback relay restricted to sockets owned by that child. This keeps the registration and Basic credential outside Rune. The relay handles HTTP and event streams, without WebSocket upgrade support. It polls the grant after each 250 ms interval, with a 900 ms response timeout. Display deadlines are bounded by the corporate expiry and 1.5 seconds from the poll start. A new host must signal readiness and receive a fresh deadline before restore. Pipe loss, changed authority, failed checks or deadline expiry end the entire native process. The host checks deadlines at render, at the existing client policy boundary and every 25 ms. Only drafts already persisted by Rune survive abrupt termination.
-
-The trust boundary excludes hostile code running as the same OS user, arbitrary access to profile files and compromised staging. Storage is private to that OS account. This development workflow does not add at-rest encryption or OS sandboxing.
+For a disposable setup, log out each enrolled root before removing the old stage. Resolve any Keychain deletion failure using the dedicated **SigmaAgents Lite dev** item for that enrollment only. Once all owners have exited, remove only the disposable account directories and build directory you created. Leave any installed desktop, service, CLI, credentials and other projects alone.

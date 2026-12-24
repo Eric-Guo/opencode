@@ -32,6 +32,7 @@ import {
   getNavigationHistory,
   getLastFocusedWindow,
   getRendererWindows,
+  getWindowFromWebContents,
   getPrimaryWebContents,
   goToNavigationHistory,
   subscribeNavigationHistory,
@@ -130,6 +131,31 @@ export const registerIpcHandlers = Effect.gen(function* () {
   const unsubscribe = subscribeWebContents(wire)
 
   const handlers = extension.ipc?.(host) ?? {}
+
+  // Keep managed sign-in away from the extension's plaintext writer.
+  const root = process.env.SIGMA_LITE_ROOT
+
+  if (root) {
+    const { enroll, managedConnection } = yield* Effect.promise(() => import("./lifecycle/employee"))
+    handlers["desktop-tabs-account"] = (event, action, input) => {
+      const win = getWindowFromWebContents(event.sender)
+
+      if (
+        !win ||
+        event.sender !== getPrimaryWebContents(win) ||
+        event.senderFrame !== event.sender.mainFrame ||
+        !isRendererUrl(event.senderFrame.url)
+      )
+        throw new Error("Invalid account sender")
+
+      if (action === "current-user") return null
+
+      if (action !== "sign-in") throw new Error("Invalid account request")
+      const active = managedConnection()
+
+      return enroll(root, active.adapter, input, active.current)
+    }
+  }
 
   Object.entries(handlers).forEach(([channel, handle]) => ipcMain.handle(channel, handle))
   yield* Effect.addFinalizer(() =>

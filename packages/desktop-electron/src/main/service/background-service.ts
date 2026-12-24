@@ -5,7 +5,7 @@ import { ApplicationLifecycle } from "../lifecycle"
 import { endsApp } from "../lifecycle/machine"
 import { Shutdown } from "../lifecycle/shutdown"
 import { getPrimaryWebContents, getRendererWindows } from "../windows"
-import { Context, Effect, FileSystem, Layer, Path } from "effect"
+import { Context, Effect, FileSystem, Layer, Path, Predicate } from "effect"
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 import extension from "#desktop-main-extension"
@@ -16,6 +16,7 @@ import { cliChannel, serviceFile } from "./cli-version"
 import { DesktopCli } from "./desktop-cli"
 import { getKeepServiceRunning } from "./keep-running"
 import { ServiceOptions } from "./service-options"
+import { randomUUID } from "node:crypto"
 import { SidecarCredentials } from "./sidecar-credentials"
 import { DesktopProxy } from "../network"
 import { ensureProxyService } from "./proxy"
@@ -33,6 +34,44 @@ export class Service extends Context.Service<Service, Interface>()("opencode/des
 export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
+    if (process.env.SIGMA_LITE_ROOT !== undefined) {
+      const { managedConnection } = yield* Effect.promise(() => import("../lifecycle/employee"))
+      const active = managedConnection()
+      const { relay } = yield* Effect.promise(() => import("./managed"))
+      const renderer = "Bearer " + randomUUID()
+
+      const server = relay(
+        active,
+        () => process.pid,
+        () => app.exit(78),
+        renderer,
+      )
+
+      yield* Effect.acquireRelease(
+        Effect.promise(
+          () => new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve)),
+        ),
+        () =>
+          Effect.sync(() => {
+            server.close()
+            server.closeAllConnections()
+          }),
+      )
+      const address = server.address()
+
+      if (!address || Predicate.isString(address)) throw new Error("Missing desktop endpoint")
+      const data = { url: "http://127.0.0.1:" + address.port, password: null }
+      SidecarCredentials.set(data, renderer)
+
+      const connection = Effect.sync(() => {
+        managedConnection()
+
+        return data
+      })
+
+      return Service.of({ connection, reconnect: connection, stop: Effect.void })
+    }
+
     const context = yield* Effect.context<
       FileSystem.FileSystem | Path.Path | DesktopCli.Service | DesktopProxy.Service
     >()

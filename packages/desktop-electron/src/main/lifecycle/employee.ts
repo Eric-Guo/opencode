@@ -1,50 +1,158 @@
-import { app, net } from "electron"
+import { app, BrowserWindow, ipcMain, net } from "electron"
 import { randomUUID } from "node:crypto"
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { createServer } from "node:net"
 import path from "node:path"
+import { credential, enrollment, profile } from "@opencode/thape/managed"
 import { desktopEmployee } from "@opencode/thape/sso"
-import { Schema } from "effect"
+import { Option, Predicate, Schema } from "effect"
+import { windowBootstrapArgument } from "../../shared/window-bootstrap"
+import { attach, staged } from "../service/managed"
+import { getKeepServiceRunning, syncKeepRunning } from "../service/keep-running"
+import { registerRendererProtocol } from "../windows/protocol"
 
-export function withdraw(root: string) {
-  rmSync(path.join(root, "employee"), { force: true })
+let connection: Awaited<ReturnType<typeof attach>> | undefined
+
+export function managedConnection() {
+  if (!connection?.current()) throw new Error("Managed desktop locked")
+
+  return connection
 }
 
-export async function confirmEmployee(root: string) {
-  if (!path.isAbsolute(root) || app.getPath("userData") !== path.join(root, "desktop"))
-    throw new Error("Managed desktop requires a dedicated profile")
-  const token = process.env.THAPE_SSO_BEARER_API_KEY
-  const employee = token && (await desktopEmployee(token, (url, init) => net.fetch(url, init)).catch(() => undefined))
+export function withdraw() {
+  connection?.withdraw()
+}
 
-  if (!employee || token !== process.env.THAPE_SSO_BEARER_API_KEY) {
-    withdraw(root)
-    throw new Error("Employee verification unavailable")
-  }
+const request = (url: string, init: RequestInit) => net.fetch(url, { ...init, credentials: "omit" })
 
-  const owner = path.join(root, "owner")
-
-  if (!existsSync(owner))
-    writeFileSync(owner, JSON.stringify({ subject: employee, scope: randomUUID() }), { mode: 0o600, flag: "wx" })
-
-  const binding = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ subject: Schema.String })))(
-    readFileSync(owner, "utf8"),
+// Run before registering the storage snapshot handler or restoring any window.
+export async function prepareManaged(root: string) {
+  if (
+    app.isPackaged ||
+    !import.meta.env.OPENCODE_DESKTOP_EXTENSION ||
+    app.getPath("userData") !== path.join(root, "desktop") ||
+    existsSync(path.join(app.getPath("userData"), ".thape-sso-bearer-api-key"))
   )
+    throw new Error("Use a dedicated managed development profile")
+  const stage = path.join(app.getAppPath(), "resources/sigma-lite")
 
-  if (binding.subject !== employee) {
-    withdraw(root)
-    throw new Error("A different employee requires a separate desktop profile")
+  if (!enrollment(root)) {
+    signIn(root, staged(stage).adapter.path)
+
+    return false
   }
 
-  const file = path.join(root, "employee")
-  writeFileSync(file + ".new", employee, { mode: 0o600 })
-  renameSync(file + ".new", file)
+  connection = await attach(root, stage, request)
+  syncKeepRunning(root, getKeepServiceRunning())
+  const active = connection
 
-  // The extension replaces the active token on sign-in and clears it on rejection.
-  // Ordinary quit leaves the service to continue its own independent renewal.
-  const monitor = setInterval(() => {
-    if (token === process.env.THAPE_SSO_BEARER_API_KEY) return
-    clearInterval(monitor)
-    withdraw(root)
-  }, 100)
+  const poll = async () => {
+    await active.verify()
+    setTimeout(() => void poll().catch(() => app.exit(78)), 250).unref()
+  }
 
-  monitor.unref()
+  await poll()
+
+  return true
+}
+
+// The existing account dialog runs alone in a temporary partition. No desktop
+// storage, plugin, renderer RPC port or legacy bearer-file writer is attached.
+function signIn(root: string, adapter: string) {
+  const win = new BrowserWindow({
+    width: 540,
+    height: 470,
+    webPreferences: {
+      partition: randomUUID(),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      preload: path.join(app.getAppPath(), "out/preload/index.cjs"),
+      additionalArguments: [windowBootstrapArgument({ id: "enrollment" })],
+    },
+  })
+
+  const url = "oc://renderer/index.html?enroll"
+  const contents = win.webContents
+  contents.setWindowOpenHandler(() => ({ action: "deny" }))
+  contents.on("will-navigate", (event) => event.preventDefault())
+  registerRendererProtocol(path.join(app.getAppPath(), "out/renderer"), contents.session.protocol)
+  ipcMain.handle("desktop-tabs-account", async (event, action, input) => {
+    if (
+      event.sender !== contents ||
+      event.senderFrame !== contents.mainFrame ||
+      contents.getURL() !== url ||
+      action !== "sign-in"
+    )
+      throw new Error("Invalid account request")
+
+    return enroll(root, adapter, input, () => !win.isDestroyed() && !enrollment(root))
+  })
+  win.once("closed", () => app.quit())
+  void win.loadURL(url)
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Decode untrusted IPC input here.
+export async function enroll(root: string, adapter: string, input: unknown, current: () => boolean) {
+  const credentials = Schema.decodeUnknownOption(
+    Schema.Struct({ username: Schema.NonEmptyString, password: Schema.NonEmptyString }),
+  )(input)
+
+  if (Option.isNone(credentials)) throw new Error("MANAGED_SIGN_IN_FAILED")
+
+  // Never return network errors, Keychain diagnostics or schema input to the dialog.
+  return signInEmployee(root, adapter, credentials.value, current).catch(() => {
+    throw new Error("MANAGED_SIGN_IN_FAILED")
+  })
+}
+
+async function signInEmployee(
+  root: string,
+  adapter: string,
+  user: { username: string; password: string },
+  current: () => boolean,
+) {
+  const response = await request("https://sso.thape.com.cn/users/sign_in", {
+    method: "POST",
+    redirect: "error",
+    signal: AbortSignal.timeout(60000),
+    headers: { Accept: "application/json", "Content-Type": "application/json", "JWT-AUD": "opencode" },
+    body: JSON.stringify({ user }),
+  })
+
+  if (!response.ok) throw new Error("SSO sign-in failed")
+  const data = Schema.decodeUnknownOption(Schema.Struct({ jwt_token: Schema.NonEmptyString }))(await response.json())
+
+  if (Option.isNone(data)) throw new Error("SSO sign-in failed")
+  const token = data.value.jwt_token.trim()
+  const subject = await desktopEmployee(token, request)
+  const file = profile(root)
+
+  if (!existsSync(file))
+    writeFileSync(file, JSON.stringify({ subject, scope: randomUUID() }), { mode: 0o600, flag: "wx" })
+
+  if (
+    Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ subject: Schema.String })))(
+      readFileSync(file, "utf8"),
+    ).subject !== subject
+  )
+    throw new Error("A different employee requires a separate profile")
+  const config = path.join(root, "config/opencode/service-eric_dev.json")
+
+  if (!existsSync(config)) {
+    mkdirSync(path.dirname(config), { recursive: true, mode: 0o700 })
+    const socket = createServer()
+    await new Promise<void>((resolve, reject) => socket.once("error", reject).listen(0, "127.0.0.1", resolve))
+    const address = socket.address()
+    socket.close()
+
+    if (!address || Predicate.isString(address)) throw new Error("Missing managed port")
+    writeFileSync(config, JSON.stringify({ port: address.port }), { flag: "wx", mode: 0o600 })
+  }
+
+  if (!current()) throw new Error("Sign-in ended")
+  const id = randomUUID()
+  credential(adapter, "add", id, token)
+  connection?.withdraw()
+  writeFileSync(path.join(root, "enrolled-" + id), "", { flag: "wx", mode: 0o600 })
 }

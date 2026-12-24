@@ -39,6 +39,18 @@ if (acquireApplicationLock()) {
   // module graph evaluates on the same thread Chromium needs to finish initialising.
   void app.whenReady().then(async () => {
     marks.ready = Date.now()
+
+    if (process.env.SIGMA_LITE_ROOT !== undefined) {
+      const { prepareManaged } = await import("./lifecycle/employee")
+
+      const ready = await prepareManaged(process.env.SIGMA_LITE_ROOT).catch(() => {
+        console.error("Managed desktop locked. Check the service build and sign-in, then reopen.")
+        app.exit(78)
+      })
+
+      if (!ready) return
+    }
+
     registerStorageSnapshotHandler()
     createEarlyWindow()
     marks.window = Date.now()
