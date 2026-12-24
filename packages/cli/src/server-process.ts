@@ -18,7 +18,7 @@ import { RetainedImage } from "./services/retained-image"
 import { ServiceRegistration } from "./services/service-registration"
 import { RemoteTunnel } from "./services/remote-tunnel"
 import { WebUi } from "./services/web-ui"
-import { databasePath } from "./database-path"
+import { claimHistory, databasePath } from "./database-path"
 import { configDirectory } from "./config-directory"
 
 export type Mode = "default" | "service" | "stdio"
@@ -131,6 +131,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           (grant) => Effect.sync(grant.dispose),
         )
       })
+      const database = grant?.database ?? databasePath(global.data)
       const transform = grant ? undefined : yield* WebUi.handler()
       const remote = { urls: [] as ReadonlyArray<string> }
       const launch = start(
@@ -147,9 +148,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           password: grant?.password ?? password,
           pty: { handoff },
           simulation: truthy(process.env.OPENCODE_SIMULATE),
-          database: {
-            path: grant ? global.data + "/lite-" + grant.scope + ".db" : databasePath(global.data),
-          },
+          database: { path: database },
           models: {
             url: process.env.OPENCODE_MODELS_URL,
             file: process.env.OPENCODE_MODELS_PATH,
@@ -218,10 +217,11 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
         transform,
         () => remote.urls,
       )
-      const server = yield* launch.pipe(
+      const server = yield* claimHistory(database).pipe(
+        Effect.andThen(launch),
         Effect.catch((error) =>
           Effect.gen(function* () {
-            if (registrationFile !== undefined && error instanceof Error && error.name === "ProcessOwnerBusy") {
+            if (!grant && registrationFile !== undefined && error instanceof Error && error.name === "ProcessOwnerBusy") {
               if (!(yield* recognizeIncumbent(registrationFile))) return yield* Effect.fail(error)
 
               return
