@@ -217,6 +217,8 @@ export interface Interface {
     options?: { readonly quiet?: boolean; readonly preserve?: SessionMessage.ID },
   ) => Effect.Effect<Info[]>
   readonly pendingBackground: Effect.Effect<readonly Background[]>
+  /** Live work still able to produce a result, excluding idle holds awaiting a report. */
+  readonly executing: Effect.Effect<boolean>
   readonly runningBackground: Effect.Effect<readonly Recovery[]>
   /** Backgrounded jobs whose completion notification has not been acknowledged yet. */
   readonly unacknowledgedBackground: Effect.Effect<readonly UnacknowledgedBackground[]>
@@ -1125,6 +1127,13 @@ export const make = Effect.gen(function* () {
         pendingStop(sessionID).pipe(Effect.flatMap((stop) => (stop ? new ClosedError({ sessionID }) : Effect.void))),
       ),
     pendingBackground,
+    executing: SynchronizedRef.get(state.jobs).pipe(
+      Effect.map((jobs) =>
+        [...jobs.values()].some(
+          (job) => job.info.status === "running" && (!job.held || Deferred.isDoneUnsafe(job.held)),
+        ),
+      ),
+    ),
     runningBackground,
     unacknowledgedBackground,
     link: (child) =>
