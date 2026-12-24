@@ -55,7 +55,13 @@ export const layer = Layer.effect(
       const address = server.address()
 
       if (!address || Predicate.isString(address)) throw new Error("Missing desktop endpoint")
-      const data = { url: "http://127.0.0.1:" + address.port, password: null }
+
+      const data: SidecarCredentials.Data = {
+        url: "http://127.0.0.1:" + address.port,
+        password: null,
+        managedRelay: true,
+      }
+
       SidecarCredentials.set(data, renderer)
 
       const connection = Effect.sync(() => {
