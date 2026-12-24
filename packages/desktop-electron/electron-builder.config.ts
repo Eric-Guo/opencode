@@ -24,8 +24,19 @@ const thapeConfigDir = path.join(packageDir, "resources", "thape-config")
 
 const generatedDir = path.join(packageDir, "out", "generated")
 
+const qa = process.env.OPENCODE_SIGMA_QA_STAGE
+
 const appFiles = [
-  "out/**/*",
+  ...(qa
+    ? [
+        "package.json",
+        {
+          from: path.join(qa, "out"),
+          to: "out",
+          filter: ["**/*", "!**/*.map", "!main/cli-assets.json", "!main/windows-cli/**"],
+        },
+      ]
+    : ["out/**/*"]),
   "resources/**/*",
   // Keep source maps in the build output for diagnostics, outside the shipped application.
   "!out/**/*.map",
@@ -174,7 +185,7 @@ const getBase = (appId: string, updateUrl: string): Configuration => {
   const channel = resolveChannel()
   const iconChannel = channel === "dev" ? "prod" : channel
   const iconDir = `icons/${iconChannel}`
-  const shared = channel === "dev" ? readCliAssets(path.join(packageDir, "out/main")) : undefined
+  const shared = !qa && channel === "dev" ? readCliAssets(path.join(packageDir, "out/main")) : undefined
 
   // Keep only the target platform's node-pty prebuild when cross-packaging with --cpu=*.
   const platformFiles = [
@@ -194,6 +205,20 @@ const getBase = (appId: string, updateUrl: string): Configuration => {
     // Use the pinned Electron package checksums even when GitHub is unavailable.
     electronDownload: { force: false, checksums },
     beforePack: async () => {
+      if (qa) {
+        if (!path.isAbsolute(qa) || channel !== "dev" || !process.env.OPENCODE_VERSION)
+          throw new Error("Private staging requires an absolute directory and versioned dev build")
+        const receipt = JSON.parse(await readFile(path.join(qa, "resources/sigma-lite/lite-build.json"), "utf8"))
+
+        if (receipt.version !== process.env.OPENCODE_VERSION || !receipt.runtime)
+          throw new Error("Mismatched private stage")
+
+        for (const entry of ["7777", "plm-meeting", "nexus-ui"])
+          await stat(path.join(qa, "out/renderer/sigma-agents", entry + ".html"))
+
+        return
+      }
+
       if (shared) {
         const binary = await readFile(path.join(packageDir, getCliResourcePath(target)))
 
@@ -243,60 +268,65 @@ const getBase = (appId: string, updateUrl: string): Configuration => {
       : { desktopName },
     files: platformFiles,
     asarUnpack: ["**/node_modules/ffi-rs/**/*", `**/node_modules/@yuuang/ffi-rs-${binding}/**/*`],
-    extraResources: [
-      ...(channel === "dev"
-        ? [
-            {
-              from: "resources/",
-              to: "",
-              filter: ["opencode-cli", "opencode-cli.exe"],
-            },
-          ]
-        : []),
-      {
-        from: iconDir,
-        to: "icons",
-        filter: ["icon.ico", "icon.png", "dock.png"],
-      },
-      {
-        from: "resources/thape-config",
-        to: "thape-config",
-        filter: [
-          "**/*",
-          // Repository maintenance instructions must not become global session instructions.
-          "!AGENTS.md",
-          "!service.json",
-          "!service-*.json",
-          "!**/.git/**",
-          "!tmp/**",
-          "!opencode-thape.sublime-workspace",
-          // Package managers leave absolute .bin shims; after copy they dangle and 7-Zip fails NSIS.
-          "!**/node_modules/.bin{,/**/*}",
-          "!node_modules/**/*.d.ts",
-          "!node_modules/**/*.{js,cjs,mjs,css,ts,cts,mts}.map",
-          "!node_modules/effect/src/**",
-          "!node_modules/zod/src/**",
-          "!node_modules/@opencode/plugin/node_modules/zod/src/**",
+    extraResources: qa
+      ? [
+          { from: path.join(qa, "resources"), to: ".", filter: ["**/*"] },
+          { from: iconDir, to: "icons", filter: ["icon.ico", "icon.png", "dock.png"] },
+        ]
+      : [
+          ...(channel === "dev"
+            ? [
+                {
+                  from: "resources/",
+                  to: "",
+                  filter: ["opencode-cli", "opencode-cli.exe"],
+                },
+              ]
+            : []),
+          {
+            from: iconDir,
+            to: "icons",
+            filter: ["icon.ico", "icon.png", "dock.png"],
+          },
+          {
+            from: "resources/thape-config",
+            to: "thape-config",
+            filter: [
+              "**/*",
+              // Repository maintenance instructions must not become global session instructions.
+              "!AGENTS.md",
+              "!service.json",
+              "!service-*.json",
+              "!**/.git/**",
+              "!tmp/**",
+              "!opencode-thape.sublime-workspace",
+              // Package managers leave absolute .bin shims; after copy they dangle and 7-Zip fails NSIS.
+              "!**/node_modules/.bin{,/**/*}",
+              "!node_modules/**/*.d.ts",
+              "!node_modules/**/*.{js,cjs,mjs,css,ts,cts,mts}.map",
+              "!node_modules/effect/src/**",
+              "!node_modules/zod/src/**",
+              "!node_modules/@opencode/plugin/node_modules/zod/src/**",
+            ],
+          },
+          {
+            from: "resources/thape-config/node_modules",
+            to: "thape-config/node_modules",
+            filter: [
+              "**/*",
+              "!**/.bin{,/**/*}",
+              "!**/*.d.ts",
+              "!**/*.{js,cjs,mjs,css,ts,cts,mts}.map",
+              "!effect/src/**",
+              "!zod/src/**",
+              "!@opencode/plugin/node_modules/zod/src/**",
+            ],
+          },
+          {
+            from: "out/generated/app-update.yml",
+            to: "app-update.yml",
+          },
         ],
-      },
-      {
-        from: "resources/thape-config/node_modules",
-        to: "thape-config/node_modules",
-        filter: [
-          "**/*",
-          "!**/.bin{,/**/*}",
-          "!**/*.d.ts",
-          "!**/*.{js,cjs,mjs,css,ts,cts,mts}.map",
-          "!effect/src/**",
-          "!zod/src/**",
-          "!@opencode/plugin/node_modules/zod/src/**",
-        ],
-      },
-      {
-        from: "out/generated/app-update.yml",
-        to: "app-update.yml",
-      },
-    ],
     // Electron stores cookies in plain text by default. The browser pane keeps sign-ins, so encrypt them with the OS
     // key store (Keychain, DPAPI, libsecret or kwallet). This is one-way: turning it off again loses every cookie.
     // https://www.electronjs.org/docs/latest/tutorial/fuses#cookieencryption
@@ -431,6 +461,19 @@ const getBase = (appId: string, updateUrl: string): Configuration => {
 
 export function getConfig() {
   const channel = resolveChannel()
+
+  if (qa) {
+    const appId = "ai.opencode.sigma.qa"
+
+    return {
+      ...getBase(appId, ""),
+      appId,
+      productName: "SigmaAgents QA",
+      publish: null,
+      protocols: [],
+    } satisfies Configuration
+  }
+
   const appId = APP_IDS[channel]
   const updateUrl = `https://cybros.thape.com.cn/system/opencode/desktop/${channel}`
 

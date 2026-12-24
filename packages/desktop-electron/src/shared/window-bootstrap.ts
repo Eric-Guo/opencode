@@ -5,7 +5,7 @@ export type WindowKind = "main" | "settings"
 export type WindowBootstrap = {
   id: string
   managed?: boolean
-  accountResult?: "signed-in" | "signed-out" | "cleanup"
+  accountResult?: "signed-in" | "signed-out" | "cleanup" | "withdrawal"
   kind?: WindowKind
   initialUrl?: string
   firstLaunchPending?: boolean

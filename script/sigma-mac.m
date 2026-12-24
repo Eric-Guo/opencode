@@ -20,7 +20,11 @@ int main(int argc, char **argv) {
     if (argc != 3) return 1;
     NSMutableDictionary *query = [@{
       (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+#ifdef SIGMA_QA
+      (__bridge id)kSecAttrService: @"SigmaAgents QA",
+#else
       (__bridge id)kSecAttrService: @"SigmaAgents Lite dev",
+#endif
       (__bridge id)kSecAttrAccount: [NSString stringWithUTF8String:argv[2]],
     } mutableCopy];
     if (!strcmp(argv[1], "add")) {

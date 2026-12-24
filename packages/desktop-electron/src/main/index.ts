@@ -54,7 +54,8 @@ if (acquireApplicationLock()) {
     registerStorageSnapshotHandler()
     createEarlyWindow()
     marks.window = Date.now()
-    startSidecarProbe()
+
+    if (process.env.SIGMA_LITE_ROOT === undefined) startSidecarProbe()
 
     // The window's renderer is already loading. Its HTML and preloaded chunks are served from this
     // thread, so the bundle waits for that burst to be answered (or a cap) before it evaluates.
