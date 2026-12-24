@@ -20,9 +20,10 @@ ipcRenderer.on(DragCancelEvent, () => window.dispatchEvent(new Event(DragCancelE
 const bootstrap = windowBootstrapFromArguments(process.argv)
 
 // Asked before the page runs, so the stores the shell reads are hydrated on the first render.
-const snapshot: Promise<WindowSnapshot> = ipcRenderer
-  .invoke(WindowSnapshotChannel, storageSnapshotNames(bootstrap.id))
-  .catch(() => ({ storage: {} }))
+const snapshot: Promise<WindowSnapshot> =
+  bootstrap.id === "enrollment"
+    ? Promise.resolve({ storage: {} })
+    : ipcRenderer.invoke(WindowSnapshotChannel, storageSnapshotNames(bootstrap.id)).catch(() => ({ storage: {} }))
 
 contextBridge.exposeInMainWorld("electron", {
   windowID: bootstrap.id,

@@ -1,0 +1,406 @@
+import { execFileSync } from "node:child_process"
+import { createHash } from "node:crypto"
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { Agent, createServer, request } from "node:http"
+import { connect, type Socket } from "node:net"
+import path from "node:path"
+import { setTimeout } from "node:timers/promises"
+import { credential, enrollment, instancePassword } from "@opencode/thape/managed"
+import { desktopEmployee } from "@opencode/thape/sso"
+import { Schema } from "effect"
+import { spawnServiceContender } from "../../../../client/src/service-contender"
+import { ownerAlive } from "../../../../client/src/service-provenance"
+
+const host = "127.0.0.1"
+
+const uuid = Schema.String.check(Schema.isUUID())
+
+const binary = Schema.Struct({ path: Schema.String, sha256: Schema.String })
+
+const receipt = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      version: Schema.NonEmptyString,
+      service: binary,
+      adapter: binary,
+    }),
+  ),
+)
+
+const registration = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      id: uuid,
+      version: Schema.String,
+      url: Schema.String,
+      pid: Schema.Int.check(Schema.isGreaterThan(1)),
+    }),
+  ),
+)
+
+const health = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ pid: Schema.Int, version: Schema.String })),
+)
+
+const grant = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      status: Schema.Literal("verified"),
+      scope: uuid,
+      instance: uuid,
+      generation: uuid,
+      expires: Schema.Int,
+    }),
+  ),
+)
+
+export function staged(directory: string) {
+  const build = receipt(readFileSync(path.join(directory, "lite-build.json"), "utf8"))
+
+  if (
+    build.adapter.path !== path.join(directory, "sigma-mac") ||
+    build.service.path !== path.join(directory, "../opencode-cli")
+  )
+    throw new Error("Invalid managed stage")
+
+  for (const file of [build.adapter, build.service]) {
+    if (
+      realpathSync(file.path) !== file.path ||
+      createHash("sha256").update(readFileSync(file.path)).digest("hex") !== file.sha256
+    )
+      throw new Error("Managed build changed")
+  }
+
+  return build
+}
+
+function command(file: string, ...args: string[]) {
+  return execFileSync(file, args, { encoding: "utf8", timeout: 750, stdio: ["ignore", "pipe", "ignore"] }).trim()
+}
+
+function sockets(pid: number, state: string) {
+  return command("/usr/sbin/lsof", "-nP", "-a", "-p", String(pid), "-iTCP", "-sTCP:" + state, "-Fn").split("\n")
+}
+
+function peer(pid: number, socket: Socket) {
+  return sockets(pid, "ESTABLISHED").includes(
+    "n" + host + ":" + socket.remotePort + "->" + host + ":" + socket.localPort,
+  )
+}
+
+export function logout(root: string, directory: string) {
+  enrollment(root)?.retire(staged(directory).adapter.path)
+}
+
+export async function attach(
+  root: string,
+  directory: string,
+  fetchEmployee: Parameters<typeof desktopEmployee>[1] = fetch,
+) {
+  const build = staged(directory)
+  const owner = enrollment(root)
+
+  if (!owner) throw new Error("Sign in with Electron first")
+  const token = credential(build.adapter.path, "read", owner.id)
+
+  const subject = await desktopEmployee(token, async (url, init) => {
+    const result = await fetchEmployee(url, init)
+
+    if (result.status === 401 || result.status === 403) owner.retire(build.adapter.path)
+
+    return result
+  })
+
+  if (subject !== owner.subject) {
+    owner.retire(build.adapter.path)
+    throw new Error("Different employee")
+  }
+
+  const file = path.join(root, "state/opencode/service-eric_dev.json")
+
+  const config = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ port: Schema.Int })))(
+    readFileSync(path.join(root, "config/opencode/service-eric_dev.json"), "utf8"),
+  )
+
+  const snapshot = () => {
+    const stat = lstatSync(file)
+
+    if (stat.uid !== process.getuid?.() || stat.mode & 0o077 || !stat.isFile()) throw new Error("Invalid registration")
+
+    return readFileSync(file, "utf8")
+  }
+
+  const deadline = Date.now() + 20000
+
+  const contender = () => {
+    mkdirSync(path.dirname(owner.lease), { recursive: true, mode: 0o700 })
+
+    return spawnServiceContender(build.adapter.path, ["serve", owner.lease, build.service.path], {
+      ...Object.fromEntries(Object.keys(process.env).map((key) => [key, undefined])),
+      HOME: root,
+      SHELL: "/bin/sh",
+      PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+      TMPDIR: path.join(root, "cache"),
+      XDG_CONFIG_HOME: path.join(root, "config"),
+      XDG_STATE_HOME: path.join(root, "state"),
+      XDG_DATA_HOME: path.join(root, "data"),
+      XDG_CACHE_HOME: path.join(root, "cache"),
+      OPENCODE_CONFIG_DEFAULTS_DIR: path.join(directory, "../thape-config"),
+      OPENCODE_CLIENT: "desktop",
+      OPENCODE_DISABLE_EMBEDDED_WEB_UI: "true",
+      OPENCODE_DISABLE_MODELS_FETCH: "1",
+      SIGMA_LITE_ROOT: root,
+      SIGMA_LITE_ENROLLMENT: owner.id,
+    })
+  }
+
+  const attempts: ReturnType<typeof contender>[] = []
+
+  try {
+    while (Date.now() < deadline && owner.current()) {
+      const original = existsSync(file) ? snapshot() : undefined
+      const info = original && registration(original)
+      const attempt = attempts.at(-1)
+
+      if (attempt?.error() || (attempt?.exited() && attempt.child.exitCode)) throw new Error("Managed startup failed")
+
+      if (info && (await ownerAlive(info)) !== false) {
+        if (info.version !== build.version || info.url !== "http://" + host + ":" + config.port)
+          throw new Error("Incompatible managed service")
+        const binding = () => owner.current() && snapshot() === original
+
+        const connection = await ready(
+          info,
+          config.port,
+          build.service.path,
+          owner,
+          binding,
+          instancePassword(token, info.id),
+        )
+
+        if (connection) return connection
+      } else if (!attempt || (attempt.exited() && attempts.length < 2)) {
+        attempts.push(contender())
+      }
+
+      await setTimeout(attempt?.exited() ? 500 : 100)
+    }
+
+    throw new Error("Managed startup timed out")
+  } finally {
+    attempts.forEach((attempt) => attempt.release())
+  }
+}
+
+async function ready(
+  info: ReturnType<typeof registration>,
+  port: number,
+  binary: string,
+  owner: NonNullable<ReturnType<typeof enrollment>>,
+  current: () => boolean,
+  password: string,
+) {
+  const identity = () => {
+    const pid = String(info.pid)
+    const value = command("/bin/ps", "-p", pid, "-o", "uid=,lstart=,comm=")
+
+    if (
+      !current() ||
+      Number(value.split(/\s/)[0]) !== process.getuid?.() ||
+      !value.endsWith(" " + binary) ||
+      !sockets(info.pid, "LISTEN").includes("n" + host + ":" + port)
+    )
+      throw new Error("Managed owner changed")
+
+    return value
+  }
+
+  const original = identity()
+  const files = command("/usr/sbin/lsof", "-nP", "-a", "-p", String(info.pid), "-d", "txt,3", "-Ffin").split("\n")
+
+  if (!files.includes("i" + statSync(binary).ino) || !files.includes("n" + owner.lease))
+    throw new Error("Wrong service image or lease")
+  const agent = new Agent({ keepAlive: true })
+  // Authenticate the actual socket before sending credentials, including on reconnect.
+  Object.assign(agent, {
+    createConnection(
+      _: Parameters<Agent["createConnection"]>[0],
+      done: (error: Error | null, socket?: Socket) => void,
+    ) {
+      const socket = connect(port, host, () => {
+        // A cold service may be busy loading plugins when TCP connects.
+        // lsof only sees the server end after accept. Never write while waiting.
+        const deadline = Date.now() + 500
+
+        const check = () => {
+          if (socket.destroyed) return
+
+          try {
+            if (current() && peer(info.pid, socket)) {
+              socket.off("error", done)
+
+              return done(null, socket)
+            }
+          } catch {
+            socket.destroy(new Error("Unknown managed peer"))
+
+            return
+          }
+
+          if (Date.now() >= deadline) return socket.destroy(new Error("Managed peer changed"))
+          globalThis.setTimeout(check, 25)
+        }
+
+        check()
+      })
+
+      socket.once("error", done)
+    },
+  })
+  const authorization = "Basic " + Buffer.from("opencode:" + password).toString("base64")
+
+  const read = (method: string, url: string, pulse = false) =>
+    new Promise<string | undefined>((resolve, reject) => {
+      const signal = AbortSignal.timeout(method === "POST" ? 11000 : 900)
+      const headers = { authorization, "x-sigma-presence": pulse ? "1" : "0" }
+      request({ host, port, agent, method, headers, path: url, signal }, (response) => {
+        const chunks: Buffer[] = []
+        response.on("data", (chunk: Buffer) => chunks.push(chunk))
+        response.on("error", reject)
+        response.on("end", () => {
+          if (url === "/api/info" && response.statusCode === 503) return resolve(undefined)
+
+          if (response.statusCode !== 200 || (url !== "/api/info" && response.headers["cache-control"] !== "no-store"))
+            return reject(new Error("Managed authority unavailable"))
+          resolve(Buffer.concat(chunks).toString())
+        })
+      })
+        .on("error", reject)
+        .end()
+    })
+
+  const body = await read("GET", "/api/info")
+
+  if (!body) {
+    agent.destroy()
+
+    return
+  }
+
+  const server = health(body)
+
+  if (server.pid !== info.pid || server.version !== info.version) throw new Error("Incompatible managed owner")
+  const initial = grant(await read("POST", "/_desktop/grant"))
+
+  if (initial.instance !== info.id || initial.scope !== owner.scope) throw new Error("Managed grant mismatch")
+  let until = 0
+
+  async function verify(starting = false, extend = true) {
+    const start = Date.now()
+    const state = grant(await read("GET", "/_desktop/grant", extend && !starting))
+    const next = Math.min(start + 1500, state.expires)
+
+    if (
+      state.scope !== owner.scope ||
+      state.generation !== initial.generation ||
+      state.instance !== info.id ||
+      state.expires > start + 46000 ||
+      identity() !== original ||
+      Date.now() >= next ||
+      (!starting && Date.now() >= until)
+    )
+      throw new Error("Managed authority changed")
+
+    if (extend) until = next
+
+    return until
+  }
+
+  await verify(true)
+  const adapter = path.join(path.dirname(binary), "sigma-lite/sigma-mac")
+
+  return {
+    ...info,
+    adapter,
+    authorization,
+    agent,
+    port,
+    verify,
+    scope: owner.scope,
+    current: () => Date.now() < until && current(),
+    withdraw: () => owner.retire(adapter),
+  }
+}
+
+// Each launcher owns a private relay. The main process can use its own
+// endpoint. Only Electron's trusted top-level frame gets a per-run header.
+export function relay(
+  service: Awaited<ReturnType<typeof attach>>,
+  pid: () => number | undefined,
+  lock: (reason: string) => void,
+  renderer?: string,
+) {
+  const seen = new WeakSet<Socket>()
+
+  return createServer((req, res) => {
+    if (!service.current()) return lock("expired")
+    const client = pid()
+
+    if (!client) return res.destroy()
+
+    if (!renderer || req.headers.authorization !== renderer) {
+      try {
+        if (!seen.has(req.socket) && !peer(client, req.socket)) return res.destroy()
+      } catch {
+        return res.destroy()
+      }
+
+      seen.add(req.socket)
+    }
+
+    if (!req.url?.startsWith("/api/")) return res.writeHead(404).end()
+
+    const headers: typeof req.headers = {
+      ...req.headers,
+      host: host + ":" + service.port,
+      authorization: service.authorization,
+    }
+
+    if (!renderer) headers["x-sigma-lite"] = "1"
+
+    const call = request(
+      { host, port: service.port, method: req.method, path: req.url, agent: service.agent, headers },
+      async (response) => {
+        if (!service.current()) return lock("expired")
+
+        if (response.statusCode === 401) {
+          service.withdraw()
+
+          return lock("denied")
+        }
+
+        // A permission denial is local to the action if the original
+        // grant is still live. Never extend presence on this check.
+        if (response.statusCode === 403) {
+          try {
+            await service.verify(false, false)
+          } catch {
+            return lock("denied")
+          }
+        }
+
+        if (res.destroyed) return response.destroy()
+        res.writeHead(response.statusCode ?? 502, response.headers)
+        response.pipe(res)
+      },
+    )
+
+    call.on("error", () => {
+      if (!res.destroyed) lock("disconnected")
+    })
+    res.on("close", () => {
+      if (!res.writableFinished) call.destroy()
+    })
+    req.pipe(call)
+  })
+}

@@ -108,7 +108,7 @@ export function wireRendererHeaders(contents: WebContents) {
     (details, callback) => {
       const frame = details.frame
       const renderer = !!frame && frame.parent === null && isRendererUrl(frame.url)
-      const authorization = renderer && SidecarCredentials.authorization(SidecarCredentials.get(), details.url)
+      const authorization = renderer && SidecarCredentials.rendererAuthorization(details.url)
 
       if (authorization && !hasHeader(details.requestHeaders, "Authorization")) {
         upsertHeader(details.requestHeaders, "Authorization", authorization)

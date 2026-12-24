@@ -11,7 +11,16 @@ let current: Data | undefined
 
 const listeners = new Set<() => void>()
 
-export function set(data: Data) {
+let renderer: string | undefined
+
+export function rendererAuthorization(url: string) {
+  return renderer && current && URL.canParse(url) && new URL(url).origin === current.url
+    ? renderer
+    : authorization(current, url)
+}
+
+export function set(data: Data, header?: string) {
+  renderer = header
   current = data
   listeners.forEach((listener) => listener())
 }

@@ -32,12 +32,7 @@ export const layer = Layer.effect(
 
     if (extension.initialize) yield* Effect.promise(() => extension.initialize!())
 
-    const root = process.env.SIGMA_LITE_ROOT
-
-    if (root !== undefined) {
-      const { confirmEmployee } = yield* Effect.promise(() => import("./employee"))
-      yield* Effect.promise(() => confirmEmployee(root))
-    } else yield* Effect.promise(() => ensureSsoUsername())
+    if (process.env.SIGMA_LITE_ROOT === undefined) yield* Effect.promise(() => ensureSsoUsername())
     yield* prepareDesktop
     marks.init = Date.now()
 

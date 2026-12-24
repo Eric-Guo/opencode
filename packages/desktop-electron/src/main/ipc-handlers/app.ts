@@ -88,7 +88,7 @@ export const appHandlers = AppRpcs.toLayer(
         promise(async () => {
           if (process.env.SIGMA_LITE_ROOT !== undefined) {
             const { withdraw } = await import("../lifecycle/employee")
-            withdraw(process.env.SIGMA_LITE_ROOT)
+            withdraw()
           }
 
           await extension.beforeQuit?.({ stopService: () => runPromise(background.stop) })
