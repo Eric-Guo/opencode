@@ -4,6 +4,7 @@ export * as ServerProcess from "./process"
 import { NodeHttpServer } from "@effect/platform-node"
 import { NodeHttpCompression, NodeStream } from "@effect/platform-node-shared"
 import { BrowserTunnelGateway } from "@opencode/core/experimental/browser-tunnel/index"
+import { Job } from "@opencode/core/job"
 import { Bus } from "@opencode/core/bus"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
 import { Automation } from "@opencode/core/automation"
@@ -320,11 +321,13 @@ const startScoped = Effect.fnUntraced(function* <E = never, R = never>(
     yield* Ref.set(application, Option.some(Context.get(context, HttpRouter.HttpRouter).asHttpEffect()))
     if (grant) {
       const sessions = Context.get(context, Session.Service)
+      const jobs = Context.get(context, Job.Service)
       yield* Effect.forkIn(
         Effect.gen(function* () {
           while (true) {
             yield* Effect.sleep("1 second")
-            if (grant.idle() && !(yield* sessions.active).size && grant.idle()) return yield* shutdown.open
+            if (!grant.idle() || (yield* jobs.executing) || (yield* sessions.active).size) continue
+            if (grant.idle()) return yield* shutdown.open
           }
         }),
         applicationScope,
