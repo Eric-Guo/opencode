@@ -29,8 +29,8 @@ export type DesktopProxyHost = {
 
 /** Main-process capabilities shared by extension IPC and bundled GUI plugins. */
 export type DesktopExtensionServices = {
-  /** Resolve the current managed service connection, including its private credential. */
-  connection(): Promise<{ url: string; password: string | null }>
+  /** Main only. A managed relay authenticates the calling process instead of accepting a service password. */
+  connection(): Promise<{ url: string; password: string | null; managedRelay?: true }>
   /** Desktop-wide proxy preferences and restart flow, when supported by the host. */
   proxy?: DesktopProxyHost
 }
