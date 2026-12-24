@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import path from "node:path"
-import { credential, enrollment, profile } from "@opencode/thape/managed"
+import { enrollment, profile, replaceEnrollment } from "@opencode/thape/managed"
 import { desktopEmployee } from "@opencode/thape/sso"
 import { Option, Predicate, Schema } from "effect"
 import { windowBootstrapArgument } from "../../shared/window-bootstrap"
@@ -19,7 +19,12 @@ export function managedConnection() {
   return connection
 }
 
+// Account Exit can arrive after reauthentication has replaced the relay's
+// enrollment. Only that action owns the replacement, never a late relay callback.
+let exitAccount: (() => void) | undefined
+
 export function withdraw() {
+  if (exitAccount) return exitAccount()
   connection?.withdraw()
 }
 
@@ -101,17 +106,18 @@ export async function enroll(root: string, adapter: string, input: unknown, curr
   if (Option.isNone(credentials)) throw new Error("MANAGED_SIGN_IN_FAILED")
 
   // Never return network errors, Keychain diagnostics or schema input to the dialog.
-  return signInEmployee(root, adapter, credentials.value, current).catch(() => {
+  exitAccount = await replaceEnrollment(
+    root,
+    adapter,
+    () => signInEmployee(root, credentials.value),
+    current,
+    () => connection?.withdraw(),
+  ).catch(() => {
     throw new Error("MANAGED_SIGN_IN_FAILED")
   })
 }
 
-async function signInEmployee(
-  root: string,
-  adapter: string,
-  user: { username: string; password: string },
-  current: () => boolean,
-) {
+async function signInEmployee(root: string, user: { username: string; password: string }) {
   const response = await request("https://sso.thape.com.cn/users/sign_in", {
     method: "POST",
     redirect: "error",
@@ -150,9 +156,5 @@ async function signInEmployee(
     writeFileSync(config, JSON.stringify({ port: address.port }), { flag: "wx", mode: 0o600 })
   }
 
-  if (!current()) throw new Error("Sign-in ended")
-  const id = randomUUID()
-  credential(adapter, "add", id, token)
-  connection?.withdraw()
-  writeFileSync(path.join(root, "enrolled-" + id), "", { flag: "wx", mode: 0o600 })
+  return token
 }

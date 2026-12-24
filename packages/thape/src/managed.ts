@@ -1,6 +1,15 @@
 import { spawnSync } from "node:child_process"
-import { createHmac } from "node:crypto"
-import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs"
+import { createHmac, randomUUID } from "node:crypto"
+import {
+  existsSync,
+  lstatSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import path from "node:path"
 import { Schema } from "effect"
 
@@ -36,9 +45,76 @@ export function enrollment(root: string) {
     current: () => existsSync(marker),
     retire(adapter: string) {
       // Never unlink a later login, even for the same employee.
-      rmSync(marker, { force: true })
-      credential(adapter, "delete", id)
+      withdraw(root, marker, id)
+      cleanup(root, adapter, id)
     },
+  }
+}
+
+// The pending file is a single-use publication right. Logout and publication
+// compete for the same rename, even when Keychain has blocked Electron's thread.
+export async function replaceEnrollment(
+  root: string,
+  adapter: string,
+  authenticate: () => Promise<string>,
+  current: () => boolean,
+  replace: () => void,
+) {
+  profile(root)
+  const id = randomUUID()
+  const pending = path.join(root, "pending-" + id)
+  const marker = path.join(root, "enrolled-" + id)
+  writeFileSync(pending, "", { flag: "wx", mode: 0o600 })
+  const token = await authenticate().catch((error) => {
+    rmSync(pending, { force: true })
+    throw error
+  })
+  try {
+    if (!current() || !existsSync(pending)) throw new Error("Sign-in ended")
+    credential(adapter, "add", id, token)
+    if (!current()) throw new Error("Sign-in ended")
+    replace()
+    renameSync(pending, marker)
+  } catch (error) {
+    // Concurrent logout can delete before add finishes. Retry deletion even
+    // if logout already consumed the pending file and its cleanup record.
+    writeFileSync(path.join(root, "cleanup-" + id), "", { mode: 0o600 })
+    rmSync(pending, { force: true })
+    cleanup(root, adapter, id)
+    throw error
+  }
+  return () => {
+    withdraw(root, marker, id)
+    cleanup(root, adapter, id)
+  }
+}
+
+function withdraw(root: string, marker: string, id: string) {
+  try {
+    renameSync(marker, path.join(root, "cleanup-" + id))
+  } catch (error) {
+    if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error
+  }
+}
+
+function cleanup(root: string, adapter: string, id: string) {
+  const file = path.join(root, "cleanup-" + id)
+  if (!existsSync(file)) return
+  credential(adapter, "delete", id)
+  rmSync(file, { force: true })
+}
+
+export function logoutEnrollment(root: string, adapter: string) {
+  profile(root)
+  // Re-scan after revoking pending rights. A winning publication is now
+  // visible in the second pass. Withdraw everything before blocking on I/O.
+  for (const prefix of ["pending-", "enrolled-", "cleanup-"]) {
+    for (const name of readdirSync(root)) {
+      if (!name.startsWith(prefix)) continue
+      const id = Schema.decodeUnknownSync(Schema.String.check(Schema.isUUID()))(name.slice(prefix.length))
+      if (prefix === "cleanup-") cleanup(root, adapter, id)
+      else withdraw(root, path.join(root, name), id)
+    }
   }
 }
 
