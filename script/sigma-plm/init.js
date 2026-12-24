@@ -57,7 +57,7 @@ module.exports = plugin.defineWindow((ctx) => {
       }
       if (state.phase === "unsaved") return null
       const name = state.row?.myTodo?.project_name
-      const busy = saving() || state.phase === "loading" || state.phase === "catalog"
+      const busy = saving() || state.phase === "checking" || state.phase === "loading" || state.phase === "catalog"
       const text =
         state.phase === "unavailable"
           ? t("retry")
@@ -93,7 +93,18 @@ module.exports = plugin.defineWindow((ctx) => {
     hidden: true,
     run(directory) {
       if (current(state.scope) && !state.scope.session && state.scope.directory === directory) {
-        if (state.phase === "unsaved" || (state.phase === "ready" && state.row.myTodo)) return true
+        if (state.phase === "unsaved") return true
+        // A healthy event stream can still miss a project change. Ask for a
+        // fresh row, leaving all input in the composer until the user confirms.
+        if (state.phase === "confirmed" && Date.now() <= state.until) {
+          dispatch({ type: "cancel" })
+          return true
+        }
+        if ((state.phase === "ready" || state.phase === "confirmed") && state.row.myTodo) {
+          dispatch({ type: "check" })
+          return false
+        }
+        if (state.phase === "checking") return false
         if (state.phase !== "unavailable") {
           const key = saving() ? "common.saving" : state.phase === "loading" ? "common.loading" : "required"
           Toast.Show({ title: t(key) })
@@ -138,8 +149,10 @@ module.exports = plugin.defineWindow((ctx) => {
     state = next
     if (state.phase === "disposed") return
     changed.Fire()
+    if (event.type === "review")
+      Toast.Show({ title: t(event.changed ? "reconcile" : "confirm", { name: event.row.myTodo.project_name }) })
     if (event.notice) Toast.Show({ title: t(event.notice), variant: "error" })
-    if (["loading", "saving", "picker", "catalog"].includes(next.phase)) {
+    if (["loading", "checking", "saving", "picker", "catalog"].includes(next.phase)) {
       perform(next).then(
         (result) => {
           // An event can arrive after the GET took its snapshot. Drain that
@@ -175,6 +188,13 @@ module.exports = plugin.defineWindow((ctx) => {
   async function perform(op) {
     const scope = op.scope
     if (op.phase === "loading") return { type: "read", row: await read(scope) }
+    if (op.phase === "checking") {
+      const row = await read(scope)
+      if (!row?.myTodo || row.id !== op.row.id) return { type: "read", row, notice: "changed" }
+      const changed =
+        row.time.updated !== op.row.time.updated || row.myTodo.work_package_id !== op.row.myTodo.work_package_id
+      return { type: "review", row, changed }
+    }
     if (op.phase === "catalog") {
       const reply = await Server.RequestAsync("GET", "/api/server/my-todo/projects", undefined, {
         server: scope.server,
@@ -263,8 +283,14 @@ function step(state, event) {
       return { phase: "unavailable", scope }
     case "retry":
       return { phase: "loading", scope }
+    case "check":
+      return { phase: "checking", scope, row: state.row }
+    case "review":
+      return { phase: "confirmed", scope, row: event.row, until: Date.now() + 10000 }
     case "open":
-      return state.phase === "ready" ? { phase: "catalog", scope, row: state.row } : state
+      return state.phase === "ready" || state.phase === "confirmed"
+        ? { phase: "catalog", scope, row: state.row }
+        : state
     case "loaded":
       return { phase: "picker", scope, row: state.row, choices: event.choices }
     case "cancel":

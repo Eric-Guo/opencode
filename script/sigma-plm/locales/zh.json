@@ -8,5 +8,7 @@
   "denied": "无权访问 PLM 项目",
   "current": "当前选择",
   "changed": "项目已更改，请确认选择后重试。",
+  "confirm": "请再次发送以确认项目「{{name}}」。",
+  "reconcile": "项目已变更为「{{name}}」，请核对后再次发送。",
   "selection": "{{name}}"
 }
