@@ -36,6 +36,11 @@ build_target() (
     bun run build:windows-cli
     bun run pack
 
+    # Compile the standalone terminal without the SigmaAgents build credentials.
+    env -i HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}" \
+      ZIG="$ZIG" ZIG_LIBC="$ZIG_LIBC" bun --no-env-file --no-install ../../script/ghostty-windows/build.ts "$work/terminal"
+    ditto "$work/terminal/package" ../../dist/desktop/app/resources/ghostty
+
     # Keep NSIS input outside the packer's output directory and check this build's EXEs.
     app="$work/app"
     ditto ../../dist/desktop/app "$app"
@@ -44,6 +49,7 @@ build_target() (
     cmp out/main/windows-cli/dev/opencode-native.exe "$app/resources/opencode-native.exe"
     cmp dist/win-unpacked/resources/app.asar "$app/resources/app.asar"
     test -f "$app/SigmaAgents Lite.cmd"
+    diff -qr "$work/terminal/package" "$app/resources/ghostty"
     node ../../script/stage-sigma-lite.mjs --verify "$app/resources/sigma-lite" "$OPENCODE_VERSION"
     OPENCODE_DESKTOP_APP="$app" bun run pack
     shasum -a 256 "../../dist/desktop/SigmaAgents-win-x64-$OPENCODE_VERSION.exe"
