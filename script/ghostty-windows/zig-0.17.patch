@@ -1,0 +1,127 @@
+--- a/src/apprt/win32/Surface.zig
++++ b/src/apprt/win32/Surface.zig
+@@ -860,2 +860,6 @@
+     return c.DefWindowProcW(hwnd, msg, wparam, lparam);
+ }
++
++pub fn renderDeviceOptions(_: *const Surface) !@import("../../renderer.zig").Device.Options {
++    return .{};
++}
+--- a/src/build/GhosttyExe.zig
++++ b/src/build/GhosttyExe.zig
+@@ -43,5 +43,5 @@
+     switch (cfg.target.result.os.tag) {
+         .windows => {
+-            exe.subsystem = .Windows;
++            exe.subsystem = .windows;
+             if (cfg.target.result.abi == .msvc) {
+                 exe.entry = .{ .symbol_name = "mainCRTStartup" };
+@@ -55,5 +55,5 @@
+                 "/d", b.fmt("VERSION_STRING=\"{f}\"", .{v}),
+             });
+-            if (cfg.optimize == .Debug) {
++            if (cfg.optimize == .debug) {
+                 try rc_flags.appendSlice(b.allocator, &.{ "/d", "GHOSTTY_DEBUG" });
+             }
+--- a/src/build/GhosttyFrameData.zig
++++ b/src/build/GhosttyFrameData.zig
+@@ -44,4 +44,5 @@
+         }),
+     });
++    exe.setLibCFile(.{ .cwd_relative = "@darwin-libc@" });
+     exe.root_module.addCSourceFile(.{
+         .file = b.path("src/build/framegen/main.c"),
+--- a/src/build/SharedDeps.zig
++++ b/src/build/SharedDeps.zig
+@@ -511,5 +511,5 @@
+
+     // Other dependencies, mostly pure Zig
+-    if (b.lazyDependency("opengl", .{})) |dep| {
++    if (b.lazyDependency("opengl", .{ .target = target, .optimize = optimize })) |dep| {
+         step.root_module.addImport("opengl", dep.module("opengl"));
+     }
+@@ -693,5 +693,5 @@
+         switch (self.config.app_runtime) {
+             .none => {},
+-            .gtk => try self.addGtkNg(step),
++            .gtk => try self.addGtk(step),
+             .win32 => {
+                 step.root_module.linkSystemLibrary("user32", dynamic_link_opts);
+--- a/src/renderer/OpenGL.zig
++++ b/src/renderer/OpenGL.zig
+@@ -58,5 +58,16 @@
+ };
+
+-pub fn init(alloc: Allocator, opts: rendererpkg.Options) !OpenGL {
++// WGL contexts are owned by their window. There is no shared EGL display.
++pub const Device = struct {
++    pub const Options = struct {};
++    pub fn init(alloc: Allocator, _: Options) !*Device {
++        return alloc.create(Device);
++    }
++    pub fn deinit(self: *Device, alloc: Allocator) void {
++        alloc.destroy(self);
++    }
++};
++
++pub fn init(alloc: Allocator, _: *const Device, opts: rendererpkg.Options) !OpenGL {
+     if (comptime is_windows) {
+         const hwnd = opts.rt_surface.hwnd orelse return error.SurfaceNotRealized;
+@@ -149,5 +160,5 @@
+             ).optional.child,
+         ).pointer.child,
+-    ).@"fn".calling_convention;
++    ).@"fn".attrs.@"callconv";
+
+ fn glDebugMessageCallback(
+--- a/src/termio/Exec.zig
++++ b/src/termio/Exec.zig
+@@ -2082,9 +2082,9 @@
+                     else
+                         try alloc.dupe(u8, v);
+-                    try args.append(alloc, try alloc.dupeSentinel(u8, argv0), 0);
++                    try args.append(alloc, try alloc.dupeSentinel(u8, argv0, 0));
+                 } else {
+                     var it = std.mem.tokenizeAny(u8, v, " \t");
+                     while (it.next()) |tok| {
+-                        try args.append(alloc, try alloc.dupeSentinel(u8, tok), 0);
++                        try args.append(alloc, try alloc.dupeSentinel(u8, tok, 0));
+                     }
+                 }
+--- a/src/termio/stream_handler.zig
++++ b/src/termio/stream_handler.zig
+@@ -1551,5 +1551,5 @@
+
+         var host_buffer: [std.Io.net.HostName.max_len]u8 = undefined;
+-        const host: std.Io.net.HostName = uri.getHost(&host_buffer) catch |err| switch (err) {
++        const host: std.Io.net.HostName = std.Io.net.HostName.fromUri(uri, &host_buffer) catch |err| switch (err) {
+             error.UriMissingHost => if (builtin.target.os.tag == .windows) .{ .bytes = "" } else {
+                 log.warn("OSC 7 uri must contain a hostname: {}", .{err});
+@@ -1585,5 +1585,5 @@
+         var stack_alloc: std.heap.BufferFirstAllocator = .init(&stack_alloc_buf, arena_alloc.allocator());
+         defer arena_alloc.deinit();
+-        const path_alloc = stack_alloc.get();
++        const path_alloc = stack_alloc.allocator();
+         const uri_path = try uri.path.toRawMaybeAlloc(path_alloc);
+         const path = if (comptime builtin.target.os.tag == .windows)
+@@ -2088,5 +2088,5 @@
+         });
+         var host_buffer: [std.Io.net.HostName.max_len]u8 = undefined;
+-        const host = if (uri.getHost(&host_buffer)) |h| h.bytes else |_| "";
++        const host = if (std.Io.net.HostName.fromUri(uri, &host_buffer)) |h| h.bytes else |_| "";
+         try testing.expectEqualStrings(case[1], host);
+         const uri_path = try uri.path.toRawMaybeAlloc(alloc);
+--- a/pkg/translate-c/build.zig
++++ b/pkg/translate-c/build.zig
+@@ -173,5 +173,5 @@
+         .link_system_libs = try marshalSystemLibs(b, options.link_system_libs),
+         .default_init = options.default_init,
+-        .libc_file = switch (options.libc_file) {
++        .libc_file = if (options.target.result.os.tag == .windows) .{ .cwd_relative = "@windows-libc@" } else switch (options.libc_file) {
+             .detect_darwin => if (options.target.result.os.tag.isDarwin()) libc_file: {
+                 switch (try apple_sdk.pathsForTarget(this_dep.builder, options.target.result)) {
+--- a/vendor/glad/include/glad/glad_egl.h
++++ b/vendor/glad/include/glad/glad_egl.h
+@@ -1 +1,2 @@
++#define EGL_NO_PLATFORM_SPECIFIC_TYPES 1
+ /*
