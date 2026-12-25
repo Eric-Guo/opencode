@@ -220,6 +220,12 @@ function employeeSubject(code: string) {
   return createHash("sha256").update("sigma.rune.dev/v1/" + code).digest("hex")
 }
 
+export class DesktopAuthError extends Error {
+  constructor(readonly reason: "rejected" | "denied" | "mismatch" | "unavailable" | "invalid") {
+    super("Managed authentication failed: " + reason)
+  }
+}
+
 // Electron reads the account selected by its extension, independently of the
 // service's decrypted Sigma entitlement and current-user checks.
 export async function desktopEmployee(token: string, request: (url: string, init: RequestInit) => Promise<Response>) {
@@ -228,10 +234,16 @@ export async function desktopEmployee(token: string, request: (url: string, init
     redirect: "error",
     cache: "no-store",
     signal: AbortSignal.timeout(10000),
+  }).catch(() => {
+    throw new DesktopAuthError("unavailable")
   })
-  if (!response.ok) throw new Error("Employee verification failed")
-  const member = Schema.decodeUnknownSync(Member)(await response.json())
-  if (!member.clerk_code.trim()) throw new Error("Missing employee")
+  if (response.status === 401) throw new DesktopAuthError("rejected")
+  if (response.status === 403) throw new DesktopAuthError("denied")
+  if (!response.ok) throw new DesktopAuthError("unavailable")
+  const member = await response.json().then(Schema.decodeUnknownSync(Member)).catch(() => {
+    throw new DesktopAuthError("unavailable")
+  })
+  if (!member.clerk_code.trim()) throw new DesktopAuthError("mismatch")
   return {
     subject: employeeSubject(member.clerk_code),
     user: { clerk_code: member.clerk_code, chinese_name: member.chinese_name ?? "" },
@@ -246,7 +258,7 @@ export async function desktopIdentity(
   if (!/^[!-~]{1,8192}$/.test(token)) return { status: "rejected" } as const
   const headers = { Accept: "application/json", "Content-Type": "application/json", Authorization: `Bearer ${token}` }
   const signal = AbortSignal.timeout(10000)
-  const user = await request(currentUser, { headers, redirect: "error", signal })
+  const user = await request(currentUser, { headers, redirect: "error", cache: "no-store", signal })
   if (user.status === 401) return { status: "rejected" } as const
   if (user.status === 403) return { status: "denied" } as const
   if (!user.ok) return { status: "unavailable" } as const
