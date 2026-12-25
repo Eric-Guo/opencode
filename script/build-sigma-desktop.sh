@@ -31,7 +31,7 @@ build_target() (
   trap 'rm -rf "$work"' EXIT
   sigma_zig "$target" "$work"
   cd packages/desktop-electron
-  bun run build --skip-install
+  bun run build
   if [[ $target == windows-x64 ]]; then
     bun run build:windows-cli
     bun run pack
