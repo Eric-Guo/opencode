@@ -6,7 +6,7 @@ import { credential, enrollment, instancePassword } from "@opencode/thape/manage
 import { homedir } from "node:os"
 import path from "node:path"
 
-type Failure = "denied" | "expired" | "unavailable" | "mismatch" | "missing"
+type Failure = "denied" | "rejected" | "expired" | "unavailable" | "mismatch" | "missing"
 type State =
   | { status: "verified"; scope: string; expires: number; instance: string; generation: string }
   | { status: Failure }
@@ -39,18 +39,52 @@ export async function desktopGrant(root: string, instance: string) {
     throw new Error("Corporate verification failed")
   }
 
+  if (Date.now() >= start + 45000) throw new Error("Initial verification expired")
+
+  const grant = superviseGrant(
+    start,
+    instance,
+    owner.scope,
+    verified,
+    owner.current,
+    () => owner.retire(adapter),
+    () => desktopIdentity(token, "verify"),
+  )
+  return {
+    ...grant,
+    scope: owner.scope,
+    database: owner.database,
+    password: instancePassword(token, instance),
+    catalog: () => MyTodo.lookup(token, grant),
+    idle: () =>
+      grant.idle(() => existsSync(path.join(root, "stop-idle")) || existsSync(path.join(root, "retire-" + instance))),
+  }
+}
+
+type Identity = Awaited<ReturnType<typeof desktopIdentity>>
+
+export function superviseGrant(
+  start: number,
+  instance: string,
+  scope: string,
+  verified: { subject: string; hidden: readonly string[] },
+  current: () => boolean,
+  retire: () => void,
+  verify: () => Promise<Identity>,
+) {
   const hidden = JSON.stringify(verified.hidden)
   const generation = randomUUID()
-  let state: State = { status: "verified", scope: owner.scope, instance, generation, expires: start + 45000 }
+  let state: State = { status: "verified", scope, instance, generation, expires: start + 45000 }
   const loss = new AbortController()
   const lock = (status: Failure) => {
     state = { status }
     loss.abort()
-    // Retirement already revoked the grant. Leave a failed deletion for explicit logout.
-    if (owner.current()) {
+    // Expiration ends this service's authority, not the employee's SSO session.
+    if ((status === "denied" || status === "rejected" || status === "mismatch") && current()) {
       try {
-        owner.retire(adapter)
+        retire()
       } catch {
+        // Withdrawal quarantines the marker or leaves credential cleanup for Logout.
         return state
       }
     }
@@ -59,34 +93,43 @@ export async function desktopGrant(root: string, instance: string) {
   const read = (): State => {
     if (state.status !== "verified") return state
     if (Date.now() >= state.expires) return lock("expired")
-    if (!owner.current()) return lock("missing")
+    if (loss.signal.aborted || !current()) return lock("missing")
     return state
   }
-  const check = async () => {
+  const check = async (): Promise<State> => {
     const previous = read()
-    if (previous.status !== "verified") return
+    if (previous.status !== "verified") return previous
     const started = Date.now()
-    const next = await desktopIdentity(token, "verify").catch(() => ({ status: "unavailable" }) as const)
-    if (read() !== previous) return
-    if (next.status !== "verified") return lock(next.status === "rejected" ? "denied" : next.status)
-    if (next.subject !== owner.subject) return lock("mismatch")
+    const next = await verify().catch(() => ({ status: "unavailable" }) as const)
+    if (read() !== previous) return state
+    if (next.status === "unavailable") {
+      // A new attachment needs a fresh check. Existing displays may use only
+      // the remainder of their original grant while the service retries.
+      return { status: "unavailable" }
+    }
+    if (next.status !== "verified") return lock(next.status)
+    if (next.subject !== verified.subject) return lock("mismatch")
     if (JSON.stringify(next.hidden) !== hidden) return lock("denied")
     state = { ...previous, expires: started + 45000 }
+    return state
   }
-  // An attaching desktop and the timer can share one in-flight check.
-  let pending: Promise<void | State> | undefined
+  let pending: Promise<State> | undefined
+  let retry: ReturnType<typeof setTimeout> | undefined
   const renew = () =>
-    (pending ??= check().finally(() => {
+    (pending ??= check().then((result) => {
       pending = undefined
+      clearTimeout(retry)
+      if (!loss.signal.aborted && result.status === "unavailable") retry = setTimeout(renew, 2000)
+      return result
     }))
   const monitor = setInterval(read, 100)
   const renewal = setInterval(renew, 30000)
   function dispose() {
     clearInterval(monitor)
     clearInterval(renewal)
+    clearTimeout(retry)
   }
   loss.signal.addEventListener("abort", dispose, { once: true })
-  const catalog = () => MyTodo.lookup(token, { read, signal: loss.signal })
   // Only a ready desktop renews presence. A contender whose launcher
   // disappeared during startup must not become a permanent background owner.
   let last: number | undefined
@@ -97,25 +140,13 @@ export async function desktopGrant(root: string, instance: string) {
   // A verified attach needs time to start its first heartbeat. A periodic
   // renewal alone must never extend presence or claim an abandoned service.
   const attach = async () => {
-    await renew()
-    if (read().status === "verified") pulse(true)
+    const result = await renew()
+    if (result.status === "unavailable") return result
+    const latest = read()
+    if (latest.status === "verified") pulse(true)
+    return latest
   }
-  const idle = () =>
-    !pending &&
-    (last === undefined
-      ? Date.now() - start > 30000
-      : Date.now() - last > 5000 &&
-        (existsSync(path.join(root, "stop-idle")) || existsSync(path.join(root, "retire-" + instance))))
-  return {
-    scope: owner.scope,
-    database: owner.database,
-    password: instancePassword(token, instance),
-    read,
-    renew: attach,
-    pulse,
-    idle,
-    signal: loss.signal,
-    dispose,
-    catalog,
-  }
+  const idle = (stopping: () => boolean) =>
+    !pending && (last === undefined ? Date.now() - start > 30000 : Date.now() - last > 5000 && stopping())
+  return { read, renew: attach, pulse, idle, signal: loss.signal, dispose: () => loss.abort() }
 }
