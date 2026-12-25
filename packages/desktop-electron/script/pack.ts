@@ -12,7 +12,7 @@ import { parseCliVersion } from "../src/main/service/cli-version"
 import { resolveBuildBranch } from "../../script/src/branch"
 import { buildCliToResources, getCurrentCli, resolveChannel } from "./utils"
 
-// Packages the built app (out/) for OPENCODE_TARGET into dist/desktop at the repository root, unsigned:
+// Packages the built app (out/) for OPENCODE_TARGET into dist/desktop at the repository root:
 // macOS: the .app as a tarball, or just the local bundle with --app-only.
 // Windows: the unpacked app in app/, or with OPENCODE_DESKTOP_APP, the NSIS
 // installer around that (signed) app. Linux: AppImage, deb and rpm. The release workflow signs afterwards.
@@ -117,7 +117,15 @@ if (!app && os === "mac") {
   if (sigma && version) {
     await packLite(resources, version, false)
     const bundle = path.join(parent, bundles[0])
-    await $`codesign --force --sign - ${bundle}`
+
+    // Keep the local app's Keychain identity stable across rebuilds. Release archives are signed separately.
+    const identities = process.argv.includes("--app-only")
+      ? await $`/usr/bin/security find-identity -v -p codesigning`.quiet().nothrow().text()
+      : ""
+
+    const identity = identities.match(/^\s*\d+\)\s+([\da-f]{40})\s+"Apple Development:/im)?.[1]
+    console.log(`Signing SigmaAgents with ${identity ? "Apple Development" : "an ad-hoc signature"}`)
+    await $`codesign --force --sign ${identity ?? "-"} ${bundle}`
     await $`codesign --verify --deep --strict ${bundle}`
     await verifyLite(resources, version)
   }
