@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, rmSync } from "node:fs"
+import { mkdirSync, rmSync } from "node:fs"
 import { enableCompileCache } from "node:module"
 import { homedir, tmpdir } from "node:os"
 import path from "node:path"
@@ -106,16 +106,6 @@ export function acquireApplicationLock() {
     app.quit()
 
     return false
-  }
-
-  // Use the original desktop store so 7777 cannot restore a directory from
-  // the previous isolated workspace. Enrollment still runs in its own session.
-  const root = process.env.SIGMA_LITE_ROOT
-
-  if (app.isPackaged && import.meta.env.OPENCODE_SIGMA_MANAGED && root && !existsSync(path.join(root, "owner"))) {
-    const login = path.join(app.getPath("userData"), "enrollment-session")
-    mkdirSync(login, { recursive: true, mode: 0o700 })
-    app.setPath("sessionData", login)
   }
 
   return true

@@ -1,5 +1,6 @@
-import { app, BrowserWindow, dialog, ipcMain, net } from "electron"
+import { app, BrowserWindow, dialog, ipcMain, session } from "electron"
 import { randomUUID } from "node:crypto"
+import { once } from "node:events"
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import path from "node:path"
@@ -79,7 +80,9 @@ export async function signOut(root: string) {
   accountWindow("signed-out")
 }
 
-const request = (url: string, init: RequestInit) => net.fetch(url, { ...init, credentials: "omit" })
+// Authentication must never use the workspace's persistent browser session.
+const request = (url: string, init: RequestInit) =>
+  session.fromPartition("managed-auth").fetch(url, { ...init, credentials: "omit" })
 
 // No renderer, stored project or account information is available before attachment.
 export async function startupFailed(root: string, error?: Error) {
@@ -128,6 +131,8 @@ export async function prepareManaged(root: string) {
   if (app.isPackaged && (build.version !== app.getVersion() || !build.packaged))
     throw new Error("Invalid managed desktop package")
 
+  let dismiss: (() => void) | undefined
+
   try {
     const current = enrollment(root, build.adapter.path)
     // A rollback may have signed in to a different account. Require a new
@@ -136,10 +141,16 @@ export async function prepareManaged(root: string) {
     if (current && existsSync(legacyBearer(desktop))) current.retire(build.adapter.path)
 
     if (!current || !current.current()) {
-      if (readdirSync(root).some((name) => name.startsWith("cleanup-"))) accountWindow("cleanup")
-      else signIn(root, build.adapter.path)
+      if (readdirSync(root).some((name) => name.startsWith("cleanup-"))) {
+        accountWindow("cleanup")
 
-      return false
+        return false
+      }
+
+      const login = await signIn(root, build.adapter.path)
+
+      if (!login) return false
+      dismiss = login
     }
   } catch (error) {
     if (!(error instanceof WithdrawalError)) throw error
@@ -189,7 +200,7 @@ export async function prepareManaged(root: string) {
 
   await poll()
 
-  return true
+  return { dismiss }
 }
 
 // The existing account dialog runs alone in a temporary partition. No desktop
@@ -213,7 +224,8 @@ function accountWindow(accountResult?: WindowBootstrap["accountResult"]) {
   contents.setWindowOpenHandler(() => ({ action: "deny" }))
   contents.on("will-navigate", (event) => event.preventDefault())
   registerRendererProtocol(path.join(app.getAppPath(), "out/renderer"), contents.session.protocol)
-  win.once("closed", () => (accountResult ? app.exit(0) : app.quit()))
+
+  if (accountResult) win.once("closed", () => app.exit(0))
   void win.loadURL(url)
 
   return { win, contents, url }
@@ -221,6 +233,16 @@ function accountWindow(accountResult?: WindowBootstrap["accountResult"]) {
 
 function signIn(root: string, adapter: string) {
   const { win, contents, url } = accountWindow()
+  const login = Promise.withResolvers<(() => void) | undefined>()
+
+  const cancel = () => {
+    login.resolve(undefined)
+    app.quit()
+  }
+
+  win.once("closed", cancel)
+  win.once("closed", () => ipcMain.removeHandler("desktop-tabs-account"))
+
   ipcMain.handle("desktop-tabs-account", async (event, action, input) => {
     if (
       event.sender !== contents ||
@@ -230,8 +252,17 @@ function signIn(root: string, adapter: string) {
     )
       throw new Error("Invalid account request")
 
-    return enroll(root, adapter, input, () => !win.isDestroyed() && !enrollment(root, adapter))
+    await enroll(root, adapter, input, () => !win.isDestroyed() && !enrollment(root, adapter))
+
+    // Keep the form pending through attachment. The workspace takes over before the last window closes.
+    login.resolve(() => {
+      win.off("closed", cancel)
+      win.destroy()
+    })
+    await once(win, "closed")
   })
+
+  return login.promise
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Decode untrusted IPC input here.
