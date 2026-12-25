@@ -1,6 +1,5 @@
-import { createHash } from "node:crypto"
-import { createReadStream } from "node:fs"
 import { Effect, FileSystem, Path } from "effect"
+import { digest } from "./managed-runtime"
 
 // Each version and architecture stages its own copy of the CLI, and only the current one (plus any adopted
 // beta server still running) is kept: a downgrade stages its copy anew. Windows refuses to delete an executable
@@ -39,20 +38,13 @@ export function stageWindowsNative(source: string, server: string) {
   return stageExecutable(source, server.replace(/\.exe$/i, "-native.exe"))
 }
 
-async function digest(file: string) {
-  const hash = createHash("sha256")
-  for await (const chunk of createReadStream(file)) hash.update(chunk)
-  return hash.digest("hex")
-}
+// The managed Node image is already elected. Only the Windows native CLI
+// still needs staging here. An older CLI may have the release name locked.
+export function stageSigmaNative(source: string, server: string, version: string) {
+  const destination = server.replace(/\.exe$/i, "-native.exe")
 
-// Multiple dev builds share a Sigma release name. Compare the actual bytes before
-// reusing either the Node binary or its Windows native companion.
-export function stageSigma(source: string, destination: string) {
   return stageExecutable(source, destination, true).pipe(
-    Effect.catch((error) =>
-      // A previous Windows CLI may still have the destination open.
-      Effect.logWarning("Using packaged SigmaAgents executable", { source, error }).pipe(Effect.as(source)),
-    ),
+    Effect.catch(() => stageExecutable(source, server.replace(/\.exe$/i, `-${version}-native.exe`), true)),
   )
 }
 

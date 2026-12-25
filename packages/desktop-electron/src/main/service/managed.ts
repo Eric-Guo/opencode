@@ -13,6 +13,7 @@ import { spawnServiceContender } from "../../../../client/src/service-contender"
 import { ownerAlive } from "../../../../client/src/service-provenance"
 import { signInLog } from "../lifecycle/sign-in-log"
 import { sigmaService } from "../../shared/sigma.mjs"
+import { managedRuntime, type Runtime } from "./managed-runtime"
 
 export { WithdrawalError } from "@opencode/thape/managed"
 
@@ -208,10 +209,10 @@ export async function attach(
   mkdirSync(path.join(root, "cache"), { recursive: true, mode: 0o700 })
   const deadline = Date.now() + 20000
 
-  const contender = () => {
+  const contender = (runtime: Runtime) => {
     mkdirSync(path.dirname(owner.lease), { recursive: true, mode: 0o700 })
 
-    return spawnServiceContender(build.adapter.path, ["serve", owner.lease, build.service.path], {
+    return spawnServiceContender(runtime.adapter, ["serve", owner.lease, runtime.binary], {
       ...Object.fromEntries(Object.keys(process.env).map((key) => [key, undefined])),
       // location.get defaults to the service home. Keep 7777's existing
       // project path independent of which client wins election.
@@ -233,6 +234,7 @@ export async function attach(
 
   const attempts: ReturnType<typeof contender>[] = []
   const retire = new Set<string>()
+  let runtime: Runtime | undefined
 
   try {
     while (Date.now() < deadline && owner.current()) {
@@ -260,12 +262,13 @@ export async function attach(
           continue
         }
 
+        runtime ??= await managedRuntime(root, build, false)
         const binding = () => owner.current() && snapshot() === original
 
         const connection = await ready(
           info,
           config.port,
-          build.service.path,
+          runtime.binary,
           build.adapter.path,
           owner,
           binding,
@@ -274,7 +277,9 @@ export async function attach(
 
         if (connection) return { ...connection, user: employee.user, home }
       } else if (!attempt || (attempt.exited() && attempts.length < 2)) {
-        attempts.push(contender())
+        runtime ??= await managedRuntime(root, build, true)
+
+        if (owner.current()) attempts.push(contender(runtime))
       }
 
       await setTimeout(attempt?.exited() ? 500 : 100)
@@ -431,6 +436,7 @@ async function ready(
 
   return {
     ...info,
+    binary,
     adapter,
     authorization,
     agent,
