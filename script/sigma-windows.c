@@ -237,6 +237,15 @@ int wmain(int argc, wchar_t **argv) {
   if (argc == 2 && !wcscmp(argv[1], L"focus-lite")) return desktop(sid, TRUE);
   if (argc == 2 && !wcscmp(argv[1], L"open-full")) return desktop(sid, FALSE);
   if (argc == 3 && !wcscmp(argv[1], L"profile")) return profile(argv[2], sid);
+  if (argc == 3 && !wcscmp(argv[1], L"legacy")) {
+    DWORD flags = GetFileAttributesW(argv[2]);
+    if (flags == INVALID_FILE_ATTRIBUTES || (flags & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) return 1;
+    PSID owner;
+    PSECURITY_DESCRIPTOR descriptor;
+    if (GetNamedSecurityInfoW(argv[2], SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION,
+                              &owner, NULL, NULL, NULL, &descriptor)) return 1;
+    return !owner || !EqualSid(sid, owner);
+  }
   if (argc == 3) return credential(argv[1], argv[2]);
   if (argc == 4 && !wcscmp(argv[1], L"serve")) return serve(argv[2], argv[3]);
   if (argc != 5) return 1;

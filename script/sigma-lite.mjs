@@ -49,8 +49,7 @@ function privatePath(file, directory) {
   return file
 }
 
-const root = privatePath(process.argv[2], true)
-if (root !== realpathSync(root)) lock("profile")
+const root = process.argv[2]
 const directory = path.dirname(fileURLToPath(import.meta.url))
 
 const build = JSON.parse(readFileSync(new URL("./lite-build.json", import.meta.url)))
@@ -77,6 +76,11 @@ if (build.runtime) {
     files.push(build.library)
   }
 }
+// A packaged sign-out can win before the first migration creates its owner.
+// The adapter creates the private Windows directory when logout validates it.
+if (!build.runtime || process.argv[3] !== "--logout" || existsSync(root)) {
+  if (privatePath(root, true) !== realpathSync(root)) lock("profile")
+}
 for (const file of files) {
   file.path = path.resolve(directory, file.path)
   if (realpathSync(file.path) !== file.path) lock("build")
@@ -91,9 +95,10 @@ for (const file of ["init.js", "plugin.toml", "locales/en.json", "locales/zh.jso
   )
     lock("plugin")
 }
-const { attach, relay, logout, WithdrawalError, windowsEnvironment, liteLog } = await import("./managed.mjs")
+const { attach, relay, logout, WithdrawalError, windowsEnvironment, liteLog, liteRecovery } = await import("./managed.mjs")
 if (process.argv[3] === "--logout") {
   try {
+    if (build.runtime && !windows) mkdirSync(root, { recursive: true, mode: 0o700 })
     logout(root, directory)
   } catch (error) {
     await lock(error instanceof WithdrawalError ? "withdrawal incomplete, restore profile write access" : "sign-out incomplete")
@@ -102,13 +107,14 @@ if (process.argv[3] === "--logout") {
 }
 log = (event, error) => liteLog(root, event, phase, error)
 log("launch")
-const service = await attach(root, directory).catch((error) =>
-  lock(
+const service = await attach(root, directory).catch((error) => {
+  console.error(liteRecovery(error))
+  return lock(
     error instanceof WithdrawalError ? "withdrawal incomplete, restore profile write access and retry --logout" : "unavailable",
     undefined,
     error,
-  ),
-)
+  )
+})
 phase = "startup"
 const project = build.runtime ? path.join(service.home, "agent7777") : realpathSync(process.argv[3])
 if (build.runtime) {

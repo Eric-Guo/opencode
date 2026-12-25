@@ -1,20 +1,36 @@
 import { app, BrowserWindow, dialog, ipcMain, session } from "electron"
 import { randomUUID } from "node:crypto"
 import { once } from "node:events"
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
-import { createServer } from "node:net"
+import { existsSync, mkdirSync, readdirSync } from "node:fs"
+import { homedir } from "node:os"
 import path from "node:path"
-import { enrollment, logoutEnrollment, profile, replaceEnrollment, WithdrawalError } from "@opencode/thape/managed"
-import { desktopEmployee } from "@opencode/thape/sso"
-import { Option, Predicate, Schema } from "effect"
+import { desktopStartupBundle } from "@opencode/app/i18n/desktop-native"
+import {
+  closeLegacy,
+  CredentialStoreError,
+  enrollment,
+  logoutEnrollment,
+  recoverPending,
+  replaceEnrollment,
+  WithdrawalError,
+} from "@opencode/thape/managed"
+import { DesktopAuthError, desktopEmployee } from "@opencode/thape/sso"
+import { Option, Schema } from "effect"
 import { APP_ID } from "../constants"
 import { signInLog } from "./sign-in-log"
-import { bindEmployee, legacyBearer } from "./upgrade"
+import {
+  bindEmployee,
+  finishUpgrade,
+  legacyBearer,
+  upgradeEligible,
+  upgradeEmployee,
+  verifyEntitlement,
+} from "./upgrade"
 import { transition, type State } from "./account-machine"
 import { windowBootstrapArgument, type WindowBootstrap } from "../../shared/window-bootstrap"
-import { attach, LegacyServiceActiveError, staged } from "../service/managed"
+import { attach, authenticationMessage, checkPreviousService, logout, staged } from "../service/managed"
 import { getKeepServiceRunning, syncKeepRunning } from "../service/keep-running"
-import { nativeT } from "../native/translations"
+import { nativeT, setNativeTranslations } from "../native/translations"
 import { registerRendererProtocol } from "../windows/protocol"
 
 let account: State = { status: "open" }
@@ -66,7 +82,7 @@ export async function signOut(root: string) {
   const pending = retire()
 
   try {
-    logoutEnrollment(root, active.adapter, active.enrollmentID)
+    logoutEnrollment(root, active.adapter, active.enrollmentID, app.isPackaged)
     await pending
 
     // A cancelled add can finish after the first delete and need compensation.
@@ -89,22 +105,36 @@ export async function startupFailed(root: string, error?: Error) {
   signInLog(root, "startup-failed")
   console.error("Managed desktop locked. Check the service build and sign-in, then reopen.")
 
-  if (app.isPackaged && process.platform === "win32") {
+  if (app.isPackaged) {
+    const buttons = [nativeT("desktop.auth.retry"), nativeT("desktop.recovery.action.quit")]
+
+    if (error instanceof DesktopAuthError || error instanceof CredentialStoreError)
+      buttons.push(nativeT("desktop.auth.signOut"))
+
     const choice = await dialog.showMessageBox({
       type: "warning",
-      message: nativeT(error instanceof LegacyServiceActiveError ? "desktop.startup.legacy" : "desktop.startup.failed"),
-      buttons: [nativeT("desktop.recovery.action.relaunch"), nativeT("desktop.recovery.action.quit")],
+      message: nativeT(authenticationMessage(error)),
+      buttons,
       defaultId: 0,
       cancelId: 1,
     })
 
     // Relaunch only on an explicit choice, without replaying launch links.
     if (choice.response === 0) app.relaunch({ args: [] })
+
+    if (choice.response === 2) {
+      try {
+        logout(root, path.join(process.resourcesPath, "sigma-lite"))
+      } catch {
+        await dialog.showMessageBox({ type: "warning", message: nativeT("desktop.auth.cleanup") })
+      }
+    }
   }
 }
 
 // Run before registering the storage snapshot handler or restoring any window.
 export async function prepareManaged(root: string) {
+  setNativeTranslations(desktopStartupBundle(app.getPreferredSystemLanguages()))
   const desktop = app.isPackaged ? path.dirname(root) : app.getPath("userData")
 
   if (!import.meta.env.OPENCODE_DESKTOP_EXTENSION) throw new Error("Missing desktop extension")
@@ -134,25 +164,44 @@ export async function prepareManaged(root: string) {
   let dismiss: (() => void) | undefined
 
   try {
-    const current = enrollment(root, build.adapter.path)
-    // A rollback may have signed in to a different account. Require a new
-    // comparison before restoring even the first window.
+    const adapter = build.adapter.path
+    recoverPending(root, adapter)
+    const current = enrollment(root, adapter)
 
-    if (current && existsSync(legacyBearer(desktop))) current.retire(build.adapter.path)
+    if (current && app.isPackaged && existsSync(legacyBearer(desktop))) {
+      // Publication may have won just before a crash, or a rollback wrote
+      // another login. Compare the two identities before discarding anything.
+      await bindEmployee(root, adapter, current.subject, request, "rollback")
 
-    if (!current || !current.current()) {
-      if (readdirSync(root).some((name) => name.startsWith("cleanup-"))) {
-        accountWindow("cleanup")
+      if (!current.current()) throw new Error("Enrollment withdrawn")
+      finishUpgrade(root)
+    }
 
-        return false
-      }
-
-      const login = await signIn(root, build.adapter.path)
+    if (!current && app.isPackaged && upgradeEligible(root)) {
+      await checkPreviousService(root, homedir())
+      const pending = upgradeEmployee(root, adapter, build.service.path, request, () => account.status === "signing")
+      account = transition(account, { type: "begin", pending })
+      await pending
+        .finally(() => {
+          account = transition(account, { type: "settled" })
+        })
+        .catch((error) => {
+          if (error instanceof DesktopAuthError && error.reason === "rejected") closeLegacy(root)
+          throw error
+        })
+    } else if (!current) {
+      const login = await signIn(root, adapter)
 
       if (!login) return false
       dismiss = login
     }
   } catch (error) {
+    if (error instanceof CredentialStoreError && !app.isPackaged) {
+      accountWindow("cleanup")
+
+      return false
+    }
+
     if (!(error instanceof WithdrawalError)) throw error
     accountWindow("withdrawal")
 
@@ -284,8 +333,6 @@ export async function enroll(root: string, adapter: string, input: unknown, curr
     () => {
       signInLog(root, "publish")
 
-      if (app.isPackaged) rmSync(legacyBearer(path.dirname(root)), { force: true })
-
       if (!connection) return
       // The old item can block on Keychain approval. Close authenticated
       // windows first and report only the settled replacement outcome.
@@ -303,10 +350,14 @@ export async function enroll(root: string, adapter: string, input: unknown, curr
     .finally(() => {
       account = transition(account, { type: "settled" })
     })
-    .then(() => signInLog(root, "enrolled"))
-    .catch(() => {
+    .then(() => {
+      if (app.isPackaged) finishUpgrade(root)
+      else signInLog(root, "enrolled")
+    })
+    .catch((error) => {
       signInLog(root, "failed")
-      throw new Error("MANAGED_SIGN_IN_FAILED")
+      const key = authenticationMessage(error instanceof Error ? error : undefined)
+      throw new Error("MANAGED_SIGN_IN_FAILED " + key)
     })
 }
 
@@ -319,14 +370,22 @@ async function signInEmployee(root: string, adapter: string, user: { username: s
     signal: AbortSignal.timeout(60000),
     headers: { Accept: "application/json", "Content-Type": "application/json", "JWT-AUD": "opencode" },
     body: JSON.stringify({ user: { ...user, username: user.username.trim() } }),
+  }).catch(() => {
+    throw new DesktopAuthError("unavailable")
   })
 
   signInLog(root, "sso", response.status)
 
-  if (!response.ok) throw new Error("SSO sign-in failed")
-  const data = Schema.decodeUnknownOption(Schema.Struct({ jwt_token: Schema.NonEmptyString }))(await response.json())
+  if (response.status === 401 || response.status === 422 || response.status === 403)
+    throw new DesktopAuthError("invalid")
 
-  if (Option.isNone(data)) throw new Error("SSO sign-in failed")
+  if (!response.ok) throw new DesktopAuthError("unavailable")
+
+  const data = Schema.decodeUnknownOption(Schema.Struct({ jwt_token: Schema.NonEmptyString }))(
+    await response.json().catch(() => undefined),
+  )
+
+  if (Option.isNone(data)) throw new DesktopAuthError("invalid")
   const token = data.value.jwt_token.trim()
   signInLog(root, "employee")
 
@@ -338,22 +397,15 @@ async function signInEmployee(root: string, adapter: string, user: { username: s
   })
 
   signInLog(root, "profile")
-  await bindEmployee(profile(root, adapter), employee.subject, request, app.isPackaged ? path.dirname(root) : undefined)
-  signInLog(root, "configuration")
-  const config = path.join(root, "config/opencode/service-eric_dev.json")
 
-  if (!existsSync(config)) {
-    mkdirSync(path.dirname(config), { recursive: true, mode: 0o700 })
-    const socket = createServer()
-    await new Promise<void>((resolve, reject) => socket.once("error", reject).listen(0, "127.0.0.1", resolve))
-    const address = socket.address()
-    socket.close()
+  if (app.isPackaged) {
+    const build = staged(path.join(process.resourcesPath, "sigma-lite"))
 
-    if (!address || Predicate.isString(address)) throw new Error("Missing managed port")
-    writeFileSync(config, JSON.stringify({ port: address.port }), { flag: "wx", mode: 0o600 })
+    if ((await verifyEntitlement(build.service.path, token)) !== employee.subject)
+      throw new DesktopAuthError("mismatch")
   }
 
-  signInLog(root, "credential-store")
+  await bindEmployee(root, adapter, employee.subject, request, app.isPackaged ? "interactive" : "development")
 
   return token
 }

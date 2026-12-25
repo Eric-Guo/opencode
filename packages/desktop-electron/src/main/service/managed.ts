@@ -7,8 +7,15 @@ import { homedir } from "node:os"
 import path from "node:path"
 import { setTimeout } from "node:timers/promises"
 import { promisify } from "node:util"
-import { credential, enrollment, instancePassword, logoutEnrollment } from "@opencode/thape/managed"
-import { desktopEmployee } from "@opencode/thape/sso"
+import { desktopStartupBundle } from "@opencode/app/i18n/desktop-native"
+import {
+  CredentialStoreError,
+  credential,
+  enrollment,
+  instancePassword,
+  logoutEnrollment,
+} from "@opencode/thape/managed"
+import { DesktopAuthError, desktopEmployee } from "@opencode/thape/sso"
 import { Effect, Option, Schema, Semaphore } from "effect"
 import { spawnServiceContender } from "../../../../client/src/service-contender"
 import { ownerAlive } from "../../../../client/src/service-provenance"
@@ -66,6 +73,20 @@ export function liteLog(root: string, event: string, phase: string, cause?: unkn
 
 export class LegacyServiceActiveError extends Error {}
 
+export function authenticationMessage(error?: Error) {
+  if (error instanceof DesktopAuthError) return `desktop.auth.${error.reason}` as const
+
+  if (error instanceof CredentialStoreError) return "desktop.auth.storage"
+
+  if (error instanceof LegacyServiceActiveError) return "desktop.startup.legacy"
+
+  return "desktop.startup.failed"
+}
+
+export function liteRecovery(error: Error) {
+  return desktopStartupBundle([Intl.DateTimeFormat().resolvedOptions().locale]).messages[authenticationMessage(error)]
+}
+
 const windows = process.platform === "win32"
 
 const host = "127.0.0.1"
@@ -113,7 +134,9 @@ const grant = Schema.decodeUnknownOption(
         generation: uuid,
         expires: Schema.Int,
       }),
-      Schema.Struct({ status: Schema.Literals(["denied", "expired", "unavailable", "mismatch", "missing"]) }),
+      Schema.Struct({
+        status: Schema.Literals(["denied", "rejected", "expired", "unavailable", "mismatch", "missing"]),
+      }),
     ]),
   ),
 )
@@ -206,7 +229,23 @@ export function windowsEnvironment(root: string, home = root) {
 }
 
 export function logout(root: string, directory: string) {
-  logoutEnrollment(root, staged(directory).adapter.path)
+  const build = staged(directory)
+  logoutEnrollment(root, build.adapter.path, undefined, build.packaged)
+}
+
+export async function checkPreviousService(root: string, home: string) {
+  // Previous CLI releases do not participate in the shared database lock.
+  // Check on attach, not just at enrollment, including a Lite-first launch.
+  const previous = path.join(home, ".local/state/opencode/service-eric_dev.json")
+
+  if (existsSync(previous)) {
+    const info = previousRegistration(readFileSync(previous, "utf8"))
+
+    if ((await ownerAlive(info)) !== false) {
+      signInLog(root, "legacy-service-active")
+      throw new LegacyServiceActiveError("Stop the previous desktop service before upgrading")
+    }
+  }
 }
 
 export async function attach(
@@ -221,36 +260,21 @@ export async function attach(
   const home = build.packaged ? homedir() : root
   const owner = enrollment(root, build.adapter.path, home)
 
-  if (!owner) throw new Error("Sign in with Electron first")
+  if (!owner) throw new DesktopAuthError("rejected")
   const token = credential(build.adapter.path, "read", owner.id)
 
-  const employee = await desktopEmployee(token, async (url, init) => {
-    const result = await fetchEmployee(url, init)
-
-    if (result.status === 401 || result.status === 403) owner.retire(build.adapter.path)
-
-    return result
+  const employee = await desktopEmployee(token, fetchEmployee).catch((error) => {
+    if (error instanceof DesktopAuthError && error.reason !== "unavailable") owner.retire(build.adapter.path)
+    throw error
   })
 
   if (employee.subject !== owner.subject) {
     owner.retire(build.adapter.path)
-    throw new Error("Different employee")
+    throw new DesktopAuthError("mismatch")
   }
 
   if (build.packaged) {
-    // Previous CLI releases do not participate in the shared database lock.
-    // Check on attach, not just at enrollment, including a Lite-first launch.
-    const previous = path.join(home, ".local/state/opencode/service-eric_dev.json")
-
-    if (existsSync(previous)) {
-      const info = previousRegistration(readFileSync(previous, "utf8"))
-
-      if ((await ownerAlive(info)) !== false) {
-        signInLog(root, "legacy-service-active")
-        throw new LegacyServiceActiveError("Stop the previous desktop service before upgrading")
-      }
-    }
-
+    await checkPreviousService(root, home)
     const database = lstatSync(owner.database, { throwIfNoEntry: false })
 
     if (database && (!database.isFile() || database.nlink > 1)) throw new Error("Invalid desktop database")
@@ -472,6 +496,14 @@ async function ready(
   signInLog(root, "service-grant")
   const requested = Date.now()
   const initial = Option.getOrUndefined(grant(await read("POST", "/_desktop/grant")))
+
+  if (
+    initial?.status === "unavailable" ||
+    initial?.status === "denied" ||
+    initial?.status === "rejected" ||
+    initial?.status === "mismatch"
+  )
+    throw new DesktopAuthError(initial.status)
 
   if (initial?.status !== "verified")
     throw new VerificationError("grant-" + (initial?.status ?? "response"), Date.now() - requested)
