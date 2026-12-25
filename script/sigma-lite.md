@@ -107,30 +107,26 @@ For a disposable setup, log out each enrolled root before removing the old stage
 
 ## Normal SigmaAgents release
 
-Use `eric_dev`, the normal approved build environment and the existing dev channel. Record the independent Nexus UI, PLM Meeting and thape-config trees alongside the gitlinks. Include the Meeting recovery fix from `2e9f35ed` and the Desktop Tab managed identity change from `e4e3dee`. Use the pinned workspace Rust toolchain, cargo-xwin cache and matching Ghostty library. The CLI builder requires its usual entitlement build environment. Keep secrets out of command lines. From the repository root, generate a single version and reuse it for both builds.
+Use `eric_dev`, the normal approved build environment and the existing dev channel. Record the independent Nexus UI, PLM Meeting and thape-config trees alongside the gitlinks. Include the Meeting recovery fix from `2e9f35ed` and the Desktop Tab managed identity change from `e4e3dee`. Load the normal CLI entitlement build environment without putting secrets on the command line.
+
+On Apple Silicon, use Xcode Command Line Tools, Homebrew Zig **0.17.1**, Node, Bun and the Rust toolchain from `packages/desktop/rust-toolchain.toml`. Run `rustup toolchain install` from `packages/desktop`. Install the workspace dependencies from the repository root. For Windows include target binaries with `bun install --os='*' --cpu='*'`, install Homebrew LLVM and cargo-xwin 0.25.0, then run `rustup target add x86_64-pc-windows-msvc` and `cargo xwin cache xwin` from `packages/desktop`.
+
+From the repository root, choose `windows-x64`, `darwin-arm64` or `both`. The combined build reuses one dev version and runs Windows first because the packer clears the Electron output directory on each pass.
 
 ```bash
-set -eu
-export OPENCODE_CHANNEL=dev OPENCODE_DESKTOP_EXTENSION=../desktop-tab
-OPENCODE_VERSION=$(bun -e 'import {Script} from "./packages/script/src/index.ts"; console.log(Script.version)' | tail -1)
-export OPENCODE_VERSION
-cd packages/desktop-electron
-export OPENCODE_TARGET=windows-x64
-bun run build
-bun run build:windows-cli
-bun run pack
-# Complete applicable nested signing and verify resources before wrapping the installer.
-OPENCODE_DESKTOP_APP="$PWD/../../dist/desktop/app" bun run pack
-export OPENCODE_TARGET=darwin-arm64
-bun run build
-bun run pack
+bash script/build-sigma-desktop.sh both
 ```
+
+`script/sigma-zig.sh` requires `$(brew --prefix zig)/bin/zig` at 0.17.1 and separates the Ghostty cache by Zig version. For Windows it verifies the source against the workspace pin and supplies the Windows SDK to Wuffs in a temporary copy. The desktop packer builds Rune automatically.
+
+* Windows produces `dist/desktop/SigmaAgents-win-x64-<dev version>.exe`. The second pack uses a fresh temporary copy of `dist/desktop/app` after comparing executables, Electron code and Lite component hashes.
+* macOS produces `packages/desktop-electron/dist/mac-arm64/SigmaAgents.app` using `bun run pack --app-only`. The helper verifies the arm64 executables, component hashes and local signature. It skips the tar archive.
 
 The packer stages a matched Node runtime, service, credential adapter, native Rune and PLM GUI plugin. Electron owns updates. Rune's local build setting disables separate downloads. Keep the default standalone CLI assets. On a signing host, sign nested code first. From the repository root run `node script/stage-sigma-lite.mjs --finalize "$resources/sigma-lite" "$OPENCODE_VERSION"` on the trusted output after any nested signature changes. Run the same command with `--verify` before sealing the outer bundle and after extraction. Repack the sealed app and sign the installer or complete Mac notarization through the normal release process. A receipt checks consistency. Distribution still requires the normal platform trust checks.
 
 Both desktops show the release from `packages/desktop-electron/package.json` in About. The updater, service handshake, diagnostics and receipts keep the timestamped dev version. The packer names the shared service `sigmaagents-v<release>-arm64` on Mac and `sigmaagents-v<release>-x64.exe` on Windows. Both clients run it from `~/Library/Application Support/ai.opencode.desktop/cli` on Mac or `%APPDATA%\ai.opencode.desktop\cli` on Windows. The credential helper runs from the adjacent `cli/sigma-lite` directory when serving. The package retains the originals for verification, repair and embedded web assets. On cold startup either client can stage the pair. Both check SHA-256 against the package receipt before reuse, including when two dev builds share a release name. An upgrade waits for the previous service to retire before replacing its files. The supervised Mac executable is `sigma-lite/SigmaAgents Lite`.
 
-For a local Apple Silicon install, use `bun run pack --app-only` for the Mac step. Copy the complete `packages/desktop-electron/dist/mac-arm64/SigmaAgents.app` bundle to the usual supported location. This skips the tar archive and keeps the same component and signature checks.
+For a local Apple Silicon install, copy the complete `SigmaAgents.app` bundle to the usual supported location.
 
 Use **SigmaAgents** to sign in. On Windows, choose **☰ → Help → Open SigmaAgents Lite** in the full desktop or **☰ → Help → Open SigmaAgents** in Lite. Both commands stay available while the other app is running and restore its window from the same installation, including when hidden or minimized. If the other app is closed, the command starts it. You can also start Lite from the Windows Start menu or the adjacent `SigmaAgents Lite.cmd`.
 
