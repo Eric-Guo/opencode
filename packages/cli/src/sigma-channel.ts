@@ -73,3 +73,18 @@ export async function sigmaChannel() {
   if (identity.status === "unavailable") process.exit(47)
   if (identity.status !== "verified") process.exit(46)
 }
+
+// The packaged desktop can check a candidate with the same embedded configuration
+// as the serving process. No plugin runtime, provider setup or service is started.
+export async function verifyDesktop() {
+  if (
+    process.argv.length !== 3 ||
+    process.env.OPENCODE_CLIENT !== "desktop" ||
+    (process.platform !== "darwin" && process.platform !== "win32") ||
+    process.env.THAPE_SSO_BEARER_API_KEY
+  ) process.exit(48)
+  const identity = await desktopIdentity(await frame("verify"))
+  writeSync(1, JSON.stringify(identity.status === "verified"
+    ? { status: identity.status, subject: identity.subject }
+    : identity))
+}

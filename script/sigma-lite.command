@@ -4,7 +4,7 @@ umask 077
 root="$HOME/Library/Application Support/ai.opencode.desktop/managed"
 resources=$(cd "$(dirname "$0")" && pwd -P)
 stage="$resources/sigma-lite"
-if [ ! -f "$root/owner" ]; then
+if [ ! -f "$root/owner" ] && [ "${1:-}" != --logout ]; then
   echo "Open SigmaAgents and sign in first."
   exit 78
 fi

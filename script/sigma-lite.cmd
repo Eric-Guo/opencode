@@ -2,7 +2,7 @@
 setlocal DisableDelayedExpansion
 set "root=%APPDATA%\ai.opencode.desktop\managed"
 set "stage=%~dp0resources\sigma-lite"
-if not exist "%root%\owner" (
+if not exist "%root%\owner" if not "%~1"=="--logout" (
   echo Open SigmaAgents and sign in first.
   exit /b 78
 )

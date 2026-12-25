@@ -337,8 +337,19 @@ function useLogin(onExit: () => void, onCancel?: () => void) {
     showLogin: (login) => {
       const onLogin = (credentials: Parameters<typeof login>[0]) =>
         login(credentials).catch((error) => {
-          if (error instanceof Error && error.message.includes("MANAGED_SIGN_IN_FAILED"))
-            throw new Error(language.t("provider.connect.console.statusFailed"))
+          if (error instanceof Error && error.message.includes("MANAGED_SIGN_IN_FAILED")) {
+            const keys = [
+              "desktop.auth.storage",
+              "desktop.auth.unavailable",
+              "desktop.auth.denied",
+              "desktop.auth.mismatch",
+              "desktop.auth.rejected",
+              "desktop.auth.invalid",
+            ] as const
+
+            throw new Error(language.t(keys.find((key) => error.message.endsWith(key)) ?? "desktop.auth.invalid"))
+          }
+
           throw error
         })
 
