@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process"
+import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { Agent, createServer, request } from "node:http"
@@ -6,9 +6,10 @@ import { connect, type Socket } from "node:net"
 import { homedir } from "node:os"
 import path from "node:path"
 import { setTimeout } from "node:timers/promises"
+import { promisify } from "node:util"
 import { credential, enrollment, instancePassword, logoutEnrollment } from "@opencode/thape/managed"
 import { desktopEmployee } from "@opencode/thape/sso"
-import { Option, Schema } from "effect"
+import { Effect, Option, Schema, Semaphore } from "effect"
 import { spawnServiceContender } from "../../../../client/src/service-contender"
 import { ownerAlive } from "../../../../client/src/service-provenance"
 import { signInLog, writeDiagnostic } from "../lifecycle/sign-in-log"
@@ -152,26 +153,40 @@ export function staged(directory: string) {
   return build
 }
 
-function command(file: string, ...args: string[]) {
-  return execFileSync(file, args, {
-    encoding: "utf8",
-    timeout: 750,
-    windowsHide: true,
-    stdio: ["ignore", "pipe", "ignore"],
-  }).trim()
+const exec = promisify(execFile)
+
+async function command(file: string, ...args: string[]) {
+  const result = await exec(file, args, { timeout: 750, windowsHide: true })
+
+  return result.stdout.trim()
 }
 
-function sockets(pid: number, state: string) {
-  return command("/usr/sbin/lsof", "-nP", "-a", "-p", String(pid), "-iTCP", "-sTCP:" + state, "-Fn").split("\n")
+async function lsof(pid: number, ...args: string[]) {
+  const result = await command("/usr/sbin/lsof", "-nP", "-a", "-p", String(pid), ...args)
+
+  return result.split("\n")
 }
+
+// Rune opens many sockets at once during restore. Bound the helper processes
+// without queuing the heartbeat's owner check behind the entire burst.
+const peers = Semaphore.makeUnsafe(4)
 
 function peer(adapter: string, pid: number, socket: Socket) {
-  if (windows)
-    return command(adapter, "peer", String(pid), String(socket.remotePort), String(socket.localPort)) === "accepted"
+  const check = Effect.tryPromise(async () => {
+    if (socket.destroyed) return false
 
-  return sockets(pid, "ESTABLISHED").includes(
-    "n" + host + ":" + socket.remotePort + "->" + host + ":" + socket.localPort,
-  )
+    if (windows) {
+      const result = await command(adapter, "peer", String(pid), String(socket.remotePort), String(socket.localPort))
+
+      return result === "accepted"
+    }
+
+    const sockets = await lsof(pid, "-iTCP", "-sTCP:ESTABLISHED", "-Fn")
+
+    return sockets.includes("n" + host + ":" + socket.remotePort + "->" + host + ":" + socket.localPort)
+  })
+
+  return Effect.runPromise(peers.withPermit(check))
 }
 
 export function windowsEnvironment(root: string, home = root) {
@@ -368,76 +383,42 @@ async function ready(
   current: () => boolean,
   password: string,
 ) {
-  const identity = () => {
+  const identity = async () => {
     const pid = String(info.pid)
 
     if (windows) {
-      const started = command(adapter, "owner", pid, String(port), binary)
+      const started = await command(adapter, "owner", pid, String(port), binary)
 
       if (!current() || !started || info.windowsStarted !== started) throw new Error("Managed owner changed")
 
       return started
     }
 
-    const value = command("/bin/ps", "-p", pid, "-o", "uid=,lstart=,comm=")
+    const value = await command("/bin/ps", "-p", pid, "-o", "uid=,lstart=,comm=")
+    const listeners = await lsof(info.pid, "-iTCP", "-sTCP:LISTEN", "-Fn")
 
     if (
       !current() ||
       Number(value.split(/\s/)[0]) !== process.getuid?.() ||
       !value.endsWith(" " + binary) ||
-      !sockets(info.pid, "LISTEN").includes("n" + host + ":" + port)
+      !listeners.includes("n" + host + ":" + port)
     )
       throw new Error("Managed owner changed")
 
     return value
   }
 
-  const original = identity()
+  const original = await identity()
 
   if (!windows) {
-    const files = command("/usr/sbin/lsof", "-nP", "-a", "-p", String(info.pid), "-d", "txt,3", "-Ffin").split("\n")
+    const files = await lsof(info.pid, "-d", "txt,3", "-Ffin")
 
     if (!files.includes("i" + statSync(binary).ino) || !files.includes("n" + owner.lease))
       throw new Error("Wrong service image or lease")
   }
 
-  const agent = new Agent({ keepAlive: true })
-  // Authenticate the actual socket before sending credentials, including on reconnect.
-  Object.assign(agent, {
-    createConnection(
-      _: Parameters<Agent["createConnection"]>[0],
-      done: (error: Error | null, socket?: Socket) => void,
-    ) {
-      const socket = connect(port, host, () => {
-        // A cold service may be busy loading plugins when TCP connects.
-        // lsof only sees the server end after accept. Never write while waiting.
-        const deadline = Date.now() + 500
-
-        const check = () => {
-          if (socket.destroyed) return
-
-          try {
-            if (current() && peer(adapter, info.pid, socket)) {
-              socket.off("error", done)
-
-              return done(null, socket)
-            }
-          } catch {
-            socket.destroy(new Error("Unknown managed peer"))
-
-            return
-          }
-
-          if (Date.now() >= deadline) return socket.destroy(new Error("Managed peer changed"))
-          globalThis.setTimeout(check, 25)
-        }
-
-        check()
-      })
-
-      socket.once("error", done)
-    },
-  })
+  // Keep the verified grant socket available even when a relay opens long-lived streams.
+  const agent = verifiedAgent(adapter, info.pid, port, current)
   const authorization = "Basic " + Buffer.from("opencode:" + password).toString("base64")
 
   const read = (method: string, url: string, presence = "0") =>
@@ -538,7 +519,7 @@ async function ready(
     ownerStart = Date.now()
 
     try {
-      if (identity() !== original) throw new Error("Managed owner changed")
+      if ((await identity()) !== original) throw new Error("Managed owner changed")
     } catch (error) {
       throw failure("owner", error)
     }
@@ -556,20 +537,69 @@ async function ready(
 
   await verify(true)
 
+  function invalid() {
+    const start = Date.now()
+
+    if (start >= until) return new VerificationError("relay-deadline", 0, until - start)
+
+    if (!current()) return new VerificationError("relay-binding", Date.now() - start, until - start)
+  }
+
+  const active = () => !invalid()
+
   return {
     ...info,
     binary,
     adapter,
     authorization,
-    agent,
+    agent: verifiedAgent(adapter, info.pid, port, active),
     port,
     verify,
     scope: owner.scope,
     enrollmentID: owner.id,
-    current: () => Date.now() < until && current(),
+    current: active,
+    invalid,
     withdraw: () => owner.retire(adapter),
     deny: () => owner.deny(adapter),
   }
+}
+
+// Authenticate the actual socket before sending credentials, including on reconnect.
+function verifiedAgent(adapter: string, pid: number, port: number, current: () => boolean) {
+  const agent = new Agent({ keepAlive: true })
+  Object.assign(agent, {
+    createConnection(
+      _: Parameters<Agent["createConnection"]>[0],
+      done: (error: Error | null, socket?: Socket) => void,
+    ) {
+      const socket = connect(port, host, async () => {
+        // lsof only sees the server end after accept. Never write while waiting.
+        const deadline = Date.now() + 500
+
+        try {
+          while (!socket.destroyed && current()) {
+            if (await peer(adapter, pid, socket)) {
+              if (socket.destroyed || !current()) break
+              socket.off("error", done)
+
+              return done(null, socket)
+            }
+
+            if (Date.now() >= deadline) break
+            await setTimeout(25)
+          }
+
+          socket.destroy(new Error("Managed peer changed"))
+        } catch {
+          socket.destroy(new Error("Unknown managed peer"))
+        }
+      })
+
+      socket.once("error", done)
+    },
+  })
+
+  return agent
 }
 
 // Each launcher owns a private relay. The main process can use its own
@@ -577,25 +607,33 @@ async function ready(
 export function relay(
   service: Awaited<ReturnType<typeof attach>>,
   pid: () => number | undefined,
-  lock: (reason: string, withdraw?: () => Promise<void>) => void,
+  lock: (reason: string, withdraw?: () => Promise<void>, error?: VerificationError) => void,
   renderer?: string,
 ) {
-  const seen = new WeakSet<Socket>()
+  const clients = new WeakMap<Socket, Promise<boolean>>()
 
-  return createServer((req, res) => {
-    if (!service.current()) return lock("expired")
+  function valid() {
+    const error = service.invalid()
+
+    if (!error) return true
+    lock("expired", undefined, error)
+
+    return false
+  }
+
+  return createServer(async (req, res) => {
+    if (!valid()) return
     const client = pid()
 
     if (!client) return res.destroy()
 
     if (!renderer || req.headers.authorization !== renderer) {
-      try {
-        if (!seen.has(req.socket) && !peer(service.adapter, client, req.socket)) return res.destroy()
-      } catch {
-        return res.destroy()
-      }
+      const check = clients.get(req.socket) ?? peer(service.adapter, client, req.socket).catch(() => false)
+      clients.set(req.socket, check)
 
-      seen.add(req.socket)
+      if (!(await check) || res.destroyed) return res.destroy()
+
+      if (!valid()) return
     }
 
     if (!req.url?.startsWith("/api/")) return res.writeHead(404).end()
@@ -611,7 +649,7 @@ export function relay(
     const call = request(
       { host, port: service.port, method: req.method, path: req.url, agent: service.agent, headers },
       async (response) => {
-        if (!service.current()) return lock("expired")
+        if (!valid()) return
 
         if (response.statusCode === 401) return lock("denied", service.deny)
 
