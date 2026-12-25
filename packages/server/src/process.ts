@@ -46,7 +46,7 @@ export interface Lifecycle<E = never, R = never> {
   readonly grant?: {
     readonly scope: string
     readonly read: () => { readonly status: string }
-    readonly renew: () => Promise<unknown>
+    readonly renew: () => Promise<{ readonly status: string }>
     readonly pulse: (starting: boolean) => void
     readonly idle: () => boolean
     readonly signal: AbortSignal
@@ -406,8 +406,8 @@ function dispatch(
     if (grant) {
       if (!(yield* authorizedRequest(request, auth))) return unauthorizedResponse(request)
       const attach = request.method === "POST" && request.url === "/_desktop/grant"
-      if (attach) yield* Effect.promise(grant.renew)
-      const state = grant.read()
+      const fresh = attach ? yield* Effect.promise(grant.renew) : undefined
+      const state = fresh?.status === "unavailable" ? fresh : grant.read()
       const headers = { "cache-control": "no-store" }
       if (attach || (request.method === "GET" && request.url === "/_desktop/grant")) {
         const presence = request.headers["x-sigma-presence"]
