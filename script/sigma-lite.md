@@ -142,6 +142,8 @@ This applies on the first launch after upgrade, including existing enrollments m
 
 For a sign-in failure, inspect `managed/sign-in.log` under `ai.opencode.desktop`. It records UTC timestamps, fixed stage names and HTTP status codes only. The stage before `failed` distinguishes corporate sign-in, employee lookup, legacy ownership, configuration, credential storage and publication. `enrolled` confirms publication. `legacy-service-active` means another service must retire first. `shared-history` identifies normal history selection and `attached` confirms Electron connected. After a new enrollment, Electron connects automatically and opens the workspace once verification succeeds. Existing valid enrollments need no new login.
 
+If Lite opens and immediately closes, check `managed/lite.log` for the same launch PID. An `expired` event after `attached` means the relay stopped forwarding requests. The `check` field distinguishes a missed heartbeat deadline (`relay-deadline`) from a change to the enrollment or service registration (`relay-binding`). A negative `remainingAtStartMs` shows how far past the deadline the relay was when it checked.
+
 To roll back, sign out, confirm retirement, then restore the complete previous application with compatible data. Authenticate again. Never restore credentials, grants or service registrations from backup. Earlier scoped builds use their own databases and may show different history. Preserve any newer writes separately before restoring an offline backup.
 
 ### Ghostty in the Windows installer
