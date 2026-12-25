@@ -18,6 +18,7 @@ const owner = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
       subject: Schema.NonEmptyString,
+      upgrading: Schema.optional(Schema.Boolean),
       scope: Schema.String.check(Schema.isUUID()),
     }),
   ),
@@ -49,6 +50,12 @@ export function profile(root: string, adapter?: string) {
   )
     throw new Error("Managed desktop requires a private macOS profile")
   return path.join(root, "owner")
+}
+
+export class CredentialStoreError extends Error {
+  constructor() {
+    super("Managed credential store unavailable")
+  }
 }
 
 export class WithdrawalError extends Error {
@@ -126,9 +133,9 @@ export async function replaceEnrollment(
     // Keep the host's grant poll running while Keychain is awaiting approval.
     await new Promise<void>((resolve, reject) => {
       const child = execFile(adapter, ["add", id], { timeout: 10000, windowsHide: true, env: {} }, (error) =>
-        error ? reject(new Error("Managed Keychain unavailable")) : resolve(),
+        error ? reject(new CredentialStoreError()) : resolve(),
       )
-      child.stdin?.on("error", reject).end(token)
+      child.stdin?.on("error", () => reject(new CredentialStoreError())).end(token)
     })
     if (!current() || !active(pending)) throw new Error("Sign-in ended")
     replace()
@@ -166,20 +173,56 @@ function cleanup(root: string, adapter: string, id: string) {
   rmSync(file, { force: true })
 }
 
-export function logoutEnrollment(root: string, adapter: string, generation?: string) {
+// Electron owns the single-instance lock before it reclaims writes left by a crash.
+// A pending credential is never proof of an authorized login.
+export function recoverPending(root: string, adapter: string) {
   profile(root, adapter)
+  for (const name of readdirSync(root)) {
+    if (!name.startsWith("pending-")) continue
+    const id = Schema.decodeUnknownSync(Schema.String.check(Schema.isUUID()))(name.slice(8))
+    withdraw(root, path.join(root, name), id)
+  }
+  retryCleanup(root, adapter)
+}
+
+export function closeLegacy(root: string) {
+  writeFileSync(path.join(root, "legacy-closed"), "", { mode: 0o600, flush: true })
+}
+
+export function logoutEnrollment(root: string, adapter: string, generation?: string, packaged = false) {
+  profile(root, adapter)
+  // Seal the old entry point even if there is no owner yet or cleanup fails.
+  // Still withdraw live rights when directory writes have been refused.
+  let failed = false
+  if (packaged) {
+    try {
+      closeLegacy(root)
+    } catch {
+      failed = true
+    }
+  }
+
   // Re-scan after revoking pending rights. A winning publication is now
   // visible in the second pass. Withdraw everything before blocking on I/O.
-  for (const prefix of ["pending-", "enrolled-", "cleanup-"]) {
+  for (const prefix of ["pending-", "enrolled-"]) {
     for (const name of readdirSync(root)) {
       if (!name.startsWith(prefix)) continue
       const id = Schema.decodeUnknownSync(Schema.String.check(Schema.isUUID()))(name.slice(prefix.length))
       // An Electron window can sign out only its own published generation.
       // The standalone launcher deliberately signs out the current account.
       if (prefix === "enrolled-" && generation && id !== generation) continue
-      if (prefix === "cleanup-") cleanup(root, adapter, id)
-      else withdraw(root, path.join(root, name), id)
+      withdraw(root, path.join(root, name), id)
     }
+  }
+  if (failed) throw new WithdrawalError()
+  if (packaged) rmSync(path.join(root, "../.thape-sso-bearer-api-key"), { force: true })
+  retryCleanup(root, adapter)
+}
+
+function retryCleanup(root: string, adapter: string) {
+  for (const name of readdirSync(root)) {
+    if (!name.startsWith("cleanup-")) continue
+    cleanup(root, adapter, Schema.decodeUnknownSync(Schema.String.check(Schema.isUUID()))(name.slice(8)))
   }
 }
 
@@ -191,7 +234,7 @@ export function credential(adapter: string, action: "read" | "delete", id: strin
     windowsHide: true,
     env: {},
   })
-  if (result.status !== 0 || (action === "read" && !result.stdout)) throw new Error("Managed Keychain unavailable")
+  if (result.status !== 0 || (action === "read" && !result.stdout)) throw new CredentialStoreError()
   return result.stdout
 }
 
