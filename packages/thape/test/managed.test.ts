@@ -1,6 +1,15 @@
 import { expect, test } from "bun:test"
 import { randomUUID } from "node:crypto"
-import { chmodSync, existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { enrollment, logoutEnrollment, replaceEnrollment } from "../src/managed"
@@ -95,6 +104,35 @@ test.skipIf(process.platform !== "darwin")(
     } finally {
       chmodSync(root, 0o700)
       rmSync(root, { recursive: true, force: true })
+    }
+  },
+)
+
+test.skipIf(process.platform !== "darwin")(
+  "explicit packaged logout consumes upgrade eligibility even before publication",
+  async () => {
+    const desktop = realpathSync(mkdtempSync(path.join(tmpdir(), "managed-")))
+    const root = path.join(desktop, "managed")
+    mkdirSync(root, { mode: 0o700 })
+    const file = path.join(desktop, ".thape-sso-bearer-api-key")
+    writeFileSync(file, "fixture")
+    try {
+      const gate = Promise.withResolvers<string>()
+      const start = replaceEnrollment(
+        root,
+        "/usr/bin/true",
+        () => gate.promise,
+        () => true,
+        () => {},
+      )
+      logoutEnrollment(root, "/usr/bin/true", undefined, true)
+      gate.resolve("fixture")
+      await expect(start).rejects.toThrow()
+      expect(enrollment(root)).toBeUndefined()
+      expect(existsSync(file)).toBe(false)
+      expect(existsSync(path.join(root, "legacy-closed"))).toBe(true)
+    } finally {
+      rmSync(desktop, { recursive: true, force: true })
     }
   },
 )
