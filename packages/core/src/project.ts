@@ -324,6 +324,9 @@ const layer = Layer.effect(
           .update(ProjectTable)
           .set({
             name: legacyRow.name,
+            project_id: legacyRow.project_id,
+            project_name: legacyRow.project_name,
+            work_package_id: legacyRow.work_package_id,
             icon_url: legacyRow.icon_url,
             icon_url_override: legacyRow.icon_url_override,
             icon_color: legacyRow.icon_color,
