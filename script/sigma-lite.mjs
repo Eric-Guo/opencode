@@ -56,6 +56,9 @@ if (build.runtime) {
   const suffix = windows ? ".exe" : ""
   const data = windows ? process.env.APPDATA : path.join(homedir(), "Library/Application Support")
   if (root !== path.join(data, "ai.opencode.desktop", "managed")) lock("profile")
+  // The Windows shortcut can start in the install directory. The detached
+  // service and lease helper must not keep that directory open during updates.
+  if (windows) process.chdir(homedir())
   if (process.argv[3] !== "--logout" && existsSync(path.join(root, "../.thape-sso-bearer-api-key"))) lock("enrollment")
   if (
     build.runtime.path !== "node" + suffix ||

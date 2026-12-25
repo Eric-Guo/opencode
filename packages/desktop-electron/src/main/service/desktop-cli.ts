@@ -6,10 +6,9 @@ import { app } from "electron"
 import { Context, Effect, FileSystem, Layer, Option, Path, Schema } from "effect"
 import installer from "../../../../../install?raw"
 import { cliInvocation, cliInstallPath } from "../cli-install"
-import { sigmaService } from "../../shared/sigma.mjs"
 import { CHANNEL } from "../constants"
 import { DesktopPaths } from "../paths"
-import { stageExecutable, stageSigma, stageWindowsNative } from "./cli-stages"
+import { stageExecutable, stageSigmaNative, stageWindowsNative } from "./cli-stages"
 import { parseCliVersion, stageName } from "./cli-version"
 import { DesktopCliState } from "./desktop-cli-state"
 import { nodeExecArgv } from "../../../../cli/src/node/target"
@@ -94,30 +93,35 @@ const make = Effect.fn("DesktopCli.resolve")(function* () {
 const resolveBundledCli = Effect.fn("DesktopCli.resolveBundled")(function* (isolated: boolean) {
   const path = yield* Path.Path
   const paths = yield* DesktopPaths.resolve(app.getAppPath())
-  const sigma = app.isPackaged && import.meta.env.OPENCODE_SIGMA_MANAGED
-  const name = sigma ? sigmaService(process.platform === "win32") : executableName()
+
+  // Managed enrollment already verified the serving image, including Lite-first startup.
+  const managed =
+    app.isPackaged && import.meta.env.OPENCODE_SIGMA_MANAGED
+      ? yield* Effect.promise(() => import("../lifecycle/employee"))
+      : undefined
+
+  const active = managed?.managedConnection()
 
   const bundled = app.isPackaged
-    ? path.join(process.resourcesPath, name)
+    ? (active?.binary ?? path.join(process.resourcesPath, executableName()))
     : path.join(
         paths.developmentResourcesRoot,
         isolated || process.env.OPENCODE_DESKTOP_REUSE_SERVER === "1" ? developmentExecutableName() : executableName(),
       )
 
   yield* Effect.logInfo("v2 CLI executable resolved", { bundled, packaged: app.isPackaged })
-  const version = parseCliVersion(yield* run(bundled, ["--version"]))
+  const version = active?.version ?? parseCliVersion(yield* run(bundled, ["--version"]))
   yield* Effect.logInfo("v2 CLI executable verified", { version })
 
   if (!app.isPackaged && process.env.SIGMA_LITE_ROOT) return { version, binary: bundled, ...cliInvocation(bundled) }
 
-  const stage = sigma ? path.join(app.getPath("userData"), "cli", name) : undefined
-  const binary = stage
-    ? yield* stageSigma(bundled, stage)
-    : app.isPackaged
+  const binary =
+    active?.binary ??
+    (app.isPackaged
       ? yield* installCli(bundled, app.getVersion(), version)
       : isolated
         ? yield* installCli(bundled, version, version)
-        : bundled
+        : bundled)
 
   if (app.isPackaged && (process.platform === "darwin" || process.platform === "win32")) {
     const fs = yield* FileSystem.FileSystem
@@ -131,8 +135,8 @@ const resolveBundledCli = Effect.fn("DesktopCli.resolveBundled")(function* (isol
       const native =
         process.platform !== "win32"
           ? source
-          : stage
-            ? yield* stageSigma(source, stage.replace(/\.exe$/i, "-native.exe"))
+          : active
+            ? yield* stageSigmaNative(source, binary, version)
             : yield* stageWindowsNative(source, binary)
 
       yield* Effect.logInfo("v2 native CLI selected", { native, server: binary, version })
