@@ -8,14 +8,60 @@ import path from "node:path"
 import { setTimeout } from "node:timers/promises"
 import { credential, enrollment, instancePassword, logoutEnrollment } from "@opencode/thape/managed"
 import { desktopEmployee } from "@opencode/thape/sso"
-import { Schema } from "effect"
+import { Option, Schema } from "effect"
 import { spawnServiceContender } from "../../../../client/src/service-contender"
 import { ownerAlive } from "../../../../client/src/service-provenance"
-import { signInLog } from "../lifecycle/sign-in-log"
+import { signInLog, writeDiagnostic } from "../lifecycle/sign-in-log"
 import { sigmaService } from "../../shared/sigma.mjs"
 import { managedRuntime, type Runtime } from "./managed-runtime"
 
 export { WithdrawalError } from "@opencode/thape/managed"
+
+class VerificationError extends Error {
+  constructor(
+    readonly check: string,
+    readonly elapsedMs: number,
+    readonly remainingAtStartMs?: number,
+    readonly ownerMs?: number,
+    cause?: unknown,
+  ) {
+    super("Managed authority changed", { cause })
+  }
+}
+
+const diagnosticCodes = new Set([
+  "ABORT_ERR",
+  "EACCES",
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ENOENT",
+  "EPERM",
+  "EPIPE",
+  "ETIMEDOUT",
+])
+
+const diagnosticError = Schema.decodeUnknownOption(
+  Schema.Struct({ code: Schema.optional(Schema.String), httpStatus: Schema.optional(Schema.Number) }),
+)
+
+// Only record known diagnostics. Exceptions can contain command arguments or grant payloads.
+export function liteLog(root: string, event: string, phase: string, cause?: unknown) {
+  const failure = cause instanceof VerificationError ? cause : undefined
+  const error = failure ? failure.cause : cause
+  const details = error instanceof Error ? Option.getOrUndefined(diagnosticError(error)) : undefined
+  writeDiagnostic(root, "lite.log", {
+    pid: process.pid,
+    event,
+    phase,
+    check: failure?.check,
+    elapsedMs: failure?.elapsedMs,
+    remainingAtStartMs: failure?.remainingAtStartMs,
+    ownerMs: failure?.ownerMs,
+    status: details?.httpStatus,
+    code: details?.code && diagnosticCodes.has(details.code) ? details.code : undefined,
+    location: error instanceof Error ? error.stack?.match(/(?:sigma-lite|managed)\.mjs:\d+:\d+/)?.[0] : undefined,
+  })
+}
 
 export class LegacyServiceActiveError extends Error {}
 
@@ -56,15 +102,18 @@ const health = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ pid: Schema.Int, version: Schema.String })),
 )
 
-const grant = Schema.decodeUnknownSync(
+const grant = Schema.decodeUnknownOption(
   Schema.fromJsonString(
-    Schema.Struct({
-      status: Schema.Literal("verified"),
-      scope: uuid,
-      instance: uuid,
-      generation: uuid,
-      expires: Schema.Int,
-    }),
+    Schema.Union([
+      Schema.Struct({
+        status: Schema.Literal("verified"),
+        scope: uuid,
+        instance: uuid,
+        generation: uuid,
+        expires: Schema.Int,
+      }),
+      Schema.Struct({ status: Schema.Literals(["denied", "expired", "unavailable", "mismatch", "missing"]) }),
+    ]),
   ),
 )
 
@@ -406,7 +455,7 @@ async function ready(
         if (response.statusCode !== 200 || (!healthProbe && response.headers["cache-control"] !== "no-store")) {
           response.resume()
 
-          return reject(new Error("Managed authority unavailable"))
+          return reject(Object.assign(new Error("Managed authority unavailable"), { httpStatus: response.statusCode }))
         }
 
         const chunks: Buffer[] = []
@@ -440,26 +489,63 @@ async function ready(
 
   if (server.pid !== info.pid || server.version !== info.version) throw new Error("Incompatible managed owner")
   signInLog(root, "service-grant")
-  const initial = grant(await read("POST", "/_desktop/grant"))
+  const requested = Date.now()
+  const initial = Option.getOrUndefined(grant(await read("POST", "/_desktop/grant")))
+
+  if (initial?.status !== "verified")
+    throw new VerificationError("grant-" + (initial?.status ?? "response"), Date.now() - requested)
 
   if (initial.instance !== info.id || initial.scope !== owner.scope) throw new Error("Managed grant mismatch")
+
+  const generation = initial.generation
   let until = 0
 
   async function verify(starting = false, extend = true) {
     const start = Date.now()
-    const state = grant(await read("GET", "/_desktop/grant", starting ? "starting" : extend ? "1" : "0"))
+    const previous = until
+    let ownerStart: number | undefined
+
+    function failure(check: string, cause?: unknown) {
+      const now = Date.now()
+
+      return new VerificationError(
+        check,
+        now - start,
+        previous ? previous - start : undefined,
+        ownerStart === undefined ? undefined : now - ownerStart,
+        cause,
+      )
+    }
+
+    const body = await read("GET", "/_desktop/grant", starting ? "starting" : extend ? "1" : "0").catch((error) => {
+      throw failure("grant-request", error)
+    })
+
+    const state = Option.getOrUndefined(grant(body))
+
+    if (state?.status !== "verified") throw failure("grant-" + (state?.status ?? "response"))
+
     const next = Math.min(start + 1500, state.expires)
 
-    if (
-      state.scope !== owner.scope ||
-      state.generation !== initial.generation ||
-      state.instance !== info.id ||
-      state.expires > start + 46000 ||
-      identity() !== original ||
-      Date.now() >= next ||
-      (!starting && Date.now() >= until)
-    )
-      throw new Error("Managed authority changed")
+    if (state.scope !== owner.scope) throw failure("scope")
+
+    if (state.generation !== generation) throw failure("generation")
+
+    if (state.instance !== info.id) throw failure("instance")
+
+    if (state.expires > start + 46000) throw failure("expiry-range")
+
+    ownerStart = Date.now()
+
+    try {
+      if (identity() !== original) throw new Error("Managed owner changed")
+    } catch (error) {
+      throw failure("owner", error)
+    }
+
+    if (Date.now() >= next) throw failure(state.expires <= start + 1500 ? "grant-expired" : "verification-timeout")
+
+    if (!starting && Date.now() >= until) throw failure("heartbeat-late")
 
     if (extend) until = next
 

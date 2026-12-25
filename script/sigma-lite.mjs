@@ -11,11 +11,14 @@ process.umask(0o077)
 const host = "127.0.0.1"
 let child
 let retiring = false
-async function lock(reason = "unavailable", withdraw) {
+let phase = "attach"
+let log
+async function lock(reason = "unavailable", withdraw, error) {
   // Rune exit and failed heartbeats must not interrupt an in-flight withdrawal.
   if (retiring) return
   retiring = true
   child?.kill("SIGKILL")
+  log?.(reason, error)
   console.error(
     new Date().toLocaleString("en-AU", { timeZone: "Australia/Perth" }),
     "Lite locked (" + reason + "). Verify sign-in in Electron and reopen Lite.",
@@ -30,8 +33,8 @@ async function lock(reason = "unavailable", withdraw) {
     })
   process.exit(78)
 }
-process.on("uncaughtException", () => lock())
-process.on("unhandledRejection", () => lock())
+process.on("uncaughtException", (error) => lock("unavailable", undefined, error))
+process.on("unhandledRejection", (error) => lock("unavailable", undefined, error))
 process.on("SIGTERM", () => lock("closed"))
 process.on("SIGINT", () => lock("closed"))
 
@@ -88,7 +91,7 @@ for (const file of ["init.js", "plugin.toml", "locales/en.json", "locales/zh.jso
   )
     lock("plugin")
 }
-const { attach, relay, logout, WithdrawalError, windowsEnvironment } = await import("./managed.mjs")
+const { attach, relay, logout, WithdrawalError, windowsEnvironment, liteLog } = await import("./managed.mjs")
 if (process.argv[3] === "--logout") {
   try {
     logout(root, directory)
@@ -97,9 +100,16 @@ if (process.argv[3] === "--logout") {
   }
   process.exit(0)
 }
+log = (event, error) => liteLog(root, event, phase, error)
+log("launch")
 const service = await attach(root, directory).catch((error) =>
-  lock(error instanceof WithdrawalError ? "withdrawal incomplete, restore profile write access and retry --logout" : "unavailable"),
+  lock(
+    error instanceof WithdrawalError ? "withdrawal incomplete, restore profile write access and retry --logout" : "unavailable",
+    undefined,
+    error,
+  ),
 )
+phase = "startup"
 const project = build.runtime ? path.join(service.home, "agent7777") : realpathSync(process.argv[3])
 if (build.runtime) {
   mkdirSync(project, { recursive: true, mode: 0o700 })
@@ -163,7 +173,9 @@ server.listen(saved ? Number(readFileSync(portFile, "utf8")) : 0, host, async ()
   })
   // Keep an existing owner present during image validation, without issuing
   // display deadlines or claiming a service that has never had a ready client.
-  const presence = setInterval(() => void service.verify(true, false).catch(() => lock()), 2000)
+  const presence = setInterval(() => {
+    void service.verify(true, false).catch((error) => lock("unavailable", undefined, error))
+  }, 2000)
   const startup = setTimeout(() => lock("startup"), 15000)
   await new Promise((resolve) => {
     child.stdout.once("data", (message) => {
@@ -177,6 +189,8 @@ server.listen(saved ? Number(readFileSync(portFile, "utf8")) : 0, host, async ()
   // Recheck the original binding before permitting any profile access.
   await verify(true)
   await verify()
+  phase = "heartbeat"
+  log("attached")
   console.log(new Date().toLocaleString("en-AU", { timeZone: "Australia/Perth" }), "Lite attached", child.pid)
   for (;;) {
     await new Promise((resolve) => setTimeout(resolve, 250))
