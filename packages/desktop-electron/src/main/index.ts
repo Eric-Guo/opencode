@@ -40,6 +40,8 @@ if (acquireApplicationLock()) {
   void app.whenReady().then(async () => {
     marks.ready = Date.now()
 
+    let dismiss: (() => void) | undefined
+
     if (process.env.SIGMA_LITE_ROOT !== undefined) {
       const { prepareManaged, startupFailed } = await import("./lifecycle/employee")
 
@@ -54,10 +56,12 @@ if (acquireApplicationLock()) {
       })
 
       if (!ready) return
+      dismiss = ready.dismiss
     }
 
     registerStorageSnapshotHandler()
     createEarlyWindow()
+    dismiss?.()
     marks.window = Date.now()
 
     if (process.env.SIGMA_LITE_ROOT === undefined) startSidecarProbe()
