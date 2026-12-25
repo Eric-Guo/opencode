@@ -68,9 +68,11 @@ export function createLiteMenuItem(current: () => boolean, root: string): () => 
 
         if (error) return failed()
 
-        if (output.trim() === "focused" || launcher) return
+        const status = output.trim()
 
-        if (output.trim() !== "absent") return failed()
+        if (status === "focused" || (windows && status === "background") || launcher) return
+
+        if (status !== "absent") return failed()
         launch()
       })
     },

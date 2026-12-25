@@ -218,7 +218,14 @@ static int desktop(PSID sid, BOOL lite) {
   }
   if (IsIconic(window)) ShowWindow(window, SW_RESTORE);
   if (!IsWindowVisible(window)) ShowWindow(window, SW_SHOW);
-  if (!SetForegroundWindow(window) && GetForegroundWindow() != window) return 1;
+  if (!SetForegroundWindow(window) && GetForegroundWindow() != window) {
+    // Windows can deny foreground activation even after Lite was restored.
+    if (!lite || !IsWindowVisible(window)) return 1;
+    FLASHWINFO flash = { sizeof(flash), window, FLASHW_TRAY, 3, 0 };
+    FlashWindowEx(&flash);
+    puts("background");
+    return 0;
+  }
   if (lite) puts("focused");
   return 0;
 }
