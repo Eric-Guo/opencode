@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, net } from "electron"
+import { app, BrowserWindow, dialog, ipcMain, net } from "electron"
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
@@ -11,8 +11,9 @@ import { signInLog } from "./sign-in-log"
 import { bindEmployee, legacyBearer } from "./upgrade"
 import { transition, type State } from "./account-machine"
 import { windowBootstrapArgument, type WindowBootstrap } from "../../shared/window-bootstrap"
-import { attach, staged } from "../service/managed"
+import { attach, LegacyServiceActiveError, staged } from "../service/managed"
 import { getKeepServiceRunning, syncKeepRunning } from "../service/keep-running"
+import { nativeT } from "../native/translations"
 import { registerRendererProtocol } from "../windows/protocol"
 
 let account: State = { status: "open" }
@@ -80,6 +81,25 @@ export async function signOut(root: string) {
 
 const request = (url: string, init: RequestInit) => net.fetch(url, { ...init, credentials: "omit" })
 
+// No renderer, stored project or account information is available before attachment.
+export async function startupFailed(root: string, error?: Error) {
+  signInLog(root, "startup-failed")
+  console.error("Managed desktop locked. Check the service build and sign-in, then reopen.")
+
+  if (app.isPackaged && process.platform === "win32") {
+    const choice = await dialog.showMessageBox({
+      type: "warning",
+      message: nativeT(error instanceof LegacyServiceActiveError ? "desktop.startup.legacy" : "desktop.startup.failed"),
+      buttons: [nativeT("desktop.recovery.action.relaunch"), nativeT("desktop.recovery.action.quit")],
+      defaultId: 0,
+      cancelId: 1,
+    })
+
+    // Relaunch only on an explicit choice, without replaying launch links.
+    if (choice.response === 0) app.relaunch({ args: [] })
+  }
+}
+
 // Run before registering the storage snapshot handler or restoring any window.
 export async function prepareManaged(root: string) {
   const desktop = app.isPackaged ? path.dirname(root) : app.getPath("userData")
@@ -129,7 +149,32 @@ export async function prepareManaged(root: string) {
   }
 
   signInLog(root, "attach")
-  connection = await attach(root, stage, request)
+  const waiting = new AbortController()
+
+  const timer = setTimeout(() => {
+    if (!app.isPackaged || process.platform !== "win32") return
+    void dialog
+      .showMessageBox({
+        message: nativeT("desktop.startup.connecting"),
+        buttons: [nativeT("desktop.recovery.action.quit")],
+        cancelId: 0,
+        signal: waiting.signal,
+      })
+      .then(() => {
+        if (!waiting.signal.aborted) app.exit(0)
+      })
+      .catch(() => {
+        if (!waiting.signal.aborted) signInLog(root, "startup-dialog-failed")
+      })
+  }, 8000)
+
+  try {
+    connection = await attach(root, stage, request)
+  } finally {
+    clearTimeout(timer)
+    waiting.abort()
+  }
+
   signInLog(root, "attached")
   syncKeepRunning(root, getKeepServiceRunning())
   const active = connection

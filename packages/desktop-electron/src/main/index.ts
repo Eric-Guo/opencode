@@ -41,15 +41,16 @@ if (acquireApplicationLock()) {
     marks.ready = Date.now()
 
     if (process.env.SIGMA_LITE_ROOT !== undefined) {
-      const { prepareManaged } = await import("./lifecycle/employee")
+      const { prepareManaged, startupFailed } = await import("./lifecycle/employee")
 
       const root = process.env.SIGMA_LITE_ROOT
 
-      const ready = await prepareManaged(root).catch(async () => {
-        const { signInLog } = await import("./lifecycle/sign-in-log")
-        signInLog(root, "startup-failed")
-        console.error("Managed desktop locked. Check the service build and sign-in, then reopen.")
-        app.exit(78)
+      const ready = await prepareManaged(root).catch(async (error) => {
+        try {
+          await startupFailed(root, error instanceof Error ? error : undefined)
+        } finally {
+          app.exit(78)
+        }
       })
 
       if (!ready) return
