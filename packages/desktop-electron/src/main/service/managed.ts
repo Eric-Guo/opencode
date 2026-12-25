@@ -17,6 +17,8 @@ import { managedRuntime, type Runtime } from "./managed-runtime"
 
 export { WithdrawalError } from "@opencode/thape/managed"
 
+export class LegacyServiceActiveError extends Error {}
+
 const windows = process.platform === "win32"
 
 const host = "127.0.0.1"
@@ -181,7 +183,7 @@ export async function attach(
 
       if ((await ownerAlive(info)) !== false) {
         signInLog(root, "legacy-service-active")
-        throw new Error("Stop the previous desktop service before upgrading")
+        throw new LegacyServiceActiveError("Stop the previous desktop service before upgrading")
       }
     }
 
@@ -207,7 +209,9 @@ export async function attach(
   }
 
   mkdirSync(path.join(root, "cache"), { recursive: true, mode: 0o700 })
-  const deadline = Date.now() + 20000
+  // Cold startup includes copying and verifying the service, starting Node
+  // and opening the existing history. Never extend an active grant for this.
+  const start = Date.now()
 
   const contender = (runtime: Runtime) => {
     mkdirSync(path.dirname(owner.lease), { recursive: true, mode: 0o700 })
@@ -237,18 +241,23 @@ export async function attach(
   let runtime: Runtime | undefined
 
   try {
-    while (Date.now() < deadline && owner.current()) {
+    while (Date.now() - start < 60_000 && owner.current()) {
       const original = existsSync(file) ? snapshot() : undefined
       const info = original && registration(original)
       const attempt = attempts.at(-1)
 
-      if (attempt?.error() || (attempt?.exited() && attempt.child.exitCode)) throw new Error("Managed startup failed")
+      if (attempt?.error() || (attempt?.exited() && (attempt.child.exitCode || attempt.child.signalCode))) {
+        signInLog(root, "service-exited")
+        throw new Error("Managed startup failed")
+      }
 
       if (info && (await ownerAlive(info)) !== false) {
         if (info.url !== "http://" + host + ":" + config.port) throw new Error("Incompatible managed service")
 
         if (info.version !== build.version) {
           if (!build.packaged) throw new Error("Incompatible managed service")
+
+          if (Date.now() - start >= 20_000) break
           // Ask this instance to retire only when the usual peer, job and
           // execution checks allow it. Never authenticate to an older image.
           const marker = path.join(root, "retire-" + info.id)
@@ -262,10 +271,12 @@ export async function attach(
           continue
         }
 
+        if (!runtime) signInLog(root, "service-found")
         runtime ??= await managedRuntime(root, build, false)
         const binding = () => owner.current() && snapshot() === original
 
         const connection = await ready(
+          root,
           info,
           config.port,
           runtime.binary,
@@ -277,14 +288,20 @@ export async function attach(
 
         if (connection) return { ...connection, user: employee.user, home }
       } else if (!attempt || (attempt.exited() && attempts.length < 2)) {
+        if (!runtime) signInLog(root, "service-staging")
         runtime ??= await managedRuntime(root, build, true)
 
-        if (owner.current()) attempts.push(contender(runtime))
+        if (owner.current()) {
+          signInLog(root, "service-starting")
+          attempts.push(contender(runtime))
+        }
       }
 
       await setTimeout(attempt?.exited() ? 500 : 100)
     }
 
+    if (!owner.current()) throw new Error("Enrollment withdrawn")
+    signInLog(root, "service-timeout")
     throw new Error("Managed startup timed out")
   } finally {
     attempts.forEach((attempt) => attempt.release())
@@ -293,6 +310,7 @@ export async function attach(
 }
 
 async function ready(
+  root: string,
   info: ReturnType<typeof registration>,
   port: number,
   binary: string,
@@ -375,27 +393,44 @@ async function ready(
 
   const read = (method: string, url: string, presence = "0") =>
     new Promise<string | undefined>((resolve, reject) => {
-      const signal = AbortSignal.timeout(method === "POST" ? 11000 : 900)
+      const healthProbe = url === "/api/info"
+      const signal = AbortSignal.timeout(healthProbe ? 2_000 : method === "POST" ? 11_000 : 900)
       const headers = { authorization, "x-sigma-presence": presence }
       request({ host, port, agent, method, headers, path: url, signal }, (response) => {
+        if (healthProbe && response.statusCode === 503) {
+          response.resume()
+
+          return resolve(undefined)
+        }
+
+        if (response.statusCode !== 200 || (!healthProbe && response.headers["cache-control"] !== "no-store")) {
+          response.resume()
+
+          return reject(new Error("Managed authority unavailable"))
+        }
+
         const chunks: Buffer[] = []
         response.on("data", (chunk: Buffer) => chunks.push(chunk))
         response.on("error", reject)
-        response.on("end", () => {
-          if (url === "/api/info" && response.statusCode === 503) return resolve(undefined)
-
-          if (response.statusCode !== 200 || (url !== "/api/info" && response.headers["cache-control"] !== "no-store"))
-            return reject(new Error("Managed authority unavailable"))
-          resolve(Buffer.concat(chunks).toString())
-        })
+        response.on("end", () => resolve(Buffer.concat(chunks).toString()))
       })
-        .on("error", reject)
+        .on("error", (error) => {
+          // A busy startup can accept TCP before it can answer /api/info.
+          // Recheck ownership from scratch. Never retry a grant or a denial.
+          if (healthProbe && signal.aborted && error.name === "AbortError") {
+            signInLog(root, "service-warming")
+
+            return resolve(undefined)
+          }
+
+          reject(error)
+        })
         .end()
     })
 
   const body = await read("GET", "/api/info")
 
-  if (!body) {
+  if (body === undefined) {
     agent.destroy()
 
     return
@@ -404,6 +439,7 @@ async function ready(
   const server = health(body)
 
   if (server.pid !== info.pid || server.version !== info.version) throw new Error("Incompatible managed owner")
+  signInLog(root, "service-grant")
   const initial = grant(await read("POST", "/_desktop/grant"))
 
   if (initial.instance !== info.id || initial.scope !== owner.scope) throw new Error("Managed grant mismatch")
