@@ -211,6 +211,10 @@ server.listen(saved ? Number(readFileSync(portFile, "utf8")) : 0, host, async ()
   })
   // The OS may have spent several seconds verifying the signed image.
   // Recheck the original binding before permitting any profile access.
+  // The private pipe carries the verified display label once, then only deadlines.
+  const user = service.user
+  const label = user.chinese_name ? `${user.chinese_name} (${user.clerk_code})` : user.clerk_code
+  child.stdin.write(JSON.stringify(label) + "\n")
   await verify(true)
   await verify()
   phase = "heartbeat"

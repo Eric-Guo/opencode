@@ -1,5 +1,5 @@
 //! A supervisor owns the authenticated transport. Its anonymous stdin pipe
-//! carries only absolute display deadlines. Losing it retires every window,
+//! carries the account label followed by display deadlines. Losing it retires every window,
 //! worker and in-flight callback together, without a save or reconnect pass.
 use opencode_kit::client::access;
 use std::io::BufRead;
@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 static ORIGIN: OnceLock<String> = OnceLock::new();
+static ACCOUNT_LABEL: OnceLock<String> = OnceLock::new();
 static UNTIL: AtomicU64 = AtomicU64::new(0);
 
 fn now() -> u64 {
@@ -22,6 +23,10 @@ pub(crate) fn check() {
     if active() && now() >= UNTIL.load(Ordering::Acquire) {
         lock();
     }
+}
+
+pub(crate) fn account_label() -> Option<&'static str> {
+    ACCOUNT_LABEL.get().map(String::as_str)
 }
 
 pub(crate) fn active() -> bool {
@@ -135,7 +140,13 @@ pub(crate) fn enter() {
     println!("ready");
     let (ready, start) = std::sync::mpsc::sync_channel(1);
     std::thread::spawn(move || {
-        for line in std::io::stdin().lock().lines() {
+        let mut lines = std::io::stdin().lock().lines();
+        let Some(Ok(label)) = lines.next() else { lock() };
+        let Ok(label) = serde_json::from_str::<String>(&label) else { lock() };
+        if ACCOUNT_LABEL.set(label).is_err() {
+            lock();
+        }
+        for line in lines {
             let Some(end) = line.ok().and_then(|value| value.parse::<u64>().ok()) else { lock() };
             let time = now();
             if end <= time || end - time > 2000 {
