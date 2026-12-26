@@ -172,7 +172,7 @@ check-cli-rs:
 .test:
   extends: .ci
   stage: test
-  # Tests can start alongside checks. The build still waits for both stages.
+  # Tests can start alongside checks. Release builds wait for both stages.
   needs: []
 
 unit:
@@ -339,9 +339,8 @@ build:
   stage: build
   timeout: 7200 seconds
   rules:
-    # Start a branch rehearsal alongside checks. Keep release builds behind all checks.
-    - if: '$CI_COMMIT_BRANCH && $SIGMA_REHEARSAL == "1"'
-      needs: []
+    - if: &rehearsal '$CI_COMMIT_BRANCH == "disk-builds"'
+      when: never
     - when: on_success
   # The build does not consume test reports.
   dependencies: []
@@ -371,6 +370,14 @@ build:
       - dist/desktop/SigmaAgents-win-x64.exe.blockmap
       - dist/desktop/builder-debug.yml
       - dist/desktop/latest.yml
+
+# This runner leaves a conditional empty needs list waiting for all earlier stages.
+# Use the same job with a static dependency list on the non-release rehearsal branch.
+build-rehearsal:
+  extends: build
+  needs: []
+  rules:
+    - if: *rehearsal
 
 release:
   stage: release
