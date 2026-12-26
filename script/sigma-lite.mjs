@@ -54,14 +54,21 @@ const directory = path.dirname(fileURLToPath(import.meta.url))
 
 const build = JSON.parse(readFileSync(new URL("./lite-build.json", import.meta.url)))
 const files = [build.rune, build.launcher]
+const reset = process.argv[3] === "--reset-account"
+const signingOut = process.argv[3] === "--logout"
+const maintenance = reset || signingOut
+const base = build.runtime
+  ? path.join(windows ? process.env.APPDATA : path.join(homedir(), "Library/Application Support"), "ai.opencode.desktop")
+  : undefined
 if (build.runtime) {
   const suffix = windows ? ".exe" : ""
-  const data = windows ? process.env.APPDATA : path.join(homedir(), "Library/Application Support")
-  if (root !== path.join(data, "ai.opencode.desktop", "managed")) lock("profile")
+  const accounts = path.join(base, "accounts")
+  const desktop = existsSync(accounts) ? path.join(accounts, "active") : base
+  if (root !== path.join(desktop, "managed")) lock("profile")
   // The Windows shortcut can start in the install directory. The detached
   // service and lease helper must not keep that directory open during updates.
   if (windows) process.chdir(homedir())
-  if (process.argv[3] !== "--logout" && existsSync(path.join(root, "../.thape-sso-bearer-api-key"))) lock("enrollment")
+  if (!maintenance && existsSync(path.join(root, "../.thape-sso-bearer-api-key"))) lock("enrollment")
   if (
     build.runtime.path !== "node" + suffix ||
     build.rune.path !== (windows ? "opencode-desktop.exe" : "SigmaAgents Lite") ||
@@ -78,7 +85,7 @@ if (build.runtime) {
 }
 // A packaged sign-out can win before the first migration creates its owner.
 // The adapter creates the private Windows directory when logout validates it.
-if (!build.runtime || process.argv[3] !== "--logout" || existsSync(root)) {
+if (!build.runtime || !maintenance || existsSync(root)) {
   if (privatePath(root, true) !== realpathSync(root)) lock("profile")
 }
 for (const file of files) {
@@ -95,8 +102,19 @@ for (const file of ["init.js", "plugin.toml", "locales/en.json", "locales/zh.jso
   )
     lock("plugin")
 }
-const { attach, relay, logout, WithdrawalError, windowsEnvironment, liteLog, liteRecovery } = await import("./managed.mjs")
-if (process.argv[3] === "--logout") {
+const { attach, relay, logout, resetAccount, WithdrawalError, windowsEnvironment, liteLog, liteRecovery } = await import("./managed.mjs")
+if (reset) {
+  if (!build.runtime) await lock("packaged desktop required")
+  try {
+    await resetAccount(base, directory)
+  } catch {
+    console.error("Account reset incomplete. Close both desktops, wait for the service to stop, then retry --reset-account.")
+    process.exit(78)
+  }
+  console.log("Account reset complete. Set or clear the environment key before opening either desktop.")
+  process.exit(0)
+}
+if (signingOut) {
   try {
     if (build.runtime && !windows) mkdirSync(root, { recursive: true, mode: 0o700 })
     logout(root, directory)
