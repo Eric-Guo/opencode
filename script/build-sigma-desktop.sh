@@ -21,6 +21,15 @@ OPENCODE_VERSION=$(bun -e 'import { Script } from "./packages/script/src/index.t
 export OPENCODE_VERSION
 release=$(node -p "require('./packages/desktop-electron/package.json').version")
 echo "Building SigmaAgents $release ($OPENCODE_VERSION)"
+# Capture independent worktrees before compilation and check again before packing.
+inputs() (
+  unset SIGMA_AES_128_ECB_KEY
+  cd packages/plm-meeting
+  bun --no-env-file --preload ./src/test/preload.ts ../../script/sigma-inputs.mjs "${targets[@]}"
+)
+mkdir -p dist/desktop
+manifest="$PWD/dist/desktop/SigmaAgents-inputs-$OPENCODE_VERSION.json"
+inputs > "$manifest"
 (cd packages/plm-meeting && bun run build)
 
 # A subshell keeps the cross-compiler settings out of the native build.
@@ -32,6 +41,7 @@ build_target() (
   sigma_zig "$target" "$work"
   cd packages/desktop-electron
   bun run build
+  (cd ../.. && inputs) | cmp - "$manifest"
   if [[ $target == windows-x64 ]]; then
     bun run build:windows-cli
     bun run pack
