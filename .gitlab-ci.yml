@@ -345,6 +345,8 @@ build:
   variables:
     OPENCODE_TARGET: windows-x64
     OPENCODE_CHANNEL: dev
+    # Rendering the pinned Meeting UI with source maps exceeds Node's 2 GiB heap here.
+    NODE_OPTIONS: "--max-old-space-size=4096"
   before_script:
     # Check availability before downloading the Windows toolchain.
     - ': "${SIGMA_AES_128_ECB_KEY:?Missing SigmaAgents build key}"'
