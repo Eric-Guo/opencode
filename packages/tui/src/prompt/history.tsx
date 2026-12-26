@@ -278,14 +278,23 @@ const { use: useHistoryEntries, provider: PromptHistoryProvider } = createSimple
     const paths = useTuiPaths()
     const client = useContext(ClientContext)
     const historyPath = path.join(paths.state, "prompt-history.jsonl")
+    const lock = { dir: path.join(paths.state, "locks") }
     const loaded = Promise.withResolvers<void>()
     onMount(async () => {
-      const lines = parsePromptHistory(await readText(historyPath).catch(() => ""))
+      const text = await readText(historyPath).catch(() => "")
+      const lines = parsePromptHistory(text)
       setStore("history", lines)
 
-      // Rewrite valid retained entries to self-heal corruption and enforce the limit.
-      if (lines.length > 0)
-        writeText(historyPath, lines.map((line) => JSON.stringify(line)).join("\n") + "\n").catch(() => {})
+      // Another terminal may have appended since the initial read. Only repair the snapshot we parsed.
+      const repaired = lines.map((line) => JSON.stringify(line) + "\n").join("")
+      if (lines.length && repaired !== text)
+        await Flock.withLock(
+          historyPath,
+          async () => {
+            if ((await readText(historyPath)) === text) await writeText(historyPath, repaired)
+          },
+          lock,
+        ).catch(() => {})
       await prunePromptMedia(paths.state)
       loaded.resolve()
     })
@@ -313,7 +322,7 @@ const { use: useHistoryEntries, provider: PromptHistoryProvider } = createSimple
             await writeText(historyPath, kept.map((line) => JSON.stringify(line)).join("\n") + "\n")
             return true
           },
-          { dir: path.join(paths.state, "locks") },
+          lock,
         ),
       )
       pending = result.then(
