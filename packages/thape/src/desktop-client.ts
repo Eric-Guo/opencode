@@ -350,7 +350,7 @@ export function privateRelay(
   service: NonNullable<Awaited<ReturnType<typeof ready>>>,
   pid: () => number | undefined,
   lock: (reason: string, withdraw?: () => Promise<void>, error?: VerificationError) => void,
-  client: { renderer?: string; lite?: boolean } = {},
+  client: { renderer?: string; lite?: boolean; openapi?: boolean } = {},
 ) {
   const clients = new WeakMap<Socket, Promise<boolean>>()
 
@@ -378,7 +378,8 @@ export function privateRelay(
       if (!valid()) return
     }
 
-    if (!req.url?.startsWith("/api/")) return res.writeHead(404).end()
+    const discovery = client.openapi && req.method === "GET" && req.url === "/openapi.json"
+    if (!req.url?.startsWith("/api/") && !discovery) return res.writeHead(404).end()
 
     const headers: typeof req.headers = {
       ...req.headers,
