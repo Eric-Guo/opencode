@@ -115,6 +115,11 @@ default:
         install_toolchain || exit 1
       }
     - setup_rust
+    # Seed the installer's SHA-256-verified cache when GitHub releases are unreachable.
+    - |
+      cache="${XDG_CACHE_HOME:-$HOME/.cache}/opencode/opentui-native"
+      mkdir -p "$cache"
+      cp .gitlab/opentui-native-*-linux-x64.zip "$cache/"
 
 check-lint:
   extends: .ci
