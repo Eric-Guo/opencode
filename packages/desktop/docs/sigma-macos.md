@@ -15,7 +15,7 @@ two clean renderer checkouts at the revisions recorded by the desktop checkout:
 - `packages/plm-meeting` is a separate worktree at the commit in [`scripts/sigma-macos/plm-meeting.rev`](../scripts/sigma-macos/plm-meeting.rev).
 
 Use the approved tab policy, agent files and self-introduction skill from
-`packages/desktop-electron/resources/thape-config`. Pass `--config /path/to/config` to use
+`resources/thape-config`. Pass `--config /path/to/config` to use
 another approved checkout. Export `THAPE_SSO_BEARER_API_KEY` through your normal credential
 setup before running the packager. Keep its value out of commands and logs.
 
@@ -23,7 +23,7 @@ From `packages/desktop`, package the reviewed `opencode-cli` and `opencode-nativ
 and launch the app:
 
 ```sh
-scripts/sigma-macos/package.py --pair /path/to/Resources --install
+scripts/sigma-macos/package.py --pair /path/to/Resources --config ../../resources/thape-config --install
 open "$HOME/Applications/SigmaAgents Rune.app"
 ```
 
@@ -117,7 +117,7 @@ engine_dir=/absolute/path/to/verified-engine
 engine_sha256=$(shasum -a 256 "$engine_dir/engine.zip" | cut -d ' ' -f 1)
 OPENCODE_BROWSER_ENGINE_SOURCE="file:$engine_dir/index.json" \
   OPENCODE_BROWSER_ENGINE_TRUST="sha256:$engine_sha256" \
-  scripts/sigma-macos/package.py --pair /path/to/Resources --install
+  scripts/sigma-macos/package.py --pair /path/to/Resources --config ../../resources/thape-config --install
 ```
 
 Keep the index and archive available on that machine. See [browser engine packaging](releasing.md#browser-engine)

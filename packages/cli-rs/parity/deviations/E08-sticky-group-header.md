@@ -26,7 +26,7 @@ Rust (`Stuck` in `crates/tui/src/routes/session/grouping.rs`, `update_stuck` and
   sides, as its line does.
 
 Reason: to close a long group from inside it, which TypeScript cannot do. The web app pins an open group's trigger
-under the timeline header the same way (`packages/session-ui/src/components/message-part.css`,
+under the timeline header the same way (`packages/thape-web/session-ui/src/components/message-part.css`,
 `timeline-next/tools/context-group.tsx`).
 
 `E.6a/reasoning-open` names this file: opening the reasoning pushes the Low summary above the view, and its copy
