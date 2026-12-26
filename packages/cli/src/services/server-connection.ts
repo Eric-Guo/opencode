@@ -1,6 +1,6 @@
 import { Service, type Endpoint, type EnsureOptions } from "@opencode/client/effect/service"
 import { ClientError, isUnauthorizedError, OpenCode } from "@opencode/client/promise"
-import { OPENCODE_VERSION } from "../version"
+import { OPENCODE_CHANNEL, OPENCODE_VERSION } from "../version"
 import { Effect, Option, Redacted } from "effect"
 import { Server, Standalone } from "../commands/commands"
 import { Env } from "../env"
@@ -55,6 +55,14 @@ export const resolve = Effect.fn("cli.server-connection.resolve")(function* (arg
   }
 
   const mismatch = args.mismatch ?? "ignore"
+  if (
+    (process.platform === "darwin" || process.platform === "win32") &&
+    (OPENCODE_CHANNEL === "dev" || OPENCODE_CHANNEL === "eric_dev")
+  ) {
+    const { attach } = yield* Effect.promise(() => import("./desktop"))
+    const endpoint = yield* attach()
+    if (endpoint) return { endpoint } satisfies Resolved
+  }
   const options = yield* ServiceConfig.options({ checkVersion: mismatch !== "ignore" })
   if (args.autostart === false) {
     const endpoint = yield* Service.discover({ ...options, version: undefined })
