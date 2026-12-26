@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { Data, Predicate, Schema } from "effect"
 import type { RpcMessage } from "effect/rpc"
-import { createDesktopApi } from "@opencode/thape/desktop-renderer"
+import { createDesktopApi } from "@opencode/desktop-bridge/desktop-renderer"
 import { FilesReadClipboardImage, FilesReadPickedFile } from "./files"
 
 const reply = Data.taggedEnum<

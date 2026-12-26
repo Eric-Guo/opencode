@@ -20,9 +20,7 @@
     "./sso": "./src/sso.ts",
     "./managed": "./src/managed.ts",
     "./sso-protection": "./src/sso-protection.ts",
-    "./cybros": "./src/cybros.ts",
-    "./desktop-renderer": "./src/desktop-renderer.ts",
-    "./desktop-bootstrap": "./src/desktop-bootstrap.ts"
+    "./cybros": "./src/cybros.ts"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
