@@ -7,7 +7,7 @@ import { renderUnicodeCompact } from "@opencode/util/qr"
 import { Commands, Server, Standalone } from "../commands"
 import { Runtime } from "../../framework/runtime"
 import { RemoteTunnel } from "../../services/remote-tunnel"
-import { ServerConnection } from "../../services/server-connection"
+import { desktopEndpoint, ServerConnection } from "../../services/server-connection"
 import { ServiceConfig } from "../../services/service-config"
 import { isLoopback } from "../../services/service-urls"
 import { ensureDeviceClient, reportDeviceError } from "./device/common"
@@ -161,24 +161,32 @@ export default Runtime.handler(
       )
       return
     }
-    const config = yield* ServiceConfig.read()
-    if (config.disabled === true)
-      return yield* Effect.fail(
-        new Error("Pairing requires the background service; run `opencode service unset disabled` first"),
-      )
     if (input.remote && Option.isSome(input.url))
       return yield* Effect.fail(new Error("--remote cannot be combined with --url"))
-    if (input.remote && config.remote === undefined) {
-      yield* ServiceConfig.assertRemoteAllowed()
-      if (!(yield* remoteConsent(config, input))) return
-      // Changing the setting restarts the service, and the ensure below starts it again with the tunnel.
-      yield* ServiceConfig.set("remote", "true")
+    const desktop = yield* desktopEndpoint()
+    if (!desktop) {
+      const config = yield* ServiceConfig.read()
+      if (config.disabled === true)
+        return yield* Effect.fail(
+          new Error("Pairing requires the background service; run `opencode service unset disabled` first"),
+        )
+      if (input.remote && config.remote === undefined) {
+        yield* ServiceConfig.assertRemoteAllowed()
+        if (!(yield* remoteConsent(config, input))) return
+        // Changing the setting restarts the service, and the ensure below starts it again with the tunnel.
+        yield* ServiceConfig.set("remote", "true")
+      }
     }
-    const endpoint = yield* Service.ensure(yield* ServiceConfig.options())
+    const endpoint = desktop ?? (yield* ServiceConfig.options().pipe(Effect.flatMap(Service.ensure)))
     const client = OpenCode.make({ baseUrl: endpoint.url, headers: Service.headers(endpoint) })
-    // Before waiting for the tunnel URL, so a deny policy fails immediately instead of timing out.
-    if (input.remote) yield* ServiceConfig.assertRemoteAllowed(client)
-    const target = yield* pairingTarget(client, input)
+    if (input.remote) {
+      yield* ServiceConfig.assertRemoteAllowed(client)
+      if (desktop && !(yield* desktop.remote("GET"))) {
+        if (!(yield* remoteConsent(undefined, input))) return
+        yield* desktop.remote("PUT")
+      }
+    }
+    const target = yield* pairingTarget(client, input, !!desktop)
     const pairing = yield* Effect.tryPromise({ try: () => client.server.pair(), catch: (cause) => cause })
     process.stdout.write(
       formatPairOutput({
@@ -190,7 +198,7 @@ export default Runtime.handler(
       }),
     )
 
-    if (target.devices || input.remote || Option.isSome(input.url)) return
+    if (desktop || target.devices || input.remote || Option.isSome(input.url)) return
     const url = new URL(endpoint.url)
     if (!["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) return
     process.stderr.write(
@@ -222,14 +230,13 @@ const terminalPrompt: RemoteConsentPrompt = {
   confirm: () => confirm({ message: "Expose your server to the internet?", initialValue: true }),
 }
 
-// Remote access is only explained and accepted the first time it is turned on; once accepted, pairing goes straight
-// through. Returns whether remote access may be enabled.
+// Only remember consent in the CLI profile when it owns the service. Desktop saves its own setting.
 export const remoteConsent = Effect.fn("cli.pair.remote-consent")(function* (
-  config: ServiceConfig.Info,
+  config: ServiceConfig.Info | undefined,
   input: { readonly yes: boolean },
   terminal: RemoteConsentPrompt = terminalPrompt,
 ) {
-  if (config.remote !== undefined || config.remoteAccepted === true) return true
+  if (config?.remote !== undefined || config?.remoteAccepted === true) return true
   if (!input.yes && !terminal.interactive()) {
     process.stderr.write([remoteWarning, "Run interactively or pass --yes to continue."].join(EOL) + EOL)
     process.exitCode = 1
@@ -248,15 +255,16 @@ export const remoteConsent = Effect.fn("cli.pair.remote-consent")(function* (
       return false
     }
   }
-  yield* ServiceConfig.acceptRemote()
+  if (config) yield* ServiceConfig.acceptRemote()
   return true
 })
 
 const pairingTarget = Effect.fnUntraced(function* (
   client: ReturnType<typeof OpenCode.make>,
   input: Runtime.Input<typeof Commands.commands.link>,
+  desktop: boolean,
 ) {
-  if (input.remote) return yield* remoteTarget(client)
+  if (input.remote) return yield* remoteTarget(client, desktop)
   const info = yield* Effect.tryPromise(() => client.server.info())
   return {
     urls: Option.isSome(input.url) ? [input.url.value] : info.urls,
@@ -266,12 +274,17 @@ const pairingTarget = Effect.fnUntraced(function* (
 })
 
 // The service attaches the tunnel in the background, so wait for its URL to appear in server info.
-const remoteTarget = Effect.fnUntraced(function* (client: ReturnType<typeof OpenCode.make>) {
+const remoteTarget = Effect.fnUntraced(function* (client: ReturnType<typeof OpenCode.make>, desktop: boolean) {
   const tunnelURL = Effect.gen(function* () {
-    const route = (yield* ServiceConfig.read()).remote?.route
+    const route = desktop ? undefined : (yield* ServiceConfig.read()).remote?.route
     const hostname = route === undefined ? undefined : yield* RemoteTunnel.hostname(route)
     const info = yield* Effect.tryPromise(() => client.server.info())
-    const url = info.urls.find((candidate) => hostname !== undefined && new URL(candidate).hostname === hostname)
+    // The verified desktop owns its own tunnel profile and advertises the HTTPS origin to all clients.
+    const url = info.urls.find((candidate) =>
+      desktop
+        ? URL.parse(candidate)?.protocol === "https:"
+        : hostname !== undefined && new URL(candidate).hostname === hostname,
+    )
     if (url === undefined) return yield* Effect.fail(new Error("Remote tunnel is not ready"))
     return {
       urls: [url],

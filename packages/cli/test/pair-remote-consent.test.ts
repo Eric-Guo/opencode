@@ -54,6 +54,13 @@ test("first enable asks before remote access is enabled and remembers acceptance
   expect(again.asked).toHaveLength(0)
 })
 
+test("desktop consent does not change the CLI service profile", async () => {
+  const accepting = terminal({ interactive: true, answer: true })
+  expect(await run(remoteConsent(undefined, { yes: false }, accepting.prompt))).toBe(true)
+  expect(accepting.asked).toHaveLength(1)
+  expect(await run(ServiceConfig.read())).toEqual({})
+})
+
 test("declining enables nothing and asks again next time", async () => {
   const declining = terminal({ interactive: true, answer: false })
   expect(await consent(false, declining.prompt)).toBe(false)
