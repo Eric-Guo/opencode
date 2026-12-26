@@ -174,6 +174,12 @@ impl<H: SettingsHost + PopupHost + 'static> ShellViewOps for H {
     }
 }
 
+fn account_label(s: &dyn SettingsHost, p: &Pal) -> Option<El> {
+    s.account_label().map(|label| {
+        text(label.to_owned()).key("settings-account").font(TAB).color(p.muted).w_full().px(6.0).truncate()
+    })
+}
+
 /// The screen at `width` points: the rail and the page, or the narrow layout.
 pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, size: (f32, f32)) -> El {
     view_inner(s, s, p, size)
@@ -219,7 +225,7 @@ fn view_inner(s: &dyn SettingsHost, ops: &dyn ShellViewOps, p: &Pal, (width, hei
         };
         return page_root()
             .child(bar)
-            .child(col().key("settings-sidebar").w_full().px(inset).py(8.0).child(field))
+            .child(col().key("settings-sidebar").w_full().px(inset).py(8.0).gap(8.0).child(field).children(account_label(s, p)))
             // The page sits at the wide layout's path (`#0/#0/settings-content`), so a control keeps
             // keyboard focus while a layout switch or zoom moves the screen across 800.
             .child(screen(row().w_full().px(inset).child(row().w_full().child(col().key("settings-content").w_full().min_w(0.0).child(content)))));
@@ -442,7 +448,9 @@ fn nav<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, width: f32, height
         return nav.child(field.child(search::results_with(s, p, &snap).max_h(room(0.0))));
     }
     let nav = nav.child(field);
-    let room = room(16.0);
+    let account = account_label(s, p);
+    let room = room(if account.is_some() { 48.0 } else { 16.0 });
+    let nav = nav.children(account);
     let groups = groups_with(s, frame.plugin_pages(s));
     let content_h: f32 = groups.iter().map(|g| g.len() as f32 * 28.0 + g.len().saturating_sub(1) as f32 * 4.0).sum::<f32>()
         + groups.len().saturating_sub(1) as f32 * 16.0;
