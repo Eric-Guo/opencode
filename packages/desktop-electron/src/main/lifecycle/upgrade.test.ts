@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, w
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { createHash, randomUUID } from "node:crypto"
-import { credential, enrollment, logoutEnrollment } from "@opencode/thape/managed"
+import { credential, enrollment, logoutEnrollment, recoverPending } from "@opencode/thape/managed"
 import { legacyBearer, upgradeEligible, upgradeEmployee } from "./upgrade"
 
 test.skipIf(process.platform !== "darwin")("only an unconsumed desktop upgrade can request continuation", async () => {
@@ -220,6 +220,45 @@ test.skipIf(process.platform !== "darwin")(
       }
 
       expect(owner?.id).toBe(failure === "refuse" ? id : undefined)
+    }
+  },
+)
+
+test.skipIf(process.platform !== "darwin")(
+  "a crashed first upgrade can recover a private unfinished write without adopting unrelated metadata",
+  async () => {
+    for (const [name, data, retry] of [
+      ["owner", "", true],
+      ["owner", '{"subject', true],
+      ["owner", '{"subject":"abcd', false],
+      ["owner", '{"unknown":', false],
+      ["config", "", true],
+      ["config", '{"port":12', true],
+      ["config", '{"unrelated":', false],
+    ] as const) {
+      using f = profileFixture()
+      const owner = path.join(f.root, "owner")
+      const file = name === "owner" ? owner : path.join(f.root, "config/opencode/service-eric_dev.json")
+      writeFileSync(path.join(f.root, "pending-" + randomUUID()), "", { mode: 0o600 })
+
+      if (name === "config") {
+        mkdirSync(path.dirname(file), { recursive: true })
+        writeFileSync(owner, JSON.stringify({ subject: f.subject, scope: randomUUID(), upgrading: true }))
+      }
+
+      writeFileSync(file, data, { mode: 0o600 })
+      recoverPending(f.root, f.adapter)
+
+      if (retry) {
+        await f.resume()
+        expect(enrollment(f.root)?.subject).toBe(f.subject)
+        expect(existsSync(f.file)).toBe(false)
+        continue
+      }
+
+      await expect(f.resume()).rejects.toThrow()
+      expect(existsSync(f.file)).toBe(true)
+      expect(enrollment(f.root)).toBeUndefined()
     }
   },
 )
