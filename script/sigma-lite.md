@@ -137,7 +137,7 @@ The Linux x64 job uses the same wrapper as the Mac. Check the product version an
 
 Run `bun run disk rehearsal --probe` to check Linux amd64, available space and 32-bit Wine in the GitLab image. The full `bun run disk rehearsal` starts with that probe, then uses a shallow snapshot of HEAD, the pinned source revisions and local packaging script edits. It does not mount the live checkout. It removes its temporary checkout, container and newly pulled image on exit. Existing Docker data stays in place. If the Wine probe fails under emulation, use the remote x64 runner to verify the installer.
 
-For a faster branch rehearsal, set the GitLab pipeline variable `SIGMA_REHEARSAL=1` to start the build alongside checks. The other jobs still run. Tag pipelines retain the normal stage order.
+On the `disk-builds` branch, `build-rehearsal` runs the same packaging steps alongside checks. The other jobs still run. Tag pipelines retain the normal stage order.
 
 Download the four seven-day artifacts from a branch pipeline for verification. The job checks `SigmaAgents-win-x64.exe` against the size, SHA-512, filename and build ID in `latest.yml`, and includes its blockmap and `builder-debug.yml`. Only tags publish. Before releasing, verify a clean Windows installation and all three shortcuts, then exercise an upgrade from the current release and between two distinct dev IDs on a test feed. The updater's prerelease settings can affect discovery. Keep the previous installer until those checks pass.
 
