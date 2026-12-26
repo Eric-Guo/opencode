@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { createHash, randomUUID } from "node:crypto"
-import { enrollment, logoutEnrollment } from "@opencode/thape/managed"
+import { credential, enrollment, logoutEnrollment } from "@opencode/thape/managed"
 import { legacyBearer, upgradeEligible, upgradeEmployee } from "./upgrade"
 
 test.skipIf(process.platform !== "darwin")("only an unconsumed desktop upgrade can request continuation", async () => {
@@ -64,7 +64,7 @@ cd "$(dirname "$0")" || exit 1
 case "$1" in
   add) test ! -f refuse && cat > "item-$2" ;;
   read) test ! -f unavailable && cat "item-$2" ;;
-  delete) rm -f "item-$2" ;;
+  delete) test ! -f block-delete || exit 1; rm -f "item-$2" ;;
 esac
 `,
     { mode: 0o700 },
@@ -138,3 +138,88 @@ test.skipIf(process.platform !== "darwin")("a failed credential read-back leaves
   expect(enrollment(f.root)?.subject).toBe(f.subject)
   expect(existsSync(f.file)).toBe(false)
 })
+
+test.skipIf(process.platform !== "darwin")(
+  "a rollback keeps a usable enrollment or verifies a newer same-employee replacement before cleanup",
+  async () => {
+    const cases = [
+      ["matching", "", "keep"],
+      ["legacy-status", "401", "keep"],
+      ["managed-status", "401", "replace"],
+      ["unavailable", "", "locked"],
+      ["managed-status", "503", "locked"],
+      ["legacy-status", "503", "locked"],
+      ["legacy-status", "other", "locked"],
+      ["managed-status", "other", "withdraw"],
+      ["managed-denied", "", "withdraw"],
+      ["managed-status", "403", "withdraw"],
+    ] as const
+
+    await Promise.all(
+      cases.map(async ([condition, value, outcome]) => {
+        using f = profileFixture()
+        const id = randomUUID()
+        const marker = path.join(f.root, "enrolled-" + id)
+        writeFileSync(path.join(f.root, "owner"), JSON.stringify({ subject: f.subject, scope: randomUUID() }))
+        writeFileSync(path.join(f.root, "legacy-closed"), "")
+        writeFileSync(marker, "")
+        utimesSync(marker, 1, 1)
+        writeFileSync(path.join(f.desktop, "item-" + id), "managed")
+        writeFileSync(path.join(f.desktop, condition), value)
+
+        if (outcome === "locked" || outcome === "withdraw") {
+          await expect(f.resume()).rejects.toThrow()
+          expect(enrollment(f.root)?.id).toBe(outcome === "locked" ? id : undefined)
+          expect(existsSync(f.file)).toBe(true)
+          expect(upgradeEligible(f.root)).toBe(false)
+
+          return
+        }
+
+        await f.resume()
+        const owner = enrollment(f.root)!
+        expect(owner.subject).toBe(f.subject)
+        expect(owner.id === id).toBe(outcome === "keep")
+        expect(credential(f.adapter, "read", owner.id)).toBe(outcome === "keep" ? "managed" : "legacy")
+        expect(existsSync(f.file)).toBe(false)
+        writeFileSync(f.file, "legacy\n", { mode: 0o600 })
+        await f.resume()
+        expect(enrollment(f.root)?.id).toBe(owner.id)
+        logoutEnrollment(f.root, f.adapter, owner.id, true)
+        writeFileSync(f.file, "legacy\n", { mode: 0o600 })
+        await expect(f.resume()).rejects.toThrow()
+        expect(enrollment(f.root)).toBeUndefined()
+        expect(await Bun.file(path.join(f.desktop, "drafts.sqlite")).text()).toBe("draft")
+      }),
+    )
+  },
+)
+
+test.skipIf(process.platform !== "darwin")(
+  "rejected generations cannot fall back to an older or denied login, or lose a replacement on cleanup failure",
+  async () => {
+    for (const failure of ["older", "legacy-denied", "refuse", "block-delete"]) {
+      using f = profileFixture()
+      const id = randomUUID()
+      const marker = path.join(f.root, "enrolled-" + id)
+      writeFileSync(path.join(f.root, "owner"), JSON.stringify({ subject: f.subject, scope: randomUUID() }))
+      writeFileSync(path.join(f.root, "legacy-closed"), "")
+      writeFileSync(marker, "")
+      utimesSync(failure === "older" ? f.file : marker, 1, 1)
+      writeFileSync(path.join(f.desktop, "item-" + id), "managed")
+      writeFileSync(path.join(f.desktop, "managed-status"), "401")
+      writeFileSync(path.join(f.desktop, failure), "")
+      await expect(f.resume()).rejects.toThrow()
+      expect(existsSync(f.file)).toBe(true)
+      const owner = enrollment(f.root)
+
+      if (failure === "block-delete") {
+        expect(owner).toBeDefined()
+        expect(owner?.id).not.toBe(id)
+        continue
+      }
+
+      expect(owner?.id).toBe(failure === "refuse" ? id : undefined)
+    }
+  },
+)
