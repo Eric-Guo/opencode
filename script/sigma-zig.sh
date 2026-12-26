@@ -25,7 +25,7 @@ sigma_zig() {
 }
 
 sigma_windows_sdk() {
-  local work=$1 sdk llvm mac_sdk pin url sha archive
+  local work=$1 sdk llvm mac_sdk cc_dir pin url sha archive
   sdk="${XWIN_CACHE_DIR:-$HOME/Library/Caches/cargo-xwin}/xwin"
   if [[ ! -d "$sdk/sdk/lib/ucrt/x86_64" || ! -d "$sdk/crt/lib/x86_64" ]]; then
     echo "Missing Windows SDK or CRT. Run cargo xwin cache xwin from packages/desktop." >&2
@@ -34,6 +34,7 @@ sigma_windows_sdk() {
   mkdir -p "$work/libs" "$work/ghostty" "$GHOSTTY_VT_CACHE_DIR"
   ln -s "$sdk/sdk/lib/ucrt/x86_64/"*.lib "$work/libs/"
   mac_sdk=
+  cc_dir=
   if [[ $(uname -s) == Darwin ]]; then
     llvm=$(brew --prefix llvm)
     export PATH="$llvm/bin:$PATH"
@@ -41,11 +42,16 @@ sigma_windows_sdk() {
     # Zig also links host tools while cross-compiling.
     ln -s "$mac_sdk/usr/lib/"libSystem*.tbd "$work/libs/"
   fi
+  if [[ $(uname -s) == Linux ]]; then
+    # The Linux build runner also reads the target libc file and requires a GCC directory.
+    cc_dir=$(dirname "$(cc -print-libgcc-file-name)")
+    test -f "$cc_dir/libgcc.a"
+  fi
   export ZIG_LIBC="$work/windows-libc.txt"
   cat > "$ZIG_LIBC" <<EOF
 include_dir=$sdk/sdk/include/ucrt
 sys_include_dir=$sdk/crt/include
-cc_dir=
+cc_dir=$cc_dir
 crt_dir=$work/libs
 msvc_lib_dir=$sdk/crt/lib/x86_64
 kernel32_lib_dir=$sdk/sdk/lib/um/x86_64

@@ -56,8 +56,7 @@ default:
       - .cache/npm/
   before_script:
     # Set NPM_CONFIG_REGISTRY in GitLab to use a nearby mirror for npm and Bun.
-    - npm install --global "$(node -p 'require("./package.json").packageManager')"
-    - test "$(bun --version)" = "$(node -p 'require("./package.json").packageManager.split("@")[1]')"
+    - bash .gitlab/install-bun.sh
     - |
       node -e '
         const expected = require("./package.json").workspaces.catalog["@playwright/test"];
