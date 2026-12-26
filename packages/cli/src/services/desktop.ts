@@ -56,7 +56,7 @@ export const attach = Effect.fn("cli.desktop.attach")(function* () {
   })
 
   // The private relay checks the calling PID and authenticates every upstream socket.
-  const server = privateRelay(service, () => process.pid, close)
+  const server = privateRelay(service, () => process.pid, close, { openapi: true })
   function close() {
     server.close()
     server.closeAllConnections()
