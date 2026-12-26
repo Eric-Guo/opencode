@@ -76,6 +76,11 @@ EOF
   export GHOSTTY_SOURCE_DIR="$work/ghostty"
   tar -xzf "$archive" --strip-components 1 -C "$GHOSTTY_SOURCE_DIR"
 
+  if [[ $(uname -s) == Linux ]]; then
+    env -i HOME="$HOME" PATH="$PATH" ZIG="$ZIG" GHOSTTY_SOURCE_DIR="$GHOSTTY_SOURCE_DIR" \
+      ZIG_GLOBAL_CACHE_DIR="$GHOSTTY_VT_CACHE_DIR/zig-pkg-cache" node .gitlab/ghostty-packages.mjs
+  fi
+
   # Pass the SDK to Wuffs' C translator in this temporary source tree only.
   node - "$GHOSTTY_SOURCE_DIR/pkg/wuffs/build.zig" <<'JS'
 const fs = require("node:fs")
