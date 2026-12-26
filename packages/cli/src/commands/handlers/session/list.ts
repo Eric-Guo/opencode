@@ -48,24 +48,26 @@ const handler = Effect.fn("cli.session.list")(function* (
     try: (signal) => client.location.get({ location: { directory: process.cwd() } }, { signal }),
     catch: (cause) => cause,
   })
-  const page = yield* Effect.tryPromise({
+  // A checkout can retain sessions under an earlier project ID after its Git origin changes.
+  const limit = Option.getOrElse(input.maxCount, () => 100)
+  const filters = { parentID: null, order: "desc", limit } as const
+  const pages = yield* Effect.tryPromise({
     try: (signal) =>
-      client.session.list(
-        {
-          project: location.project.id,
-          parentID: null,
-          order: "desc",
-          limit: Option.getOrElse(input.maxCount, () => 100),
-        },
-        { signal },
-      ),
+      Promise.all([
+        client.session.list({ ...filters, project: location.project.id }, { signal }),
+        client.session.list({ ...filters, directory: location.project.directory }, { signal }),
+      ]),
     catch: (cause) => cause,
   })
-  if (input.format === "table" && page.data.length === 0) return
+  const unique = new Map(pages.flatMap((page) => page.data.map((session) => [session.id, session] as const)))
+  const sessions = [...unique.values()]
+    .sort((a, b) => b.time.updated - a.time.updated || (a.id < b.id ? 1 : -1))
+    .slice(0, limit)
+  if (input.format === "table" && sessions.length === 0) return
   const output =
     (input.format === "json"
       ? JSON.stringify(
-          page.data.map((session) => ({
+          sessions.map((session) => ({
             id: session.id,
             title: session.title,
             updated: session.time.updated,
@@ -76,7 +78,7 @@ const handler = Effect.fn("cli.session.list")(function* (
           null,
           2,
         )
-      : formatList(page.data)) + EOL
+      : formatList(sessions)) + EOL
   const write = Effect.tryPromise(
     () =>
       new Promise<void>((resolve, reject) => {
