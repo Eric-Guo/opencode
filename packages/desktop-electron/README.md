@@ -2,7 +2,7 @@
 
 Electron runs alongside the Rune workspace in `packages/desktop`. Run `bun run dev:desktop-electron` from the repository root to start Electron.
 
-The customized build needs the 7777, desktop-tab and nexus-runtime submodules. Keep plm-meeting and nexus-ui as local checkouts under packages, and opencode-thape in resources/thape-config. Run `bun install` at the repository root after preparing these checkouts.
+The customized build needs the 7777, desktop-tab and nexus-runtime submodules. Keep plm-meeting and nexus-ui as local checkouts under packages, and initialize the root `resources/thape-config` submodule. Run `bun install` at the repository root after preparing these checkouts.
 
 ## Testing the native CLI on macOS
 
