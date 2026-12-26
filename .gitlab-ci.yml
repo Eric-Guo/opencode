@@ -10,7 +10,7 @@ variables:
   PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
   # Shanghai Jiao Tong University mirror for the Shanghai runner.
   UBUNTU_APT_MIRROR: "https://mirror.sjtu.edu.cn"
-  # Mainland China mirror for the Rust installer and toolchain components.
+  # Mainland China mirror for Rust toolchain components.
   RUST_MIRROR: "https://rsproxy.cn"
   BUN_INSTALL_CACHE_DIR: "$CI_PROJECT_DIR/.cache/bun"
   NPM_CONFIG_CACHE: "$CI_PROJECT_DIR/.cache/npm"
@@ -98,18 +98,8 @@ default:
       setup_rust() {
         export RUSTUP_TOOLCHAIN="$(sed -n 's/^channel = "\(.*\)"/\1/p' packages/cli-rs/rust-toolchain.toml)"
         export RUSTUP_DIST_SERVER="${RUST_MIRROR%/}"
-        export RUSTUP_UPDATE_ROOT="$RUSTUP_DIST_SERVER/rustup"
-        install_rustup() (
-          installer=$(mktemp) || exit 1
-          trap 'rm -f "$installer"' EXIT
-          curl -fsSL --retry 2 --connect-timeout 15 --max-time 60 "$1" -o "$installer" || exit 1
-          sh "$installer" -y --profile minimal --default-toolchain none --no-modify-path
-        )
-        if ! install_rustup "$RUSTUP_DIST_SERVER/rustup-init.sh"; then
-          echo "Rustup mirror unavailable, retrying from sh.rustup.rs" >&2
-          unset RUSTUP_UPDATE_ROOT
-          install_rustup https://sh.rustup.rs || exit 1
-        fi
+        # Use the runner's Ubuntu mirror instead of a second download for rustup-init.
+        apt-get install -y --no-install-recommends rustup
         export PATH="$HOME/.cargo/bin:$PATH"
         install_toolchain() {
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --no-self-update --profile minimal --component "${RUST_COMPONENTS:-rustfmt}"
@@ -362,7 +352,7 @@ build:
     # NSIS uses a 32-bit bootstrapper even for x64 installers, so Wine needs its i386 runtime.
     - dpkg --add-architecture i386
     - !reference [.apt-update, before_script]
-    - apt-get install -y --no-install-recommends build-essential python3-setuptools ripgrep unzip libc6:amd64 libstdc++6:amd64 libgcc-s1:amd64 zlib1g:amd64 wine:amd64 wine32:i386 wine64:amd64 clang lld llvm pkg-config libssl-dev xz-utils patch libdigest-sha-perl
+    - apt-get install -y --no-install-recommends build-essential python3-setuptools ripgrep unzip libc6:amd64 libstdc++6:amd64 libgcc-s1:amd64 zlib1g:amd64 wine:amd64 wine32:i386 wine64:amd64 wine32-preloader:i386 wine64-preloader:amd64 xvfb xauth clang lld llvm pkg-config libssl-dev xz-utils patch libdigest-sha-perl
     # Host, web, bridge, desktop-tab, 7777 and configuration use the parent commit's submodule pins.
     - rm -rf packages/plm-meeting
     - git clone --no-checkout "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/ai/opencode-agent-7777.git" packages/plm-meeting

@@ -27,8 +27,27 @@ df -h /
 test "$(df -Pk / | awk 'NR==2 { print $4 }')" -gt 31457280
 dpkg --add-architecture i386
 apt-get update -qq
-DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends wine:amd64 wine32:i386 wine64:amd64
-WINEDEBUG=-all WINEARCH=win32 WINEPREFIX=/tmp/nsis-probe wine cmd /c ver
+DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends wine:amd64 wine32:i386 wine64:amd64 wine32-preloader:i386 wine64-preloader:amd64 xvfb xauth nsis
+# Wine's own cmd.exe can run even when the 32-bit NSIS executable cannot load.
+probe=$(mktemp -d)
+cd "$probe"
+makensis -V2 - <<'NSIS'
+Unicode true
+Name "SigmaAgents packaging probe"
+OutFile "bootstrap.exe"
+RequestExecutionLevel user
+SilentInstall silent
+Section
+  WriteUninstaller "$EXEDIR\uninstaller.exe"
+SectionEnd
+Section "Uninstall"
+SectionEnd
+NSIS
+WINEDEBUG=-all WINEARCH=win32 WINEPREFIX="$probe/wine" timeout 90 xvfb-run -a bash -ec 'wine "$PWD/bootstrap.exe"; wineserver -w'
+test -s uninstaller.exe
+echo "Generated NSIS uninstaller in Wine"
+cd /
+rm -rf "$probe"
 LINUX
 if [[ ${1:-} == --probe ]]; then exit 0; fi
 : "${SIGMA_AES_128_ECB_KEY:?Load the SigmaAgents build environment first}"
@@ -59,20 +78,18 @@ if ! git -C "$scratch" diff --cached --quiet; then
 fi
 
 "${engine[@]}" cp "$scratch/." "$name:/build"
-"${engine[@]}" exec -i -w /build "$name" bash -eu <<'LINUX'
+toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' "$scratch/packages/cli-rs/rust-toolchain.toml")
+"${engine[@]}" exec -i -w /build -e RUSTUP_TOOLCHAIN="$toolchain" "$name" bash -eu <<'LINUX'
 git config --global --add safe.directory /build
 df -h /
 test "$(df -Pk / | awk 'NR==2 { print $4 }')" -gt 31457280
-DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends build-essential python3-setuptools ripgrep unzip clang lld llvm pkg-config libssl-dev xz-utils patch libdigest-sha-perl
+DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends build-essential python3-setuptools ripgrep unzip clang lld llvm pkg-config libssl-dev xz-utils patch libdigest-sha-perl rustup
 bash .gitlab/install-bun.sh
 export BUN_INSTALL_CACHE_DIR=/build/.cache/bun HUSKY=0 PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 bun .gitlab/cache-ghostty.ts
 bun install --frozen-lockfile --os=linux --os=win32 --cpu=x64
 bash script/build-sigma-desktop.sh --version
-curl -fsSL --retry 3 https://sh.rustup.rs -o /tmp/rustup.sh
-sh /tmp/rustup.sh -y --profile minimal --default-toolchain none --no-modify-path
-cd packages/desktop
-"$HOME/.cargo/bin/rustup" toolchain install --profile minimal --no-self-update
+rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update --component rustfmt
 LINUX
 
 # Pass the build key through the exec environment only, never through a Dockerfile or CLI value.
@@ -80,5 +97,6 @@ zig_host=x86_64
 if [[ $(uname -m) == arm64 ]]; then zig_host=aarch64; fi
 "${engine[@]}" exec -w /build -e SIGMA_AES_128_ECB_KEY -e OPENCODE_CHANNEL=dev -e OPENCODE_TARGET=windows-x64 \
   -e SIGMA_ZIG_HOST="$zig_host" \
+  -e RUSTUP_TOOLCHAIN="$toolchain" \
   -e CI_COMMIT_SHA="$(git -C "$scratch" rev-parse HEAD)" -e NEXUS_UI_REV="$nexus" -e PLM_MEETING_REV="$meeting" \
   "$name" bash -ec 'export PATH="$HOME/.cargo/bin:$PATH"; bash .gitlab/sigma-linux.sh'
