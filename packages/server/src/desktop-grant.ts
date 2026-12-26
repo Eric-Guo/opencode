@@ -2,7 +2,7 @@ import { MyTodo } from "@opencode/core/my-todo"
 import { desktopIdentity } from "@opencode/thape/sso"
 import { randomUUID } from "node:crypto"
 import { existsSync, fstatSync, statSync } from "node:fs"
-import { credential, enrollment, instancePassword } from "@opencode/thape/managed"
+import { credential, enrollment, instancePassword, workspaceRoot } from "@opencode/thape/managed"
 import { homedir } from "node:os"
 import path from "node:path"
 
@@ -25,7 +25,7 @@ export async function desktopGrant(root: string, instance: string) {
   const token = credential(adapter, "read", owner.id)
   if (
     process.env.XDG_STATE_HOME !== path.join(root, "state") ||
-    process.env.XDG_DATA_HOME !== path.join(root, "data") ||
+    process.env.XDG_DATA_HOME !== path.join(workspaceRoot(root), "data") ||
     process.env.XDG_CONFIG_HOME !== path.join(root, "config")
   )
     throw new Error("Invalid managed directories")

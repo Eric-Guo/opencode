@@ -144,7 +144,7 @@ async function verify(starting = false, extend = true) {
   if (extend) child?.stdin.write(until + "\n")
 }
 
-const home = path.join(root, "lite-" + service.scope)
+const home = service.liteHome
 mkdirSync(home, { recursive: true, mode: 0o700 })
 privatePath(home, true)
 if (windows) mkdirSync(path.join(home, "cache"), { recursive: true })
