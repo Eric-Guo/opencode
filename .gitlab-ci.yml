@@ -2,8 +2,8 @@
 variables:
   GIT_SUBMODULE_STRATEGY: recursive
   # Both extra renderer checkouts must use the same bridge API as the pinned host.
-  NEXUS_UI_REV: "4d5b43548db02d7f97ca587e22e4e1cbd8eefbc9"
-  PLM_MEETING_REV: "d881e6bbd9e1d31cfa056e8357cca22fdf707c5b"
+  NEXUS_UI_REV: "7a53862def4da2032fed817ab4eb197c8a3a8e52"
+  PLM_MEETING_REV: "f77043ccf88d8605a8626cc7f42209b10b232188"
   # Keep this version aligned with the @playwright/test catalog entry in package.json.
   PLAYWRIGHT_VERSION: "1.65.1"
   PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
