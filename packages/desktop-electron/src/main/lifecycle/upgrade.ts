@@ -264,7 +264,11 @@ export async function bindEmployee(
 
 // A hard link publishes a flushed file without replacing a concurrent owner's binding.
 // A crash can leave only a private staging name for the next single-instance startup.
-function publishMetadata(root: string, file: string, value: object) {
+function publishMetadata(
+  root: string,
+  file: string,
+  value: ReturnType<typeof desktopOwner> | ReturnType<typeof serviceConfig>,
+) {
   const staging = path.join(root, "metadata-" + randomUUID())
 
   try {
