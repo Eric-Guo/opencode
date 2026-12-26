@@ -106,9 +106,44 @@ Use `sigma_lite --logout` with the same account and trusted stage to sign out ev
 
 For a disposable setup, log out each enrolled root before removing the old stage. Resolve any Keychain deletion failure using the dedicated **SigmaAgents** item for that enrollment only. Once all owners have exited, remove only the disposable account directories and build directory you created. Leave any installed desktop, service, CLI, credentials and other projects alone.
 
+## Local builds with a disk reserve
+
+Run `bun run disk report` at the repository root for a read-only preview of free space, directory sizes, recent build measurements and stale outputs. Use the launcher for each build you want it to monitor. Existing commands run directly are unchanged.
+
+| Command | Local work | Initial headroom |
+| --- | --- | ---: |
+| `bun run disk live` | TUI using the elected server | 2 GiB |
+| `bun run disk cli` | Host CLI only, without a dependency install or embedded Rune Web, in `packages/cli/.cache/host` | 8 GiB |
+| `bun run disk electron` or `bun run disk sigma` | Electron or SigmaAgents development | 8 GiB |
+| `bun run disk ai` | Rust AI development build | 20 GiB |
+| `bun run disk native` or `bun run disk desktop` | Native CLI build or Rune desktop development | 32 GiB |
+| `bun run disk run <command> [args...]` | Other work, for example `bun run disk run bun run dev serve --help` | 32 GiB |
+| `bun run disk mac` | On-demand Apple Silicon packaging on clean `eric_dev` | 48 GiB |
+| `bun run disk rehearsal [--probe]` | Disposable Windows CI rehearsal in OrbStack | 64 GiB |
+
+The launcher requires **30 GiB free plus the larger of the initial estimate and the highest measured growth for that command**. The estimates include temporary downloads and scratch files. Each measurement uses the checkout volume, so other disk activity counts too. The launcher samples every half second and stops the command's process group at the reserve. Bursts of writes and unrelated processes can still take the volume below 30 GiB. No background job runs between builds.
+
+Only under space pressure on macOS, the launcher checks for active builds and open files and reclaims groups unused for 14 days, oldest first within each row below. It rechecks actual free space after each group. If space is still short it reports the deficit and skips the build. If a running build reaches the reserve, cleanup waits for the command to exit. Retry the command manually.
+
+1. Turbo cache entries identified by hash in `.turbo/cache`.
+2. Windows `x86_64-pc-windows-msvc` outputs for the native CLI (`release`) and Rune (`release-thin`).
+3. Rust `target/debug/incremental` directories in `packages/cli-rs` and `packages/ai-rs`.
+
+The launcher skips tracked files, symlinks and nested repositories. It leaves installed apps, final packages, dependencies, other caches and the ignored Meeting and Nexus UI worktrees alone. See `.cache/disk/cleanup.jsonl` for removals and measured space changes.
+
+## Windows packaging in GitLab
+
+The Linux x64 job uses the same wrapper as the Mac. Check the product version and dev build ID with `bash script/build-sigma-desktop.sh --version`. The product version comes from the Electron manifest. Each build generates one dev ID for both passes, including the service, native CLI, Electron, Lite and update metadata. Supply `SIGMA_AES_128_ECB_KEY` through the trusted build environment. Never put its value in a command, CI file or artifact.
+
+Run `bun run disk rehearsal --probe` to check Linux amd64, available space and 32-bit Wine in the GitLab image. The full `bun run disk rehearsal` starts with that probe, then uses a shallow snapshot of HEAD, the pinned source revisions and local packaging script edits. It does not mount the live checkout. It removes its temporary checkout, container and newly pulled image on exit. Existing Docker data stays in place. If the Wine probe fails under emulation, use the remote x64 runner to verify the installer.
+
+For a faster branch rehearsal, set the GitLab pipeline variable `SIGMA_REHEARSAL=1` to start the build alongside checks. The other jobs still run. Tag pipelines retain the normal stage order.
+
+Download the four seven-day artifacts from a branch pipeline for verification. The job checks `SigmaAgents-win-x64.exe` against the size, SHA-512, filename and build ID in `latest.yml`, and includes its blockmap and `builder-debug.yml`. Only tags publish. Before releasing, verify a clean Windows installation and all three shortcuts, then exercise an upgrade from the current release and between two distinct dev IDs on a test feed. The updater's prerelease settings can affect discovery. Keep the previous installer until those checks pass.
+
 ## Normal SigmaAgents release
 
-Use `eric_dev`, the normal approved build environment and the existing dev channel. Start with clean checkouts. The build records all eight resolved source revisions and trees in `dist/desktop/SigmaAgents-inputs-<dev version>.json` and compares them before each pack. Cargo’s untracked `.cargo-ok` completion marker is reported and permitted. The preflight exercises equal-time Meeting recovery across two controllers and verifies managed and standalone Nexus discovery. Load the normal CLI entitlement build environment without putting secrets on the command line.
+Use `eric_dev`, the normal approved build environment and the existing dev channel. Start with clean checkouts. The build records all resolved source revisions and trees in `dist/desktop/SigmaAgents-inputs-<dev version>.json` and compares them before each pack. Cargo’s untracked `.cargo-ok` completion marker is reported and permitted. The preflight exercises equal-time Meeting recovery across two controllers and verifies managed and standalone Nexus discovery. Load the normal CLI entitlement build environment without putting secrets on the command line.
 
 On Apple Silicon, use Xcode Command Line Tools, Homebrew Zig **0.17.1**, Node, Bun and the Rust toolchain from `packages/desktop/rust-toolchain.toml`. Run `rustup toolchain install` from `packages/desktop`. Install the workspace dependencies from the repository root. For Windows include target binaries with `bun install --os='*' --cpu='*'`, install Homebrew LLVM and cargo-xwin 0.25.0, then run `rustup target add x86_64-pc-windows-msvc` and `cargo xwin cache xwin` from `packages/desktop`.
 
