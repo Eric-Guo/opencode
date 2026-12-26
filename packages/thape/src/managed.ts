@@ -46,6 +46,20 @@ export function desktopOwner(file: string) {
   return value.value
 }
 
+// Reset rotates the credential directory. Only the employee who owned the
+// original desktop may reuse its workspace, including after a later reset.
+export function workspaceRoot(root: string) {
+  const base = path.resolve(root, "../../..")
+  if (root !== path.join(base, "accounts", "active", "managed")) return root
+
+  const original = path.join(base, "managed")
+  const previous = path.join(original, "owner")
+  const current = path.join(root, "owner")
+  if (!existsSync(previous) || !existsSync(current)) return root
+
+  return desktopOwner(previous).subject === desktopOwner(current).subject ? original : root
+}
+
 export function profile(root: string, adapter?: string) {
   if (process.platform === "win32") {
     if (
@@ -94,8 +108,7 @@ export function enrollment(root: string, adapter?: string, home = root) {
   if (markers.length !== 1) throw new Error("Ambiguous managed enrollment")
   const binding = desktopOwner(file)
   // The unpackaged development launcher uses its private root as HOME.
-  // Packaged builds always use the same history as the normal dev CLI,
-  // even when an earlier enrollment recorded an isolated workspace.
+  // Packaged clients pass the selected employee’s service home.
   const database =
     home === root
       ? path.join(root, "data/opencode/lite-" + binding.scope + ".db")
