@@ -15,12 +15,18 @@ done
 export OPENCODE_BUILD_BRANCH=eric_dev
 export XWIN_CACHE_DIR="$HOME/.cache/cargo-xwin"
 
-# Keep the pinned Linux compiler in sync with release-cli-rs.yml.
-zig="zig-x86_64-linux-0.17.1"
+# Match release-cli-rs.yml. Rosetta fails to run Zig's generated x64 build helper.
+# OrbStack can run the static Linux ARM compiler inside the same amd64 container.
+case "${SIGMA_ZIG_HOST:-x86_64}" in
+  x86_64) digest=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a ;;
+  aarch64) digest=a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795 ;;
+  *) exit 1 ;;
+esac
+zig="zig-${SIGMA_ZIG_HOST:-x86_64}-linux-0.17.1"
 tools=$(mktemp -d)
 trap 'rm -rf "$tools"' EXIT
 curl -fsSL --retry 3 "https://ziglang.org/download/0.17.1/$zig.tar.xz" -o "$tools/zig.tar.xz"
-echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  $tools/zig.tar.xz" | sha256sum -c -
+echo "$digest  $tools/zig.tar.xz" | sha256sum -c -
 tar -xJf "$tools/zig.tar.xz" -C "$tools"
 # Ubuntu's clang package can omit the Windows driver name.
 if ! command -v clang-cl >/dev/null; then ln -s "$(command -v clang)" "$tools/clang-cl"; fi

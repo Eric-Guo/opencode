@@ -50,7 +50,7 @@ snapshot packages/nexus-ui "$nexus"
 snapshot packages/plm-meeting "$meeting"
 
 # Include pending packaging changes in the temporary checkout only.
-for file in .gitlab-ci.yml .gitlab/sigma-linux.sh .gitlab/sigma-artifacts.ts script/build-sigma-desktop.sh script/sigma-zig.sh; do
+for file in .gitlab-ci.yml .gitlab/install-bun.sh .gitlab/sigma-linux.sh .gitlab/sigma-artifacts.ts script/build-sigma-{desktop,windows}.sh script/sigma-zig.sh; do
   cp "$file" "$scratch/$file"
   git -C "$scratch" add -- "$file"
 done
@@ -64,7 +64,7 @@ git config --global --add safe.directory /build
 df -h /
 test "$(df -Pk / | awk 'NR==2 { print $4 }')" -gt 31457280
 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends build-essential python3-setuptools ripgrep unzip clang lld llvm pkg-config libssl-dev xz-utils patch libdigest-sha-perl
-npm install --global "$(node -p 'require("./package.json").packageManager')"
+bash .gitlab/install-bun.sh
 export BUN_INSTALL_CACHE_DIR=/build/.cache/bun HUSKY=0 PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 bun .gitlab/cache-ghostty.ts
 bun install --frozen-lockfile --os=linux --os=win32 --cpu=x64
@@ -76,6 +76,9 @@ cd packages/desktop
 LINUX
 
 # Pass the build key through the exec environment only, never through a Dockerfile or CLI value.
+zig_host=x86_64
+if [[ $(uname -m) == arm64 ]]; then zig_host=aarch64; fi
 "${engine[@]}" exec -w /build -e SIGMA_AES_128_ECB_KEY -e OPENCODE_CHANNEL=dev -e OPENCODE_TARGET=windows-x64 \
+  -e SIGMA_ZIG_HOST="$zig_host" \
   -e CI_COMMIT_SHA="$(git -C "$scratch" rev-parse HEAD)" -e NEXUS_UI_REV="$nexus" -e PLM_MEETING_REV="$meeting" \
   "$name" bash -ec 'export PATH="$HOME/.cargo/bin:$PATH"; bash .gitlab/sigma-linux.sh'
