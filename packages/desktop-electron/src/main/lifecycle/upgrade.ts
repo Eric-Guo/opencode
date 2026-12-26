@@ -15,6 +15,7 @@ import { createServer } from "node:net"
 import path from "node:path"
 import { Writable } from "node:stream"
 import {
+  checkInterruptedOwner,
   closeLegacy,
   credential,
   desktopOwner,
@@ -217,6 +218,7 @@ export async function bindEmployee(
   mode: "upgrade" | "interactive" | "development" | "rollback",
 ) {
   const file = profile(root, adapter)
+  checkInterruptedOwner(root, subject)
   const owner = existsSync(file) ? desktopOwner(file) : undefined
 
   if (owner && owner.subject !== subject) {

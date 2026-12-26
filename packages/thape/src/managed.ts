@@ -200,16 +200,48 @@ function cleanup(root: string, adapter: string, id: string) {
 // A pending credential is never proof of an authorized login.
 export function recoverPending(root: string, adapter: string) {
   profile(root, adapter)
-  for (const name of readdirSync(root)) {
+  const files = readdirSync(root)
+  for (const name of files) {
     if (name.startsWith("metadata-") && Schema.is(Schema.String.check(Schema.isUUID()))(name.slice(9))) {
       rmSync(path.join(root, name), { force: true })
       continue
     }
     if (!name.startsWith("pending-")) continue
     const id = Schema.decodeUnknownSync(Schema.String.check(Schema.isUUID()))(name.slice(8))
+    if (active(path.join(root, name)) && files.every((file) => [name, "owner", "config", "sign-in.log"].includes(file)))
+      preserveInterrupted(root, files)
     withdraw(root, path.join(root, name), id)
   }
   retryCleanup(root, adapter)
+}
+
+// The old writer could die after exclusive creation but before completing JSON.
+// Only a first publication with its pending right still present can be identified.
+// Preserve the fragment and require any recorded subject prefix to match on retry.
+function preserveInterrupted(root: string, files: string[]) {
+  if (!files.includes("owner") || !existsSync(path.join(root, "../.thape-sso-bearer-api-key"))) return
+  const binding = path.join(root, "owner")
+  const service = files.includes("config")
+  const file = service ? path.join(root, "config/opencode/service-eric_dev.json") : binding
+  if (!existsSync(file)) return
+  const stat = lstatSync(file)
+  if (stat.nlink !== 1 || (process.platform !== "win32" && (stat.uid !== process.getuid?.() || stat.mode & 0o077)))
+    return
+  const text = metadata(file)
+  if (service) {
+    if (!'{"port":'.startsWith(text) && !/^\{"port":[1-9]\d{0,4}$/.test(text)) return
+    if (!desktopOwner(binding).upgrading) return
+    renameSync(file, path.join(root, "interrupted-config"))
+    return
+  }
+  if ('{"subject":"'.startsWith(text) || /^\{"subject":"[a-f0-9]{0,64}$/.test(text))
+    renameSync(file, path.join(root, "interrupted-owner"))
+}
+
+export function checkInterruptedOwner(root: string, subject: string) {
+  const file = path.join(root, "interrupted-owner")
+  if (existsSync(file) && !('{"subject":"' + subject).startsWith(metadata(file)))
+    throw new Error("Conflicting interrupted desktop binding")
 }
 
 export function closeLegacy(root: string) {
