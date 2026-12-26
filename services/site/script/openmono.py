@@ -8,7 +8,7 @@
 # shapes, box drawing and a few keys and common symbols: what the site sets in mono), "cyrillic" (the
 # Russian and Ukrainian pages, and those languages' names in a language menu) and "rest" (every other
 # character the font has), each only fetched when a page uses one of its characters. No character is
-# left out. OpenCode Desktop's script (packages/app/script/openmono.py) follows the same rules; with
+# left out. OpenCode Desktop's script (packages/thape-web/app/script/openmono.py) follows the same rules; with
 # the same lists of keys and symbols as below, both make the same files. The ranges are written to
 # src/asset/fonts/openmono.json for mono-fonts.ts; if they change, write them into
 # src/style/fonts.css too (test/fonts.test.ts compares the two). packages/data/app serves copies of

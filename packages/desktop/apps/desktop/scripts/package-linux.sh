@@ -9,7 +9,7 @@ expected="opencode-rune $version (${OPENCODE_RUNE_BUILD_CHANNEL:?})"
 [[ $("$bin" --version) == "$expected" ]] || { echo "Expected $expected" >&2; exit 1; }
 
 # Match official OpenCode channel identities, icons, and window classes
-# (packages/desktop/src/main/identity.ts; apps/desktop/src/workspace/lifecycle/launch/boot.rs).
+# (packages/desktop-electron/src/main/identity.ts; apps/desktop/src/workspace/lifecycle/launch/boot.rs).
 case $OPENCODE_RUNE_BUILD_CHANNEL in
   stable)
     app_name=${OPENCODE_RUNE_APP_NAME:-OpenCode}

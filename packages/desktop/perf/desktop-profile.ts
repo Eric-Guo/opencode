@@ -13,7 +13,7 @@ import { join } from "node:path"
 
 export type Desktop = { mb: number; running: boolean; session: string }
 
-/** Desktop's own migrations (`packages/desktop/src/main/storage/migration.ts`), in order. */
+/** Desktop's own migrations (`packages/desktop-electron/src/main/storage/migration.ts`), in order. */
 const MIGRATIONS: [string, string[]][] = [
   ["20260906234153_drafts", ["CREATE TABLE `blob` (`id` text PRIMARY KEY, `data` blob NOT NULL);", "CREATE TABLE `document` (`key` text PRIMARY KEY, `value` text NOT NULL);"]],
   ["20260906234220_state", ["CREATE TABLE `state` (`name` text NOT NULL, `key` text NOT NULL, `value` text NOT NULL, `updated_at` integer NOT NULL, CONSTRAINT `state_pk` PRIMARY KEY(`name`, `key`));"]],
