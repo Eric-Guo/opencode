@@ -1,5 +1,6 @@
 # Linux jobs use unprivileged Docker. The opt-in Windows job uses a native PowerShell runner.
 variables:
+  GIT_STRATEGY: clone
   GIT_SUBMODULE_STRATEGY: recursive
   # Both extra renderer checkouts must use the same bridge API as the pinned host.
   NEXUS_UI_REV: "2b6efc4a928e0cbc741778aed4fd3c183558c966"
