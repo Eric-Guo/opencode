@@ -751,6 +751,8 @@ test("reconnects the event stream and resyncs active data", async () => {
       if (requests.event === 2) await reconnect.promise
       return events.v2()
     }
+    if (url.pathname === "/api/session/session-stale") return json({ data: sessionInfo("session-stale", undefined) })
+    if (url.pathname === "/api/session/session-new") return json({ data: sessionInfo("session-new", undefined) })
     if (url.pathname === "/api/session/active") {
       requests.active++
       if (requests.active === 1) return json({ data: { "session-stale": { type: "running" } } })
@@ -801,7 +803,7 @@ test("reconnects the event stream and resyncs active data", async () => {
 
   const app = await testRender(() => (
     <TestTuiContexts>
-      <ClientProvider api={createApi(calls.fetch)} reconnectDelay={10}>
+      <ClientProvider api={createApi(calls.fetch)} reconnectDelay={0}>
         <ProjectProvider>
           <DataProvider>
             <Probe />
@@ -824,7 +826,6 @@ test("reconnects the event stream and resyncs active data", async () => {
     expect(client.connection.attempt()).toBe(1)
     expect(client.connection.error()).toBe("Event stream disconnected")
     reconnect.resolve()
-
     await wait(() => requests.active === 2 && client.connection.status() === "connected")
     resolveActive(json({ data: { "session-new": { type: "running" } } }))
     void data.session.message.sync("session-stale")
