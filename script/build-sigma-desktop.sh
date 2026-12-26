@@ -79,8 +79,13 @@ build_target() (
     test -f "$app/SigmaAgents Lite.cmd"
     diff -qr "$work/terminal/package" "$app/resources/ghostty"
     node ../../script/stage-sigma-lite.mjs --verify "$app/resources/sigma-lite" "$OPENCODE_VERSION"
-    if [[ $(uname -s) == Linux ]]; then export DEBUG=electron-builder; fi
-    OPENCODE_DESKTOP_APP="$app" bun run pack
+    if [[ $(uname -s) == Linux ]]; then
+      # NSIS creates its uninstaller with a 32-bit bootstrapper, even on x64.
+      OPENCODE_DESKTOP_APP="$app" WINEARCH=win32 WINEPREFIX="$work/wine" DEBUG=electron-builder \
+        xvfb-run -a bash -ec 'bun run pack; wineserver -w'
+    else
+      OPENCODE_DESKTOP_APP="$app" bun run pack
+    fi
     shasum -a 256 "../../dist/desktop/SigmaAgents-win-x64-$OPENCODE_VERSION.exe"
     if [[ $(uname -s) == Linux ]]; then bun ../../.gitlab/sigma-artifacts.ts; fi
   else
