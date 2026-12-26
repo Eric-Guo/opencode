@@ -9,12 +9,19 @@
 [submodule "packages/nexus-runtime"]
   path = packages/nexus-runtime
   url = https://git.thape.com.cn/ai/opencode-nexus-runtime.git
+
 [submodule "packages/desktop-bridge"]
-	path = packages/desktop-bridge
-	url = ../thape-desktop-bridge.git
+  path = packages/desktop-bridge
+  url = ../thape-desktop-bridge.git
+
 [submodule "packages/thape-web"]
-	path = packages/thape-web
-	url = ../thape-opencode-web.git
+  path = packages/thape-web
+  url = ../thape-opencode-web.git
+
 [submodule "resources/thape-config"]
-	path = resources/thape-config
-	url = https://git.thape.com.cn/ai/opencode-thape.git
+  path = resources/thape-config
+  url = https://git.thape.com.cn/ai/opencode-thape.git
+
+[submodule "packages/desktop-electron"]
+  path = packages/desktop-electron
+  url = ../thape-desktop-electron.git
