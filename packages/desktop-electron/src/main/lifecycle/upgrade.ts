@@ -16,6 +16,7 @@ import path from "node:path"
 import { Writable } from "node:stream"
 import {
   closeLegacy,
+  credential,
   desktopOwner,
   enrollment,
   profile,
@@ -120,31 +121,85 @@ export async function upgradeEmployee(
   current: () => boolean,
 ) {
   const desktop = path.dirname(root)
+  const owner = enrollment(root, adapter)
 
-  if (!upgradeEligible(root)) throw new DesktopAuthError("invalid")
+  if (!owner && !upgradeEligible(root)) throw new DesktopAuthError("invalid")
   const token = previous(desktop, adapter)
+
+  if (owner) {
+    const managed = credential(adapter, "read", owner.id)
+
+    const subject = await verifiedSubject(managed, service, request, owner.subject).catch((error) => {
+      if (!(error instanceof DesktopAuthError) || error.reason === "unavailable") throw error
+
+      // Only a different, newer login can replace an expired credential. Its
+      // timestamp selects a candidate, never an identity or a grant.
+      if (
+        error.reason === "rejected" &&
+        managed !== token &&
+        lstatSync(legacyBearer(desktop)).mtimeMs > lstatSync(path.join(root, "enrolled-" + owner.id)).mtimeMs
+      )
+        return
+      closeLegacy(root)
+      owner.retire(adapter)
+      throw error
+    })
+
+    if (subject) {
+      await bindEmployee(root, adapter, subject, request, "rollback")
+
+      if (!current() || !owner.current() || previous(desktop, adapter) !== token) throw new DesktopAuthError("mismatch")
+      finishUpgrade(root)
+
+      return
+    }
+  }
+
+  const eligible = () =>
+    owner ? owner.current() : !existsSync(path.join(root, "legacy-closed")) && !enrollment(root, adapter)
+
   await replaceEnrollment(
     root,
     adapter,
     async () => {
-      if (existsSync(path.join(root, "legacy-closed"))) throw new DesktopAuthError("invalid")
+      if (!eligible()) throw new DesktopAuthError("invalid")
       signInLog(root, "legacy-employee")
-      const employee = await desktopEmployee(token, request)
 
-      if ((await verifyEntitlement(service, token)) !== employee.subject) throw new DesktopAuthError("mismatch")
+      const subject = await verifiedSubject(token, service, request, owner?.subject).catch((error) => {
+        if (owner && error instanceof DesktopAuthError && error.reason !== "unavailable") {
+          closeLegacy(root)
+          owner.retire(adapter)
+        }
 
-      if (!current() || previous(desktop, adapter) !== token) throw new DesktopAuthError("mismatch")
-      await bindEmployee(root, adapter, employee.subject, request, "upgrade")
+        throw error
+      })
+
+      if (!current() || !eligible() || previous(desktop, adapter) !== token) throw new DesktopAuthError("mismatch")
+      await bindEmployee(root, adapter, subject, request, "upgrade")
 
       return token
     },
-    () => current() && !existsSync(path.join(root, "legacy-closed")) && !enrollment(root, adapter),
+    () => current() && eligible(),
     () => {
       if (previous(desktop, adapter) !== token) throw new DesktopAuthError("mismatch")
       signInLog(root, "publish")
+      // Move the expired marker out of service, but defer blocking credential
+      // deletion until the verified successor holds the publication right.
+      owner?.unpublish()
     },
   )
+  owner?.retire(adapter)
   finishUpgrade(root)
+}
+
+async function verifiedSubject(token: string, service: string, request: Request, expected?: string) {
+  const employee = await desktopEmployee(token, request)
+
+  if (expected && employee.subject !== expected) throw new DesktopAuthError("mismatch")
+
+  if ((await verifyEntitlement(service, token)) !== employee.subject) throw new DesktopAuthError("mismatch")
+
+  return employee.subject
 }
 
 export function finishUpgrade(root: string) {
@@ -175,7 +230,7 @@ export async function bindEmployee(
     signInLog(root, "legacy-employee")
 
     const prior = await desktopEmployee(previous(desktop, adapter), request).catch((error) => {
-      if (mode !== "interactive" || !(error instanceof DesktopAuthError && error.reason === "rejected")) throw error
+      if (!(error instanceof DesktopAuthError && error.reason === "rejected")) throw error
       signInLog(root, "legacy-expired")
     })
 

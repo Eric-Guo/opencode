@@ -168,16 +168,7 @@ export async function prepareManaged(root: string) {
     recoverPending(root, adapter)
     const current = enrollment(root, adapter)
 
-    if (current && app.isPackaged && existsSync(legacyBearer(desktop))) {
-      // Publication may have won just before a crash, or a rollback wrote
-      // another login. Compare the two identities before discarding anything.
-      await bindEmployee(root, adapter, current.subject, request, "rollback")
-
-      if (!current.current()) throw new Error("Enrollment withdrawn")
-      finishUpgrade(root)
-    }
-
-    if (!current && app.isPackaged && upgradeEligible(root)) {
+    if (app.isPackaged && (current ? existsSync(legacyBearer(desktop)) : upgradeEligible(root))) {
       await checkPreviousService(root, homedir())
       const pending = upgradeEmployee(root, adapter, build.service.path, request, () => account.status === "signing")
       account = transition(account, { type: "begin", pending })
@@ -186,7 +177,8 @@ export async function prepareManaged(root: string) {
           account = transition(account, { type: "settled" })
         })
         .catch((error) => {
-          if (error instanceof DesktopAuthError && error.reason === "rejected") closeLegacy(root)
+          if (error instanceof DesktopAuthError && (error.reason === "rejected" || error.reason === "denied"))
+            closeLegacy(root)
           throw error
         })
     } else if (!current) {

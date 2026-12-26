@@ -108,6 +108,7 @@ export function enrollment(root: string, adapter?: string, home = root) {
     database,
     lease: database + ".owner",
     current: () => active(marker),
+    unpublish: () => withdraw(root, marker, id),
     // A relay denial must let the window server repaint while deletion is pending.
     async deny(adapter: string) {
       withdraw(root, marker, id)
