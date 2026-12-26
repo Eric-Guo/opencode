@@ -1,4 +1,4 @@
-// Local Apple Silicon -> Windows x64 build. Run in the clean environment
+// Apple Silicon or Linux -> Windows x64 build. Run in the clean environment
 // supplied by build-sigma-desktop.sh, outside the Electron and Rune trees.
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -32,8 +32,7 @@ const cache = path.join(
 const zig = process.env.ZIG
 const windows = process.env.ZIG_LIBC
 const compiler = execFileSync(zig, ["version"], { encoding: "utf8" }).trim()
-if (compiler !== "0.17.1" || !path.isAbsolute(windows))
-  throw new Error("Use the SigmaAgents Homebrew Zig and xwin setup")
+if (compiler !== "0.17.1" || !path.isAbsolute(windows)) throw new Error("Use the SigmaAgents Zig and xwin setup")
 
 mkdirSync(work)
 process.chdir(work)
@@ -104,9 +103,18 @@ if (source !== "3ad5681dd53dbdcf1d4b633e2487aa9157e949f11c30b5c3429acf6f41f34dfd
 const host = path.join(work, "darwin-libc.txt")
 const env: NodeJS.ProcessEnv = { ...process.env, ZIG_GLOBAL_CACHE_DIR: path.join(cache, compiler) }
 delete env.ZIG_LIBC
-writeFileSync(host, execFileSync(zig, ["libc"], { env }))
+const linux = process.platform === "linux"
+if (linux) {
+  // Zig may run natively on ARM in an amd64 OrbStack container. Build the Linux
+  // generators with Zig's bundled musl and apply the SDK only to Windows steps.
+  execFileSync("/usr/bin/patch", ["-s", "-f", "-F0", "-p1"], {
+    cwd: "core",
+    input: readFileSync(path.join(import.meta.dir, "linux.patch")),
+  })
+}
+if (!linux) writeFileSync(host, execFileSync(zig, ["libc"], { env }))
 for (const [file, marker, value] of [
-  ["core/src/build/GhosttyFrameData.zig", "darwin", host],
+  linux ? ["core/build.zig", "windows", windows] : ["core/src/build/GhosttyFrameData.zig", "darwin", host],
   ["core/pkg/translate-c/build.zig", "windows", windows],
 ] as const) {
   writeFileSync(
@@ -130,7 +138,7 @@ execFileSync(
   ],
   {
     cwd: "core",
-    env: { ...env, ZIG_LIBC: windows },
+    env: linux ? env : { ...env, ZIG_LIBC: windows },
     stdio: "inherit",
   },
 )

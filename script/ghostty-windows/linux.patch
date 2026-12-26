@@ -1,0 +1,42 @@
+--- a/build.zig
++++ b/build.zig
+@@ -20,3 +20,11 @@
+ pub fn build(b: *std.Build) !void {
++    // A global ZIG_LIBC also redirects the Linux helpers to the Windows SDK.
++    defer for (b.graph.generated_files.items) |step| {
++        if (step.cast(std.Build.Step.Compile)) |compile| {
++            if (compile.rootModuleTarget().os.tag == .windows) {
++                compile.setLibCFile(.{ .cwd_relative = "@windows-libc@" });
++            }
++        }
++    };
+     // This defines all the available build options (e.g. `-D`). If you
+     // want to know what options are available, you can run `--help` or
+--- a/src/build/GhosttyFrameData.zig
++++ b/src/build/GhosttyFrameData.zig
+@@ -39,10 +39,10 @@
++    const host = b.resolveTargetQuery(.{ .cpu_arch = b.graph.host.result.cpu.arch, .os_tag = .linux, .abi = .musl });
+     const exe = b.addExecutable(.{
+         .name = "framegen",
+         .root_module = b.createModule(.{
+-            .target = b.graph.host,
++            .target = host,
+             .link_libc = true,
+         }),
+     });
+-    exe.setLibCFile(.{ .cwd_relative = "@darwin-libc@" });
+     exe.root_module.addCSourceFile(.{
+         .file = b.path("src/build/framegen/main.c"),
+@@ -58,4 +58,4 @@
+         if (b.lazyDependency("zlib", .{
+-            .target = b.graph.host,
++            .target = host,
+             .optimize = .fast,
+         })) |zlib_dep| {
+--- a/src/build/GhosttyResources.zig
++++ b/src/build/GhosttyResources.zig
+@@ -19,3 +19,3 @@
+             .root_source_file = b.path("src/main_build_data.zig"),
+-            .target = b.graph.host,
++            .target = b.resolveTargetQuery(.{ .cpu_arch = b.graph.host.result.cpu.arch, .os_tag = .linux, .abi = .musl }),
+             .strip = false,
