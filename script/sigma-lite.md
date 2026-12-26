@@ -133,7 +133,7 @@ Use **SigmaAgents** to sign in. On Windows, choose **☰ → Help → Open Sigma
 
 On macOS choose **SigmaAgents → Open SigmaAgents Lite**. If Lite is already running from this bundle, the same menu item brings its window forward, even if you started Lite independently or restarted Electron. In Lite, choose **Open SigmaAgents** just below About in the application menu to open or activate the full desktop from the same bundle. When the full desktop is closed, use `SigmaAgents.app/Contents/Resources/SigmaAgents Lite.command` or a Finder alias to it.
 
-On macOS, either desktop can start first with `THAPE_SSO_BEARER_API_KEY` exported in the launch environment or login shell. For a new profile, Lite runs the bundled Electron account host just for enrollment. The host verifies the employee and entitlement before saving the credential in Keychain. Existing enrollments, legacy migrations and explicit sign-out take precedence. If the key is missing or rejected, sign in through SigmaAgents.
+On Windows and macOS, either desktop can start first with `THAPE_SSO_BEARER_API_KEY` in the launch environment. macOS also checks the login shell. For a new profile, Lite runs the bundled Electron account host just for enrollment. The host verifies the employee and entitlement before saving the credential in macOS Keychain or Windows Credential Manager. Existing enrollments, legacy migrations and explicit sign-out take precedence. If the key is missing or rejected, sign in through SigmaAgents.
 
 Lite can run independently after enrollment. If Lite alone is unavailable, open the full desktop. The launcher accepts `--logout` for credential cleanup.
 
