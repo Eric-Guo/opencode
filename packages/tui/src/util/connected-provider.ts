@@ -1,7 +1,7 @@
 import type { IntegrationInfo, ModelInfo, ProviderInfo } from "@opencode/client"
 
 // Any stored or detected connection, or a listed provider with models beyond the keyless OpenCode catalog, such as
-// one declared only in config. Matches `anyConnection` in packages/app/src/providers/catalog/providers.ts.
+// one declared only in config. Matches `anyConnection` in packages/thape-web/app/src/providers/catalog/providers.ts.
 export function hasConnectedProvider(input: {
   integrations: readonly Pick<IntegrationInfo, "connections">[]
   providers: readonly Pick<ProviderInfo, "id">[]
