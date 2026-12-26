@@ -10,8 +10,8 @@ variables:
   PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
   # Shanghai Jiao Tong University mirror for the Shanghai runner.
   UBUNTU_APT_MIRROR: "https://mirror.sjtu.edu.cn"
-  # Mainland China mirror for Rust toolchain components.
-  RUST_MIRROR: "https://rsproxy.cn"
+  # Use the same Shanghai mirror for the pinned Rust toolchain and Windows target.
+  RUST_MIRROR: "https://mirror.sjtu.edu.cn/rust-static"
   BUN_INSTALL_CACHE_DIR: "$CI_PROJECT_DIR/.cache/bun"
   NPM_CONFIG_CACHE: "$CI_PROJECT_DIR/.cache/npm"
   HUSKY: "0"
