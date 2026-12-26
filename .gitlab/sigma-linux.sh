@@ -28,7 +28,7 @@ export PATH="$tools:$tools/$zig:$PATH"
 clang-cl --version
 (
   cd packages/desktop
-  rustup target add x86_64-pc-windows-msvc
+  rustup target add x86_64-pc-windows-msvc || (unset RUSTUP_DIST_SERVER; rustup target add x86_64-pc-windows-msvc)
   cargo install --locked cargo-xwin --version 0.25.0
   cargo xwin cache xwin
 )

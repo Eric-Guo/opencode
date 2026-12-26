@@ -100,8 +100,17 @@ default:
         export RUSTUP_TOOLCHAIN="$(sed -n 's/^channel = "\(.*\)"/\1/p' packages/cli-rs/rust-toolchain.toml)"
         export RUSTUP_DIST_SERVER="${RUST_MIRROR%/}"
         export RUSTUP_UPDATE_ROOT="$RUSTUP_DIST_SERVER/rustup"
-        curl --fail --silent --show-error --location "$RUSTUP_DIST_SERVER/rustup-init.sh" | \
-          sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
+        install_rustup() (
+          installer=$(mktemp) || exit 1
+          trap 'rm -f "$installer"' EXIT
+          curl -fsSL --retry 2 --connect-timeout 15 --max-time 60 "$1" -o "$installer" || exit 1
+          sh "$installer" -y --profile minimal --default-toolchain none --no-modify-path
+        )
+        if ! install_rustup "$RUSTUP_DIST_SERVER/rustup-init.sh"; then
+          echo "Rustup mirror unavailable, retrying from sh.rustup.rs" >&2
+          unset RUSTUP_UPDATE_ROOT
+          install_rustup https://sh.rustup.rs || exit 1
+        fi
         export PATH="$HOME/.cargo/bin:$PATH"
         install_toolchain() {
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --no-self-update --profile minimal --component "${RUST_COMPONENTS:-rustfmt}"
@@ -348,6 +357,8 @@ build:
     OPENCODE_TARGET: windows-x64
     OPENCODE_CHANNEL: dev
   before_script:
+    # Check availability before downloading the Windows toolchain.
+    - ': "${SIGMA_AES_128_ECB_KEY:?Missing SigmaAgents build key}"'
     - !reference [default, before_script]
     # NSIS uses a 32-bit bootstrapper even for x64 installers, so Wine needs its i386 runtime.
     - dpkg --add-architecture i386
