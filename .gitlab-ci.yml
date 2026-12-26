@@ -1,6 +1,9 @@
 # Linux jobs use unprivileged Docker. The opt-in Windows job uses a native PowerShell runner.
 variables:
   GIT_SUBMODULE_STRATEGY: recursive
+  # Both extra renderer checkouts must use the same bridge API as the pinned host.
+  NEXUS_UI_REV: "4d5b43548db02d7f97ca587e22e4e1cbd8eefbc9"
+  PLM_MEETING_REV: "d881e6bbd9e1d31cfa056e8357cca22fdf707c5b"
   # Keep this version aligned with the @playwright/test catalog entry in package.json.
   PLAYWRIGHT_VERSION: "1.65.1"
   PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
@@ -68,7 +71,8 @@ default:
     - git config --global user.name "opencode"
     # The Nexus UI uses a separate 7777 worktree and the SDK archived in nexus-runtime.
     - rm -rf packages/nexus-ui
-    - git clone --depth 1 --branch nexus_backend "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/ai/opencode-agent-7777.git" packages/nexus-ui
+    - git clone --no-checkout "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/ai/opencode-agent-7777.git" packages/nexus-ui
+    - git -C packages/nexus-ui checkout --detach "$NEXUS_UI_REV"
 
 .apt-update:
   before_script:
@@ -241,7 +245,8 @@ windows-cli-rs:
         throw "Install the Bun version pinned in package.json"
       }
     - bun .gitlab/cache-ghostty.ts
-    - git clone --depth 1 --branch nexus_backend "https://gitlab-ci-token:${env:CI_JOB_TOKEN}@${env:CI_SERVER_HOST}/ai/opencode-agent-7777.git" packages/nexus-ui
+    - git clone --no-checkout "https://gitlab-ci-token:${env:CI_JOB_TOKEN}@${env:CI_SERVER_HOST}/ai/opencode-agent-7777.git" packages/nexus-ui
+    - git -C packages/nexus-ui checkout --detach "$env:NEXUS_UI_REV"
     - bun install --frozen-lockfile
     - Set-Location packages/cli-rs
     - bun ../../.gitlab/windows-cli-rs.ts
@@ -349,7 +354,8 @@ build:
     - apt-get install -y --no-install-recommends build-essential python3-setuptools ripgrep unzip libc6:amd64 libstdc++6:amd64 libgcc-s1:amd64 zlib1g:amd64 wine:amd64 wine32:i386 wine64:amd64
     # Host, web, bridge, desktop-tab, 7777 and configuration use the parent commit's submodule pins.
     - rm -rf packages/plm-meeting
-    - git clone --depth 1 --branch plm-meeting "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/ai/opencode-agent-7777.git" packages/plm-meeting
+    - git clone --no-checkout "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/ai/opencode-agent-7777.git" packages/plm-meeting
+    - git -C packages/plm-meeting checkout --detach "$PLM_MEETING_REV"
     # Install desktop's Windows prebuilds too; the CLI build's filtered install only links its own dependencies.
     - bun install --frozen-lockfile --os=linux --os=win32 --cpu=x64
   script:
