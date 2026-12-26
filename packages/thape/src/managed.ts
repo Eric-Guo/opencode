@@ -24,8 +24,24 @@ const owner = Schema.decodeUnknownOption(
   ),
 )
 
+const config = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ port: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 })) })),
+)
+
+export function serviceConfig(root: string) {
+  const file = path.join(root, "config/opencode/service-eric_dev.json")
+  const value = config(metadata(file))
+  if (Option.isNone(value)) throw new Error("Invalid managed service configuration")
+  return value.value
+}
+
+function metadata(file: string) {
+  if (!lstatSync(file).isFile() || realpathSync.native(file) !== file) throw new Error("Invalid managed metadata path")
+  return readFileSync(file, "utf8")
+}
+
 export function desktopOwner(file: string) {
-  const value = owner(readFileSync(file, "utf8"))
+  const value = owner(metadata(file))
   if (Option.isNone(value)) throw new Error("Invalid managed desktop binding")
   return value.value
 }
@@ -138,6 +154,12 @@ export async function replaceEnrollment(
       child.stdin?.on("error", () => reject(new CredentialStoreError())).end(token)
     })
     if (!current() || !active(pending)) throw new Error("Sign-in ended")
+    // A successful write alone does not guarantee the next launcher can read the item.
+    const read = promisify(execFile)(adapter, ["read", id], { timeout: 10000, windowsHide: true, env: {} })
+    read.child.stdin?.end()
+    const stored = await read.catch(() => undefined)
+    if (stored?.stdout !== token) throw new CredentialStoreError()
+    if (!current() || !active(pending)) throw new Error("Sign-in ended")
     replace()
     renameSync(pending, marker)
   } catch (error) {
@@ -178,6 +200,10 @@ function cleanup(root: string, adapter: string, id: string) {
 export function recoverPending(root: string, adapter: string) {
   profile(root, adapter)
   for (const name of readdirSync(root)) {
+    if (name.startsWith("metadata-") && Schema.is(Schema.String.check(Schema.isUUID()))(name.slice(9))) {
+      rmSync(path.join(root, name), { force: true })
+      continue
+    }
     if (!name.startsWith("pending-")) continue
     const id = Schema.decodeUnknownSync(Schema.String.check(Schema.isUUID()))(name.slice(8))
     withdraw(root, path.join(root, name), id)

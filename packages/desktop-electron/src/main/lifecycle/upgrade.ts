@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import {
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   readFileSync,
@@ -13,7 +14,14 @@ import {
 import { createServer } from "node:net"
 import path from "node:path"
 import { Writable } from "node:stream"
-import { closeLegacy, desktopOwner, enrollment, profile, replaceEnrollment } from "@opencode/thape/managed"
+import {
+  closeLegacy,
+  desktopOwner,
+  enrollment,
+  profile,
+  replaceEnrollment,
+  serviceConfig,
+} from "@opencode/thape/managed"
 import { DesktopAuthError, desktopEmployee } from "@opencode/thape/sso"
 import { Option, Predicate, Schema } from "effect"
 import { signInLog } from "./sign-in-log"
@@ -140,6 +148,7 @@ export async function upgradeEmployee(
 }
 
 export function finishUpgrade(root: string) {
+  serviceConfig(root)
   closeLegacy(root)
   rmSync(legacyBearer(path.dirname(root)), { force: true })
   signInLog(root, "enrolled")
@@ -176,11 +185,7 @@ export async function bindEmployee(
     }
   }
 
-  if (!owner)
-    writeFileSync(file, JSON.stringify({ subject, scope: randomUUID(), upgrading: mode === "upgrade" }), {
-      mode: 0o600,
-      flag: "wx",
-    })
+  if (!owner) publishMetadata(root, file, { subject, scope: randomUUID(), upgrading: mode === "upgrade" })
   signInLog(root, "configuration")
   const config = path.join(root, "config/opencode/service-eric_dev.json")
 
@@ -192,8 +197,23 @@ export async function bindEmployee(
     socket.close()
 
     if (!address || Predicate.isString(address)) throw new Error("Missing managed port")
-    writeFileSync(config, JSON.stringify({ port: address.port }), { flag: "wx", mode: 0o600 })
+    publishMetadata(root, config, { port: address.port })
   }
 
+  if (desktopOwner(file).subject !== subject) throw new DesktopAuthError("mismatch")
+  serviceConfig(root)
   signInLog(root, "credential-store")
+}
+
+// A hard link publishes a flushed file without replacing a concurrent owner's binding.
+// A crash can leave only a private staging name for the next single-instance startup.
+function publishMetadata(root: string, file: string, value: object) {
+  const staging = path.join(root, "metadata-" + randomUUID())
+
+  try {
+    writeFileSync(staging, JSON.stringify(value), { mode: 0o600, flag: "wx", flush: true })
+    linkSync(staging, file)
+  } finally {
+    rmSync(staging, { force: true })
+  }
 }
