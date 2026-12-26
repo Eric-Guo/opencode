@@ -14,12 +14,14 @@ import path from "node:path"
 import { promisify } from "node:util"
 import { Option, Schema } from "effect"
 
+const uuid = Schema.String.check(Schema.isUUID())
 const owner = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
       subject: Schema.NonEmptyString,
       upgrading: Schema.optional(Schema.Boolean),
-      scope: Schema.String.check(Schema.isUUID()),
+      scope: uuid,
+      workspace: Schema.optional(uuid),
     }),
   ),
 )
@@ -46,18 +48,52 @@ export function desktopOwner(file: string) {
   return value.value
 }
 
-// Reset rotates the credential directory. Only the employee who owned the
-// original desktop may reuse its workspace, including after a later reset.
+// Reset rotates the enrollment, while workspace paths must stay stable for
+// saved projects, drafts and Lite's profile. Never use a workspace ID alone.
 export function workspaceRoot(root: string) {
-  const base = path.resolve(root, "../../..")
-  if (root !== path.join(base, "accounts", "active", "managed")) return root
-
-  const original = path.join(base, "managed")
-  const previous = path.join(original, "owner")
+  const accounts = accountDirectory(root)
   const current = path.join(root, "owner")
-  if (!existsSync(previous) || !existsSync(current)) return root
+  if (!accounts || !existsSync(current)) return root
 
-  return desktopOwner(previous).subject === desktopOwner(current).subject ? original : root
+  const binding = desktopOwner(current)
+  if (binding.workspace) {
+    const workspace = path.join(accounts, binding.workspace, "managed")
+    if (desktopOwner(path.join(workspace, "owner")).subject !== binding.subject)
+      throw new Error("Workspace belongs to a different employee")
+    return workspace
+  }
+
+  // Earlier builds kept secondary workspaces directly in accounts/active.
+  return originalWorkspace(accounts, binding.subject) ?? root
+}
+
+function accountDirectory(root: string) {
+  const accounts = path.resolve(root, "../..")
+  if (path.basename(accounts) === "accounts" && root === path.join(accounts, "active", "managed")) return accounts
+}
+
+function originalWorkspace(accounts: string, subject: string) {
+  const original = path.join(accounts, "../managed")
+  const file = path.join(original, "owner")
+  if (existsSync(file) && desktopOwner(file).subject === subject) return original
+}
+
+// Called only after employee and entitlement verification. Prefer the most
+// recent matching profile when an older build archived several on reset.
+export function employeeWorkspace(root: string, subject: string) {
+  const accounts = accountDirectory(root)
+  if (!accounts || originalWorkspace(accounts, subject)) return
+
+  const matches = readdirSync(accounts, { withFileTypes: true }).flatMap((entry) => {
+    if (!entry.isDirectory() || !Schema.is(uuid)(entry.name)) return []
+    const dir = path.join(accounts, entry.name, "managed")
+    const file = path.join(dir, "owner")
+    if (!existsSync(file)) return []
+    const binding = Option.getOrUndefined(owner(metadata(file)))
+    if (!binding || binding.subject !== subject || binding.workspace) return []
+    return [{ id: entry.name, time: lstatSync(file).mtimeMs }]
+  })
+  return matches.sort((a, b) => b.time - a.time)[0]?.id ?? randomUUID()
 }
 
 export function profile(root: string, adapter?: string) {
