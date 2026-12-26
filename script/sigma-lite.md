@@ -139,6 +139,8 @@ Run `bun run disk rehearsal --probe` to check Linux amd64, available space and a
 
 On the `disk-builds` branch, `build-rehearsal` runs the same packaging steps alongside checks. The other jobs still run. Tag pipelines retain the normal stage order.
 
+On Linux, Rune and standalone Ghostty share a temporary Zig package cache. The job uses curl to download dependencies before compiling, then verifies each package against Ghostty’s pinned Zig hash. When updating Ghostty, check the Windows dependency list in `.gitlab/ghostty-packages.mjs` and confirm both terminal builds work offline with the populated cache.
+
 Download the four seven-day artifacts from a branch pipeline for verification. The job checks `SigmaAgents-win-x64.exe` against the size, SHA-512, filename and build ID in `latest.yml`, and includes its blockmap and `builder-debug.yml`. Only tags publish. Before releasing, verify a clean Windows installation and all three shortcuts, then exercise an upgrade from the current release and between two distinct dev IDs on a test feed. The updater's prerelease settings can affect discovery. Keep the previous installer until those checks pass.
 
 ## Normal SigmaAgents release

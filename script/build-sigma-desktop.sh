@@ -66,7 +66,8 @@ build_target() (
 
     # Compile the standalone terminal without the SigmaAgents build credentials.
     env -i HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}" \
-      ZIG="$ZIG" ZIG_LIBC="$ZIG_LIBC" bun --no-env-file --no-install ../../script/ghostty-windows/build.ts "$work/terminal"
+      ZIG="$ZIG" ZIG_LIBC="$ZIG_LIBC" ZIG_GLOBAL_CACHE_DIR="$GHOSTTY_VT_CACHE_DIR/zig-pkg-cache" \
+      bun --no-env-file --no-install ../../script/ghostty-windows/build.ts "$work/terminal"
     "${copy[@]}" "$work/terminal/package" ../../dist/desktop/app/resources/ghostty
 
     # Keep NSIS input outside the packer's output directory and check this build's EXEs.

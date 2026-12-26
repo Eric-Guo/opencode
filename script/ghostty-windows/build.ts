@@ -101,9 +101,10 @@ if (source !== "3ad5681dd53dbdcf1d4b633e2487aa9157e949f11c30b5c3429acf6f41f34dfd
 }
 
 const host = path.join(work, "darwin-libc.txt")
-const env: NodeJS.ProcessEnv = { ...process.env, ZIG_GLOBAL_CACHE_DIR: path.join(cache, compiler) }
-delete env.ZIG_LIBC
 const linux = process.platform === "linux"
+const env: NodeJS.ProcessEnv = { ...process.env }
+if (!linux || !env.ZIG_GLOBAL_CACHE_DIR) env.ZIG_GLOBAL_CACHE_DIR = path.join(cache, compiler)
+delete env.ZIG_LIBC
 if (linux) {
   // Zig may run natively on ARM in an amd64 OrbStack container. Build the Linux
   // generators with Zig's bundled musl and apply the SDK only to Windows steps.
