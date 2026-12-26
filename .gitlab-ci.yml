@@ -335,7 +335,7 @@ components:
 build:
   extends: .ci
   stage: build
-  timeout: 7200 seconds
+  timeout: 10800 seconds
   rules:
     - if: &rehearsal '$CI_COMMIT_BRANCH == "disk-builds"'
       when: never
