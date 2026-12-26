@@ -14,6 +14,7 @@ import {
   enrollment,
   instancePassword,
   logoutEnrollment,
+  serviceConfig,
 } from "@opencode/thape/managed"
 import { DesktopAuthError, desktopEmployee } from "@opencode/thape/sso"
 import { Effect, Option, Schema, Semaphore } from "effect"
@@ -283,9 +284,7 @@ export async function attach(
 
   const file = path.join(root, "state/opencode/service-eric_dev.json")
 
-  const config = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ port: Schema.Int })))(
-    readFileSync(path.join(root, "config/opencode/service-eric_dev.json"), "utf8"),
-  )
+  const config = serviceConfig(root)
 
   const snapshot = () => {
     const stat = lstatSync(file)
