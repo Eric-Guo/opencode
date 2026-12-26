@@ -127,17 +127,9 @@ check-lint:
   variables:
     # lint:changed needs the MR diff base even when it predates the shallow checkout.
     GIT_DEPTH: "0"
-    WINDOWS_PACKAGE_VERSION: !reference [build, variables, OPENCODE_VERSION]
   script:
-    - |
-      node -e '
-        const expected = require("./packages/desktop-electron/package.json").version;
-        const actual = process.env.WINDOWS_PACKAGE_VERSION;
-        if (actual !== expected) {
-          console.error(`Windows build OPENCODE_VERSION (${actual ?? "unset"}) must match packages/desktop-electron/package.json (${expected}).`);
-          process.exit(1);
-        }
-      '
+    # Check the two versions with the same generator and validators as packaging.
+    - bash script/build-sigma-desktop.sh --version
     - bun run lint
     - |
       if [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then
@@ -346,18 +338,22 @@ build:
   extends: .ci
   stage: build
   timeout: 7200 seconds
+  rules:
+    # Start a branch rehearsal alongside checks. Keep release builds behind all checks.
+    - if: '$CI_COMMIT_BRANCH && $SIGMA_REHEARSAL == "1"'
+      needs: []
+    - when: on_success
   # The build does not consume test reports.
   dependencies: []
   variables:
     OPENCODE_TARGET: windows-x64
-    OPENCODE_VERSION: "2.6.7"
-    OPENCODE_DESKTOP_EXTENSION: "$CI_PROJECT_DIR/packages/desktop-tab"
+    OPENCODE_CHANNEL: dev
   before_script:
     - !reference [default, before_script]
     # NSIS uses a 32-bit bootstrapper even for x64 installers, so Wine needs its i386 runtime.
     - dpkg --add-architecture i386
     - !reference [.apt-update, before_script]
-    - apt-get install -y --no-install-recommends build-essential python3-setuptools ripgrep unzip libc6:amd64 libstdc++6:amd64 libgcc-s1:amd64 zlib1g:amd64 wine:amd64 wine32:i386 wine64:amd64
+    - apt-get install -y --no-install-recommends build-essential python3-setuptools ripgrep unzip libc6:amd64 libstdc++6:amd64 libgcc-s1:amd64 zlib1g:amd64 wine:amd64 wine32:i386 wine64:amd64 clang lld llvm pkg-config libssl-dev xz-utils patch libdigest-sha-perl
     # Host, web, bridge, desktop-tab, 7777 and configuration use the parent commit's submodule pins.
     - rm -rf packages/plm-meeting
     - git clone --no-checkout "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/ai/opencode-agent-7777.git" packages/plm-meeting
@@ -365,27 +361,9 @@ build:
     # Install desktop's Windows prebuilds too; the CLI build's filtered install only links its own dependencies.
     - bun install --frozen-lockfile --os=linux --os=win32 --cpu=x64
   script:
-    # The frozen install above already includes the Linux host and Windows target prebuilds.
-    - bun run --cwd packages/desktop-electron build --skip-install
     - *rust_setup
-    - |
-      branch="${OPENCODE_BUILD_BRANCH:-${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME:-$CI_COMMIT_BRANCH}}"
-      if [ "$branch" = eric_dev ] && [ -z "$OPENCODE_CLI_DIST" ]; then
-        if [ "$OPENCODE_DESKTOP_CLI" != node ] && [ -z "$OPENCODE_DESKTOP_NATIVE_CLI" ]; then
-          apt-get install -y --no-install-recommends clang llvm pkg-config libssl-dev
-          setup_rust
-          rustup target add x86_64-pc-windows-msvc
-          cargo install --locked cargo-xwin --version 0.25.0
-        fi
-        bun run --cwd packages/desktop-electron build:windows-cli --skip-install
-      fi
-    - bun run --cwd packages/desktop-electron pack
-    # Electron Builder emits builder-debug.yml only with debug logging enabled.
-    - DEBUG=electron-builder OPENCODE_DESKTOP_APP="$CI_PROJECT_DIR/dist/desktop/app" bun run --cwd packages/desktop-electron pack
-    - mv "dist/desktop/SigmaAgents-win-x64-${OPENCODE_VERSION}.exe" dist/desktop/SigmaAgents-win-x64.exe
-    - cp "packages/desktop-electron/dist/SigmaAgents-win-x64-${OPENCODE_VERSION}.exe.blockmap" dist/desktop/SigmaAgents-win-x64.exe.blockmap
-    - cp packages/desktop-electron/dist/{builder-debug,latest}.yml dist/desktop/
-    - sed -i "s/SigmaAgents-win-x64-${OPENCODE_VERSION}\.exe/SigmaAgents-win-x64.exe/g" dist/desktop/latest.yml
+    - setup_rust
+    - bash .gitlab/sigma-linux.sh
   artifacts:
     expire_in: 7 days
     paths:

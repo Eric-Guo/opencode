@@ -2,18 +2,21 @@
 # Source from Bash with set -e. The caller owns the temporary directory.
 sigma_zig() {
   local target=$1 work=$2 prefix version
-  prefix=$(brew --prefix zig)
-  export ZIG="$prefix/bin/zig"
+  if [[ $(uname -s) == Darwin ]]; then
+    prefix=$(brew --prefix zig)
+    export PATH="$prefix/bin:$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+  fi
+  ZIG=$(command -v zig)
+  export ZIG
   version=$("$ZIG" version)
   if [[ $version != 0.17.1 ]]; then
-    echo "Expected Homebrew Zig 0.17.1, found $version at $ZIG" >&2
+    echo "Expected Zig 0.17.1, found $version at $ZIG" >&2
     return 1
   fi
-  echo "Using Homebrew Zig $version for $target ($ZIG)"
+  echo "Using Zig $version for $target ($ZIG)"
   # Rune's default Ghostty cache key omits the compiler version.
   unset GHOSTTY_VT_LIB GHOSTTY_SOURCE_DIR GHOSTTY_ZIG_SYSTEM_DIR ZIG_LIBC
-  export GHOSTTY_VT_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/seer/ghostty-vt/homebrew-$version"
-  export PATH="$prefix/bin:$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+  export GHOSTTY_VT_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/seer/ghostty-vt/${prefix:+homebrew-}$version"
   case "$target" in
     darwin-arm64) return 0 ;;
     windows-x64) sigma_windows_sdk "$work" ;;
@@ -28,12 +31,16 @@ sigma_windows_sdk() {
     echo "Missing Windows SDK or CRT. Run cargo xwin cache xwin from packages/desktop." >&2
     return 1
   fi
-  llvm=$(brew --prefix llvm)
-  export PATH="$llvm/bin:$PATH"
-  mac_sdk=$(xcrun --sdk macosx --show-sdk-path)
-  # Zig also links host tools while cross-compiling.
   mkdir -p "$work/libs" "$work/ghostty" "$GHOSTTY_VT_CACHE_DIR"
-  ln -s "$sdk/sdk/lib/ucrt/x86_64/"*.lib "$mac_sdk/usr/lib/"libSystem*.tbd "$work/libs/"
+  ln -s "$sdk/sdk/lib/ucrt/x86_64/"*.lib "$work/libs/"
+  mac_sdk=
+  if [[ $(uname -s) == Darwin ]]; then
+    llvm=$(brew --prefix llvm)
+    export PATH="$llvm/bin:$PATH"
+    mac_sdk=$(xcrun --sdk macosx --show-sdk-path)
+    # Zig also links host tools while cross-compiling.
+    ln -s "$mac_sdk/usr/lib/"libSystem*.tbd "$work/libs/"
+  fi
   export ZIG_LIBC="$work/windows-libc.txt"
   cat > "$ZIG_LIBC" <<EOF
 include_dir=$sdk/sdk/include/ucrt
