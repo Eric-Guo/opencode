@@ -127,6 +127,27 @@ The packer stages a matched Node runtime, service, credential adapter, native Ru
 
 Both desktops show the release from `packages/desktop-electron/package.json` in About. The updater, service handshake, diagnostics and receipts keep the timestamped dev version. The packer names the shared service `sigmaagents-v<release>-arm64` on Mac and `sigmaagents-v<release>-x64.exe` on Windows. Both clients run it from `~/Library/Application Support/ai.opencode.desktop/cli` on Mac or `%APPDATA%\ai.opencode.desktop\cli` on Windows. The credential helper runs from the adjacent `cli/sigma-lite` directory when serving. The package retains the originals for verification, repair and embedded web assets. On cold startup either client can stage the pair. Both check SHA-256 against the package receipt before reuse, including when two dev builds share a release name. An upgrade waits for the previous service to retire before replacing its files. The supervised Mac executable is `sigma-lite/SigmaAgents Lite`.
 
+### Switch test accounts on the same OS user
+
+Save work and quit both desktops. To test a different employee, run the packaged Lite launcher with `--reset-account`. This applies to both desktops. On Windows, run PowerShell from the installation folder.
+
+```powershell
+& '.\SigmaAgents Lite.cmd' --reset-account
+$LASTEXITCODE
+```
+
+On macOS use the installed bundle.
+
+```sh
+"$HOME/Applications/SigmaAgents.app/Contents/Resources/SigmaAgents Lite.command" --reset-account
+```
+
+Wait for exit code 0. Reset withdraws the current enrollment, removes its credential, waits for the managed service to exit and selects a fresh profile. If cleanup fails, close both apps and retry reset. The command does not sign in or edit the environment or vault. Before reopening, replace the old `THAPE_SSO_BEARER_API_KEY` in the launch environment (including the macOS login shell) or clear it and sign in through the full desktop. Leaving it in place will import the same employee again.
+
+Ordinary `--logout` keeps the employee binding and suppresses unattended import. Reset preserves the original desktop profile and standalone CLI database in place. Subsequent resets archive the previous test profile under `ai.opencode.desktop/accounts/<uuid>`. Both clients use `accounts/active` for the new profile, `accounts/active/managed` for logs and `accounts/active/managed/home` for the service home, history and default project. These archives take disk space. The same OS user can still access files from other profiles. Use separate OS accounts for security isolation.
+
+### Launch the packaged desktops
+
 For a local Apple Silicon install, copy the complete `SigmaAgents.app` bundle to the usual supported location.
 
 Use **SigmaAgents** to sign in. On Windows, choose **☰ → Help → Open SigmaAgents Lite** in the full desktop or **☰ → Help → Open SigmaAgents** in Lite. Both commands stay available while the other app is running and restore its window from the same installation, including when hidden or minimized. If the other app is closed, the command starts it. You can also start Lite from the Windows Start menu or the adjacent `SigmaAgents Lite.cmd`.
@@ -151,7 +172,7 @@ Explicit sign-out also closes the old entry point, even before first enrollment.
 
 ### Shared data and diagnostics
 
-Packaged Electron and Lite open the OS user's existing `~/.local/share/opencode/opencode-eric_dev.db` in place (on Windows, under `%USERPROFILE%\.local\share\opencode`). They use `~/agent7777` as the default 7777 directory. History is shared within the OS account. The desktop keeps its original `ai.opencode.desktop` settings and browser storage. The private `managed` directory still holds the enrollment, service registration and configuration. Corporate sign-in, grant renewal, project authorization and Sign out remain required. The launcher does not import another employee's credentials.
+Before the first account reset, packaged Electron and Lite open the OS user's existing `~/.local/share/opencode/opencode-eric_dev.db` in place (on Windows, under `%USERPROFILE%\.local\share\opencode`). They use `~/agent7777` as the default 7777 directory. History is shared within the OS account. The desktop keeps its original `ai.opencode.desktop` settings and browser storage. The private `managed` directory still holds the enrollment, service registration and configuration. Corporate sign-in, grant renewal, project authorization and Sign out remain required. The launcher does not import another employee's credentials.
 
 This applies on the first launch after upgrade, including existing enrollments marked isolated. There is no database copy or merge. Sessions created only in a previous `managed/data/opencode/lite-*.db` and drafts in a separate workspace remain there and are not shown. Use a single service at a time. Both desktops share the managed service. To use a separate CLI server on this database, first turn off **Keep running in the background**, close both desktops and allow the service to retire. Stop older CLI services before opening either desktop. Older binaries cannot detect the new reservation. Never remove lock files to force a second owner.
 
