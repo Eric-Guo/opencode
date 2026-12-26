@@ -20,7 +20,7 @@ const execFileAsync = promisify(execFile)
 
 const packageDir = path.dirname(fileURLToPath(import.meta.url))
 
-const thapeConfigDir = path.join(packageDir, "resources", "thape-config")
+const thapeConfigDir = "../../resources/thape-config"
 
 const generatedDir = path.join(packageDir, "out", "generated")
 
@@ -201,7 +201,8 @@ const getBase = (appId: string, updateUrl: string): Configuration => {
           throw new Error("The bundled CLI changed since the renderer was built. Run bun run build again.")
       }
 
-      if (!process.env.OPENCODE_NIX_BUILD) await execFileAsync("bun", ["install", "--cwd", thapeConfigDir])
+      if (!process.env.OPENCODE_NIX_BUILD)
+        await execFileAsync("bun", ["install", "--cwd", path.resolve(packageDir, thapeConfigDir), "--frozen-lockfile"])
 
       // The CLI build can install target binaries without linking the desktop workspace's optional dependencies.
       if (target.os !== process.platform || target.cpu !== process.arch) {
@@ -259,7 +260,7 @@ const getBase = (appId: string, updateUrl: string): Configuration => {
         filter: ["icon.ico", "icon.png", "dock.png"],
       },
       {
-        from: "resources/thape-config",
+        from: thapeConfigDir,
         to: "thape-config",
         filter: [
           "**/*",
@@ -267,6 +268,7 @@ const getBase = (appId: string, updateUrl: string): Configuration => {
           "!AGENTS.md",
           "!service.json",
           "!service-*.json",
+          "!**/.git",
           "!**/.git/**",
           "!tmp/**",
           "!opencode-thape.sublime-workspace",
@@ -280,7 +282,7 @@ const getBase = (appId: string, updateUrl: string): Configuration => {
         ],
       },
       {
-        from: "resources/thape-config/node_modules",
+        from: `${thapeConfigDir}/node_modules`,
         to: "thape-config/node_modules",
         filter: [
           "**/*",

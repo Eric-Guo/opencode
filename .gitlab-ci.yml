@@ -347,12 +347,9 @@ build:
     - dpkg --add-architecture i386
     - !reference [.apt-update, before_script]
     - apt-get install -y --no-install-recommends build-essential python3-setuptools ripgrep unzip libc6:amd64 libstdc++6:amd64 libgcc-s1:amd64 zlib1g:amd64 wine:amd64 wine32:i386 wine64:amd64
-    # Replace any submodule checkouts with the branches required by the desktop extension.
-    - rm -rf packages/desktop-electron/resources/thape-config packages/7777 packages/plm-meeting packages/desktop-tab
-    - git clone --depth 1 --branch main "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/ai/opencode-thape.git" packages/desktop-electron/resources/thape-config
-    - git clone --depth 1 --branch main "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/ai/opencode-agent-7777.git" packages/7777
+    # Host, web, bridge, desktop-tab, 7777 and configuration use the parent commit's submodule pins.
+    - rm -rf packages/plm-meeting
     - git clone --depth 1 --branch plm-meeting "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/ai/opencode-agent-7777.git" packages/plm-meeting
-    - git clone --depth 1 --branch v2 "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/ai/opencode-desktop-tab.git" packages/desktop-tab
     # Install desktop's Windows prebuilds too; the CLI build's filtered install only links its own dependencies.
     - bun install --frozen-lockfile --os=linux --os=win32 --cpu=x64
   script:

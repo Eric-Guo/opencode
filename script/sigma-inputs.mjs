@@ -50,7 +50,10 @@ const inputs = {
   meeting: source("packages/plm-meeting"),
   nexusUI: source("packages/nexus-ui"),
   nexusRuntime: source("packages/nexus-runtime"),
-  thapeConfig: source("packages/desktop-electron/resources/thape-config"),
+  desktop: source("packages/desktop-electron"),
+  desktopBridge: source("packages/desktop-bridge"),
+  web: source("packages/thape-web"),
+  thapeConfig: source("resources/thape-config"),
   rune: dependency,
 }
 

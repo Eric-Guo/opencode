@@ -34,7 +34,7 @@ const flags = [`--${os}`, `--${cli.cpu}`, "--publish", "never", "--config", "ele
 
 process.chdir(dir)
 
-const branch = resolveBuildBranch((await $`git branch --show-current`.quiet().nothrow().text()).trim())
+const branch = resolveBuildBranch((await $`git -C ../.. branch --show-current`.quiet().nothrow().text()).trim())
 
 const sigma =
   resolveChannel() === "dev" &&
@@ -168,7 +168,7 @@ async function packMacCli(resources: string) {
   await $`bun run cargo build --locked --release --bin opencode-native`.cwd(root).env({
     ...process.env,
     OPENCODE_VERSION: version,
-    OPENCODE_NATIVE_COMMIT: process.env.OPENCODE_NATIVE_COMMIT || (await $`git rev-parse HEAD`.text()).trim(),
+    OPENCODE_NATIVE_COMMIT: process.env.OPENCODE_NATIVE_COMMIT || (await $`git -C ../.. rev-parse HEAD`.text()).trim(),
   })
   await cp(path.resolve(root, process.env.CARGO_TARGET_DIR ?? "target", "release", "opencode-native"), native)
   await $`codesign --force --sign - ${native}`

@@ -34,7 +34,7 @@ cp "$install"/cli/cli-node-darwin-*/bin/opencode2-node "$app/resources/opencode-
   cd packages/desktop-electron
   cp package.json "$app/"
   ln -s "$PWD/node_modules" "$app/node_modules"
-  cp -R resources/icons resources/thape-config "$app/resources/"
+  cp -R resources/icons ../../resources/thape-config "$app/resources/"
   OPENCODE_DESKTOP_EXTENSION=../desktop-tab OPENCODE_CHANNEL=dev OPENCODE_VERSION="$version" \
     bunx --no-install electron-vite build --outDir "$app/out"
 )

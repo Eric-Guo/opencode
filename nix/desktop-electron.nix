@@ -88,7 +88,7 @@ stdenv.mkDerivation (finalAttrs: {
 
     cp -R ${finalAttrs.node_modules}/. .
     patchShebangs node_modules
-    patchShebangs packages/*/node_modules
+    patchShebangs packages/*/node_modules packages/thape-web/*/node_modules
   '';
 
   buildPhase = ''
