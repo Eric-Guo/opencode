@@ -2,9 +2,9 @@
 // locale list into locales/locales.json. Run it from this folder with a checkout of the opencode
 // repository (with its dependencies installed):
 //
-//   bun sync.ts ../../../opencode
+//   bun sync.ts ../../../..
 //
-// Each file merges a locale's app messages (packages/app/src/runtime/i18n/<id>.ts) with its UI
+// Each file merges a locale's app messages (packages/thape-web/app/src/runtime/i18n/<id>.ts) with its UI
 // messages (packages/ui/src/i18n/<id>.ts), the UI's winning, as Desktop's language provider does.
 // The locales, their order, labels and tags come from desktop-native.ts and the right-to-left ones
 // from language.tsx, so a language Desktop adds arrives with the next sync and build.
@@ -14,7 +14,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 
 const root = path.resolve(process.argv[2] ?? "")
-const app = path.join(root, "packages/app/src/runtime/i18n")
+const app = path.join(root, "packages/thape-web/app/src/runtime/i18n")
 const ui = path.join(root, "packages/ui/src/i18n")
 if (!(await Bun.file(path.join(app, "desktop-native.ts")).exists())) {
   console.error("usage: bun sync.ts <opencode checkout>")
@@ -34,9 +34,9 @@ const sorted = (dict: Record<string, string>) =>
   Object.fromEntries(Object.entries(dict).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
 
 // Desktop's GUI plugins this app builds in rather than loading as plugins; each keeps its own
-// catalog there (packages/gui-plugins/src/<id>/i18n), which joins here under `plugin.<id>.`.
+// catalog there (packages/thape-web/gui-plugins/src/<id>/i18n), which joins here under `plugin.<id>.`.
 const builtIn = ["browser", "details", "file", "review", "terminal", "updater"]
-const plugins = path.join(root, "packages/gui-plugins/src")
+const plugins = path.join(root, "packages/thape-web/gui-plugins/src")
 const plugin = async (name: string, id: string) => {
   const file = path.join(plugins, name, "i18n", `${id}.ts`)
   if (!(await Bun.file(file).exists())) return {}
@@ -81,7 +81,7 @@ console.log(`${ids.length} locales, ${rtl.size} right to left`)
 
 // `intl` for each tag, run in a hidden window of the Electron Desktop is built with.
 async function inElectron(tags: string[]): Promise<Record<string, string>[]> {
-  const electron: string = createRequire(path.join(root, "packages/desktop/package.json"))("electron")
+  const electron: string = createRequire(path.join(root, "packages/desktop-electron/package.json"))("electron")
   const dir = await mkdtemp(path.join(tmpdir(), "opencode-i18n-"))
   const result = path.join(dir, "intl.json")
   const main = `
