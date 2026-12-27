@@ -383,6 +383,16 @@ export function privateRelay(
       if (!valid()) return
     }
 
+    // Lite has no local CLI. Only the verified Rune peer can change its supervisor's tunnel.
+    if (client.lite && req.url === "/_desktop/remote") {
+      const method = req.method
+      if (method !== "GET" && method !== "PUT" && method !== "DELETE") return res.writeHead(405).end()
+      const enabled = await service.remote(method).catch(() => undefined)
+      if (!valid() || res.destroyed) return res.destroy()
+      if (enabled === undefined) return res.writeHead(503).end()
+      return res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }).end(String(enabled))
+    }
+
     const discovery = client.openapi && req.method === "GET" && req.url === "/openapi.json"
     if (!req.url?.startsWith("/api/") && !discovery) return res.writeHead(404).end()
 

@@ -1,6 +1,6 @@
 // Remote access as Desktop's main process changes it (`main-machine.ts`): the background
-// service's setting, read and written through `opencode service`, one command at a time. A
-// change restarts the service, so its steps run as one job and no read lands between them. A
+// service's setting, read and written one operation at a time. Only standalone changes restart
+// the service, so those steps run as one job and no read lands between them. A
 // change first reads the setting, so one that already matches restarts nothing, unless the
 // caller asks for the restart a tunnel that never connected needs. `step` changes the state and
 // returns the effects; `call` is the window's request id each job answers.
@@ -17,14 +17,19 @@ service.START_TIMEOUT = 60;
 
 const STOPPED = "Pairing stopped";
 
-service.create = function () {
-    return { status: "open", issued: 0, restartEpoch: 0, remote: null, active: null, pending: [] };
+service.create = function (managed) {
+    return { status: "open", managed, issued: 0, restartEpoch: 0, remote: null, active: null, pending: [] };
 };
 
 function exec(s, active, args, timeout, effects) {
     s.issued += 1;
     active.attempt = s.issued;
     s.active = active;
+    if (s.managed) {
+        const method = active.step === "setting" ? (active.request.enabled ? "PUT" : "DELETE") : "GET";
+        effects.push({ type: "remote", attempt: active.attempt, method, timeout });
+        return;
+    }
     effects.push({ type: "exec", attempt: active.attempt, args, timeout });
 }
 
@@ -104,14 +109,12 @@ service.step = function (state, e) {
         }
         return advance(state, [{ type: "reject", call: active.call, message: e.message }]);
     }
-    const stdout = e.stdout;
+    const enabled = e.enabled;
     const request = active.request;
     if (active.step === "reading") {
-        const enabled = stdout === "true";
         state.remote = enabled;
         return advance(state, [{ type: "resolve", call: active.call, value: enabled }]);
     } else if (active.step === "checking") {
-        const enabled = stdout === "true";
         state.remote = enabled;
         if (enabled === request.enabled) {
             return advance(state, [{ type: "resolve", call: active.call }]);
@@ -119,7 +122,7 @@ service.step = function (state, e) {
         const effects = [];
         beginSetting(state, active.call, request, effects);
         return effects;
-    } else if (active.step === "setting") {
+    } else if (active.step === "setting" && !state.managed) {
         // Changing the setting stops the service; starting it brings it back, with the tunnel
         // when remote access is on.
         state.remote = request.enabled;
