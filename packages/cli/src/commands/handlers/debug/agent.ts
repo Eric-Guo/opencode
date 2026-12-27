@@ -49,7 +49,7 @@ export default Runtime.handler(
       )
       return yield* Effect.void
     },
-    Effect.catchTag("PluginsNotLoadedError", reportPluginsNotLoaded),
+    reportPluginsNotLoaded,
   ),
 )
 
