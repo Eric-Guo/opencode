@@ -68,6 +68,21 @@ it.effect("registers read protection and redaction with the real plugin host", (
         },
       })
       expect(failed).toMatchObject({ error: { message: "[REDACTED]", metadata: { key: "[REDACTED]" } } })
+      const shell = yield* hooks.trigger("tool", "execute.after", {
+        ...call,
+        tool: "shell",
+        codemode: true,
+        input: {},
+        status: "completed",
+        result: { output: { output: "THAPE_SSO_BEARER_API_KEY=local-token\nGOOGLE_GENERATIVE_AI_API_KEY=local-key\nOK=1" } },
+      })
+      expect(shell).toMatchObject({
+        result: {
+          output: {
+            output: "THAPE_SSO_BEARER_API_KEY=[REDACTED]\nGOOGLE_GENERATIVE_AI_API_KEY=[REDACTED]\nOK=1",
+          },
+        },
+      })
     }),
   ),
 )

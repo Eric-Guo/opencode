@@ -35,12 +35,14 @@ export const Plugin = define({
     yield* ctx.tool
       .hook("execute.after", (event) =>
         Effect.sync(() => {
-          const secrets = Object.keys(process.env)
+          const secrets: (string | RegExp)[] = Object.keys(process.env)
             .filter(isApiKeyEnvName)
             .flatMap((name) => {
               const value = process.env[name]
               return value ? [value] : []
             })
+          // Login shells can load API keys absent from the service environment.
+          if (event.tool === "shell") secrets.push(/(?<=^[A-Z0-9_]+_API_KEY=)[^\r\n]+/gm)
           if (secrets.length === 0) return
           if (event.status === "error") {
             event.error = redact(event.error, secrets)
@@ -64,7 +66,7 @@ export const Plugin = define({
   }),
 })
 
-function redactContent(content: Tool.Content, secrets: readonly string[]): Tool.Content {
+function redactContent(content: Tool.Content, secrets: readonly (string | RegExp)[]): Tool.Content {
   if (content.type === "text") return { ...content, text: redactString(content.text, secrets) }
   return {
     ...content,
@@ -74,7 +76,7 @@ function redactContent(content: Tool.Content, secrets: readonly string[]): Tool.
   }
 }
 
-export function redact<Value>(value: Value, secrets: readonly string[]): Value {
+export function redact<Value>(value: Value, secrets: readonly (string | RegExp)[]): Value {
   if (typeof value === "string") return redactString(value, secrets) as Value
   if (Array.isArray(value)) return value.map((item) => redact(item, secrets)) as Value
   if (!value || typeof value !== "object") return value
@@ -87,6 +89,6 @@ export function redact<Value>(value: Value, secrets: readonly string[]): Value {
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, redact(item, secrets)])) as Value
 }
 
-function redactString(value: string, secrets: readonly string[]) {
-  return secrets.reduce((result, secret) => result.replaceAll(secret, REDACTED), value)
+function redactString(value: string, secrets: readonly (string | RegExp)[]) {
+  return secrets.reduce<string>((result, secret) => result.replaceAll(secret, REDACTED), value)
 }

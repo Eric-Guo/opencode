@@ -1,6 +1,6 @@
 export * as ModelResolver from "./model-resolver.js"
 
-import { desktopProviderKey } from "@opencode/thape/sso"
+import { desktopImageKey, desktopImageURL, desktopProviderKey } from "@opencode/thape/sso"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import {
   ai,
@@ -713,6 +713,18 @@ export const layer = Layer.effect(
       // `@opencode/ai` exports no protocol modules, so a protocol without an entrypoint can't be loaded.
       if (info.package?.startsWith("@opencode/ai/protocols/")) return yield* unsupported(info)
       const { provider, credential, runtimeInfo } = yield* prepare(info, ref.variant)
+      const key =
+        kind === "image" && !credential && !provider?.experimental?.identity && !hasConfiguredAuth(runtimeInfo)
+          ? desktopImageKey(info.providerID, info.package, runtimeInfo.settings?.baseURL)
+          : undefined
+      // Pin the managed credential to its endpoint even when the bundled baseURL expands to an empty string.
+      if (key)
+        return yield* fromCatalogMedia(
+          { ...runtimeInfo, settings: { ...runtimeInfo.settings, baseURL: desktopImageURL } },
+          byKind(kind),
+          Credential.Key.make({ type: "key", key }),
+          dependencies,
+        )
       return yield* fromCatalogMedia(
         withKeylessAuth(provider, credential, runtimeInfo),
         byKind(kind),

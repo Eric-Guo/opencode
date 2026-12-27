@@ -59,6 +59,8 @@ const FORMAT_LIST = (() => {
 export const description = [
   "Generates a new image, or edits existing ones.",
   "Only call this when the user asks you to create or edit an image. If you think an image would help but the user didn't ask for one, ask them first instead of generating it.",
+  "For a new drawing from a text prompt, call generate_image directly. Omit path and model unless requested. Only inspect files when needed for the request.",
+  "If authentication fails, ask the user to connect the provider or select a connected image model. Never search for credentials or bypass this tool with a shell request.",
   "Images you pass are used as the source to edit, or as references for style and subject.",
   "Each call makes one image by default. Use n for variations of the same prompt when supported; different prompts need separate calls.",
   "It runs in the background: the call starts a job and returns right away, and you are notified automatically when the image is saved, with its path. Never poll, sleep, or check for the file while you wait.",
@@ -333,6 +335,15 @@ export const Plugin = {
                     ...(images ? { images } : {}),
                   })
                   .pipe(
+                    Effect.mapError((error) =>
+                      error.message.endsWith("_API_KEY is not set") ||
+                      error.message === "Generation credentials are unavailable" ||
+                      (error instanceof Generate.ProviderRequestError && error.reason === "authentication")
+                        ? new Error(
+                            `${ref} needs authentication. Ask the user to connect this provider or select a connected image model in settings. Do not inspect credentials, call provider APIs via shell, or retry automatically.`,
+                          )
+                        : error,
+                    ),
                     Effect.timeoutOrElse({
                       duration: GENERATE_TIMEOUT,
                       orElse: () => Effect.fail(new Error("Image generation timed out after 30 minutes.")),
