@@ -36,7 +36,8 @@ Inspect `git diff --stat origin/dev...HEAD` before opening:
 ```
 
 - Use a **single** `[a-zA-Z0-9-]+` scope or omit the scope.
-- Never use comma-separated scopes like `feat(tui,desktop):` — they fail `needs:title` and also fail the `feat`/`docs`/`refactor` exemption check in `check-compliance`.
+- Use `desktop-rune` for Rune (`packages/desktop`) and `desktop-electron` for Electron (`packages/desktop-electron`). Avoid the ambiguous `desktop` scope.
+- Never use comma-separated scopes like `feat(tui,ui):` — they fail `needs:title` and also fail the `feat`/`docs`/`refactor` exemption check in `check-compliance`.
 
 ## 5. Linked Issue
 

@@ -8,6 +8,8 @@ commit and push
 
 Use `type(scope): summary` with one of these types: `feat`, `fix`, `docs`, `chore`, `refactor`, or `test`. The scope is optional.
 
+Use `desktop-rune` for Rune (`packages/desktop`) and `desktop-electron` for Electron (`packages/desktop-electron`). Avoid the ambiguous `desktop` scope.
+
 prefer to explain WHY something was done from an end user perspective instead of
 WHAT was done.
 

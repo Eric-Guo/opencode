@@ -41,7 +41,8 @@ Other interfaces have root scripts (run the backend alongside the client in sepa
 
 ```bash
 bun dev serve --port 4096
-bun run dev:desktop
+bun run dev:desktop          # Rune
+bun run dev:desktop-electron # Electron
 bun run dev:site
 ```
 
@@ -68,6 +69,7 @@ When compiling `packages/cli` (`cd packages/cli && bun run build` or `bun run bu
 - `packages/cli`: command-line entrypoint and service lifecycle
 - `packages/tui`: terminal interface
 - `packages/desktop`: OpenCode (Rune) native desktop and WebGPU browser workspace (Rust)
+- `packages/desktop-electron`: Electron host (`@opencode/desktop`)
 - `packages/plugin`: plugin API
 
 ### Verification
@@ -110,11 +112,14 @@ Long, AI-generated PR descriptions and issues may be ignored. Write a short expl
 
 Use `type(scope): summary`. Supported types are `feat`, `fix`, `docs`, `chore`, `refactor`, and `test`. The scope is optional.
 
+Use `desktop-rune` for Rune (`packages/desktop`) and `desktop-electron` for Electron (`packages/desktop-electron`). Avoid the ambiguous `desktop` scope.
+
 Examples:
 
 - `docs: update contributing guide`
 - `fix(tui): restore scroll position`
-- `feat(desktop): add workspace search`
+- `feat(desktop-rune): add workspace search`
+- `fix(desktop-electron): restore window position`
 
 ## Issues
 
