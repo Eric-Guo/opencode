@@ -28,7 +28,7 @@
 +    at: "sidebar.header",
 +    render() {
 +      changed.Version()
-+      if (!target() || state.phase === "disposed") return null
++      if (!target() || state.phase === "disposed" || state.phase === "unsaved") return null
 +      const name = selection()
 +      if (!name) {
 +        const unavailable = needsRetry() && current(state.scope)
