@@ -88,6 +88,7 @@ assert.deepEqual(Object.keys(verified).sort(), ["hidden", "status", "subject"])
 const providers = [
   ["kimi-code-plan-cn", "https://api.kimi.com/coding/v1", "moonshot/chat", "kimi-test-key"],
   ["kimi-code-plan-global", "https://api.kimi.ai/coding/v1", "moonshot/chat", "kimi-test-key"],
+  ["vipai", "https://new.vipai.me/v1", "openai/responses", "image-test-key"],
   ["cerebras", "https://api.cerebras.ai/v1", "cerebras", "cerebras-test-key"],
   ["siliconflow-cn", "https://api.siliconflow.cn/v1", "openai-compatible", "siliconflow-test-key"],
 ]

@@ -190,7 +190,6 @@ const Member = Schema.Struct({
 const desktopKimi = new Map<string, string>()
 const desktopProviders = new Map<string, { baseURL: string; specifier: string; key: string }>()
 let desktopKey: string | undefined
-let imageKey: string | undefined
 let transcriptionKey: string | undefined
 
 // The packaged Meeting service never exports provider credentials to the plugin environment.
@@ -232,7 +231,7 @@ export const desktopImageURL = "https://new.vipai.me/v1"
 
 export function desktopImageKey(provider: string, specifier: string | undefined, baseURL: unknown) {
   if (provider !== "vipai" || specifier !== "@opencode/ai/providers/vipai/images") return
-  if (baseURL === undefined || baseURL === "" || baseURL === desktopImageURL) return imageKey
+  if (baseURL === undefined || baseURL === "" || baseURL === desktopImageURL) return desktopProviders.get(provider)?.key
 }
 
 // Rotation needs stable slot names and fingerprints only. These names are never exported to the environment.
@@ -340,7 +339,12 @@ export async function desktopIdentity(
         specifier: "@opencode/ai/providers/openai-compatible",
         key: info.siliconflow_cn_api_key.trim(),
       })
-    imageKey = info.vipai_api_key?.trim() || undefined
+    if (info.vipai_api_key?.trim())
+      desktopProviders.set("vipai", {
+        baseURL: desktopImageURL,
+        specifier: "@opencode/ai/providers/openai/responses",
+        key: info.vipai_api_key.trim(),
+      })
     transcriptionKey = hidden.includes("plm-meeting") ? undefined : info.siliconflow_cn_api_key ?? undefined
     hideAgents = hidden.slice()
     setRuntimeEnv("THAPE_SSO_CLERK_CODE", subject)
