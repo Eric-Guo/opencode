@@ -330,10 +330,10 @@ pub(in super::super) fn markdown_view_top<S: TimelineHost>(
             fade,
             streaming,
             message: Some(&part.0.id),
-            reply: if !streaming && part.0.completed.is_some() && part.0.error().is_none()
-                && scan.is_none_or(|sc| sc.has(row_height::FLAG_FENCE))
+            reply: if !streaming && scan.is_none_or(|sc| sc.has(row_height::FLAG_FENCE))
+                && crate::host::reply_code_eligible(s, session, part.0)
             {
-                s.reply_code_frame(session, row_key, part.0.agent.as_deref(), src)
+                s.reply_code_frame(session, row_key, src)
             } else { None },
             prompt,
             text_part: Some(part.1),

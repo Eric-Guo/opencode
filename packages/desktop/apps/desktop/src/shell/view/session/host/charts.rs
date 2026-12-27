@@ -89,7 +89,13 @@ fn hash(value: impl Hash) -> u64 {
 }
 
 pub(super) fn session_stamp(app: &App, sid: &str) -> u64 {
-    stamp(app, sid, |key| key.session)
+    let state = stamp(app, sid, |key| key.session);
+    // The displayed session can gain or lose metadata without a transcript edit.
+    if enabled(app, sid) {
+        hash((true, state))
+    } else {
+        state
+    }
 }
 
 pub(super) fn row_stamp(app: &App, row: &str) -> u64 {
@@ -109,28 +115,32 @@ fn stamp(app: &App, scope: &str, select: fn(Key) -> u64) -> u64 {
     }
 }
 
-pub(super) fn frame(
-    app: &App,
-    sid: &str,
-    row_key: &str,
-    agent: Option<&str>,
-    src: &str,
-) -> Option<ReplyFrame> {
-    if agent != Some("7777") {
-        return None;
-    }
-    let session = app.session_untracked(sid)?;
+fn enabled(app: &App, sid: &str) -> bool {
+    let Some(session) = app.session_untracked(sid) else {
+        return false;
+    };
     let dir = Path::new(session.directory.as_str());
     if session.agent.as_str() != "7777" || !dir.ends_with("agent7777") {
-        return None;
+        return false;
     }
     match Tracked::untracked(&app.source) {
-        Source::Fixture if crate::flag("--fixture") => {}
-        Source::Live { .. }
-            if crate::launch::supervised::active()
-                && crate::arg("--directory").is_some_and(|root| dir == Path::new(&root)) => {}
-        _ => return None,
+        Source::Fixture => crate::flag("--fixture"),
+        Source::Live { .. } if crate::launch::supervised::active() => {
+            // Launch arguments are immutable. Avoid cloning the directory on every cache hit.
+            static ROOT: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+            ROOT.get_or_init(|| crate::arg("--directory"))
+                .as_deref()
+                .is_some_and(|root| dir == Path::new(root))
+        }
+        _ => false,
     }
+}
+
+pub(super) fn eligible(app: &App, sid: &str, agent: Option<&str>) -> bool {
+    agent == Some("7777") && enabled(app, sid)
+}
+
+pub(super) fn frame(app: &App, sid: &str, row_key: &str, src: &str) -> Option<ReplyFrame> {
     let (source, data) = chart::recognize(src)?;
     let key = Key {
         session: hash(sid),

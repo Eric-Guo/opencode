@@ -115,10 +115,14 @@ impl session_view::TimelineHost for App {
         self.settings.timeline_detail
     }
     #[cfg(all(feature = "sigma-charts", not(target_arch = "wasm32")))]
+    fn reply_code_enabled(&self, session: &str, agent: Option<&str>) -> bool {
+        charts::eligible(self, session, agent)
+    }
+    #[cfg(all(feature = "sigma-charts", not(target_arch = "wasm32")))]
     fn reply_code_frame(
-        &self, session: &str, row: &str, agent: Option<&str>, src: &str,
+        &self, session: &str, row: &str, src: &str,
     ) -> Option<session_view::style::ReplyFrame> {
-        charts::frame(self, session, row, agent, src)
+        charts::frame(self, session, row, src)
     }
     fn code_block_lang(&self, language: &str) -> bool {
         plugin_host::surfaces::code_block_lang(self, language)

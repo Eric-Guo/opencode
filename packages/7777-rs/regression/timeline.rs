@@ -113,14 +113,11 @@ impl TimelineHost for App {
     fn code_wrap_row_info(&self, row: &str) -> (u64, bool) {
         (charts::row_stamp(self, row), false)
     }
-    fn reply_code_frame(
-        &self,
-        sid: &str,
-        row: &str,
-        agent: Option<&str>,
-        src: &str,
-    ) -> Option<ReplyFrame> {
-        charts::frame(self, sid, row, agent, src)
+    fn reply_code_enabled(&self, session: &str, agent: Option<&str>) -> bool {
+        charts::eligible(self, session, agent)
+    }
+    fn reply_code_frame(&self, sid: &str, row: &str, src: &str) -> Option<ReplyFrame> {
+        charts::frame(self, sid, row, src)
     }
     fn has_markdown_code_blocks() -> bool {
         matches!(PLUGIN.get(), Plugin::Claim | Plugin::Decline)
