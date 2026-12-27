@@ -434,11 +434,7 @@ fn configure_markdown_offset<S: TimelineHost>(
         diff::attach::<S>(md, pal, scope, off, streaming, src)
     };
     configure_markdown_inner(p, md, extras, code_index_offset, &MarkdownWireHooks {
-        code_frame: &|md, c| md.code_frame(move |card, block| {
-            let card = wrap::code_card::<S>(&c.pal, card, block, &c.copied, c.wrap_default, &c.wrap_scope, c.overflow_frame.as_deref(), c.code_index_offset, c.code_source.as_ref(), c.streaming);
-            if let Some(reply) = &c.reply && !block.open { return (reply.render)(&c.pal, block, card); }
-            card
-        }),
+        code_frame: &|md, c| md.code_frame(move |card, block| wrap::code_card::<S>(card, block, &c)),
         on_link: &|md, l| if l.code_links.is_none() && !l.check_can_open_session && !l.instant_external {
             md.on_link_tx(|s: &mut S, url: &str, tx: &mut Tx| on_md_link(s, url, false, false, None, tx))
         } else {

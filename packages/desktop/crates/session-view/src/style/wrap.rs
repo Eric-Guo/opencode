@@ -583,41 +583,33 @@ struct CodeCardFns {
     code_block: fn(&Pal, &str, &str, &str, bool) -> Option<El>,
 }
 
-struct CodeCardMeta<'a> {
-    copied: &'a [String], wrap_default: bool, scope: &'a str,
-    overflow_frame: Option<&'a str>, code_index_offset: usize, code_source: Option<&'a CodeSourceRef>, streaming: bool,
-}
-
 #[inline]
-#[allow(clippy::too_many_arguments)]
-pub(super) fn code_card<S: TimelineHost>(
-    p: &Pal, card: El, c: &rune_kit::CodeFrame<'_>, copied: &[String], wrap_default: bool,
-    scope: &str, overflow_frame: Option<&str>, code_index_offset: usize, code_source: Option<&CodeSourceRef>, streaming: bool,
-) -> El {
-    code_card_inner(p, card, c, &CodeCardMeta { copied, wrap_default, scope, overflow_frame, code_index_offset, code_source, streaming },
+pub(super) fn code_card<S: TimelineHost>(card: El, c: &rune_kit::CodeFrame<'_>, m: &super::CodeFrameSpec) -> El {
+    code_card_inner(card, c, m,
         CodeCardFns { copy: copy_button::<S>, wrap: wrap_button::<S>, actions: S::code_block_actions, has_code_blocks: S::has_markdown_code_blocks(), code_block: S::markdown_code_block })
 }
 
 #[inline(never)]
-fn code_card_inner(p: &Pal, card: El, c: &rune_kit::CodeFrame<'_>, m: &CodeCardMeta<'_>, fns: CodeCardFns) -> El {
+fn code_card_inner(card: El, c: &rune_kit::CodeFrame<'_>, m: &super::CodeFrameSpec, fns: CodeCardFns) -> El {
+    let p = &m.pal;
     let abs_index = c.index + m.code_index_offset;
     if fns.has_code_blocks
         && let Some(lang) = c.language.filter(|l| !l.is_empty())
     {
-        let key = format!("{}:{abs_index}", m.scope);
+        let key = format!("{}:{abs_index}", m.wrap_scope);
         if let Some(custom) = (fns.code_block)(p, lang, &key, c.source, m.streaming) {
             return custom;
         }
     }
-    let done = is_code_copied(m.copied, abs_index, c.source);
-    let payload = match m.code_source.filter(|_| c.open && !c.source.is_empty()) {
+    let done = is_code_copied(&m.copied, abs_index, c.source);
+    let payload = match m.code_source.as_ref().filter(|_| c.open && !c.source.is_empty()) {
         Some(src) => CopyPayload::Lazy { src: src.clone(), local_index: c.index, expected_len: c.source.len() },
         None => CopyPayload::Owned(c.source.to_owned()),
     };
     let copy = (fns.copy)(p, done, abs_index, payload);
     let actions = if c.open { Vec::new() } else { (fns.actions)(p, c.language, c.source) };
-    let wrap = (!c.open && code_card_overflows(c, m.overflow_frame))
-        .then(|| (fns.wrap)(p, format!("{}:{abs_index}", m.scope), c.wrapped, m.wrap_default));
+    let wrap = (!c.open && code_card_overflows(c, m.overflow_frame.as_deref()))
+        .then(|| (fns.wrap)(p, format!("{}:{abs_index}", m.wrap_scope), c.wrapped, m.wrap_default));
     // `markdown.css:421-432` (UP-065 #64576): opaque code background behind the hover buttons,
     // fading 24 pt left and 8 pt down so lines soften instead of cutting, stopping 1 pt inside
     // the block's 0.5 pt hairline border (`inset: -3px -3px -8px -24px` around the 4 pt-inset buttons).
@@ -639,12 +631,17 @@ fn code_card_inner(p: &Pal, card: El, c: &rune_kit::CodeFrame<'_>, m: &CodeCardM
     // (`markdown.css:379-382`'s `:focus-within`), and always where nothing hovers: its
     // `opacity: 0` is `@media (hover: hover)` only (`markdown.css:359`).
     let idle = if hover_none() { 1.0 } else { 0.0 };
-    col()
+    let card = col()
         .w_full()
         .hover_group_focus()
         .hover_motion(HOVER_FADE, HOVER_FADE)
         .child(card)
-        .child(buttons.group_opacity(idle, 1.0))
+        .child(buttons.group_opacity(idle, 1.0));
+    // A plugin that claimed the block above owns its entire presentation.
+    if let Some(reply) = &m.reply && !c.open {
+        return (reply.render)(p, c, card);
+    }
+    card
 }
 
 #[inline(never)]
