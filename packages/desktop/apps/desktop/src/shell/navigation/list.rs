@@ -296,14 +296,11 @@ pub fn view(s: &App, p: &Pal) -> El {
         let home = action_btn(p, "nav-home", &crate::view::sidebar::pinned_area::SESSIONS_STACK, t!("home.title"), home_active);
         let search = action_btn(p, "nav-search", &ic::MAGNIFYING_GLASS, search_label, false);
         let automations = action_btn(p, "nav-automations", &crate::automations::CLOCK, t!("automations.title"), auto_active);
-        col()
-            .w_full()
-            .gap(3.0)
-            .child(new_btn.on_press(|s: &mut App, tx: &mut Tx| s.new_session(tx)))
-            .child(home.on_press(|s: &mut App, tx: &mut Tx| {
-                s.toggle_home(tx);
-            }))
-            .child(search.on_press(App::open_session_search))
+        let new_btn = new_btn.on_press(|s: &mut App, tx: &mut Tx| s.new_session(tx));
+        let home = home.on_press(|s: &mut App, tx: &mut Tx| { s.toggle_home(tx); });
+        let search = search.on_press(App::open_session_search);
+        let items = if cfg!(feature = "sigma-sidebar") { [search, new_btn, home] } else { [new_btn, home, search] };
+        col().w_full().gap(3.0).children(items)
             .child(automations.on_press(|s: &mut App, tx: &mut Tx| crate::automations::toggle(s, tx)))
     });
 
@@ -758,7 +755,8 @@ fn user_header(s: &App, p: &Pal, sec: &Section, id: &str, name: &str) -> El {
 }
 
 fn action_btn(p: &Pal, key: &'static str, glyph: &'static rune::Icon, label: &'static str, pressed: bool) -> El {
-    let ink = if pressed { p.text } else { p.faint };
+    let primary = cfg!(feature = "sigma-sidebar") && matches!(key, "nav-new" | "nav-search");
+    let ink = if pressed || primary { p.text } else { p.faint };
     row()
         .key(key)
         .role("button")

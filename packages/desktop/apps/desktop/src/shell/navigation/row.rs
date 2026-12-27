@@ -7,7 +7,7 @@ use opencode_ui::focus::FocusExt;
 use opencode_ui::palette::Pal;
 use opencode_ui::tab::TabExt;
 use opencode_ui::virtual_key::{format_u64, with_prefixed_key, with_stack_key_parts};
-use rune::{Color, El, GrowthSpec, TextStyle, Tx, col, el, icon, row, text};
+use rune::{Color, El, GrowthSpec, Tx, col, el, icon, row, text};
 use rune_theme_opencode::icons as ic;
 
 use super::row_actions::{ArchiveAction, ROW_END_PAD, STATUS_OVERHANG, actions_clear, inline_actions, open_session_menu, visible_action_count};
@@ -17,6 +17,7 @@ use crate::session_menu::{Spot, Target};
 use crate::view::sidebar::row_motion::{self, GLIDE};
 use crate::view::sidebar::section_head::{self, FADE, fade};
 use crate::view::UI_MED;
+use crate::view::sidebar::pins;
 
 pub(crate) mod design;
 mod items;
@@ -147,8 +148,8 @@ fn render_draft_row_inner(p: &Pal, uid: &str, id: &str, title: String, selected:
         rune::memo(draft_key, ver, || {
             let close_uid = uid.to_owned();
             let uid = uid.to_owned();
-            row()
-                .key(draft_key)
+            let item = pins::emphasize(row(), p, selected, false, &title, "title");
+            item.key(draft_key)
                 .role("button")
                 .label(title.clone())
                 .focus_selected(selected)
@@ -160,8 +161,8 @@ fn render_draft_row_inner(p: &Pal, uid: &str, id: &str, title: String, selected:
                 .center_y()
                 .radius(6.0)
                 .clip_x()
-                .fill(if selected { p.pressed } else { Color::TRANSPARENT })
-                .hover(if selected { p.pressed } else { p.hover })
+                .fill(if selected { pins::current_fill(p) } else { Color::TRANSPARENT })
+                .hover(if selected { pins::current_fill(p) } else { p.hover })
                 .focus_inset(p)
                 .on_press(move |s: &mut App, tx: &mut Tx| s.select_tab(&uid, tx))
                 .closable_tab(move |s: &mut App, tx: &mut Tx| {
@@ -178,11 +179,13 @@ fn render_draft_row_inner(p: &Pal, uid: &str, id: &str, title: String, selected:
                     Some(n) => el().size(16.0, 16.0).center().child(crate::icons::shortcut_badge(p, n)),
                     None => icon(&ic::EDIT, 14.0).color(p.icon_muted),
                 })
-                .child(
-                    // Draft rows match session rows: muted idle and text selected.
-                    { let font = section_head::row_font(p, selected); let t = text(title).font(font).color(section_head::row_ink(p, selected)); let t = if !selected { t.group_color(p.text) } else { t }; fade(t.grow(1.0).shrink().min_w(0.0), font) }
-                        .dir(rune::Direction::Auto),
-                )
+                .child({
+                    let font = section_head::row_font(p, selected);
+                    let label = text(title).font(font).color(section_head::row_ink(p, selected));
+                    let label = if selected { label } else { label.group_color(p.text) };
+                    let label = label.grow(1.0).shrink().min_w(0.0).dir(rune::Direction::Auto);
+                    if cfg!(feature = "sigma-sidebar") { label.key("title").truncate() } else { fade(label, font) }
+                })
         })
     })
 }
@@ -304,6 +307,16 @@ fn render_session_row(
         (0.0, false)
     };
     let heard = s.session_browser_heard(&info.server, &info.id);
+    // Never infer a terminal outcome from an idle row. Attention, working, failed,
+    // unread and muted retain priority in the status slot.
+    let interrupted = info.interrupted && sr.status == Status::Idle && !muted;
+    let caption = if cfg!(feature = "sigma-sidebar") && sr.depth == 0 && !has_draft && !hover_none
+        && (interrupted || sr.status == Status::Working) && *s.sidebar_w >= 224.0
+    {
+        Some(if interrupted { t!("ui.message.interrupted") } else { t!("session.child.status.running") })
+    } else {
+        None
+    };
     let row_ver = {
         use std::hash::{Hash, Hasher};
         let mut h = std::hash::DefaultHasher::new();
@@ -315,7 +328,7 @@ fn render_session_row(
             (rune::Tracked::id(&s.appearance_state.icons), rune::Tracked::version(&s.appearance_state.icons)),
             (&*info.key, &*info.uid, info.server.as_str(), info.id.as_str(), info.parent_id.as_deref(), &*info.title),
             (&*info.directory, info.project_id.as_deref(), &*info.project_name, project_key),
-            (info.running_children, info.status, info.activity, info.archived, info.hidden),
+            (info.running_children, info.status, info.activity, info.archived, info.hidden, info.interrupted, caption),
             (sr.status, sr.depth, sr.subagents, sr.pinned, selected, sr.archived, sr.hidden_until_reply, ArchiveAction::for_row(sr)),
             (drag_offset.to_bits(), drag_lifted),
             (pos, size, under_project, under_server, marked, muted, has_draft, multi_selected, heard, shortcut),
@@ -350,6 +363,10 @@ fn render_session_row(
             // The actions take the status column's place, ending on it, and cover the time column
             // beside it; the title only gives way to whatever reaches past those.
             let mark = match sr.status {
+                Status::Idle if interrupted => Some(pins::interrupted_mark(p)),
+                Status::Question if cfg!(feature = "sigma-sidebar") => Some(icon(&ic::HELP, 14.0).color(p.warning)),
+                Status::Approval if cfg!(feature = "sigma-sidebar") => Some(icon(&ic::LOCK, 14.0).color(p.warning)),
+                Status::Failed if cfg!(feature = "sigma-sidebar") => Some(icon(&ic::WARNING, 14.0).color(p.danger)),
                 Status::Idle if muted => Some(crate::view::sidebar::pins::muted_mark(p)),
                 st => status_mark(p, st),
             };
@@ -359,7 +376,8 @@ fn render_session_row(
             // to its end and as wide as it reads, so the title stops before whichever is there.
             let age_label = age.map(AgeBucket::format);
             let slot_age = design.slot_age(age_label.as_deref(), mark.is_some() || has_draft);
-            let slot_w = slot_age.map_or(16.0, |a| slot_age_width(a).max(16.0));
+            let slot_w = slot_age.map_or(16.0, |a| slot_age_width(a).max(16.0))
+                + caption.map_or(0.0, |label| rune::text::measure(label, &[], SUB_META, None).0 + 6.0);
             // An empty status column takes no room, so an idle title fades out at the row's end
             // instead of a blank column's width before it, as pinned rows do (`row/pinned.rs`).
             let status_empty = slot_age.is_none() && mark.is_none() && !has_draft;
@@ -387,7 +405,9 @@ fn render_session_row(
                 let label = label.grow(1.0).shrink().min_w(0.0).dir(rune::Direction::Auto);
                 // Under the actions the title keeps its full-width layout and fades out at the lane's
                 // end before them, as side tabs' rows do (`sections/row.rs`).
-                let title_el = if hovered {
+                let title_el = if cfg!(feature = "sigma-sidebar") {
+                    label.truncate()
+                } else if hovered {
                     row().key("title").grow(1.0).shrink().min_w(0.0).h_full().center_y()
                         .clip_fade_x_linear(0.0, FADE).child(label.truncate_fade_width(0.0).mr(-end_clear))
                 } else {
@@ -429,6 +449,7 @@ fn render_session_row(
                         .key("trail")
                         .gap(6.0)
                         .center_y()
+                        .children(caption.map(|label| text(label).font(SUB_META).color(p.muted).a11y_hidden()))
                         .children((draft_beside && !keep_status).then(|| el().key("nav-row-draft").size(16.0, 16.0).center().child(crate::view::sidebar::pins::draft_mark(p))))
                         .child(match slot_age {
                             Some(a) => slot_age_el(a, 16.0, meta).key("nav-row-status"),
@@ -448,7 +469,8 @@ fn render_session_row(
                 .children(inline);
             let line2 = design.second_line(p, &info.project_name, server_label.as_deref(), age_label.as_deref(), meta);
             let hidden = sr.hidden_until_reply.then(|| fade(text(t!("navigation.archived.hidden")).font(SUB_META).color(p.faint), SUB_META));
-            let stack = col().grow(1.0).shrink().min_w(0.0).gap(design.line_gap()).child(line1).children(line2).children(hidden);
+            let stack = if cfg!(feature = "sigma-sidebar") { col().key("content") } else { col() };
+            let stack = stack.grow(1.0).shrink().min_w(0.0).gap(design.line_gap()).child(line1).children(line2).children(hidden);
             let leading = (tile || shortcut.is_some()).then(|| {
                 let face = match shortcut {
                     Some(n) => crate::icons::shortcut_badge(p, n),
@@ -460,7 +482,8 @@ fn render_session_row(
             let sel_press = format!("nav:{}", sr.session.key);
             let sel_ctx = sel_press.clone();
             let uid_press = sr.uid().to_owned();
-            let row_el = row()
+            let fill = if selected { pins::current_fill(p) } else if highlighted || marked { p.pressed } else { Color::TRANSPARENT };
+            let row_el = pins::emphasize(row(), p, selected, multi_selected, &title, "content/line1/space")
                 .key(row_key.to_owned())
                 .role("button")
                 .label(title)
@@ -479,8 +502,8 @@ fn render_session_row(
                 .radius(6.0)
                 .focus_inset(p)
                 .hover_group_focus()
-                .fill(if highlighted || marked { p.pressed } else { Color::TRANSPARENT })
-                .hover(if highlighted { p.pressed } else if is_editing { Color::TRANSPARENT } else { p.hover })
+                .fill(fill)
+                .hover(if highlighted { fill } else if is_editing { Color::TRANSPARENT } else { p.hover })
                 .children(leading)
                 .child(stack)
                 .children(heard.map(|tab| crate::view::sidebar::pins::speaker_mark(p, tab)))
@@ -529,7 +552,7 @@ fn render_session_row(
             }
             let row_el = if draggable { pinned_drag(row_el, sr.uid(), drag_offset, drag_lifted) } else { row_el };
             let show_draft = has_draft && !is_editing;
-            if muted || show_draft {
+            if cfg!(feature = "sigma-sidebar") || muted || show_draft {
                 let tab_status = match sr.status {
                     Status::Working => Some(rune_kit::shell::TabItemStatus::Busy),
                     Status::Approval | Status::Question => Some(rune_kit::shell::TabItemStatus::Attention),
@@ -537,7 +560,13 @@ fn render_session_row(
                     Status::Unread => Some(rune_kit::shell::TabItemStatus::Unread),
                     Status::Idle => None,
                 };
-                row_el.description(crate::view::sidebar::pins::row_description(tab_status, muted, show_draft))
+                if cfg!(feature = "sigma-sidebar") && matches!(sr.status, Status::Question | Status::Approval) {
+                    let word = if sr.status == Status::Question { t!("sidebar.inbox.status.input") } else { t!("sidebar.inbox.status.approval") };
+                    let rest = pins::row_description(None, muted, show_draft);
+                    row_el.description(if rest.is_empty() { word.to_owned() } else { format!("{word}, {rest}") })
+                } else {
+                    pins::describe(row_el, tab_status, muted, show_draft, interrupted)
+                }
             } else {
                 row_el
             }

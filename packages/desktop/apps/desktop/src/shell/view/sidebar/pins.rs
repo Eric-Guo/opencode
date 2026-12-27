@@ -6,6 +6,69 @@ use rune_kit::shell::TabItemStatus;
 use super::*;
 use opencode_i18n::t;
 
+#[derive(Clone, Copy)]
+pub(crate) struct SessionFacts {
+    pub activity: i64,
+    pub archived: bool,
+    pub interrupted: bool,
+}
+
+impl SessionFacts {
+    pub(crate) fn new(info: &opencode_kit::model::SessionInfo, activity: i64, archived: bool) -> Self {
+        let interrupted = cfg!(feature = "sigma-sidebar") && info.outcome == opencode_kit::model::SessionOutcome::Interrupted;
+        Self { activity, archived, interrupted }
+    }
+}
+
+/// The fixed leading gutter is outside the title lane, even at minimum width.
+pub(crate) fn emphasize(item: El, p: &Pal, active: bool, picked: bool, title: &str, lane: &str) -> El {
+    if !cfg!(feature = "sigma-sidebar") {
+        return item;
+    }
+    let item = item.help_when_descendant_truncated(lane, title, None);
+    let item = if picked {
+        item.box_shadow(Pal::ring_in(if p.forced { p.text } else { p.q.border_strong }))
+    } else {
+        item
+    };
+    if !active {
+        return item;
+    }
+    item.child(
+        el().key("sigma-current").pin(Some(2.0), Some(6.0), None, None)
+            .size(3.0, 16.0).radius(1.5).fill(if p.forced { p.text } else { p.info })
+            .inert().a11y_hidden(),
+    )
+}
+
+pub(crate) fn current_fill(p: &Pal) -> Color {
+    if cfg!(feature = "sigma-sidebar") && !p.forced {
+        p.info.alpha(if p.dark { 0.16 } else { 0.09 })
+    } else {
+        p.pressed
+    }
+}
+
+pub(crate) fn interrupted_mark(p: &Pal) -> El {
+    let name = t!("ui.message.interrupted");
+    el().key("sigma-interrupted").role("status").label_static(name).help(name)
+        .size(14.0, 14.0).center().radius(7.0).box_shadow(Pal::ring_in(p.muted))
+        .child(icon(&ic::STOP, 9.0).color(p.muted))
+}
+
+/// Extra status words belong on the existing row, never on another focus stop.
+pub(crate) fn describe(item: El, mark: Option<TabItemStatus>, muted: bool, draft: bool, interrupted: bool) -> El {
+    if mark.is_none() && !muted && !draft && !interrupted {
+        return item;
+    }
+    let mut words = row_description(mark, muted, draft);
+    if interrupted {
+        if !words.is_empty() { words.push_str(", "); }
+        words.push_str(t!("ui.message.interrupted"));
+    }
+    item.description(words)
+}
+
 /// Display-only check for non-whitespace composer draft text on an existing inactive session.
 /// Read strictly untracked and O(1) without decompressing settled drafts (`draft_first_line`).
 pub(crate) fn session_has_draft(s: &App, server: &ServerKey, session_id: &str, active: bool) -> bool {

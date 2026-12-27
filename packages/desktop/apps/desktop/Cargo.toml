@@ -18,6 +18,7 @@ test = false
 
 [features]
 sigma-charts = ["dep:opencode-agent-7777-rs", "opencode-agent-7777-rs/charts"]
+sigma-sidebar = []
 default = ["embed-plugins", "knobs", "office", "perf-monitor", "stories"]
 # Precompiles built-in plugin JS/TS modules and wasm32 host chunks to `.psbc` in `build.rs`.
 # Local native debug builds (and local non-packaged release/perf builds with

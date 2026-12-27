@@ -47,7 +47,8 @@ pub(super) const FADE_FLOOR: f32 = 0.5;
 /// faint until hovered or pressed, their keys as keycap chips at the row's end on hover or
 /// keyboard focus (`titlebar.tsx` SidebarAction, `recently-closed-tabs-menu.tsx`).
 pub(super) fn action_row(p: &Pal, key: &str, glyph: &'static Icon, label: &str, keys: Vec<String>, pressed: bool) -> El {
-    let ink = if pressed { p.text } else { p.faint };
+    let primary = cfg!(feature = "sigma-sidebar") && matches!(key, "new" | "search");
+    let ink = if primary || pressed { p.text } else { p.faint };
     // `text-[13px] leading-[var(--line-height-compact)]` (no negative tracking), fading out where it doesn't fit.
     let font = TextStyle::new(13.0, 440.0).lh(16.0);
     let name = || section_head::fade(text(label).font(font).color(ink).group_color(p.text), font);
@@ -480,7 +481,7 @@ fn actions(p: &Pal, home: bool, automations_open: bool, search_label: &'static s
     let automations = action_row(p, "vertical-tabs-automations", &crate::automations::CLOCK, t!("automations.title"), vec![], automations_open)
         .matched(super::titlebar::NAV_AUTOMATIONS).matched_crop().motion(GLIDE)
         .on_press(|s: &mut App, tx: &mut Tx| crate::automations::toggle(s, tx));
-    vec![new, home, search, automations]
+    if cfg!(feature = "sigma-sidebar") { vec![search, new, home, automations] } else { vec![new, home, search, automations] }
 }
 
 /// The sidebar's list: shares `App::nav_surface` with `App::nav_order` so rendered order and
