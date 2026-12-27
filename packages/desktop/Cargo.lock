@@ -1019,6 +1019,8 @@ version = "0.0.1"
 dependencies = [
  "opencode-ui",
  "rune",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

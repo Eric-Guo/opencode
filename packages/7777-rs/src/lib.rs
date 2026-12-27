@@ -1,5 +1,8 @@
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "charts")]
+pub mod chart;
+
 use opencode_ui::palette::Pal;
 use rune::{El, col, row, text};
 
