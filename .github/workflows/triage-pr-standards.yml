@@ -112,9 +112,9 @@ jobs:
             - \`refactor:\` or \`refactor(scope):\` code refactoring
             - \`test:\` or \`test(scope):\` adding or updating tests
 
-            Where \`scope\` is the package name (e.g., \`app\`, \`desktop\`, \`opencode\`).
+            Use a single package or area as the scope. For desktop changes, use \`desktop-rune\` for Rune or \`desktop-electron\` for Electron.
 
-            See [CONTRIBUTING.md](../blob/dev/CONTRIBUTING.md#pr-titles) for details.`);
+            See [CONTRIBUTING.md](../blob/dev/CONTRIBUTING.md#use-conventional-titles) for details.`);
               return;
             }
 
