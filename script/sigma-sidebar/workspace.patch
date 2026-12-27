@@ -5,7 +5,7 @@
 -    if (!current(state.scope) || state.phase === "unavailable") return refresh()
 +    if (!current(state.scope) || needsRetry()) return refresh()
      dispatch({ type: "open" })
-@@ -49,2 +49,49 @@
+@@ -49,3 +49,56 @@
    const changed = ctx.CreateSignal()
 +  function needsRetry() {
 +    return state.phase === "unavailable" || (state.phase === "ready" && state.suppressed)
@@ -18,9 +18,15 @@
 +    if (!state.suppressed && current(state.scope)) return state.row.myTodo?.project_name
 +  }
 +
-+  function agent() {
++  function agent(slot) {
 +    const scope = state.scope
-+    if (scope?.session && current(scope)) return Sessions.Get(scope.session, scope.server)?.agent
++    if (!scope?.session || !current(scope)) return
++    const id = Sessions.Get(scope.session, scope.server)?.agent
++    if (!id) return
++    // When the composer differs, keep the routed agent in session chrome
++    // so collapsing the sidebar cannot leave only the other identity.
++    const placement = id === ctx.services.Composer.Agent() ? "sidebar.header" : "session.header"
++    if (slot === placement) return id
 +  }
 +
 +  ctx.AddSlot({
@@ -36,7 +42,7 @@
 +        const label = t(unavailable ? "loadFailed" : busy ? "common.loading" : "select")
 +        return ui.text(label, { px: 8, h: 28, lineHeight: 28, color: "text-muted", truncate: true, help: label })
 +      }
-+      const id = agent()
++      const id = agent("sidebar.header")
 +      const label = id ? name + " · " + id : name
 +      return ui.row({ w: "full", px: 8, h: 28, gap: 6, align: "center", label, help: label }, [
 +        ui.text(name, { weight: "semibold", grow: 1, color: "text-chrome", shrink: true, minW: 0, truncate: true }),
@@ -44,22 +50,23 @@
 +      ])
 +    },
 +  })
-+  ctx.AddSlot({
+   ctx.AddSlot({
 +    id: "session-agent",
 +    at: "session.header",
 +    render(view, props) {
 +      changed.Version()
 +      if (!props?.active || props.sessionId !== state.scope?.session) return null
-+      const id = agent()
++      const id = agent("session.header")
 +      return id ? ui.text(id, { color: "text-muted", size: 12, maxW: 64, truncate: true, help: id }) : null
 +    },
 +  })
-   ctx.AddSlot({
-@@ -53,2 +100,3 @@
++  ctx.AddSlot({
+     id: "project",
+@@ -53,2 +106,3 @@
      render() {
 +      changed.Version()
        if (!current(state.scope)) {
-@@ -58,6 +106,6 @@
+@@ -58,6 +112,6 @@
        if (state.phase === "unsaved") return null
 -      const name = state.row?.myTodo?.project_name
 +      const name = selection()
@@ -68,12 +75,12 @@
 -        state.phase === "unavailable"
 +        needsRetry()
            ? t("retry")
-@@ -80,3 +128,3 @@
+@@ -80,3 +134,3 @@
          loading: busy,
 -        disabled: state.phase === "picker",
 +        disabled: busy || state.phase === "picker",
          onPress: choose,
-@@ -307,6 +355,18 @@
+@@ -307,6 +361,18 @@
          : state
 -    case "loaded":
 -      return { phase: "picker", scope, row: state.row, choices: event.choices }

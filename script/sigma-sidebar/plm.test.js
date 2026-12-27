@@ -55,6 +55,7 @@ function windowScope() {
     services: {
       App: app,
       Server: server,
+      Composer: { Agent: () => "7777" },
       Sessions: { Get: () => session, RoutedChanged: signal() },
       Tabs: { List: () => [{ active: true, id: route.sessionId }], Changed: signal() },
       I18n: { T: (key, args) => args?.name || key },
@@ -111,11 +112,17 @@ test("one interactive picker, read-only workspace and routed agent", async () =>
   expect(a.slots.get("sidebar.header")?.({})).toBeTruthy()
   expect(a.render()).toContain("7777")
   const agent = a.slots.get("session.header")
+  expect(agent({}, { sessionId: "s", active: true })).toBeNull()
+  a.ctx.services.Composer.Agent = () => "复核员"
+  expect(a.slots.get("sidebar.header")({}).label).toBe("云栖里二期")
   expect(agent({}, { sessionId: "s", active: true }).text).toBe("7777")
+  expect(agent({}, { sessionId: "s", active: false })).toBeNull()
   expect(agent({}, { sessionId: "other", active: true })).toBeNull()
+  expect(a.render()).not.toContain("复核员")
   expect(a.render()).toContain("云栖里二期")
   expect([...a.slots.values()].map((fn) => fn({})).filter((node) => node?.onPress)).toHaveLength(1)
   a.session.agent = undefined
+  expect(agent({}, { sessionId: "s", active: true })).toBeNull()
   expect(a.render()).not.toContain("7777")
   await a.move({ kind: "draft", sessionId: undefined })
   await a.reply([project("新项目")])
