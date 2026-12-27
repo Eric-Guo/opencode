@@ -19,7 +19,7 @@ Tested `50c75816351a3ea1ae8d9f94564f70e284b83058`, one commit above `eric_dev` a
 
 The three renderer builds ran sequentially with `bun run build`. Each produced a nonempty `dist/index.html` and left its worktree clean. The standalone Vite and desktop startup probes below were only run before the rebase.
 
-### Electron smoke
+### Electron smoke before the fixture fix
 
 Each invocation of `bash script/sigma-public/smoke.sh` used a separate profile and keyring. The fixture also deletes the bearer key during initialization.
 
@@ -29,7 +29,7 @@ Each invocation of `bash script/sigma-public/smoke.sh` used a separate profile a
 | 2 | 1 | Timed out waiting for “reloaded rail receives tabs and current presentation”. |
 | 3 | 1 | Timed out at the same assertion. |
 
-The reload failure remains intermittent across both parent revisions. The same credential isolation applied to passing and failing runs. There is no evidence that missing credentials caused this timeout.
+The reload failure was intermittent before and after the rebase. The same credential isolation applied to passing and failing runs. There is no evidence that missing credentials caused this timeout.
 
 ### Reload investigation
 
@@ -39,9 +39,14 @@ One additional diagnostic run reproduced the timeout with the original assertion
 - The preload registers its state listener before requesting a snapshot. On resubscription the main process still had OpenCode active, but its current presentation already lacked the fixture stylesheet. The test observed `did-finish-load` at 198 ms.
 - At about 2.2 seconds the DOM had all six tabs and OpenCode was current. The fixture locale, direction, motion, color variable and stylesheet were absent. The combined assertion eventually timed out.
 
-The likely race is between the fixture's manual presentation and the real primary renderer's automatic updates. `DesktopEffects` in `packages/desktop-electron/src/renderer/desktop-app.tsx` republishes on theme, locale and document changes. The probe did not identify the exact trigger. The rail requests the latest snapshot on subscription, so waiting longer cannot restore a superseded value.
+The fixture's manual presentation raced with the real primary renderer's automatic updates. `DesktopEffects` in `packages/desktop-electron/src/renderer/desktop-app.tsx` republishes on theme, locale and document changes. The probe did not identify the exact trigger. The rail requests the latest snapshot on subscription, so waiting longer cannot restore a superseded value.
 
-Suggested follow-up in `packages/desktop-tab/test/electron-smoke.ts` is to give the reload scenario a single controlled presentation publisher while retaining the real primary integration checks. Keep the full DOM and stylesheet assertions and report tab and presentation mismatches separately.
+## Electron smoke after the fixture fix
+
+Parent `ef0378d0e8` pins desktop-tab `c792b35d`. In `packages/desktop-tab/test/electron-smoke.ts`, the reload scenario now uses a dedicated window with a plain primary page. Only the fixture publishes presentation changes in that window. The test still exercises the real RPC bridge, preload and rail, and the main desktop window retains its integration checks. The assertions and timeout are unchanged.
+
+- **5/5 independent full smoke runs passed** with `bash script/sigma-public/smoke.sh`. Each used a fresh profile and keyring with the bearer key unset.
+- **25/25 consecutive rail reloads passed** in a separate stress run in a disposable clone. After each reload, the test verified the active OpenCode tab and the full presentation, including the fixture stylesheet. The rest of the suite also passed. The temporary loop was removed after verification.
 
 ## Verified sources
 
