@@ -105,10 +105,7 @@ test("run --fork --title titles the fork, not its parent", async () => {
   })
   const child = Bun.spawn(
     [
-      process.execPath,
-      `--config=${path.join(import.meta.dir, "../../bunfig.toml")}`,
-      "run",
-      path.join(import.meta.dir, "../../src/index.ts"),
+      ...opencode,
       "run",
       "--server",
       server.url.toString(),
