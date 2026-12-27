@@ -27,18 +27,17 @@ pub fn prompt_content_to_parts(content: &[Value]) -> Vec<PromptPart> {
 
 fn content_block_to_parts(block: &Value) -> Vec<PromptPart> {
     let text = |key: &str| block.get(key).and_then(Value::as_str);
+    let audience =
+        block.get("annotations").and_then(|annotations| annotations.get("audience")).and_then(Value::as_array);
+    let only = |who: &str| audience.is_some_and(|audience| audience.len() == 1 && audience[0] == who);
     match text("type") {
-        Some("text") => {
-            let value = text("text").unwrap_or_default().to_owned();
-            let audience =
-                block.get("annotations").and_then(|annotations| annotations.get("audience")).and_then(Value::as_array);
-            let only = |who: &str| audience.is_some_and(|audience| audience.len() == 1 && audience[0] == who);
-            vec![PromptPart::Text {
-                text: value,
-                synthetic: only("assistant"),
-                ignored: !only("assistant") && only("user"),
-            }]
-        }
+        Some("text") => vec![PromptPart::Text {
+            text: text("text").unwrap_or_default().to_owned(),
+            synthetic: only("assistant"),
+            ignored: only("user"),
+        }],
+        // Unlike text, files and embedded resources have no ignored flag.
+        _ if only("user") => Vec::new(),
         Some("image") => {
             let mime = text("mimeType").unwrap_or_default();
             let uri = text("uri");

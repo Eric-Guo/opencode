@@ -304,7 +304,7 @@ async fn attaches_readable_file_links_and_references_unreadable_ones_in_place() 
         &acp.session_id,
         json!([
             { "type": "resource", "resource": { "uri": "file:///src/a.ts#L12", "text": "body" } },
-            { "type": "resource", "resource": { "uri": "untitled:notes", "text": "notes" } },
+            { "type": "resource", "resource": { "uri": "untitled:notes", "text": "notes" }, "annotations": { "audience": ["user", "assistant"] } },
             { "type": "resource", "resource": { "uri": "not a uri", "text": "raw" } },
             { "type": "resource", "resource": { "uri": "file:///a.bin", "mimeType": "application/octet-stream", "blob": "AAE=" } },
             { "type": "resource", "resource": { "uri": "file:///b.bin", "blob": "AAE=" } },
@@ -312,12 +312,16 @@ async fn attaches_readable_file_links_and_references_unreadable_ones_in_place() 
             { "type": "resource_link", "uri": "https://example.com/a", "name": "" },
             { "type": "image", "mimeType": "image/png", "data": "iVBO" },
             { "type": "text", "text": "seen by user", "annotations": { "audience": ["user"] } },
+            { "type": "image", "mimeType": "image/png", "data": "AAAA", "annotations": { "audience": ["user"] } },
+            { "type": "resource_link", "uri": file, "name": "private.md", "annotations": { "audience": ["user"] } },
+            { "type": "resource", "resource": { "uri": "untitled:private", "text": "private" }, "annotations": { "audience": ["user"] } },
+            { "type": "resource", "resource": { "uri": "file:///private.bin", "blob": "AAAA" }, "annotations": { "audience": ["user"] } },
             { "type": "audio", "mimeType": "audio/wav", "data": "AA==" },
         ]),
     )
     .await
     .unwrap();
-    // A line fragment names the line, a resource without a MIME type infers one, and user-only text or audio is left out.
+    // Keep shared content and omit user-only blocks and unsupported audio.
     assert_matches(
         &acp.server.state().submissions[2],
         &json!({
