@@ -211,6 +211,16 @@ export function desktopProviderEnabled(provider: string) {
   return desktopKey !== undefined && (provider === "opencode" || provider === "opencode-go")
 }
 
+// A private source for the Console document. Keep it out of the public integration
+// list and generic credential resolver, which are also available to plugins.
+export function desktopConsoleConnection(integrationID: string) {
+  if (integrationID === "opencode" && desktopKey) return { type: "env", name: "SIGMA_MANAGED_CONSOLE" } as const
+}
+
+export function desktopConsoleKey(url: string) {
+  if (url === "https://opencode.ai/console/api/v2/config") return desktopKey
+}
+
 export function desktopProviderKey(provider: string, baseURL: unknown) {
   if (!desktopProviderEnabled(provider) || typeof baseURL !== "string") return
   if (baseURL.startsWith("https://opencode.ai/inference/")) return desktopKey

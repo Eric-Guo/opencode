@@ -646,7 +646,7 @@ export const layer = Layer.effect(
               },
             }
       const key = !connection && !named && !hasConfiguredAuth(runtimeInfo)
-        ? desktopProviderKey(selected.providerID, settings?.baseURL)
+        ? desktopProviderKey(integrationID, settings?.baseURL)
         : undefined
       const credential = connection
         ? yield* integrations.connection.resolve(connection)
