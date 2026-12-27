@@ -181,6 +181,15 @@ pub trait TimelineHost: Sized + 'static {
         }
     }
 
+    /// Optional decoration of closed code cards in a settled assistant text part.
+    /// The host supplies a frame revision and includes its interaction state in
+    /// the corresponding session and row code stamps.
+    fn reply_code_frame(
+        &self, _session: &str, _row: &str, _agent: Option<&str>, _src: &str,
+    ) -> Option<style::ReplyFrame> {
+        None
+    }
+
     /// Whether a plugin renders fenced code blocks of `language` (Desktop's `CodeBlock`): a
     /// reply's ```` ```ui ```` outlines draw as parts only while one does.
     fn code_block_lang(&self, language: &str) -> bool {

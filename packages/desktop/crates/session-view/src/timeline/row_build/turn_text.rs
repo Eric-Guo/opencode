@@ -84,9 +84,10 @@ impl RowSpec {
             && crate::media::Config::read(true, s.knobs()).dedupe == crate::media::Dedupe::Tools {
             crate::media::turn::turn_tool_media(&t.messages[crate::media::turn::turn_range(t, mi)], s.timeline_detail())
         } else { Vec::new() };
+        let Message::Assistant(reply) = &t.messages[mi] else { unreachable!() };
         let (md_el, max_w, pl) = s.markdown_view_top(p, MarkdownTopArgs {
             session: &t.session, row_key: &self.key, src: shown_body, reveal, streaming,
-            part: (message, part), prompt, scan: body_scan, media_skip: &media_skip,
+            part: (reply, part), prompt, scan: body_scan, media_skip: &media_skip,
             stream_key, resolved_chips,
         });
         let md_el = opencode_ui::virtual_key::with_prefixed_key(&self.key, "-markdown", |k| md_el.key(k))
@@ -253,7 +254,7 @@ struct StreamKeyArgs<'a> {
 
 struct MarkdownTopArgs<'a> {
     session: &'a str, row_key: &'a str, src: &'a str, reveal: f32, streaming: bool,
-    part: (&'a str, usize), prompt: Option<rune::Direction>, scan: Option<TextScan>,
+    part: (&'a model::Assistant, usize), prompt: Option<rune::Direction>, scan: Option<TextScan>,
     media_skip: &'a [String], stream_key: Option<rune_kit::markdown::StreamSourceKey>,
     resolved_chips: Option<Vec<crate::session_chips::ResolvedChip>>,
 }

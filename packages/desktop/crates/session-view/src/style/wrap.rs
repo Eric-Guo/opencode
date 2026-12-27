@@ -303,6 +303,14 @@ fn scoped_wrap_overrides(
     overrides
 }
 
+/// An optional reply-only decorator. The last argument is the complete native
+/// code card, including its Copy, Wrap and contributed actions.
+#[derive(Clone)]
+pub struct ReplyFrame {
+    pub revision: u64,
+    pub render: Rc<dyn Fn(&Pal, &rune_kit::CodeFrame<'_>, El) -> El>,
+}
+
 /// Per-markdown code-block wrapping state (`Settings › Timeline › Wrap code blocks` plus any
 /// per-block hover toggles keyed by `"{scope}:{index}"`).
 #[derive(Clone)]
@@ -314,6 +322,7 @@ pub struct CodeWrap {
     /// boolean `layout_with` predicate on this column frame key instead of reading exact width.
     pub(crate) overflow_frame: Option<Rc<str>>,
     pub(crate) source: Option<CodeSourceRef>,
+    pub(crate) reply: Option<ReplyFrame>,
 }
 
 impl Default for CodeWrap {
@@ -323,6 +332,7 @@ impl Default for CodeWrap {
             scope: empty_scope(),
             overrides: None,
             overflow_frame: None,
+            reply: None,
             source: None,
         }
     }
@@ -341,6 +351,7 @@ impl CodeWrap {
             scope: scope_rc,
             overrides,
             overflow_frame: None,
+            reply: None,
             source: active_code_source(scope),
         }
     }
@@ -352,6 +363,7 @@ impl CodeWrap {
             scope: intern_scope(scope),
             overrides: None,
             overflow_frame: None,
+            reply: None,
             source: None,
         }
     }
