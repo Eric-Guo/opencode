@@ -63,8 +63,10 @@ snapshot . "$(git rev-parse HEAD)"
 while read -r mode kind rev dir; do
   if [[ $mode == 160000 && $kind == commit ]]; then snapshot "$dir" "$rev"; fi
 done < <(git ls-tree -r HEAD)
-nexus=$(sed -n 's/^  NEXUS_UI_REV: "\(.*\)"/\1/p' .gitlab-ci.yml)
-meeting=$(sed -n 's/^  PLM_MEETING_REV: "\(.*\)"/\1/p' .gitlab-ci.yml)
+nexus_branch=$(sed -n 's/^  NEXUS_UI_BRANCH: "\(.*\)"/\1/p' .gitlab-ci.yml)
+meeting_branch=$(sed -n 's/^  PLM_MEETING_BRANCH: "\(.*\)"/\1/p' .gitlab-ci.yml)
+nexus=$(git -C packages/7777 rev-parse --verify "refs/heads/$nexus_branch")
+meeting=$(git -C packages/7777 rev-parse --verify "refs/heads/$meeting_branch")
 snapshot packages/nexus-ui "$nexus"
 snapshot packages/plm-meeting "$meeting"
 
