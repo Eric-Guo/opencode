@@ -48,8 +48,11 @@ export const waitForPlugins = (
   )
 
 // For commands that print a catalog for scripts: report the timeout on stderr and exit non-zero instead of printing.
-export const reportPluginsNotLoaded = (error: PluginsNotLoadedError) =>
-  Effect.sync(() => {
-    process.stderr.write(error.message + EOL)
-    process.exitCode = 1
-  })
+export const reportPluginsNotLoaded = Effect.catchIf(
+  (error) => error instanceof PluginsNotLoadedError,
+  (error) =>
+    Effect.sync(() => {
+      process.stderr.write(error.message + EOL)
+      process.exitCode = 1
+    }),
+)
