@@ -446,7 +446,7 @@ function dispatch(
           return HttpServerResponse.empty({ status: 405 })
         return yield* grant.remote(method).pipe(
           Effect.map((enabled) => HttpServerResponse.jsonUnsafe(enabled, { headers })),
-          Effect.catch(() => Effect.succeed(HttpServerResponse.empty({ status: 503, headers }))),
+          Effect.orElseSucceed(() => HttpServerResponse.empty({ status: 503, headers })),
         )
       }
     }
