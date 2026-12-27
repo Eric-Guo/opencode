@@ -7,7 +7,7 @@ import { Global } from "@opencode/util/global"
 import { OPENCODE_ARTIFACT, OPENCODE_CHANNEL, OPENCODE_VERSION } from "./version"
 import { AppProcess } from "@opencode/util/process"
 import { randomBytes, randomUUID } from "node:crypto"
-import { Effect, Option, Redacted, Schedule, Schema } from "effect"
+import { Effect, FiberHandle, FileSystem, Option, Redacted, Schedule, Schema, Semaphore } from "effect"
 import { PersistentPty } from "@opencode/schema/persistent-pty"
 import { HttpServer } from "effect/http"
 import { NetAddress } from "effect/net"
@@ -99,8 +99,8 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
         yield* RetainedImage.retain(global.cache, "service")
       const { start } = yield* Effect.promise(() => import("@opencode/server/process"))
       const environmentPassword = yield* Env.password
-      // Keep the lease credential out of the environment inherited by tools.
-      if (options.mode === "stdio") {
+      // Keep credentials out of the environment inherited by tools.
+      if (options.mode === "stdio" || managed !== undefined) {
         delete process.env.OPENCODE_PASSWORD
         delete process.env.OPENCODE_SERVER_PASSWORD
       }
@@ -118,22 +118,30 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           !managed ||
           options.mode !== "service" ||
           hostname !== "127.0.0.1" ||
-          config.remote ||
-          config.password ||
           !config.port ||
           port !== config.port ||
           OPENCODE_CHANNEL !== "dev"
         )
           return yield* Effect.fail(new Error("Managed desktop requires a private loopback service"))
         const { desktopGrant } = yield* Effect.promise(() => import("@opencode/server/desktop-grant"))
-        return yield* Effect.acquireRelease(
+        const grant = yield* Effect.acquireRelease(
           Effect.tryPromise(() => desktopGrant(managed, instanceID)),
           (grant) => Effect.sync(grant.dispose),
         )
+        const access = ServiceConfig.desktopAccess(
+          config,
+          grant.enrollment,
+          environmentPassword && Redacted.value(environmentPassword),
+        )
+        return { ...grant, access, clientPassword: access.password }
       })
       const database = grant?.database ?? databasePath(global.data)
       const transform = grant ? undefined : yield* WebUi.handler()
-      const remote = { urls: [] as ReadonlyArray<string> }
+      const remote = {
+        urls: [] as ReadonlyArray<string>,
+        change: (_method: "GET" | "PUT" | "DELETE"): Effect.Effect<boolean, unknown> =>
+          Effect.fail(new Error("Service is starting")),
+      }
       const launch = start(
         {
           app: {
@@ -193,12 +201,13 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
         registrationFile === undefined
           ? undefined
           : {
-              grant,
+              grant: grant && { ...grant, remote: (method) => remote.change(method) },
               onListen: (address, shutdown) =>
                 Effect.gen(function* () {
                   const registrationInterval = process.env.OPENCODE_TEST_HOME
                     ? Number(process.env.OPENCODE_SERVICE_REGISTRATION_INTERVAL_MS)
                     : Number.NaN
+                  if (grant) yield* grant.access.save
                   const cleanup = yield* ServiceRegistration.register({
                     address,
                     password: grant ? undefined : password,
@@ -264,25 +273,55 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
         ),
       )
       if (server === undefined) return
-      if (registrationFile !== undefined && config.remote !== undefined && NetAddress.isInetAddress(server.address)) {
+      if (registrationFile !== undefined && (grant || config.remote) && NetAddress.isInetAddress(server.address)) {
         const bound = NetAddress.formatIp(server.address.address)
         // A wildcard bind also listens on loopback, which is all the tunnel needs to reach.
         const target =
           bound === "0.0.0.0" || bound === "::"
             ? `127.0.0.1:${server.address.port}`
             : NetAddress.formatInet(server.address)
-        const denied = yield* server.remoteAccessDenied
-        yield* denied !== undefined
-          ? Effect.logError(`${denied}; not starting the remote access tunnel`)
-          : Effect.forkScoped(
-              RemoteTunnel.run({
-                route: config.remote.route,
-                target,
-                onURL: (url) => {
-                  remote.urls = url === undefined ? [] : [url]
-                },
-              }),
-            )
+        const tunnel = yield* FiberHandle.make()
+        const open = (route: string) =>
+          FiberHandle.run(
+            tunnel,
+            RemoteTunnel.run({
+              route,
+              target,
+              onURL: (url) => {
+                remote.urls = url === undefined ? [] : [url]
+              },
+            }),
+          )
+        const saved = grant ? grant.access.remote : config.remote
+        if (saved) {
+          const denied = yield* server.remoteAccessDenied
+          yield* denied !== undefined
+            ? Effect.logError(`${denied}; not starting the remote access tunnel`)
+            : open(saved.route)
+        }
+        if (grant) {
+          // Desktop owns the running service. Change its tunnel without replacing the database owner.
+          const lock = yield* Semaphore.make(1)
+          const context = yield* Effect.context<FileSystem.FileSystem | Global.Service>()
+          remote.change = (method) =>
+            Effect.gen(function* () {
+              if (method === "GET") return !!(yield* ServiceConfig.read()).remote
+              if (method === "DELETE") {
+                yield* FiberHandle.clear(tunnel)
+                yield* ServiceConfig.disableRemote()
+                return false
+              }
+              const denied = yield* server.remoteAccessDenied
+              if (denied) return yield* Effect.fail(new Error(denied))
+              yield* RemoteTunnel.ensure()
+              if (grant.read().status !== "verified" || (yield* server.remoteAccessDenied))
+                return yield* Effect.fail(new Error("Desktop remote access unavailable"))
+              const route = yield* ServiceConfig.remote()
+              yield* FiberHandle.clear(tunnel)
+              yield* open(route)
+              return true
+            }).pipe(lock.withPermits(1), Effect.provide(context))
+        }
       }
       const url = HttpServer.formatAddress(server.address)
       console.log(options.mode === "stdio" ? JSON.stringify({ url }) : `server listening on ${url}`)

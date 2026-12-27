@@ -145,6 +145,7 @@ export function createRoutes(
   overrides: LayerNode.Replacements = [],
   nexus?: typeof NexusHost.Service,
   catalog?: typeof MyTodo.Catalog.Service,
+  clientPassword?: ServerAuth.Info["clientPassword"],
 ) {
   return makeRoutes(
     options.password ? Option.some(options.password) : Option.none(),
@@ -153,6 +154,7 @@ export function createRoutes(
     overrides,
     nexus,
     catalog,
+    clientPassword,
   )
 }
 
@@ -184,8 +186,9 @@ function makeRoutes(
   overrides: LayerNode.Replacements,
   nexus?: typeof NexusHost.Service,
   catalog?: typeof MyTodo.Catalog.Service,
+  clientPassword?: ServerAuth.Info["clientPassword"],
 ) {
-  const auth = ServerAuth.Config.configLayer({ password })
+  const auth = ServerAuth.Config.configLayer({ password, clientPassword })
   // Code Mode `opencode://` fetches go straight to this router, set once the router below is built. They carry the
   // server's own credential, added here after the script handed the request over, so the script never sees it.
   const credential = Option.map(password, (value) => `Basic ${Base64.encode(`opencode:${value}`)}`)
