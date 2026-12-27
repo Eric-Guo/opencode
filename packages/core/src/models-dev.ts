@@ -7,6 +7,7 @@ import { Money } from "@opencode/schema/money"
 import { FreeformFormat } from "@opencode/schema/tool"
 import { App } from "./app.js"
 import { bytesToBase64 } from "@opencode/util/base64"
+import { isRecord } from "@opencode/util/record"
 import { Hash } from "@opencode/util/hash"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Bus } from "./bus.js"
@@ -411,7 +412,7 @@ const normalize = Effect.fnUntraced(function* (catalog: Record<string, unknown>,
     yield* Effect.logDebug("Skipped models.dev APIs with entrypoints this build doesn't have", {
       entrypoints: [...unknown],
     })
-  return snapshots as readonly Snapshot[]
+  return dateCosts ? snapshots : unpack(pack(snapshots))
 })
 
 // The service tiers models.dev names, slowest first. Any other tier counts as faster than the standard one.
@@ -783,7 +784,7 @@ const DateCostSchema = Schema.Struct({
 export type DateCost = typeof DateCostSchema.Type
 
 export type CompiledSnapshot = {
-  /** Base64-encoded gzipped JSON of normalized snapshots. */
+  /** Base64-encoded gzipped JSON of packed snapshots. */
   readonly base: string
   readonly dateCosts: readonly DateCost[]
 }
@@ -977,6 +978,86 @@ export const decodeSnapshotForCompile = (text: string) =>
     }),
   )
 
+// Index immutable JSON values once at compile/cache-write time. Loading needs only
+// array lookups, and the index itself never escapes the catalog.
+const shared = [
+  "variants",
+  "capabilities",
+  "cost",
+  "limit",
+  "time",
+  "settings",
+  "compatibility",
+  "experimental",
+  "body",
+] as const
+
+export function pack(snapshots: readonly Snapshot[]) {
+  const values: object[] = []
+  const indexes = shared.map((field) => ({ field, index: new Map<string, number>() }))
+  const encode = (model: Model.Info) => {
+    const result: Record<string, unknown> = { ...model }
+    for (const pool of indexes) {
+      const value = model[pool.field]
+      if (value === undefined) continue
+      const key = JSON.stringify(value)
+      const found = pool.index.get(key)
+      if (found !== undefined) {
+        result[pool.field] = found
+        continue
+      }
+      pool.index.set(key, values.length)
+      result[pool.field] = values.length
+      values.push(value)
+    }
+    return result
+  }
+  const providers = snapshots.map((provider) => {
+    const models = provider.models.map(encode)
+    if (!provider.speeds) return { ...provider, models }
+    // A tier can have the same ID as an ordinary model but different request options.
+    const base = new Map(models.map((model, i) => [JSON.stringify(model), i]))
+    const speeds = provider.speeds.map((model) => {
+      const encoded = encode(model)
+      return base.get(JSON.stringify(encoded)) ?? encoded
+    })
+    return { ...provider, models, speeds }
+  })
+  return { providers, values }
+}
+
+// Restore references in the freshly decoded payload before exposing it to readers.
+function unpack(input: unknown): readonly Snapshot[] {
+  // Existing v10 rows contain plain snapshot arrays. Reuse them even when offline.
+  const packed = isSnapshotArray(input) ? pack(input) : input
+  if (!isRecord(packed) || !Array.isArray(packed.providers) || !Array.isArray(packed.values)) {
+    throw new Error("Invalid models.dev catalog")
+  }
+  const values: unknown[] = packed.values
+  const restore = (model: unknown) => {
+    if (!isRecord(model)) throw new Error("Invalid models.dev model")
+    for (const field of shared) {
+      const ref = model[field]
+      if (ref === undefined) continue
+      if (typeof ref !== "number" || values[ref] === undefined) throw new Error("Invalid models.dev field reference")
+      model[field] = values[ref]
+    }
+    return model
+  }
+  for (const provider of packed.providers) {
+    provider.models.forEach(restore)
+    if (!provider.speeds) continue
+    provider.speeds = provider.speeds.map((entry: unknown) => {
+      if (typeof entry !== "number") return restore(entry)
+      const model = provider.models[entry]
+      if (!model) throw new Error("Invalid models.dev speed reference")
+      return model
+    })
+  }
+  if (!isSnapshotArray(packed.providers)) throw new Error("Invalid models.dev providers")
+  return packed.providers
+}
+
 function decodeBase64(input: string) {
   return Buffer.from(input, "base64")
 }
@@ -994,7 +1075,6 @@ async function gunzipJson(input: string): Promise<unknown> {
 function isSnapshotArray(value: unknown): value is readonly Snapshot[] {
   return (
     Array.isArray(value) &&
-    value.length > 0 &&
     value.every((item) => {
       if (typeof item !== "object" || item === null || !("info" in item) || !("models" in item)) return false
       return (
@@ -1045,9 +1125,7 @@ function applyDateCosts(snapshots: readonly Snapshot[], overrides: readonly Date
 }
 
 export const decodeCompiledSnapshot = (compiled: CompiledSnapshot, today = utcDay()) =>
-  Effect.promise(async () =>
-    applyDateCosts((await gunzipJson(compiled.base)) as readonly Snapshot[], compiled.dateCosts, today),
-  )
+  Effect.promise(async () => applyDateCosts(unpack(await gunzipJson(compiled.base)), compiled.dateCosts, today))
 
 // Bundled snapshot of the catalog at `catalogPath`, committed at
 // packages/core/src/models-dev/snapshot.txt and refreshed via
@@ -1157,10 +1235,10 @@ export const layer = (options?: Options) =>
           yield* evictCache()
           return
         }
-        const parsed = yield* Effect.tryPromise(() => gunzipJson(cached.value.base)).pipe(
+        const parsed = yield* Effect.tryPromise(async () => unpack(await gunzipJson(cached.value.base))).pipe(
           Effect.orElseSucceed(() => undefined),
         )
-        if (!isSnapshotArray(parsed)) {
+        if (!parsed?.length) {
           yield* evictCache()
           return
         }
@@ -1211,9 +1289,10 @@ export const layer = (options?: Options) =>
         digest: string,
       ) {
         const entry = metaEntry(yield* Clock.currentTimeMillis, app.version, digest, etag)
+        const packed = pack(snapshots)
         const ok = yield* tryKV(
           "Failed to cache models.dev catalog",
-          Effect.tryPromise(() => gzipJson(snapshots)).pipe(
+          Effect.tryPromise(() => gzipJson(packed)).pipe(
             Effect.flatMap((base) =>
               kv.set(key, { updatedAt: entry.updatedAt, digest, version: app.version, base, dateCosts }),
             ),
@@ -1221,6 +1300,7 @@ export const layer = (options?: Options) =>
           ),
         )
         memory.meta = ok ? undefined : entry
+        return unpack(packed)
       })
 
       const populate = Effect.fn("ModelsDev.populate")(function* () {
@@ -1248,8 +1328,8 @@ export const layer = (options?: Options) =>
             const dateCosts: DateCost[] = []
             const snapshots = yield* normalize(catalog, dateCosts)
             if (snapshots.length === 0) return []
-            yield* writeCache(snapshots, dateCosts, response.etag, bodyDigest(response.text))
-            return applyDateCosts(snapshots, dateCosts, utcDay())
+            const loaded = yield* writeCache(snapshots, dateCosts, response.etag, bodyDigest(response.text))
+            return applyDateCosts(loaded, dateCosts, utcDay())
           }),
         )
       }, Effect.orDie)
@@ -1298,8 +1378,8 @@ export const layer = (options?: Options) =>
                 yield* Effect.logWarning("Ignored empty models.dev catalog")
                 return
               }
-              yield* writeCache(snapshots, dateCosts, response.etag, digest)
-              memory.pending = { snapshots, dateCosts }
+              const loaded = yield* writeCache(snapshots, dateCosts, response.etag, digest)
+              memory.pending = { snapshots: loaded, dateCosts }
               yield* invalidate
               yield* bus.publish(ModelsDev.Event.Refreshed, {}, { global: true })
             }),
