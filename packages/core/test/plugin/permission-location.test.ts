@@ -25,6 +25,7 @@ const permission = Layer.effect(
         }),
       assert: () => Effect.void,
       assertNotDenied: () => Effect.void,
+      canDelegateWebFetch: () => Effect.succeed(true),
       allows: () => Effect.succeed(false),
       reply: (input) => Effect.sync(() => void pending.delete(input.requestID)),
       get: (id) => Effect.sync(() => pending.get(id)),
