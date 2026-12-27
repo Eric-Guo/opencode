@@ -1,0 +1,34 @@
+diff --git a/dist/NodeHttpServer.js b/dist/NodeHttpServer.js
+--- a/dist/NodeHttpServer.js
++++ b/dist/NodeHttpServer.js
+@@ -163,12 +163,13 @@
+     cause
+   })));
+   const boundAddress = yield* effectAddress;
++  // The first upgrade runs inside a request. Only the server scope should survive in the cached server's finalizer.
+   const wss = yield* Effect.acquireRelease(Effect.sync(() => new NodeWS.WebSocketServer({
+     ...options.websocket,
+     noServer: true
+   })), wss => Effect.callback(resume => {
+     wss.close(() => resume(Effect.void));
+-  })).pipe(Scope.provide(scope), Effect.cached);
++  })).pipe(Effect.setContext(Context.make(Scope.Scope, scope)), Effect.cached);
+   return HttpServer.make({
+     address: boundAddress,
+     serve: Effect.fnUntraced(function* (httpApp, middleware) {
+diff --git a/src/NodeHttpServer.ts b/src/NodeHttpServer.ts
+--- a/src/NodeHttpServer.ts
++++ b/src/NodeHttpServer.ts
+@@ -225,3 +225,4 @@
++  // The first upgrade runs inside a request. Only the server scope should survive in the cached server's finalizer.
+   const wss = yield* Effect.acquireRelease(
+     Effect.sync(() => new NodeWS.WebSocketServer({ ...options.websocket, noServer: true })),
+     (wss) =>
+@@ -229,6 +230,6 @@
+         wss.close(() => resume(Effect.void))
+       })
+   ).pipe(
+-    Scope.provide(scope),
++    Effect.setContext(Context.make(Scope.Scope, scope)),
+     Effect.cached
+   )
