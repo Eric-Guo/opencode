@@ -281,10 +281,12 @@ export const makeBrowserTunnel = Effect.gen(function* () {
     }
 
     return yield* Effect.gen(function* () {
+      // Session attachments own their mux. A standalone tunnel may use the same connection ID.
+      const revoke = attachment ? Effect.void : gateway.revokeConnection(binding.connectionID)
       const rejected = yield* validatePrincipal(binding.principalId)
       if (rejected !== undefined) {
         if (rejected === 401 || rejected === 403) {
-          yield* gateway.revokeConnection(binding.connectionID)
+          yield* revoke
         }
         return HttpServerResponse.empty({ status: rejected })
       }
@@ -297,7 +299,7 @@ export const makeBrowserTunnel = Effect.gen(function* () {
       if (streamTracker && binding.principalId !== undefined) {
         yield* streamTracker.track(binding.principalId, {
           close: () => {
-            Effect.runFork(gateway.revokeConnection(binding.connectionID))
+            Effect.runFork(revoke)
             ws.terminate()
           },
         })
@@ -305,7 +307,7 @@ export const makeBrowserTunnel = Effect.gen(function* () {
       // Re-check after the async upgrade and tracker registration to close the revocation race window.
       const postRejected = yield* validatePrincipal(binding.principalId)
       if (postRejected !== undefined) {
-        yield* gateway.revokeConnection(binding.connectionID)
+        yield* revoke
         ws.terminate()
         return HttpServerResponse.empty()
       }

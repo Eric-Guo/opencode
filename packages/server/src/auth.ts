@@ -11,6 +11,8 @@ export type DecodedCredentials = {
 export type Info = {
   readonly password: Option.Option<string>
   readonly username: string
+  /** Stable API credential for a managed desktop enrollment. */
+  readonly clientPassword?: string
 }
 
 export type Principal =
@@ -46,7 +48,7 @@ export const SESSION_COOKIE_SECONDS = 400 * 24 * 60 * 60
 export const FILE_TICKET_TTL_SECONDS = 60 * 60
 
 export class Config extends Context.Service<Config, Info>()("@opencode/ServerAuthConfig") {
-  static configLayer(input: Pick<Info, "password">) {
+  static configLayer(input: Pick<Info, "password" | "clientPassword">) {
     return Layer.succeed(this, this.of({ ...input, username: "opencode" }))
   }
 
@@ -78,21 +80,31 @@ export function authorized(credentials: DecodedCredentials, config: Info) {
   const expected = passwordOf(config)
   if (expected === undefined || credentials.username !== config.username) return false
   const password = Redacted.value(credentials.password)
-  return equalSecret(password, expected) || verifySession(password, config)
+  return equalSecret(password, expected) || clientAccess(password, config)
+}
+
+// This distinction also lets remote-access policy cover direct mobile sign-in over a loopback tunnel.
+export function clientAccess(password: string, config: Info) {
+  const client = config.clientPassword
+  return (!!client && equalSecret(password, client)) || verifySession(password, config)
+}
+
+function sessionPassword(config: Info) {
+  return config.clientPassword || passwordOf(config)
 }
 
 // Sessions are signed with a key derived from the server password, so rotating the password revokes every session.
 // Keep the `<seconds>.<mac>` format with a future timestamp so already-paired tokens remain valid and newly minted
 // tokens stay accepted if the server rolls back to an older version that still checks expiry.
 export function issueSession(config: Info, now = Date.now()) {
-  const password = passwordOf(config)
+  const password = sessionPassword(config)
   if (password === undefined) return
   const stamp = String(Math.floor(now / 1000) + SESSION_COOKIE_SECONDS)
   return `${stamp}.${sign(password, stamp)}`
 }
 
 export function verifySession(token: string, config: Info) {
-  const password = passwordOf(config)
+  const password = sessionPassword(config)
   if (password === undefined) return false
   return verifySignature(token, (timestamp) => sign(password, timestamp)) !== undefined
 }

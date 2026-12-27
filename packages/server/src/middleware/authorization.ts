@@ -1,5 +1,6 @@
 import { NodeHttpServerRequest } from "@effect/platform-node"
 import { Devices } from "@opencode/core/device"
+import { BrowserTunnelGateway } from "@opencode/core/experimental/browser-tunnel/index"
 import { P2p } from "@opencode/core/machine/p2p"
 import { UnauthorizedError } from "@opencode/protocol/errors"
 import {
@@ -15,7 +16,7 @@ import { PERSISTENT_PTY_CONNECT_PATH } from "@opencode/protocol/groups/persisten
 import { PTY_CONNECT_PATH, PTY_CONNECT_TICKET_QUERY } from "@opencode/protocol/groups/pty"
 import { PAIRING_CONNECT_PATH } from "@opencode/protocol/groups/server"
 import { Authorization } from "@opencode/protocol/middleware/authorization"
-import { Effect, Layer, Option, Redacted } from "effect"
+import { Context, Effect, Layer, Option, Redacted } from "effect"
 import { Base64 } from "effect/encoding"
 import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { ServerAuth } from "../auth"
@@ -152,6 +153,7 @@ export function unauthorizedResponse(request: HttpServerRequest.HttpServerReques
 type RequestAuthCache = {
   principal?: {
     readonly username: string
+    readonly clientPassword: string | undefined
     readonly password: string | undefined
     readonly devices: Devices.Interface | undefined
     readonly value: ServerAuth.Principal | undefined
@@ -199,6 +201,14 @@ export function resolveFileTicket(
   return value
 }
 
+// Only the private listener may supply this exact, authenticated request.
+// A forwarded header or a nested operation cannot opt into Lite routing.
+export const LiteRequest = Context.Reference<unknown>("opencode/LiteRequest", { defaultValue: () => undefined })
+
+export function fromLite(request: HttpServerRequest.HttpServerRequest) {
+  return Effect.map(LiteRequest, (source) => source !== undefined && source === request.source)
+}
+
 /**
  * Resolves the calling principal once per request across P2P (`opencode-http/1`), server password, per-device
  * `ocdev_*` tokens, and legacy password-derived session tokens (rejecting revoked legacy tokens and recording seen
@@ -218,6 +228,7 @@ export function resolvePrincipal(
     if (
       cached &&
       cached.username === config.username &&
+      cached.clientPassword === config.clientPassword &&
       cached.password === password &&
       cached.devices === devices
     ) {
@@ -232,7 +243,7 @@ export function resolvePrincipal(
     }
 
     const store = (value: ServerAuth.Principal | undefined) => {
-      cache.principal = { username: config.username, password, devices, value }
+      cache.principal = { username: config.username, clientPassword: config.clientPassword, password, devices, value }
       return value
     }
 
@@ -247,6 +258,7 @@ export function resolvePrincipal(
       return store({ kind: "p2p_client", deviceId: live.id, key: p2p.key })
     }
 
+    if (yield* fromLite(request)) return { kind: "password" } satisfies ServerAuth.Principal
     const credential = yield* credentialFromRequest(request)
     if (credential.username !== config.username) return store(undefined)
     const secret = Redacted.value(credential.password)
@@ -267,7 +279,7 @@ export function resolvePrincipal(
       })
     }
 
-    if (ServerAuth.verifySession(secret, config)) {
+    if (ServerAuth.clientAccess(secret, config)) {
       const tokenHash = ServerAuth.hashToken(secret)
       if (devices) {
         if (yield* devices.isLegacyTokenRevoked(tokenHash)) return store(undefined)
@@ -335,7 +347,9 @@ export const authorizationLayer = Layer.effect(
         // WebSocket upgrades authenticate with a mutual Ed25519 challenge-response or a one-time bulk token.
         if (request.method === "POST" && route.route.path === PAIR_JOIN_PATH) return yield* effect
         if (route.route.path === DEVICE_DIRECT_PATH && hasDeviceDirectUpgrade(request)) return yield* effect
-        if (yield* authorizedRequest(request, config, devices, devicesFlag?.enabled)) return yield* effect
+        const principal = yield* resolvePrincipal(request, config, devices, devicesFlag?.enabled)
+        if (principal)
+          return yield* Effect.provideService(effect, BrowserTunnelGateway.RequestPrincipal, ServerAuth.principalId(principal))
         if (challengeRequest(request))
           yield* HttpEffect.appendPreResponseHandler((_request, response) =>
             Effect.succeed(HttpServerResponse.setHeader(response, "www-authenticate", WWW_AUTHENTICATE)),

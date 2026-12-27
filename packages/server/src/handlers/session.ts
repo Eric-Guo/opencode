@@ -1,3 +1,5 @@
+import { ProjectReview } from "@opencode/core/project/review"
+import { MyTodo } from "@opencode/core/my-todo"
 import { FileSystem } from "@opencode/core/filesystem"
 import { Instance } from "@opencode/core/instance/service"
 import { Session } from "@opencode/core/session"
@@ -12,11 +14,12 @@ import { SessionTitle } from "@opencode/core/session/title"
 import { SessionTransfer } from "@opencode/core/session/transfer"
 import { InstructionEntry } from "@opencode/core/session/instruction-entry"
 import { Form } from "@opencode/core/form"
-import { DateTime, Effect, Stream } from "effect"
+import { DateTime, Effect, Record, Stream } from "effect"
 import { HttpServerResponse } from "effect/http"
 import { HttpApiBuilder, HttpApiSchema } from "effect/http-api"
 import { SessionMediaMessageResponse } from "@opencode/protocol/groups/message"
 import { SessionMediaInboxResponse } from "@opencode/protocol/groups/session"
+import { fromLite } from "../middleware/authorization"
 import { Api } from "../api"
 import { MEDIA_VARY_HEADERS, wantsMediaRefs } from "../media-uri"
 import {
@@ -35,10 +38,15 @@ import {
 } from "@opencode/protocol/errors"
 import { AbsolutePath } from "@opencode/core/schema"
 import { locationErrors } from "../location"
+import { draftReviews, makeDraftProject } from "./project"
 import { failedMessageDecode, failedSnapshot, missingMessage, missingSession, skillLoadFailed } from "./session-error"
 
 const respondInbox = HttpServerResponse.schemaJson(SessionMediaInboxResponse)
 const respondMessage = HttpServerResponse.schemaJson(SessionMediaMessageResponse)
+
+const changed = () => new InvalidRequestError({ message: "The project changed. Review the selection and send again." })
+const rejected = (error: unknown) =>
+  error instanceof ProjectReview.Changed ? Effect.fail(changed()) : Effect.die(error)
 
 const promptErrors = {
   "Session.AttachmentError": (error: Session.AttachmentError) =>
@@ -55,6 +63,7 @@ function missingForm(id: Form.ID) {
 export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handlers) =>
   Effect.gen(function* () {
     const session = yield* Session.Service
+    const draftProject = yield* makeDraftProject
     const transfer = yield* SessionTransfer.Service
     const instructions = yield* InstructionEntry.Service
     const instances = yield* Instance.Service
@@ -150,6 +159,19 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.create",
         Effect.fnUntraced(function* (ctx) {
+          const catalog = yield* MyTodo.Catalog
+          const id = ctx.payload.id
+          const managed = (yield* fromLite(ctx.request)) && !ctx.payload.parentID && catalog
+          const review = managed && id ? draftReviews(managed).get(id) : undefined
+          const unsaved = managed && id && !review ? { session: id, choice: null } : undefined
+          if (managed) {
+            const existing = id && (yield* session.get(id).pipe(Effect.orElseSucceed(() => undefined)))
+            if (existing) return { data: existing }
+            if (!review) {
+              const project = yield* draftProject(ctx.payload.location?.directory ?? AbsolutePath.make(""))
+              if (project !== undefined) return yield* changed()
+            }
+          }
           return {
             data: yield* session
               .create({
@@ -157,13 +179,18 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                 title: ctx.payload.title,
                 agent: ctx.payload.agent,
                 model: ctx.payload.model,
-                metadata: ctx.payload.metadata,
+                metadata:
+                  review || unsaved
+                    ? { ...ctx.payload.metadata, sigmaDraft: review?.message ?? null }
+                    : ctx.payload.metadata,
                 permissions: ctx.payload.permissions,
                 ...(ctx.payload.parentID === undefined
                   ? { location: ctx.payload.location ?? { directory: AbsolutePath.make(process.cwd()) } }
                   : { parentID: ctx.payload.parentID }),
               })
               .pipe(
+                Effect.provideService(ProjectReview.Current, review ?? unsaved),
+                Effect.catchDefect(rejected),
                 Effect.catchTag("Session.NotFoundError", missingSession),
                 Effect.catchTag(
                   "Session.FolderNotFoundError",
@@ -389,6 +416,25 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.prompt",
         Effect.fnUntraced(function* (ctx) {
+          const catalog = yield* MyTodo.Catalog
+          const id = ctx.params.sessionID
+          const message = ctx.payload.id
+          const entries = catalog && (yield* fromLite(ctx.request)) ? draftReviews(catalog) : undefined
+          const info = entries && (yield* requireSession(id))
+          const first = info && !info.parentID ? info.metadata?.sigmaDraft : undefined
+          const review = entries?.get(id)
+          // An empty session can outlive the original inbox item. Only a fresh
+          // review can bind a different first ID to an assigned project.
+          const reviewed = message && review?.message === message ? review : undefined
+          const condition =
+            first === undefined
+              ? undefined
+              : {
+                  session: id,
+                  message: reviewed || first === message ? message : undefined,
+                  choice: reviewed ? reviewed.choice : first === null ? null : undefined,
+                  expires: reviewed?.expires,
+                }
           return {
             data: yield* session
               .prompt({
@@ -398,11 +444,22 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                 files: ctx.payload.files,
                 agents: ctx.payload.agents,
                 skills: ctx.payload.skills,
-                metadata: ctx.payload.metadata,
+                metadata: condition?.choice
+                  ? { ...ctx.payload.metadata, sigmaPLM: condition.choice }
+                  : condition && ctx.payload.metadata
+                    ? Record.remove(ctx.payload.metadata, "sigmaPLM")
+                    : ctx.payload.metadata,
                 delivery: ctx.payload.delivery,
                 resume: ctx.payload.resume,
               })
               .pipe(
+                Effect.provideService(ProjectReview.Current, condition),
+                Effect.catchDefect(rejected),
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    if (review && entries?.get(id) === review) entries.delete(id)
+                  }),
+                ),
                 Effect.catchTag("Session.NotFoundError", missingSession),
                 Effect.catchTag("Session.ClosedError", closedSession),
                 Effect.catchTag("Session.PromptConflictError", (error) =>

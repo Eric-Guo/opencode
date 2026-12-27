@@ -19,6 +19,11 @@ export { BrowserTunnelHost, EgressPolicy, StreamMux, StreamWire }
 export type BinarySocket = BrowserTunnelHost.BinarySocket
 export const MAX_WS_FRAME_BYTES = StreamWire.MAX_WS_FRAME_BYTES
 
+// Session attachment tickets are minted inside the browser RPC, after HTTP authorization.
+export const RequestPrincipal = Context.Reference<string | undefined>("opencode/BrowserTunnelPrincipal", {
+  defaultValue: () => undefined,
+})
+
 const DEFAULT_TTL = Duration.seconds(30)
 const MAX_PENDING_TICKETS = 2_048
 const MAX_CONNECTIONS = 256
@@ -159,7 +164,7 @@ export const make = (ttl: Duration.Input = DEFAULT_TTL) =>
       // Electron owns its mux and grants on the session attachment. Never register it in
       // the per-connection grant table, even if the two clients use the same connection ID.
       const binding = "sessionID" in input ? input : undefined
-      const principalId = "principalId" in input ? input.principalId : undefined
+      const principalId = "sessionID" in input ? yield* RequestPrincipal : input.principalId
       if (!binding) {
         const existing = connections.get(input.connectionID)
         if (existing && existing.principalId !== principalId) {
@@ -230,6 +235,7 @@ export const make = (ttl: Duration.Input = DEFAULT_TTL) =>
         return {
           connectionID: entry.connectionID,
           protocol: entry.protocol,
+          ...(entry.principalId !== undefined ? { principalId: entry.principalId } : {}),
           attach: entry.binding.onUpgrade,
           release: () => {},
         } satisfies ConsumedTicket
