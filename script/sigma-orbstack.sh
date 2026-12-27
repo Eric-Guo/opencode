@@ -69,7 +69,7 @@ snapshot packages/nexus-ui "$nexus"
 snapshot packages/plm-meeting "$meeting"
 
 # Include pending packaging changes in the temporary checkout only.
-for file in .gitlab-ci.yml .gitlab/install-bun.sh .gitlab/sigma-linux.sh .gitlab/sigma-artifacts.ts .gitlab/ghostty-packages.mjs script/build-sigma-{desktop,windows}.sh script/sigma-zig.sh script/ghostty-windows/build.ts; do
+for file in .gitlab-ci.yml .gitlab/install-bun.sh .gitlab/sigma-{linux,git}.sh .gitlab/sigma-artifacts.ts .gitlab/ghostty-packages.mjs script/build-sigma-{desktop,windows}.sh script/sigma-zig.sh script/ghostty-windows/build.ts; do
   cp "$file" "$scratch/$file"
   git -C "$scratch" add -- "$file"
 done
