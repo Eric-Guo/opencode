@@ -1,0 +1,16 @@
+[package]
+name = "opencode-agent-7777-rs"
+version = "0.0.1"
+workspace = "../desktop"
+edition.workspace = true
+publish = false
+
+[features]
+charts = ["dep:serde", "dep:serde_json"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", features = ["raw_value"], optional = true }
+
+[lints]
+workspace = true

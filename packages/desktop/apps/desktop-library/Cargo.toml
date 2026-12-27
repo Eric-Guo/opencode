@@ -5,6 +5,9 @@ description = "OpenCode (Rune) as a library: what a packaged Windows build's exe
 edition.workspace = true
 license.workspace = true
 
+[features]
+sigma-charts = ["opencode-desktop/sigma-charts"]
+
 [lib]
 name = "opencode_desktop_app"
 path = "src/lib.rs"

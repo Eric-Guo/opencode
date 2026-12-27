@@ -485,7 +485,7 @@ pub(super) fn timeline_fx_stamp(s: &App, shown: &str) -> u64 {
         .filter(|o| o.id == shown)
         .and_then(|o| o.partial())
         .map(str::len);
-    let code_wrap = s.kernel.slots.untracked(&crate::app::CODE_WRAP).session_stamp(shown);
+    let code_wrap = session_view::TimelineHost::code_wrap_session_stamp(s, shown);
     let find_ver = match &s.kernel.slots.untracked(&crate::find::FIND).state {
         crate::find::State::Open(open) if open.session == shown => s.kernel.slots.version(&crate::find::FIND),
         _ => 0,

@@ -30,7 +30,7 @@ pub(crate) use self::reasoning::{
 };
 pub use self::reasoning::{ThoughtPart, reasoning, reasoning_at};
 
-pub use self::wrap::CodeWrap;
+pub use self::wrap::{CodeWrap, ReplyFrame};
 pub(crate) use self::wrap::{
     CodeSourceRef, may_have_mermaid_diagram, strip_fence_container as wrap_strip_fence_container,
     with_code_source,
@@ -246,7 +246,7 @@ struct MarkdownCoreSpec<'a> {
     overflow_frame: Option<&'a str>,
     wrap_default: bool,
     code_index_offset: usize,
-    source_key: Option<u64>,
+    source_key: (Option<u64>, Option<u64>),
     selectable: bool,
     streaming: bool,
     code_blocks_ver: u64,
@@ -351,6 +351,7 @@ fn on_md_link_secondary(
 }
 
 struct CodeFrameSpec {
+    reply: Option<ReplyFrame>,
     pal: Pal, copied: Rc<[String]>, wrap_default: bool, wrap_scope: Rc<str>,
     overflow_frame: Option<Rc<str>>, code_index_offset: usize, code_source: Option<wrap::CodeSourceRef>, streaming: bool,
 }
@@ -386,16 +387,16 @@ fn configure_markdown_inner(
     let pal = *p;
     let full = has_fence.then(|| wrap::shared_markdown_style(&style));
     let code_key = code_links_key(code_links.as_ref());
-    let CodeWrap { default: wrap_default, scope: wrap_scope, overrides: wrap_overrides, overflow_frame, source: code_source } = code_wrap;
+    let CodeWrap { default: wrap_default, scope: wrap_scope, overrides: wrap_overrides, overflow_frame, source: code_source, reply } = code_wrap;
     let MarkdownLinkOpts { check_can_open_session, instant_external, session: msg_session, message } = link_opts;
-    let source_key = code_source.as_ref().map(wrap::CodeSourceRef::frame_key);
+    let source_key = (code_source.as_ref().map(wrap::CodeSourceRef::frame_key), reply.as_ref().map(|r| r.revision));
     let cbv = hooks.code_blocks_ver;
     let mut md = apply_markdown_core(&pal, md, style, MarkdownCoreSpec { copied: &copied, wrap_scope: &wrap_scope, overflow_frame: overflow_frame.as_deref(), wrap_default, code_index_offset, source_key, selectable, streaming, code_blocks_ver: cbv });
     if !highlights.is_empty() {
         md = md.highlights(highlights.iter().cloned());
     }
     md = (hooks.code_frame)(md, CodeFrameSpec {
-        pal, copied, wrap_default, wrap_scope: Rc::clone(&wrap_scope), overflow_frame, code_index_offset, code_source, streaming,
+        pal, copied, wrap_default, wrap_scope: Rc::clone(&wrap_scope), overflow_frame, code_index_offset, code_source, streaming, reply,
     })
     .on_link_key((check_can_open_session, instant_external, code_key));
     md = (hooks.on_link)(md, LinkWireSpec {
@@ -433,9 +434,7 @@ fn configure_markdown_offset<S: TimelineHost>(
         diff::attach::<S>(md, pal, scope, off, streaming, src)
     };
     configure_markdown_inner(p, md, extras, code_index_offset, &MarkdownWireHooks {
-        code_frame: &|md, c| md.code_frame(move |card, block| {
-            wrap::code_card::<S>(&c.pal, card, block, &c.copied, c.wrap_default, &c.wrap_scope, c.overflow_frame.as_deref(), c.code_index_offset, c.code_source.as_ref(), c.streaming)
-        }),
+        code_frame: &|md, c| md.code_frame(move |card, block| wrap::code_card::<S>(card, block, &c)),
         on_link: &|md, l| if l.code_links.is_none() && !l.check_can_open_session && !l.instant_external {
             md.on_link_tx(|s: &mut S, url: &str, tx: &mut Tx| on_md_link(s, url, false, false, None, tx))
         } else {

@@ -84,9 +84,10 @@ impl RowSpec {
             && crate::media::Config::read(true, s.knobs()).dedupe == crate::media::Dedupe::Tools {
             crate::media::turn::turn_tool_media(&t.messages[crate::media::turn::turn_range(t, mi)], s.timeline_detail())
         } else { Vec::new() };
+        let Message::Assistant(reply) = &t.messages[mi] else { unreachable!() };
         let (md_el, max_w, pl) = s.markdown_view_top(p, MarkdownTopArgs {
             session: &t.session, row_key: &self.key, src: shown_body, reveal, streaming,
-            part: (message, part), prompt, scan: body_scan, media_skip: &media_skip,
+            part: (reply, part), prompt, scan: body_scan, media_skip: &media_skip,
             stream_key, resolved_chips,
         });
         let md_el = opencode_ui::virtual_key::with_prefixed_key(&self.key, "-markdown", |k| md_el.key(k))
@@ -186,7 +187,8 @@ impl RowSpec {
                 let hidden = s.diagrams().is_open()
                     .then(|| body.with_str(|b| s.diagrams().hidden_in(paced_slice.map_or(b, |n| &b[..n]))))
                     .flatten();
-                (hidden, body_scan.has(FLAG_MERMAID).then(rune_kit::mermaid::web_ready_generation), s.code_blocks_version())
+                (hidden, body_scan.has(FLAG_MERMAID).then(rune_kit::mermaid::web_ready_generation), s.code_blocks_version(),
+                    !streaming && s.reply_code_eligible(&t.session, a))
             }),
             line,
             (copied, wrap, math_gen, pictures, chips, own, (code, videos, inline_media)),
@@ -253,7 +255,7 @@ struct StreamKeyArgs<'a> {
 
 struct MarkdownTopArgs<'a> {
     session: &'a str, row_key: &'a str, src: &'a str, reveal: f32, streaming: bool,
-    part: (&'a str, usize), prompt: Option<rune::Direction>, scan: Option<TextScan>,
+    part: (&'a model::Assistant, usize), prompt: Option<rune::Direction>, scan: Option<TextScan>,
     media_skip: &'a [String], stream_key: Option<rune_kit::markdown::StreamSourceKey>,
     resolved_chips: Option<Vec<crate::session_chips::ResolvedChip>>,
 }
@@ -296,6 +298,7 @@ mod ops {
         fn line_hold(&self) -> &Hold;
         fn code_block_lang(&self, lang: &str) -> bool;
         fn code_blocks_version(&self) -> u64;
+        fn reply_code_eligible(&self, session: &str, reply: &opencode_kit::model::Assistant) -> bool;
         fn genui_width(&self, session: &str) -> f32;
         fn genui_diagram_width(&self, session: &str) -> f32;
         fn copied_stamp(&self) -> u64;
@@ -335,6 +338,9 @@ mod ops {
         fn line_hold(&self) -> &Hold { <S as TimelineHost>::line_hold(self) }
         fn code_block_lang(&self, lang: &str) -> bool { <S as TimelineHost>::code_block_lang(self, lang) }
         fn code_blocks_version(&self) -> u64 { <S as TimelineHost>::code_blocks_version(self) }
+        fn reply_code_eligible(&self, session: &str, reply: &opencode_kit::model::Assistant) -> bool {
+            crate::host::reply_code_eligible(self, session, reply)
+        }
         fn genui_width(&self, session: &str) -> f32 { crate::genui::width_for(self, Some(session)) }
         fn genui_diagram_width(&self, session: &str) -> f32 { crate::genui::diagram_width_for(self, Some(session)) }
         fn copied_stamp(&self) -> u64 { crate::copied::stamp(self) }

@@ -11,6 +11,13 @@ use crate::{
     ChangedFile, ScriptFileFallback, activity, copied, detail, diagram, disclosure, images, jump, line_reveal, media, palette, run_state, session_chips, style, subagent_card, timeline, tools, turn_diff, working,
 };
 
+/// Shared by the settled signature, row memo and renderer. Never parse Markdown
+/// or JSON during a metadata-only cache lookup.
+pub(crate) fn reply_code_eligible(s: &impl TimelineHost, session: &str, reply: &opencode_kit::model::Assistant) -> bool {
+    reply.completed.is_some() && !reply.has_error() && reply.failure().is_none()
+        && s.reply_code_enabled(session, reply.agent.as_deref())
+}
+
 /// Host state and callbacks required by interactive timeline parts and overlays.
 pub trait TimelineHost: Sized + 'static {
     fn mention_project_image(&self, _directory: &str, _dark: bool) -> Option<rune::Pixels> { None }
@@ -179,6 +186,18 @@ pub trait TimelineHost: Sized + 'static {
         if let Some(id) = Self::active_session_id(self) {
             f(id);
         }
+    }
+
+    /// Cheap trusted metadata gate. Include changes in the displayed session stamp.
+    fn reply_code_enabled(&self, _session: &str, _agent: Option<&str>) -> bool { false }
+
+    /// Optional decoration of closed code cards in a settled assistant text part.
+    /// The host supplies a frame revision and includes its interaction state in
+    /// the corresponding session and row code stamps.
+    fn reply_code_frame(
+        &self, _session: &str, _row: &str, _src: &str,
+    ) -> Option<style::ReplyFrame> {
+        None
     }
 
     /// Whether a plugin renders fenced code blocks of `language` (Desktop's `CodeBlock`): a

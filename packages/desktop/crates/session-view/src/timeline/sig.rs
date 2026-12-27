@@ -33,6 +33,7 @@ struct SpecSigHost<'a> {
     model_name: &'a dyn Fn(&ModelRef) -> String,
     model_speed_switch: &'a dyn Fn(&ModelRef, &ModelRef) -> Option<Option<String>>,
     code_blocks_version: &'a dyn Fn() -> u64,
+    reply_code_eligible: &'a dyn Fn(&opencode_kit::model::Assistant) -> bool,
 }
 
 /// Returns `true` when a subagent step is still running or awaiting user attention.
@@ -374,7 +375,7 @@ fn spec_sig_inner(
                 part_gen,
                 ctx.last_text_part == Some((*message, *part)),
                 (host.expanded)().stamp(&r.key),
-                body.may_have_fence().then(|| (host.code_blocks_version)()),
+                body.may_have_fence().then(|| ((host.code_blocks_version)(), (host.reply_code_eligible)(a))),
             )
                 .hash(&mut h);
         }
@@ -713,6 +714,7 @@ pub(in super::super) fn spec_sig<S: TimelineHost>(
             model_name: &|m| s.model_name(m),
             model_speed_switch: &|m, pr| s.model_speed_switch(m, pr),
             code_blocks_version: &|| s.code_blocks_version(),
+            reply_code_eligible: &|a| crate::host::reply_code_eligible(s, &t.session, a),
         },
     )
 }

@@ -1,5 +1,7 @@
 //! The Desktop window as a host for the shared session timeline.
 
+#[cfg(all(feature = "sigma-charts", not(target_arch = "wasm32")))]
+mod charts;
 pub(crate) mod state;
 
 pub(crate) use state::CodeWrapState;
@@ -112,6 +114,16 @@ impl session_view::TimelineHost for App {
     fn timeline_detail(&self) -> session_view::detail::Detail {
         self.settings.timeline_detail
     }
+    #[cfg(all(feature = "sigma-charts", not(target_arch = "wasm32")))]
+    fn reply_code_enabled(&self, session: &str, agent: Option<&str>) -> bool {
+        charts::eligible(self, session, agent)
+    }
+    #[cfg(all(feature = "sigma-charts", not(target_arch = "wasm32")))]
+    fn reply_code_frame(
+        &self, session: &str, row: &str, src: &str,
+    ) -> Option<session_view::style::ReplyFrame> {
+        charts::frame(self, session, row, src)
+    }
     fn code_block_lang(&self, language: &str) -> bool {
         plugin_host::surfaces::code_block_lang(self, language)
     }
@@ -206,10 +218,16 @@ impl session_view::TimelineHost for App {
         state::code_wrap_overrides(self)
     }
     fn code_wrap_session_stamp(&self, session: &str) -> u64 {
-        self.kernel.slots.untracked(&CODE_WRAP).session_stamp(session)
+        let stamp = self.kernel.slots.untracked(&CODE_WRAP).session_stamp(session);
+        #[cfg(all(feature = "sigma-charts", not(target_arch = "wasm32")))]
+        let stamp = stamp ^ charts::session_stamp(self, session);
+        stamp
     }
     fn code_wrap_row_info(&self, row_key: &str) -> (u64, bool) {
-        self.kernel.slots.untracked(&CODE_WRAP).row_info(row_key)
+        let (stamp, unwrap) = self.kernel.slots.untracked(&CODE_WRAP).row_info(row_key);
+        #[cfg(all(feature = "sigma-charts", not(target_arch = "wasm32")))]
+        let stamp = stamp ^ charts::row_stamp(self, row_key);
+        (stamp, unwrap)
     }
     fn set_code_wrap_override(&mut self, key: String, value: Option<bool>) {
         if self.kernel.slots.untracked(&CODE_WRAP).get(&key) == value {

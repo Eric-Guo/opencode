@@ -29,6 +29,7 @@ struct MarkdownViewArgs<'a> {
     message: Option<&'a str>,
     prompt: Option<rune::Direction>,
     text_part: Option<usize>,
+    reply: Option<crate::style::ReplyFrame>,
     scan: Option<row_height::TextScan>,
     media_skip: &'a [String],
     stream_key: Option<rune_kit::markdown::StreamSourceKey>,
@@ -292,6 +293,7 @@ pub(crate) fn markdown_view_find_in<S: TimelineHost>(
             message,
             prompt,
             text_part: None,
+            reply: None,
             scan: None,
             media_skip: &[],
             stream_key: None,
@@ -311,7 +313,7 @@ pub(in super::super) fn markdown_view_top<S: TimelineHost>(
     src: &str,
     fade: f32,
     streaming: bool,
-    part: (&str, usize),
+    part: (&opencode_kit::model::Assistant, usize),
     prompt: Option<rune::Direction>,
     scan: Option<row_height::TextScan>,
     media_skip: &[String],
@@ -327,7 +329,12 @@ pub(in super::super) fn markdown_view_top<S: TimelineHost>(
             src,
             fade,
             streaming,
-            message: Some(part.0),
+            message: Some(&part.0.id),
+            reply: if !streaming && scan.is_none_or(|sc| sc.has(row_height::FLAG_FENCE))
+                && crate::host::reply_code_eligible(s, session, part.0)
+            {
+                s.reply_code_frame(session, row_key, src)
+            } else { None },
             prompt,
             text_part: Some(part.1),
             scan,
@@ -471,6 +478,7 @@ fn markdown_view_outlined(
         message,
         prompt,
         text_part,
+        reply,
         scan,
         media_skip,
         stream_key,
@@ -567,10 +575,13 @@ fn markdown_view_outlined(
                        bool_code_ov: bool,
                        highlights: &[MdHighlight<'_>],
                        whole: bool| {
-        let wrap = s
+        let mut wrap = s
             .code_wrap_of(scope)
             .with_overflow_frame(bool_code_ov.then(|| s.column_frame_key(session)).flatten())
             .with_code_source(if whole { make_code_source() } else { None });
+        if whole && !chip_rewritten {
+            wrap.reply = reply.clone();
+        }
         let whole_stream_key = if whole { stream_key } else { None };
         let table_key = whole_stream_key.map(|k| {
             let key =
