@@ -23,13 +23,13 @@ const NOT_ENABLED: &str = "Remote access was not enabled. To pair locally, run `
 pub const REMOTE_WARNING: &str = "This will expose your OpenCode server to the internet.\nTraffic is end-to-end encrypted, and access requires your server password.\nTo pair locally instead, run `opencode pair` without the --remote flag.";
 
 pub fn run(_context: &Context, args: &PairArgs) -> error::Result<()> {
+    if args.remote && args.url.is_some() {
+        bail!("--remote cannot be combined with --url");
+    }
     let local = Local::from_env()?;
     let config = local.config().read()?;
     if config.disabled == Some(true) {
         bail!("Pairing requires the background service; run `opencode service unset disabled` first");
-    }
-    if args.remote && args.url.is_some() {
-        bail!("--remote cannot be combined with --url");
     }
     if args.remote && config.remote.is_none() {
         block_on(local.assert_remote_allowed(None))??;
