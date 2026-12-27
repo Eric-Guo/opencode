@@ -159,6 +159,8 @@ server.listen(saved ? Number(readFileSync(portFile, "utf8")) : 0, host, async ()
     "--server",
     "http://" + host + ":" + address.port,
     "--no-local-server",
+    "--pairing-service",
+    "managed",
     "--directory",
     project,
     "--plugin-dir",

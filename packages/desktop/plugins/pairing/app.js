@@ -1,6 +1,6 @@
 // The Pairing plugin's app half (Desktop's `main.ts`): once per process. Remote access is a
-// setting of the background service, so it changes through `opencode service` as `opencode
-// pair --remote` changes it, one command at a time (`service.js`). Keep screen active holds the
+// setting of the background service. Lite uses its supervisor, standalone uses `opencode
+// service`, one operation at a time (`service.js`). Keep screen active holds the
 // display awake (`Power.KeepAwake`) while the app runs, from launch when the remembered setting
 // is on. Windows reach it through the `pairing` contract: a request returns a call id, and its
 // outcome lands in `results` under it.
@@ -15,7 +15,9 @@ function getService() {
 const RESULTS_KEPT = 64;
 
 module.exports = plugin.defineApp((ctx) => {
-    const Process = ctx.GetService("Process");
+    const managed = ctx.GetService("App").Arg("pairing-service") === "managed";
+    const server = managed ? ctx.GetService("Server") : null;
+    const Process = managed ? null : ctx.GetService("Process");
     const Store = ctx.GetService("Store");
     const Contracts = ctx.GetService("Contracts");
     const Console = ctx.GetService("Console");
@@ -86,6 +88,23 @@ module.exports = plugin.defineApp((ctx) => {
             finish(effect.call, null, effect.message);
         } else {
             const attempt = effect.attempt;
+            if (effect.type === "remote") {
+                task.spawn(async () => {
+                    try {
+                        const result = await server.RequestAsync(effect.method, "local:/_desktop/remote", null, {
+                            timeout: effect.timeout,
+                        });
+                        if (!result.ok || typeof result.json !== "boolean") {
+                            throw new Error(result.error || `HTTP ${result.status}`);
+                        }
+                        dispatch({ type: "succeeded", attempt, enabled: result.json });
+                    } catch (err) {
+                        Console.Error(`[pairing] managed remote access failed: ${err}`);
+                        dispatch({ type: "failed", attempt, message: String(err) });
+                    }
+                });
+                return;
+            }
             const args = effect.args;
             task.spawn(async () => {
                 const all = ["service", ...args];
@@ -93,7 +112,7 @@ module.exports = plugin.defineApp((ctx) => {
                 // environment, matching Desktop's `ctx.cli` (`packages/gui-plugins/src/pairing/main.ts:76-81`).
                 const out = await Process.RunAsync({ program: "opencode", args: all, timeout: effect.timeout });
                 if (out.ok) {
-                    dispatch({ type: "succeeded", attempt, stdout: (out.stdout || "").trim() });
+                    dispatch({ type: "succeeded", attempt, enabled: (out.stdout || "").trim() === "true" });
                     return;
                 }
                 const message = out.error || (out.timedOut ? "timed out" : `exit code ${out.code}`);
@@ -114,7 +133,7 @@ module.exports = plugin.defineApp((ctx) => {
                 publish();
                 return;
             }
-            state = getService().create();
+            state = getService().create(managed);
             if (disposed) {
                 getService().step(state, { type: "disposed" });
             }
