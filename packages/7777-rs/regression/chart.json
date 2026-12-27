@@ -1,0 +1,13 @@
+{
+  "title": {"text": "各专业已完成图纸"},
+  "xAxis": {
+    "type": "category",
+    "data": ["建筑", "结构", "机电"]
+  },
+  "yAxis": {"type": "value", "name": "张"},
+  "series": [{
+    "name": "已完成",
+    "type": "bar",
+    "data": [86, 72, 54]
+  }]
+}
