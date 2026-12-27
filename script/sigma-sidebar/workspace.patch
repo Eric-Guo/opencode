@@ -1,0 +1,70 @@
+--- a/init.js
++++ b/init.js
+@@ -49,2 +49,45 @@
+   const changed = ctx.CreateSignal()
++  // Sidebar slots do not receive collapsed/peek state. Keep the one picker
++  // in titlebar.end, which the host reserves across both layouts.
++  function selection() {
++    if (state.phase !== "ready" && state.phase !== "confirmed" && state.phase !== "picker") return
++    if (current(state.scope)) return state.row.myTodo?.project_name
++  }
++
++  function agent() {
++    const scope = state.scope
++    if (scope?.session && current(scope)) return Sessions.Get(scope.session, scope.server)?.agent
++  }
++
++  ctx.AddSlot({
++    id: "workspace",
++    at: "sidebar.header",
++    render() {
++      changed.Version()
++      if (!target() || state.phase === "disposed") return null
++      const name = selection()
++      if (!name) {
++        const unavailable = state.phase === "unavailable" && current(state.scope)
++        const busy = !current(state.scope) || saving() || ["loading", "checking", "catalog"].includes(state.phase)
++        const label = t(unavailable ? "loadFailed" : busy ? "common.loading" : "select")
++        return ui.text(label, { px: 8, h: 28, lineHeight: 28, color: "text-muted", truncate: true, help: label })
++      }
++      const id = agent()
++      const label = id ? name + " · " + id : name
++      return ui.row({ w: "full", px: 8, h: 28, gap: 6, align: "center", label, help: label }, [
++        ui.text(name, { weight: "semibold", grow: 1, color: "text-chrome", shrink: true, minW: 0, truncate: true }),
++        ...(id ? [ui.text(id, { size: 12, color: "text-muted", maxW: 56, truncate: true })] : []),
++      ])
++    },
++  })
++  ctx.AddSlot({
++    id: "session-agent",
++    at: "session.header",
++    render(view, props) {
++      changed.Version()
++      if (!props?.active || props.sessionId !== state.scope?.session) return null
++      const id = agent()
++      return id ? ui.text(id, { color: "text-muted", size: 12, maxW: 64, truncate: true, help: id }) : null
++    },
++  })
+   ctx.AddSlot({
+@@ -53,2 +96,3 @@
+     render() {
++      changed.Version()
+       if (!current(state.scope)) {
+@@ -58,3 +102,3 @@
+       if (state.phase === "unsaved") return null
+-      const name = state.row?.myTodo?.project_name
++      const name = selection()
+       const busy = saving() || state.phase === "checking" || state.phase === "loading" || state.phase === "catalog"
+@@ -80,3 +124,3 @@
+         loading: busy,
+-        disabled: state.phase === "picker",
++        disabled: busy || state.phase === "picker",
+         onPress: choose,
+@@ -219,5 +263,5 @@
+         const denied = reply.status === 403 || reply.json?.message === "PLM access denied"
+-        return { type: "cancel", notice: denied ? "denied" : "loadFailed" }
++        return { type: "failed", notice: denied ? "denied" : "loadFailed" }
+       }
+-      if (!reply.json.length) return { type: "cancel", notice: "empty" }
++      if (!reply.json.length) return { type: "failed", notice: "empty" }
+       return { type: "loaded", choices: reply.json }
