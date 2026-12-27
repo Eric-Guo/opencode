@@ -1,27 +1,43 @@
 # Public Linux validation
 
-Tested on Debian 13.7 x86_64 as an unprivileged user, without sudo. Parent and submodules came from public GitHub over HTTPS. The second parent clone used --depth 1, --no-recurse-submodules and a disabled Git credential helper. Copied the proposed scripts into it and ran bootstrap and maintenance with global Git configuration disabled. Dependency caches were warm for that run. No private submodule initialization, registry credentials, VPN or private configuration were needed.
+Tested on Debian 13.7 x86_64 as an unprivileged user. Used a fresh local clone of parent `ef201bcf11499511855d5d79020afaacc2686d30` without submodules, copied in the updated scripts and disabled global and system Git configuration. Bootstrap cloned the six public repositories over HTTPS with the existing credential helper isolation. Tool caches were warm. The private configuration submodule stayed uninitialized.
 
 ## Verified sources
 
-All paths except the parent are under packages/. The first six child rows match the parent gitlinks. Branch containment was checked with git branch -r --contains HEAD. All child checkouts use detached commits.
+The parent pins these six repositories under Eric-Guo on GitHub. Use `git ls-tree HEAD -- packages/7777` or the corresponding path to look up a pin. The upstream branch is informational.
 
-| Path | GitHub repository under Eric-Guo | Branch | Commit |
-| --- | --- | --- | --- |
-| . | opencode | eric_dev | 892ec6f544b33f53d86cdf9002a88cf532cc6d3b |
-| 7777 | opencode-agent-7777 | main | 23fb341ed20b41e32658ecd305851906e05d579b |
-| desktop-bridge | opencode-desktop-bridge | main | 6897b16c4b9d89bd6d1f537ea43257cacd10e936 |
-| desktop-electron | opencode-desktop-electron | main | 6522c7350b3e16117fd9fbef03ed26483328e50b |
-| desktop-tab | opencode-desktop-tab | v2 | 036d44ccfcc1fa41e1168df472847798e8d4e5ce |
-| nexus-runtime | opencode-nexus-runtime | main | bf21bbd6e4a935d70df9da8dc89a66e2115e7e0e |
-| thape-web | opencode-thape-web | main | 19753bc976191215f9ccc2e23cd95a75ab4c7fba |
-| nexus-ui | opencode-agent-7777 | nexus_backend | 2b6efc4a928e0cbc741778aed4fd3c183558c966 |
-| plm-meeting | opencode-agent-7777 | plm-meeting | fc9533c28f4632f9fb8bc323c876a6c4c6f9d789 |
+| Path under packages/ | Repository | Upstream branch |
+| --- | --- | --- |
+| 7777 | opencode-agent-7777 | main |
+| desktop-bridge | opencode-desktop-bridge | main |
+| desktop-electron | opencode-desktop-electron | main |
+| desktop-tab | opencode-desktop-tab | v2 |
+| nexus-runtime | opencode-nexus-runtime | main |
+| thape-web | opencode-thape-web | main |
+
+The two detached linked worktrees float on the branches in [worktrees.txt](worktrees.txt). To check their resolved commits against the latest fetch, run from the parent root after maintenance. A separate fetch can change the comparison if a branch moves again.
+
+```bash
+git -C packages/7777 worktree list
+while read -r name branch; do
+  tip=$(git -C packages/7777 rev-parse "refs/remotes/origin/$branch") || exit 1
+  test "$(git -C "packages/$name" rev-parse HEAD)" = "$tip" || exit 1
+done <script/sigma-public/worktrees.txt
+```
+
+## Git update and preservation checks
+
+Used disposable Git repositories with real commits and pushes. Only the URL prefix in a temporary copy of checkout.sh was changed to point to local repositories. The production script uses the public GitHub origins.
+
+- Created both worktrees, repeated checkout, advanced main, rebased both branches and force-pushed them. Fetched separately before retrying checkout. Both detached worktrees reached the new tips while the six gitlinks stayed pinned. A forced rewind also passed.
+- With an update pending, staged and unstaged edits and an untracked file each stopped checkout. The files survived, including with Git configured to hide untracked files. An ignored file colliding with an incoming tracked file also survived. With no update pending, edits and untracked files remained in place.
+- An unpublished detached commit survived repeated attempts. Checkout refused an attached topic branch. After saving the commit on that branch and detaching at the remote tip, checkout succeeded.
+- An older detached ancestor without a sync record advanced. A deleted remote branch failed the fetch despite an existing tracking ref. A mismatched primary HEAD was refused and stayed in place.
 
 ## Dependencies
 
-- Bun 1.4.5 (a7733435c), Node 26.15.1, Electron 44.9.1. The original Node 24.22.3 rejected --experimental-ffi. Electron's initial direct fetch failed on this proxy network. Using Node's proxy support and system CAs fixed it.
-- The complete npm inventory is in bun.lock, SHA-256 `410a13e2d9d9f5b3b2d0ba44c205021ecf4d919a419b08c2cf2a14c043d1cd2c`. The external archive URL is codeload.github.com/anomalyco/ghostty-web/legacy.tar.gz/e91e38a9ceb13c566ddfa15185a9393849f712a9.
+- Bun 1.4.5 (a7733435c), Node 26.15.1, Electron 44.9.1. The setup uses Node environment proxy support and system CAs.
+- The complete npm inventory is in bun.lock, SHA-256 `0a1d3c12d7e4827c8a92eb734634009a35b19af3f101f9a43e9245d926322bf2`. The external archive URL is codeload.github.com/anomalyco/ghostty-web/legacy.tar.gz/e91e38a9ceb13c566ddfa15185a9393849f712a9.
 - @cybros/agent comes from packages/nexus-runtime/vendor/cybros-agent-0.1.0-history-import.tgz, SHA-256 `2c3eb81700b5896d0c5a0a74c0c0cadd9e36475ddc66390b58ac58606fa9e18e`.
 - Optional Rune inputs from packages/desktop lock and toolchain files only. Rust 1.99.1, anomalyco/rune at 591bc516d500b169855c176a50eab40f38c11dec and anomalyco/psychoscript at 8e22e3f360341c831c7483b6fa3589da310fd180. No Cargo build performed.
 
@@ -29,24 +45,20 @@ All paths except the parent are under packages/. The first six child rows match 
 
 | Command or probe | Observed result |
 | --- | --- |
-| git -C packages/7777 worktree list | Three detached entries. Git displays the primary under .git/modules/packages/7777. Its working root separately resolved to packages/7777. |
-| bun install --frozen-lockfile | Exit 0, 1605 packages installed in 18.41s on first run. Repeat reported 1694 installs across 2059 packages with no changes. Lockfile clean. |
-| bun pm ls | All eight paths accounted for, including five nested thape-web packages, plus public @opencode/thape. |
-| bun run check | Exit 0 twice. 47/47 tasks uncached in 1m39.544s and 1m28.478s. |
-| packages/7777 bun test | 897 passed, 0 failed in 115 files. |
-| packages/7777 bun run build | Exit 0, 3909 modules, 48.72s. |
-| packages/7777 bun dev | Vite 7.3.7 started on 4777. Fetched index and src/entry.tsx (HTTP 200), then stopped it. |
-| packages/desktop-tab bun test | 106 passed, 0 failed in 12 files. |
-| packages/desktop-tab bun dev under Xvfb | With the generic config and per-process key, CLI bundle built, Electron started, service ready and Vite connected. Verified 7777.html, nexus-ui.html and plm-meeting.html in the combined output. Stopped the long-running server. |
-| bash script/sigma-public/dev.sh under Xvfb | Reached Vite connected and v2 CLI background service ready using the temporary configuration directory. Terminated intentionally. |
-| bash script/sigma-public/smoke.sh | Exit 0 on the isolated run. Electron reported success for proxies, settings, mixed local/web agents, image saving, multi-window isolation and Nexus Browser. |
-| Fresh tool cache | Replayed the final bootstrap on a third local clone of the same parent with a new XDG_CACHE_HOME. Public submodules cloned, 1605 packages installed in 17.03s, maintenance reported no changes in 242ms. |
-| Cached bootstrap and maintenance | Exit 0. Temporary README edits in all three 7777 checkouts retained their SHA-256 hashes across bootstrap. An intentional 7777 mismatch at 5507074 was refused without moving HEAD. Restored the test checkout manually. |
-| Change capture | With those edits the parent showed only a dirty 7777 gitlink. Neither ignored worktree appeared in the parent diff. Verified local Git behavior only. No hosted PR or remote capture was attempted. |
+| Fresh bootstrap and two cached maintenance runs | Frozen install added 1,605 packages. Maintenance checked 1,694 installs across 2,059 packages with no changes. Workspace checks, tab parser and Electron preparation passed. Both HEADs and sync refs matched live git ls-remote results. All six gitlinks matched and bun.lock stayed clean. |
+| bun run check | Passed all 47 tasks uncached in 2m19.493s. |
+| packages/7777 bun run build | Passed, 3,910 modules in 45.98s. |
+| packages/nexus-ui bun run build | Passed, 3,811 modules in 47.61s. |
+| packages/plm-meeting bun run build | Passed, 4,056 modules in 56.36s. |
+| packages/7777 bun test | 897 passed in 115 files. |
+| packages/nexus-ui bun test | 553 passed in 74 files. |
+| packages/plm-meeting bun test | 1,026 passed in 129 files. |
+| packages/desktop-tab bun test | 106 passed in 12 files. |
+| packages/7777 bun dev | Vite served / and /src/entry.tsx on loopback port 4777 with HTTP 200. Stopping the process group during pre-transformation produced an esbuild EPIPE. Repeated both requests and exited cleanly via Vite’s quit command. |
+| xvfb-run -a bash script/sigma-public/dev.sh | Built the CLI and combined renderer with all three renderer HTML files. Verified Vite connected and background service ready in a disposable home, then stopped it. |
+| bash script/sigma-public/smoke.sh | Exit 1 on both isolated runs. Proxy checks passed. Both runs timed out at “reloaded rail receives tabs and current presentation”. The earlier validation also observed an intermittent reload timeout. Investigate desktop-tab reload separately. |
 
-An earlier plain Xvfb fixture timed out in Nexus pairing without a session keyring. The project rejects plaintext Linux storage. A run with the disposable keyring timed out on reload of the tab bar. The final standalone run passed unchanged project assertions. Treat the reload check as potentially timing-sensitive.
-
-Warnings included unused dependency patches, blocked dependency lifecycle scripts, ast-grep runtime resolution, lint spacing diagnostics, CSS pseudo-elements and chunk size. Left checks and dependency trust policy intact.
+All three builds produced dist/index.html and left clean renderer worktrees. Warnings included unused patches, blocked lifecycle scripts, lint spacing, ast-grep runtime resolution, CSS diagnostics, duplicate source map output and chunk sizes. Dependency trust settings were unchanged.
 
 ## Scope
 

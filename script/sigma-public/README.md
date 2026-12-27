@@ -9,10 +9,13 @@ bash script/sigma-public/bootstrap.sh
 source script/sigma-public/env.sh
 bun run check
 (cd packages/7777 && bun test && bun run build)
+while read -r name _; do
+  (cd "packages/$name" && bun test && bun run build) || break
+done <script/sigma-public/worktrees.txt
 (cd packages/desktop-tab && bun test)
 ```
 
-Use a revision containing these scripts. To reproduce a particular build, check out the recorded parent SHA and apply the matching setup patch if it predates these files. See the [tested inventory and results](VALIDATION.md). Source `env.sh` in each new Bash shell. The scripts leave shell profiles alone.
+Use a revision containing these scripts. The parent revision fixes the six submodule commits. Record the two floating renderer revisions separately for reproducibility. See the [tested inventory and results](VALIDATION.md). Source `env.sh` in each new Bash shell. The scripts leave shell profiles alone.
 
 ## Codex Cloud settings
 
@@ -30,7 +33,7 @@ Use a revision containing these scripts. To reproduce a particular build, check 
 
 If GitHub access is limited by repository, allow the parent, the six Eric-Guo repositories listed in the inventory, anomalyco/ghostty-web and electron/electron release assets. Enable the same network access during tasks that repair caches. No inbound ports are required for tests. For a personal renderer preview use port 4777. The Vite configuration listens on all interfaces and accepts all hosts, so keep access private.
 
-Bootstrap uses apt on Debian/Ubuntu with root or sudo. On the unprivileged Debian 13 desktop it extracts checksum-pinned Xvfb and GNOME Keyring packages into the user cache if needed. Other unprivileged images must supply system dependencies. Maintenance reads Bun from package.json and Node from packages/cli/script/node-version.ts. It installs versioned Linux binaries through npm, initializes pinned sources, runs the frozen install, checks Bun's workspace list and the real tab parser, and prepares Electron. The environment enables Node's system CA store and selects its environment proxy support when HTTPS_PROXY is set. Keep localhost and 127.0.0.1 in NO_PROXY on proxy networks.
+Bootstrap uses apt on Debian/Ubuntu with root or sudo. On the unprivileged Debian 13 desktop it extracts checksum-pinned Xvfb and GNOME Keyring packages into the user cache if needed. Other unprivileged images must supply system dependencies. Maintenance reads Bun from package.json and Node from packages/cli/script/node-version.ts. It installs versioned Linux binaries through npm, initializes pinned submodules, refreshes renderer worktrees, runs the frozen install, checks Bun's workspace list and the real tab parser, and prepares Electron. The environment enables Node's system CA store and selects its environment proxy support when HTTPS_PROXY is set. Keep localhost and 127.0.0.1 in NO_PROXY on proxy networks.
 
 ## Development
 
@@ -55,21 +58,37 @@ The public target is source development and renderer builds. The release invento
 
 Rune is a separate optional workflow. Read packages/desktop/AGENTS.md. Install rustup, the pinned toolchain and platform libraries, allow static.rust-lang.org, crates.io, index.crates.io, static.crates.io and the Cargo Git sources listed in the inventory. Run all Cargo commands and Rune scripts from packages/desktop. Use `cargo run --locked -p opencode-desktop` and inspect the app or a fixture. Do not add or run Rune tests. For embedded web builds use `pwsh scripts/web.ps1 -NoServe` there, or supply OPENCODE_WEB_DIR to the CLI. The desktop dev flow uses --skip-web-ui.
 
-## Updating pins and keeping changes
+## Pinned submodules and floating renderers
 
-The six submodule commits come from HEAD. The index must match. The local submodule URL settings live in .git/config. No branch tracking option can substitute branch tips. A different origin, mismatched HEAD, staged gitlink, missing commit or orphaned submodule storage stops setup. Preserve edits and use a fresh clone for a different pin set. Maintenance leaves existing checkouts at their current commits and accepts source edits at matching pins.
+Both bootstrap and maintenance run `checkout.sh`. The six public submodules must match the gitlinks in parent HEAD and the index. This includes `packages/7777`, the primary checkout of opencode-agent-7777. Advancing upstream main does not move it. Existing edits at matching pins are allowed. A different origin, mismatched HEAD, staged gitlink, missing commit or orphaned submodule storage stops setup. Save work before changing pins or use a fresh clone. For intentional pin changes publish the child commits first, then commit the reviewed gitlinks in the parent.
 
-For a worktree update fetch the named branch in packages/7777, review the desired revision and verify it with `git -C packages/7777 merge-base --is-ancestor SHA origin/BRANCH`. Change only its full SHA in worktrees.txt. After saving work, switch the corresponding clean worktree with `git -C packages/nexus-ui switch --detach SHA` or the plm-meeting equivalent. Run maintenance, `git -C packages/7777 worktree list`, checks and renderer tests. For submodules review and stage the intended gitlink in the parent and record the parent revision before rerunning setup. Make nested commits available to consumers before referencing them.
+[worktrees.txt](worktrees.txt) maps each linked directory under packages/ to its upstream branch, one `name branch` pair per line. Each run fetches those branches from the public 7777 origin, including forced updates. A failed fetch stops setup. The worktrees use detached HEADs so local branches stay untouched. Run `git -C packages/7777 worktree list` to inspect the resolved commits.
+
+Each linked worktree records its last successful tip in `refs/worktree/sigma-public/BRANCH`. A clean detached checkout can move after a rebase if it still matches that record, even after a separate fetch. Older checkouts can also advance when their HEAD is in the fetched history. A previously pinned commit removed by a rebase may require a one-time manual review.
+
+### When maintenance stops
+
+- If the tip is unchanged, detached worktrees can keep edits. Before moving a worktree, maintenance checks for staged, unstaged and untracked files. Review `git -C DIR status` and commit on a topic branch or use `git -C DIR stash push -u`. Move any ignored file that Git says would be overwritten.
+- Maintenance leaves local branches and unrecognized detached commits in place. After saving edits, use the directory and branch from the error and worktrees.txt. Review the history and give detached work a unique backup branch before switching. For example, from the affected directory with `branch` set to the upstream branch name, run the following commands individually.
+
+```bash
+git log --oneline "origin/$branch"..HEAD
+git branch renderer-backup HEAD
+git switch --detach --no-overwrite-ignore "origin/$branch"
+```
+
+Return to the parent and rerun `bash script/sigma-public/maintain.sh`. Resume work on your topic branch or restore your stash after checking the new base. A renderer dependency change may require a coordinated parent lockfile update. Review frozen install failures before changing dependencies.
 
 ### Returning work from Cloud
 
 Treat each checkout as a separate deliverable. A parent Git patch records gitlinks and omits ignored worktrees. Do not rely on a parent task diff or PR to preserve nested files. Check status in each directory before ending the task. Create a separate topic branch per checkout before committing, including distinct branches for the shared 7777 repository.
 
-For an uncommitted handoff, review and stage intended files explicitly in each repository, including new files. Then export a patch per directory outside the checkout. This example assumes the matching pinned HEAD and no local commits.
+For an uncommitted handoff, review and stage intended files explicitly in each repository, including new files. Then export a patch per directory outside the checkout. This example assumes the recorded HEAD for each checkout and no local commits.
 
 ```bash
 out=$(mktemp -d ../sigma-changes.XXXXXX)
-for name in 7777 nexus-ui plm-meeting desktop-bridge desktop-electron desktop-tab nexus-runtime thape-web; do
+mapfile -t renderers < <(cut -d " " -f1 script/sigma-public/worktrees.txt)
+for name in 7777 "${renderers[@]}" desktop-bridge desktop-electron desktop-tab nexus-runtime thape-web; do
   dir=packages/$name
   git -C "$dir" status --short
   git -C "$dir" rev-parse HEAD > "$out/$name.base"
@@ -79,4 +98,4 @@ git rev-parse HEAD > "$out/parent.base"
 git diff --cached --binary HEAD > "$out/parent.patch"
 ```
 
-Check for unstaged and untracked work before downloading the reviewed files from Cloud. For local commits also export `git -C DIR format-patch --binary --stdout BASE..HEAD` per branch. Restore at each recorded base, apply commit series with git am, then use `git -C DIR apply --check PATCH` and `git -C DIR apply --index PATCH` with absolute paths for nonempty patches. Verify status and tests before discarding the original workspace. With authorization, publish child changes first, then update the parent gitlinks and worktree pins. Never include credentials, profiles, private configuration or raw logs in the handoff.
+Check for unstaged and untracked work before downloading the reviewed files from Cloud. For local commits also export `git -C DIR format-patch --binary --stdout BASE..HEAD` per branch. Restore at each recorded base, apply commit series with git am, then use `git -C DIR apply --check PATCH` and `git -C DIR apply --index PATCH` with absolute paths for nonempty patches. Verify status and tests before discarding the original workspace. With authorization, publish child changes first, then update any affected parent gitlinks. Renderer branch updates require no pin edits. Never include credentials, profiles, private configuration or raw logs in the handoff.
