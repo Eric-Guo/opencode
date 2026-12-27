@@ -396,7 +396,9 @@ fn vertical_session(s: &App, p: &Pal, r: &PinRef, nav_order: &[&str], ctx: Verti
             })
             .children(leads.then(|| el().size(16.0, 16.0).center().child(avatar)));
         item = super::super::pins::emphasize(item, p, d.active, multi_selected, &d.title, if details.design.two_line() { "lines/line1/title" } else { "title" });
-        item = super::super::pins::describe(item, d.status, d.muted, show_draft, interrupted);
+        if cfg!(feature = "sigma-sidebar") || d.muted || show_draft {
+            item = super::super::pins::describe(item, d.status, d.muted, show_draft, interrupted);
+        }
         let draft = show_draft.then(|| el().key("draft-badge").size(16.0, 16.0).center().child(super::super::pins::draft_mark(p)));
         let pin_actions = drag_uid.as_deref().filter(|_| !ctx.actions.is_empty()).map(|uid| PinActions {
             server: &r.server, id: &r.session_id, uid, unread: d.status == Some(TabItemStatus::Unread), actions: ctx.actions, always_show: marked || ctx.hover_none, hover_none: ctx.hover_none,

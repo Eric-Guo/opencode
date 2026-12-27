@@ -58,7 +58,7 @@ pub(crate) fn interrupted_mark(p: &Pal) -> El {
 
 /// Extra status words belong on the existing row, never on another focus stop.
 pub(crate) fn describe(item: El, mark: Option<TabItemStatus>, muted: bool, draft: bool, interrupted: bool) -> El {
-    if !muted && !draft && !interrupted && !(cfg!(feature = "sigma-sidebar") && mark.is_some()) {
+    if mark.is_none() && !muted && !draft && !interrupted {
         return item;
     }
     let mut words = row_description(mark, muted, draft);
