@@ -186,6 +186,7 @@ const Member = Schema.Struct({
 })
 
 let desktopKey: string | undefined
+let imageKey: string | undefined
 let transcriptionKey: string | undefined
 
 // The packaged Meeting service never exports provider credentials to the plugin environment.
@@ -219,6 +220,13 @@ export function desktopConsoleConnection(integrationID: string) {
 
 export function desktopConsoleKey(url: string) {
   if (url === "https://opencode.ai/console/api/v2/config") return desktopKey
+}
+
+export const desktopImageURL = "https://new.vipai.me/v1"
+
+export function desktopImageKey(provider: string, specifier: string | undefined, baseURL: unknown) {
+  if (provider !== "vipai" || specifier !== "@opencode/ai/providers/vipai/images") return
+  if (baseURL === undefined || baseURL === "" || baseURL === desktopImageURL) return imageKey
 }
 
 export function desktopProviderKey(provider: string, baseURL: unknown) {
@@ -290,6 +298,7 @@ export async function desktopIdentity(
   if (mode === "serve") {
     // One account per service process. Never serialize this key into the verification reply or environment.
     desktopKey = info.opencode_api_key
+    imageKey = info.vipai_api_key?.trim() || undefined
     transcriptionKey = hidden.includes("plm-meeting") ? undefined : info.siliconflow_cn_api_key ?? undefined
     hideAgents = hidden.slice()
     setRuntimeEnv("THAPE_SSO_CLERK_CODE", subject)

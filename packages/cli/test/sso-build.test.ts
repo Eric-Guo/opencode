@@ -39,13 +39,14 @@ test(
       chinese_name: "测试用户",
       clerk_code: "123",
       opencode_api_key: "sso-test-key",
+      vipai_api_key: "image-test-key",
       hide_agents: ["7777"],
     })
     const data = cipher.update(payload, "utf8", "base64") + cipher.final("base64")
     const entry = path.join(temporary.path, "entry.mjs")
     await Bun.write(
       entry,
-      `export { ensureSsoUsername, desktopIdentity, desktopProviderKey, desktopProviderEnabled, ssoHideAgents } from ${JSON.stringify(path.resolve(import.meta.dirname, "../../thape/src/sso.ts"))}`,
+      `export { ensureSsoUsername, desktopIdentity, desktopImageKey, desktopProviderKey, desktopProviderEnabled, ssoHideAgents } from ${JSON.stringify(path.resolve(import.meta.dirname, "../../thape/src/sso.ts"))}`,
     )
     const config = mainConfig({
       version: "test",
@@ -82,9 +83,18 @@ const verified = await sso.desktopIdentity("test-token", "verify", request("123"
 assert.equal(verified.status, "verified")
 assert.deepEqual(Object.keys(verified).sort(), ["hidden", "status", "subject"])
 assert.equal(sso.desktopProviderEnabled("opencode"), false)
+const image = "@opencode/ai/providers/vipai/images"
+const endpoint = "https://new.vipai.me/v1"
+assert.equal(sso.desktopImageKey("vipai", image, endpoint), undefined)
 assert.deepEqual(await sso.desktopIdentity("test-token", "serve", request("other")), {status: "denied"})
 assert.equal(sso.desktopProviderKey("opencode", url), undefined)
 assert.deepEqual(await sso.desktopIdentity("test-token", "serve", request("123")), verified)
+assert.equal(process.env.VIPAI_API_KEY, undefined)
+assert.equal(sso.desktopImageKey("vipai", image, endpoint), "image-test-key")
+assert.equal(sso.desktopImageKey("vipai", image, ""), "image-test-key")
+assert.equal(sso.desktopImageKey("vipai", image, "https://example.com"), undefined)
+assert.equal(sso.desktopImageKey("other", image, endpoint), undefined)
+assert.equal(sso.desktopImageKey("vipai", "custom", endpoint), undefined)
 assert.deepEqual(sso.ssoHideAgents(), ["7777"])
 assert.equal(process.env.THAPE_SSO_CLERK_CODE, verified.subject)
 assert.equal(process.env.OPENCODE_API_KEY, undefined)
@@ -104,6 +114,7 @@ assert.equal(process.env.OPENCODE_API_KEY, "sso-test-key")`,
         THAPE_SSO_USER_NAME: undefined,
         THAPE_SSO_BEARER_API_KEY: undefined,
         OPENCODE_API_KEY: undefined,
+        VIPAI_API_KEY: undefined,
       },
       stdout: "pipe",
       stderr: "pipe",
