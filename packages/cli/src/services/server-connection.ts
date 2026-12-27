@@ -25,6 +25,16 @@ export type Resolved = {
   readonly standalone?: boolean
 }
 
+export const desktopEndpoint = Effect.fn("cli.server-connection.desktopEndpoint")(function* () {
+  if (process.platform !== "darwin" && process.platform !== "win32") return
+  if (OPENCODE_CHANNEL !== "dev" && OPENCODE_CHANNEL !== "eric_dev") return
+  const { attach } = yield* Effect.promise(() => import("./desktop"))
+  const endpoint = yield* attach()
+  if (!endpoint && process.env.SIGMA_LITE_ROOT)
+    return yield* Effect.fail(new Error("The managed desktop service is unavailable"))
+  return endpoint
+})
+
 export const resolve = Effect.fn("cli.server-connection.resolve")(function* (args: Args = {}) {
   const serverFlag = yield* Effect.serviceOption(Server).pipe(Effect.map(Option.flatten))
   const standaloneFlag = yield* Effect.serviceOption(Standalone)
@@ -55,14 +65,8 @@ export const resolve = Effect.fn("cli.server-connection.resolve")(function* (arg
   }
 
   const mismatch = args.mismatch ?? "ignore"
-  if (
-    (process.platform === "darwin" || process.platform === "win32") &&
-    (OPENCODE_CHANNEL === "dev" || OPENCODE_CHANNEL === "eric_dev")
-  ) {
-    const { attach } = yield* Effect.promise(() => import("./desktop"))
-    const endpoint = yield* attach()
-    if (endpoint) return { endpoint } satisfies Resolved
-  }
+  const desktop = yield* desktopEndpoint()
+  if (desktop) return { endpoint: { url: desktop.url } } satisfies Resolved
   const options = yield* ServiceConfig.options({ checkVersion: mismatch !== "ignore" })
   if (args.autostart === false) {
     const endpoint = yield* Service.discover({ ...options, version: undefined })

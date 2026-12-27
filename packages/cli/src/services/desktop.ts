@@ -73,5 +73,6 @@ export const attach = Effect.fn("cli.desktop.attach")(function* () {
     Effect.catch(() => Effect.sync(close)),
     Effect.forkScoped,
   )
-  return { url: "http://127.0.0.1:" + address.port }
+  const remote = (method: "GET" | "PUT" | "DELETE") => Effect.tryPromise(() => service.remote(method))
+  return { url: "http://127.0.0.1:" + address.port, desktopURL: info.url, remote }
 })
