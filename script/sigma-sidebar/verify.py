@@ -1,4 +1,4 @@
-"""From packages/desktop run python3 ../../script/sigma-sidebar/verify.py PATH_TO_OPT_IN_BINARY."""
+"""From packages/desktop run python3 ../../script/sigma-sidebar/verify.py PATH_TO_OPT_IN_BINARY [PATH_TO_STOCK_BINARY]."""
 import json
 import os
 from pathlib import Path
@@ -9,7 +9,7 @@ import tempfile
 import time
 
 
-def verify(binary, scene):
+def verify(binary, scene, enabled):
     with tempfile.TemporaryDirectory(dir="/tmp") as home:
         root = Path(home)
         titles = ["12 月设计进度周报", "11 月设计进度周报", "幕墙深化方案", "地下车库指标复核", "设计任务书"]
@@ -66,18 +66,26 @@ def verify(binary, scene):
                 tree = rows()
                 current = find(titles[0])
                 assert current.get("itemSelected")
-                assert any(e.get("key") == "sigma-current" and e["path"].startswith(current["path"] + "/") for e in tree)
+                markers = [e for e in tree if e.get("key") == "sigma-current"]
+                assert len(markers) == int(enabled)
+                if enabled:
+                    assert markers[0]["path"].startswith(current["path"] + "/")
                 assert any(e.get("key", "").startswith("title-" + ids[0]) and e.get("text") == titles[0] for e in tree)
                 assert not find(titles[1]).get("itemSelected")
                 for i, title in enumerate(titles):
-                    assert ("已中断" in find(title).get("description", "")) == (i in (3, 4)), title
-                rpc("quit",confirm=True)
+                    assert ("已中断" in find(title).get("description", "")) == (enabled and i in (3, 4)), title
+                # Manual already announces running work in the stock app.
+                working = find(titles[2]).get("description", "")
+                assert ("工作中" in working) == (enabled or scene == "sidebar-manual-pinned"), (scene, working)
+                rpc("quit", confirm=True)
                 proc.wait(3)
-                print(scene, "PASS")
+                print(scene, "on" if enabled else "stock", "PASS")
             finally:
                 if proc.poll() is None:
                     proc.terminate()
 
 
 for name in ("new-navigation-busy", "sidebar-manual-pinned"):
-    verify(sys.argv[1], name)
+    verify(sys.argv[1], name, True)
+    if len(sys.argv) > 2:
+        verify(sys.argv[2], name, False)
