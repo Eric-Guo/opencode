@@ -74,8 +74,29 @@ fn distinct_rows() {
             .find(|e| e.path.contains(id) && e.path.ends_with(key))
             .map(|e| e.path)
     };
-    rt.click(&path(&rt, "msg_more", "chart-source").unwrap());
+    let band = path(&rt, "msg_more", "-band-1").unwrap();
+    let [x, y, w, h] = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.path == band)
+        .unwrap()
+        .rect;
+    rt.pointer_move(x + w / 2., y + h / 2.);
     draw(&mut rt, 2);
+    let readings = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.path.contains("/readout/"))
+        .filter_map(|e| e.text.map(|t| (e.path.contains("msg_more"), t)))
+        .collect::<Vec<_>>();
+    assert_eq!(readings, [(true, "结构".into()), (true, "72".into())]);
+    let source = path(&rt, "msg_more", "chart-source").unwrap();
+    let scope = source.rsplit_once('/').unwrap().0;
+    rt.update(|_, tx| tx.focus_in_path(scope, "chart-source", true));
+    draw(&mut rt, 2);
+    rt.key(rune::KeyEvent::from(rune::Key::Enter));
+    draw(&mut rt, 2);
+    assert!(rt.elements().iter().any(|e| e.focused && e.path == source));
     assert!(path(&rt, "msg_more", "code-actions").is_some());
     assert!(path(&rt, "msg_report", "code-actions").is_none());
     rt.click(&path(&rt, "msg_report", "chart-data").unwrap());

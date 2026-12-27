@@ -12,6 +12,12 @@ fn session_metadata() {
     rt.state.session = session;
     draw(&mut rt, 1);
     assert_ne!(old, rt.state.code_wrap_session_stamp(ID));
+    let frames = rt.state.frames.get();
+    assert!(frames > 0);
+    for _ in 0..4 {
+        draw(&mut rt, 1);
+    }
+    assert_eq!(rt.state.frames.get(), frames);
     rt.state.session.as_mut().unwrap().agent = "other".into();
     draw(&mut rt, 0);
     rt.state.session.as_mut().unwrap().agent = "7777".into();

@@ -54,6 +54,7 @@ struct App {
     busy: bool,
     version: u64,
     hits: Cell<usize>,
+    frames: Cell<usize>,
 }
 impl App {
     fn session_untracked(&self, id: &str) -> Option<&Session> {
@@ -117,6 +118,7 @@ impl TimelineHost for App {
         charts::eligible(self, session, agent)
     }
     fn reply_code_frame(&self, sid: &str, row: &str, src: &str) -> Option<ReplyFrame> {
+        self.frames.set(self.frames.get() + 1);
         charts::frame(self, sid, row, src)
     }
     fn has_markdown_code_blocks() -> bool {
@@ -158,6 +160,7 @@ fn build(src: &str) -> App {
         busy: false,
         version: 1,
         hits: Cell::new(0),
+        frames: Cell::new(0),
     }
 }
 fn mount(app: App) -> Runtime<App> {
