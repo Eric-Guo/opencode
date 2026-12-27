@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url"
 import { createHash } from "node:crypto"
 import { copyFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import path from "node:path"
+import { stamp, versionSlot } from "./sigma-stamp.mjs"
 import { sigmaService } from "../packages/desktop-electron/src/shared/sigma.mjs"
 
 process.umask(0o077)
@@ -53,7 +54,10 @@ if (runtime) {
   copyFileSync(runtime, path.join(output, "node" + executable))
   copyFileSync(rune, desktop)
   if (windows) copyFileSync(dll, path.join(output, "opencode-desktop.dll"))
-  else execFileSync("/usr/bin/codesign", ["-fs", "-", desktop])
+  else {
+    if (process.env.OPENCODE_RUNE_VERSION === versionSlot) stamp(desktop, version)
+    execFileSync("/usr/bin/codesign", ["-fs", "-", desktop])
+  }
 }
 const build = {
   version,
