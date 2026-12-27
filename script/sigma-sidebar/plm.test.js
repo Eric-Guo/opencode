@@ -29,6 +29,7 @@ function windowScope() {
   const slots = new Map()
   const commands = new Map()
   const pending = []
+  const clock = { now: 0 }
   const route = { server: "sidecar", kind: "session", directory: "/fixture", sessionId: "s" }
   const session = { projectId: "p", agent: "7777" }
   const signal = () => ({
@@ -75,6 +76,7 @@ function windowScope() {
   const plugin = { defineWindow: (fn) => fn(ctx) }
   runInNewContext(code, {
     module: {},
+    Date: { now: () => clock.now },
     require: (name) => (name === "@opencode/ui" ? ui : plugin),
     task: { defer: queueMicrotask },
   })
@@ -84,6 +86,9 @@ function windowScope() {
     ctx,
     server,
     commands,
+    clock,
+    send: (message = "m") =>
+      commands.get("can-start")(JSON.stringify({ directory: "/fixture", session: "s", message })),
     pending,
     slots,
     render: () => JSON.stringify([...slots.values()].map((fn) => fn({}))),
@@ -164,14 +169,78 @@ test("picker re-reads before one conditional save and verifies the returned sele
   expect(a.pending).toHaveLength(0)
 })
 
-test("empty catalog removes the obsolete workspace and allows only a fresh read", async () => {
+test("empty catalog hides the obsolete name and keeps the titlebar retry", async () => {
   const a = windowScope()
   await a.reply([project("旧项目")])
   a.commands.get("select")()
   await a.reply([])
   expect(a.render()).not.toContain("旧项目")
+  const retry = a.slots.get("titlebar.end")({})
+  expect(retry.text).toBe("retry")
+  retry.onPress()
+  expect(a.render()).not.toContain("旧项目")
+  await a.reply([project("新项目")])
+  expect(a.render()).toContain("新项目")
+})
+
+test.each([
+  [200, []],
+  [403, {}],
+  [200, [{}]],
+  [503, null],
+])("catalog reply %i %j hides the name without adding a Send", async (status, json) => {
+  const a = windowScope()
+  const row = project("云栖里二期")
+  await a.reply([row])
   a.commands.get("select")()
-  expect(a.pending[0].path).toBe("/api/project?archived=true")
+  await a.reply(json, status)
+  expect(a.render()).not.toContain("云栖里二期")
+  expect(a.send()).toBe(false)
+  expect(a.pending).toHaveLength(1)
+  expect(a.pending[0]).toMatchObject({
+    method: "GET",
+    path: "/api/project?archived=true",
+    options: {
+      directory: "/fixture",
+      server: "sidecar",
+      headers: { "x-sigma-draft": "1", "x-sigma-session": "s", "x-sigma-message": "m" },
+    },
+  })
+  expect(a.render()).not.toContain("云栖里二期")
+  await a.reply([row])
+  expect(a.render()).toContain("云栖里二期")
+  a.clock.now += 10000
+  expect(a.send()).toBe(true)
+  expect(a.pending).toHaveLength(0)
+  expect(a.send()).toBe(false)
+})
+
+test("a different message, expired confirmation or failed review cannot admit a retry", async () => {
+  const a = windowScope()
+  const row = project("云栖里二期")
+  await a.reply([row])
+  expect(a.send()).toBe(false)
+  await a.reply([row])
+  expect(a.send("retry")).toBe(false)
+  expect(a.pending[0].options.headers["x-sigma-message"]).toBe("retry")
+  await a.reply([row])
+  a.clock.now += 10001
+  expect(a.send("retry")).toBe(false)
+  await a.reply([], 503)
+  expect(a.render()).not.toContain("云栖里二期")
+  expect(a.send("retry")).toBe(false)
+  expect(a.pending[0].options.headers).toEqual({ "cache-control": "no-cache" })
+})
+
+test("a catalog that no longer lists the assignment cannot restore its name on cancel", async () => {
+  const a = windowScope()
+  await a.reply([project("旧项目")])
+  a.commands.get("select")()
+  await a.reply([project("新项目", 3).myTodo])
+  expect(a.render()).not.toContain("旧项目")
+  expect(a.pending).toHaveLength(0)
+  expect(a.send()).toBe(false)
+  expect(a.pending[0].options.headers["x-sigma-message"]).toBe("m")
 })
 
 test("late catalog responses after disconnect cannot reopen a picker", async () => {

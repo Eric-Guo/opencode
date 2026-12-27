@@ -1,12 +1,21 @@
 --- a/init.js
 +++ b/init.js
-@@ -49,2 +49,45 @@
+@@ -40,3 +40,3 @@
+   function choose() {
+-    if (!current(state.scope) || state.phase === "unavailable") return refresh()
++    if (!current(state.scope) || needsRetry()) return refresh()
+     dispatch({ type: "open" })
+@@ -49,2 +49,49 @@
    const changed = ctx.CreateSignal()
++  function needsRetry() {
++    return state.phase === "unavailable" || (state.phase === "ready" && state.suppressed)
++  }
++
 +  // Sidebar slots do not receive collapsed/peek state. Keep the one picker
 +  // in titlebar.end, which the host reserves across both layouts.
 +  function selection() {
 +    if (state.phase !== "ready" && state.phase !== "confirmed" && state.phase !== "picker") return
-+    if (current(state.scope)) return state.row.myTodo?.project_name
++    if (!state.suppressed && current(state.scope)) return state.row.myTodo?.project_name
 +  }
 +
 +  function agent() {
@@ -22,7 +31,7 @@
 +      if (!target() || state.phase === "disposed") return null
 +      const name = selection()
 +      if (!name) {
-+        const unavailable = state.phase === "unavailable" && current(state.scope)
++        const unavailable = needsRetry() && current(state.scope)
 +        const busy = !current(state.scope) || saving() || ["loading", "checking", "catalog"].includes(state.phase)
 +        const label = t(unavailable ? "loadFailed" : busy ? "common.loading" : "select")
 +        return ui.text(label, { px: 8, h: 28, lineHeight: 28, color: "text-muted", truncate: true, help: label })
@@ -46,25 +55,43 @@
 +    },
 +  })
    ctx.AddSlot({
-@@ -53,2 +96,3 @@
+@@ -53,2 +100,3 @@
      render() {
 +      changed.Version()
        if (!current(state.scope)) {
-@@ -58,3 +102,3 @@
+@@ -58,6 +106,6 @@
        if (state.phase === "unsaved") return null
 -      const name = state.row?.myTodo?.project_name
 +      const name = selection()
        const busy = saving() || state.phase === "checking" || state.phase === "loading" || state.phase === "catalog"
-@@ -80,3 +124,3 @@
+       const text =
+-        state.phase === "unavailable"
++        needsRetry()
+           ? t("retry")
+@@ -80,3 +128,3 @@
          loading: busy,
 -        disabled: state.phase === "picker",
 +        disabled: busy || state.phase === "picker",
          onPress: choose,
-@@ -219,5 +263,5 @@
-         const denied = reply.status === 403 || reply.json?.message === "PLM access denied"
--        return { type: "cancel", notice: denied ? "denied" : "loadFailed" }
-+        return { type: "failed", notice: denied ? "denied" : "loadFailed" }
-       }
--      if (!reply.json.length) return { type: "cancel", notice: "empty" }
-+      if (!reply.json.length) return { type: "failed", notice: "empty" }
-       return { type: "loaded", choices: reply.json }
+@@ -307,6 +355,18 @@
+         : state
+-    case "loaded":
+-      return { phase: "picker", scope, row: state.row, choices: event.choices }
++    case "loaded": {
++      const selected = state.row.myTodo
++      const suppressed =
++        selected &&
++        !event.choices.some(
++          (item) =>
++            item.work_package_id === selected.work_package_id &&
++            item.project_id === selected.project_id &&
++            item.project_name === selected.project_name,
++        )
++      return { phase: "picker", scope, row: state.row, choices: event.choices, suppressed }
++    }
+     case "cancel":
+-      return { phase: "ready", scope, row: state.row }
++      // A catalog error hides the old name. Keep the assigned row for the
++      // normal submission-bound review, which must read it again before Send.
++      return { phase: "ready", scope, row: state.row, suppressed: !!event.notice || state.suppressed }
+     case "choose":
