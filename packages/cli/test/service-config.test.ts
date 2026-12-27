@@ -27,6 +27,38 @@ it.live("keeps the managed service's tab layout and separates remote base paths"
   }).pipe(Effect.provide(NodeServices.layer)),
 )
 
+it.live("desktop API passwords survive restart, preserve the port and rotate on a new login", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const config = yield* fs.makeTempDirectoryScoped({ prefix: "desktop-service-" })
+    const file = path.join(config, ServiceConfig.filename())
+    yield* fs.writeFileString(file, JSON.stringify({ port: 4096 }))
+    yield* Effect.gen(function* () {
+      const start = Effect.fnUntraced(function* (login: string) {
+        const access = ServiceConfig.desktopAccess(yield* ServiceConfig.read(), login)
+        yield* access.save
+        return access.password
+      })
+      const first = yield* start("login-one")
+      expect(first.length).toBeGreaterThan(30)
+      expect(yield* ServiceConfig.read()).toMatchObject({ port: 4096, password: first })
+      const route = yield* ServiceConfig.remote()
+      expect(yield* start("login-one")).toBe(first)
+      expect((yield* ServiceConfig.read()).remote?.route).toBe(route)
+      expect(yield* start("login-two")).not.toBe(first)
+      expect(JSON.parse(yield* ServiceConfig.get())).toEqual({ port: 4096 })
+      yield* fs.writeFileString(file, JSON.stringify({ port: 4096, password: "configured" }))
+      expect(yield* start("login-three")).toBe("configured")
+      const initial = ServiceConfig.desktopAccess({ port: 4096 }, "initial", "from-env")
+      yield* initial.save
+      expect(yield* start("initial")).toBe("from-env")
+      const saved = yield* ServiceConfig.read()
+      expect(ServiceConfig.desktopAccess(saved, "initial", "changed-env").password).toBe("from-env")
+      expect(ServiceConfig.desktopAccess(saved, "new", "from-env").password).not.toBe("from-env")
+    }).pipe(Effect.provideService(Global.Service, Global.make({ config })))
+  }).pipe(Effect.provide(NodeServices.layer)),
+)
+
 it.live("missing service.json returns an empty config and initializes cleanly on first write", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem

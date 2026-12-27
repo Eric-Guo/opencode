@@ -52,6 +52,7 @@ export async function desktopGrant(root: string, instance: string) {
   )
   return {
     ...grant,
+    enrollment: owner.id,
     scope: owner.scope,
     database: owner.database,
     password: instancePassword(token, instance),

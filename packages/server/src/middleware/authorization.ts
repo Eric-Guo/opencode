@@ -83,13 +83,12 @@ export function authorizedRequest(request: HttpServerRequest.HttpServerRequest, 
   return credentialFromRequest(request).pipe(Effect.map((credential) => ServerAuth.authorized(credential, config)))
 }
 
-/** Whether the request signs in with a session token issued by a pairing link rather than the server password. */
+/** Paired sessions and direct desktop client logins are subject to the same remote policy. */
 export function pairedRequest(request: HttpServerRequest.HttpServerRequest, config: ServerAuth.Info) {
   return credentialFromRequest(request).pipe(
     Effect.map(
       (credential) =>
-        credential.username === config.username &&
-        ServerAuth.verifySession(Redacted.value(credential.password), config),
+        credential.username === config.username && ServerAuth.clientAccess(Redacted.value(credential.password), config),
     ),
   )
 }

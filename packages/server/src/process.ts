@@ -45,6 +45,8 @@ import { AudioRecordingNode } from "./audio-node"
 export interface Lifecycle<E = never, R = never> {
   readonly grant?: {
     readonly scope: string
+    readonly clientPassword?: string
+    readonly remote?: (method: "GET" | "PUT" | "DELETE") => Effect.Effect<boolean, unknown>
     readonly read: () => { readonly status: string }
     readonly renew: () => Promise<{ readonly status: string }>
     readonly pulse: (starting: boolean) => void
@@ -283,6 +285,7 @@ const startScoped = Effect.fnUntraced(function* <E = never, R = never>(
         ],
         lifecycle ? { get } : undefined,
         grant?.catalog,
+        grant?.clientPassword,
       ).pipe(Layer.provideMerge(NodeHttpServer.layerHttpServices)),
       applicationScope,
     )
@@ -399,22 +402,37 @@ function dispatch(
   tmp: string,
   grant?: Lifecycle["grant"],
 ): App {
-  const auth = ServerAuth.Config.of({ password: Option.some(password), username: "opencode" })
+  const desktop = ServerAuth.Config.of({ password: Option.some(password), username: "opencode" })
+  const auth = grant?.clientPassword ? { ...desktop, clientPassword: grant.clientPassword } : desktop
   return Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest
     const url = rawRequestURL(request.url)
     if (grant) {
-      if (!(yield* authorizedRequest(request, auth))) return unauthorizedResponse(request)
-      const attach = request.method === "POST" && request.url === "/_desktop/grant"
+      // The desktop owns grant renewal. A one-use pairing code is checked by the connect handler.
+      const control = request.url === "/_desktop/grant"
+      const remote = request.url === "/_desktop/remote"
+      const connect = grant.clientPassword && request.method === "GET" && url && isPairingConnectURL(url)
+      if (!connect && !(yield* authorizedRequest(request, control || remote ? desktop : auth)))
+        return unauthorizedResponse(request)
+      const attach = request.method === "POST" && control
       const fresh = attach ? yield* Effect.promise(grant.renew) : undefined
       const state = fresh?.status === "unavailable" ? fresh : grant.read()
       const headers = { "cache-control": "no-store" }
-      if (attach || (request.method === "GET" && request.url === "/_desktop/grant")) {
+      if (attach || (request.method === "GET" && control)) {
         const presence = request.headers["x-sigma-presence"]
         if (presence === "1" || presence === "starting") grant.pulse(presence === "starting")
         return HttpServerResponse.jsonUnsafe(state, { headers })
       }
       if (state.status !== "verified") return HttpServerResponse.empty({ status: 403, headers })
+      if (remote && grant.remote) {
+        const method = request.method
+        if (method !== "GET" && method !== "PUT" && method !== "DELETE")
+          return HttpServerResponse.empty({ status: 405 })
+        return yield* grant.remote(method).pipe(
+          Effect.map((enabled) => HttpServerResponse.jsonUnsafe(enabled, { headers })),
+          Effect.catch(() => Effect.succeed(HttpServerResponse.empty({ status: 503, headers }))),
+        )
+      }
     }
     const publicAudioStatus = request.method === "GET" && url?.pathname === "/api/audio/recording/status"
     const state = yield* status.current

@@ -24,6 +24,7 @@ export const Info = Schema.Struct({
   hostname: Schema.optional(Schema.String),
   port: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(65_535))),
   password: Schema.optional(Schema.String),
+  desktopEnrollment: Schema.optional(Schema.String),
   cors: Schema.optional(Schema.Array(Schema.String)),
   env: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 })
@@ -257,13 +258,31 @@ export const password = Effect.fn("cli.service-config.password")(function* (valu
   return next
 })
 
+// Keep the API credential stable across service restarts, but never carry it into another login.
+export function desktopAccess(config: Info, enrollment: string, initialPassword?: string) {
+  const same = config.desktopEnrollment === enrollment
+  const initial = config.desktopEnrollment === undefined
+  const saved = same || initial ? config.password : undefined
+  const password = saved || (initial && initialPassword) || randomBytes(32).toString("base64url")
+  const remote = same ? config.remote : undefined
+  return {
+    password,
+    remote,
+    // Only the contender that acquired the database and bound the port may publish its credentials.
+    save:
+      same && config.password
+        ? Effect.void
+        : write({ ...config, password, remote, remoteAccepted: undefined, desktopEnrollment: enrollment }),
+  }
+}
+
 export const acceptRemote = Effect.fn("cli.service-config.accept-remote")(function* () {
   yield* write({ ...(yield* read()), remoteAccepted: true })
 })
 
 // Disabling forgets the address, so enabling again issues a new unguessable one. Having had it on counts as
 // accepting remote access.
-const disableRemote = Effect.fnUntraced(function* () {
+export const disableRemote = Effect.fnUntraced(function* () {
   const { remote, ...next } = yield* read()
   yield* write(remote === undefined ? next : { ...next, remoteAccepted: true })
 })
@@ -279,7 +298,7 @@ export const remote = Effect.fn("cli.service-config.remote")(function* () {
 
 export const get = Effect.fn("cli.service-config.get")(function* (key?: string, name?: string) {
   if (key === undefined) {
-    const { password: _password, ...safe } = yield* read()
+    const { password: _password, desktopEnrollment: _enrollment, ...safe } = yield* read()
     // The route is as sensitive as the password: it is the unguessable half of the remote address.
     return JSON.stringify(safe.remote === undefined ? safe : { ...safe, remote: {} }, null, 2)
   }
