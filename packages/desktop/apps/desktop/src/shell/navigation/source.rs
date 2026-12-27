@@ -421,6 +421,7 @@ fn collect_server<'a>(
             })
             .flatten();
         let activity = snap.recent_page.time(info);
+        let interrupted = cfg!(feature = "sigma-sidebar") && info.outcome == opencode_kit::model::SessionOutcome::Interrupted;
         let archived = info.is_archived();
         // A timed hide holds until `hide::show_expired` clears it, so the row comes back on the
         // list's springs rather than the moment the minute turns.
@@ -445,6 +446,7 @@ fn collect_server<'a>(
                 && c.nav.branch.as_deref() == branch_str
                 && c.nav.detached == detached
                 && c.nav.running_children == running_children
+                && c.nav.interrupted == interrupted
                 && c.nav.status == st
                 && c.nav.request_since == request_since
                 && c.nav.run_since == run_since
@@ -462,7 +464,7 @@ fn collect_server<'a>(
                 id: c.nav.id.clone(), parent_id: info.parent.clone(), title: info.title.clone(),
                 directory: c.nav.directory.share(), project_id: c.nav.project_id.clone(),
                 project_name: Rc::clone(&c.nav.project_name), branch, detached, worktree: c.nav.worktree.clone(),
-                running_children, status: st, request_since, run_since, activity, archived, hidden, hidden_at,
+                running_children, interrupted, status: st, request_since, run_since, activity, archived, hidden, hidden_at,
             });
             c.nav = Rc::clone(&updated);
             sessions.push(updated);
@@ -513,7 +515,7 @@ fn collect_server<'a>(
             title: info.title.clone(),
             directory: info.directory.share(),
             project_id, project_name, branch: branch_str.map(Rc::from), detached, worktree,
-            running_children, status: st, request_since, run_since, activity, archived, hidden, hidden_at,
+            running_children, interrupted, status: st, request_since, run_since, activity, archived, hidden, hidden_at,
         });
         sc.by_id.insert(
             info.id.clone(),

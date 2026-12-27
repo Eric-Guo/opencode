@@ -30,10 +30,9 @@ pub(crate) const FADE: f32 = 16.0;
 const COUNT: TextStyle = TextStyle::new(10.0, 440.0).lh(10.0);
 const COUNT_H: f32 = 14.0;
 
-/// Session row font: uniform `UI` (`13 pt / 440`) across active and inactive rows so selecting
-/// a session never changes glyph widths or shifts text.
-pub(crate) fn row_font(_p: &Pal, _active: bool) -> TextStyle {
-    UI
+/// Keep the line box and leading inset fixed across selection changes.
+pub(crate) fn row_font(_p: &Pal, active: bool) -> TextStyle {
+    if cfg!(feature = "sigma-sidebar") && active { UI_MED } else { UI }
 }
 
 /// Strictly two resting session inks: `p.muted` for inactive rows (idle, working, unread),
@@ -77,9 +76,10 @@ pub(crate) fn fade(t: El, font: TextStyle) -> El {
 /// A header's name in `color`, optionally brightening to `hover` when its row's hover group lights;
 /// `lead` adds 4 pt when a 16 pt leading slot precedes it (`8 + 16 + 4 + 4 = 32 pt`).
 pub(crate) fn heading(name: String, color: Color, hover: Option<Color>, lead: bool) -> El {
-    let t = text(name).key("name").font(LABEL).color(color);
+    let font = if cfg!(feature = "sigma-sidebar") { UI_SMALL } else { LABEL };
+    let t = text(name).key("name").font(font).color(color);
     let t = if let Some(h) = hover { t.group_color(h) } else { t };
-    let label = fade(t.shrink().min_w(0.0), LABEL).dir(rune::Direction::Auto);
+    let label = fade(t.shrink().min_w(0.0), font).dir(rune::Direction::Auto);
     if lead { label.ml(4.0) } else { label }
 }
 

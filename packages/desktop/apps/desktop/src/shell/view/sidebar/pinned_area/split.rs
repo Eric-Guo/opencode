@@ -332,6 +332,7 @@ fn vertical_session(s: &App, p: &Pal, r: &PinRef, nav_order: &[&str], ctx: Verti
     let details = PinDetails::of(s, &r.server, &r.session_id, Some(project_label.as_ref()), ctx.recent, ctx.actions.contains(&RowAction::HideUntilReply));
     // The project's tile leads the row unless its name is shown, as on every other row; a
     // shortcut hint still takes the tile's place.
+    let interrupted = details.interrupted && !d.muted && d.status.is_none();
     let leads = details.design.tile() || (ctx.show_hints && d.shortcut.is_some());
     let build_row = |editing: Option<El>| {
         let not_editing = editing.is_none();
@@ -345,6 +346,9 @@ fn vertical_session(s: &App, p: &Pal, r: &PinRef, nav_order: &[&str], ctx: Verti
                 session_view::style::tab_busy_glyph(&crate::palette::kit(p), 14.0)
             }),
             _ if d.muted => Some(super::super::pins::muted_mark(p)),
+            _ if interrupted => Some(super::super::pins::interrupted_mark(p)),
+            Some(TabItemStatus::Attention) if cfg!(feature = "sigma-sidebar") => Some(icon(&ic::HELP, 14.0).color(p.warning)),
+            Some(TabItemStatus::Failed) if cfg!(feature = "sigma-sidebar") && !d.active => Some(icon(&ic::WARNING, 14.0).color(p.danger)),
             Some(TabItemStatus::Attention) => Some(status_dot(p, Dot::Attention, DOT)),
             Some(TabItemStatus::Unread) if !d.active => Some(status_dot(p, Dot::Unread, DOT)),
             Some(TabItemStatus::Failed) if !d.active => Some(status_dot(p, Dot::Failed, DOT)),
@@ -371,7 +375,7 @@ fn vertical_session(s: &App, p: &Pal, r: &PinRef, nav_order: &[&str], ctx: Verti
             .radius(6.0)
             .focus_inset(p)
             .hover_group_focus()
-            .fill(if highlighted { p.pressed } else if marked { p.hover } else { Color::TRANSPARENT })
+            .fill(if d.active { super::super::pins::current_fill(p) } else if multi_selected { p.pressed } else if marked { p.hover } else { Color::TRANSPARENT })
             .hover(if highlighted || marked { Color::TRANSPARENT } else { p.hover })
             .on_press(move |s: &mut App, tx: &mut Tx| {
                 if not_editing && pin_drag::dropped(s) && pin_drag::take_press(s, &pin_click.uid()) {
@@ -391,9 +395,8 @@ fn vertical_session(s: &App, p: &Pal, r: &PinRef, nav_order: &[&str], ctx: Verti
                 open_pin_menu(s, &pin_ctx, true, press, tx);
             })
             .children(leads.then(|| el().size(16.0, 16.0).center().child(avatar)));
-        if d.muted || show_draft {
-            item = item.description(super::super::pins::row_description(d.status, d.muted, show_draft));
-        }
+        item = super::super::pins::emphasize(item, p, d.active, multi_selected, &d.title, if details.design.two_line() { "lines/line1/title" } else { "title" });
+        item = super::super::pins::describe(item, d.status, d.muted, show_draft, interrupted);
         let draft = show_draft.then(|| el().key("draft-badge").size(16.0, 16.0).center().child(super::super::pins::draft_mark(p)));
         let pin_actions = drag_uid.as_deref().filter(|_| !ctx.actions.is_empty()).map(|uid| PinActions {
             server: &r.server, id: &r.session_id, uid, unread: d.status == Some(TabItemStatus::Unread), actions: ctx.actions, always_show: marked || ctx.hover_none, hover_none: ctx.hover_none,

@@ -18,6 +18,7 @@ test = false
 
 [features]
 sigma-charts = ["opencode-agent-7777-rs/charts"]
+sigma-sidebar = []
 sigma-step1 = ["dep:security-framework", "dep:opencode-desktop-tab-rs"]
 sigma-dev = ["dep:opencode-desktop-tab-rs", "dep:opencode-agent-7777-rs"]
 default = ["embed-plugins", "knobs", "office", "perf-monitor", "stories"]

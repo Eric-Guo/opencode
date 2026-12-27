@@ -49,6 +49,7 @@ pub(crate) struct PinDetails<'a> {
     pub(crate) server: Option<String>,
     pub(crate) activity: i64,
     pub(crate) hideable: bool,
+    pub(crate) interrupted: bool,
 }
 
 fn fade_for_actions(e: El, always_show: bool, hover_actions: bool) -> El {
@@ -73,19 +74,20 @@ impl<'a> PinDetails<'a> {
         let shown = Shown::of(&s.settings.new_navigation, crate::servers::registry::visible(s).len());
         let design = Design::of(shown, false, false);
         let wants_hide = recent && has_hide;
-        let facts = if design.shows_time() || wants_hide {
+        let facts = if cfg!(feature = "sigma-sidebar") || design.shows_time() || wants_hide {
             crate::view::sidebar::sections::session_facts(s, server, id)
         } else {
             None
         };
-        let activity = facts.map_or(0, |(activity, _)| activity);
+        let activity = facts.map_or(0, |f| f.activity);
         Self {
             design,
             age: design.shows_time().then(|| AgeBucket::of(s.now_minute_ms(), activity)),
             project: project.filter(|_| design.shows_project()).unwrap_or(""),
             server: design.shows_server().then(|| crate::servers::registry::label_of(s, server)),
             activity: if wants_hide { activity } else { 0 },
-            hideable: wants_hide && facts.is_some_and(|(_, archived)| !archived),
+            hideable: wants_hide && facts.is_some_and(|f| !f.archived),
+            interrupted: facts.is_some_and(|f| f.interrupted),
         }
     }
 
@@ -140,6 +142,7 @@ impl<'a> PinDetails<'a> {
             + if mark.is_some() { SLOT_W + ROW_GAP } else { 0.0 }
             + if slot_age.is_some() { age_w + ROW_GAP } else { 0.0 };
         let end_clear = if act_count > 0 && !keep_status { (ACTIONS_END + actions_clear(act_count) - trail).max(0.0) } else { 0.0 };
+        let editing = matches!(title, PinTitle::Edit(_));
         let title_el = match title {
             PinTitle::Edit(field) => field,
             PinTitle::Text(label_text, ink) => {
@@ -152,7 +155,9 @@ impl<'a> PinDetails<'a> {
                 if end_clear > 0.0 {
                     let layer = |key: &'static str, clear: f32| {
                         let lane = row().key(key).pin(Some(0.0), Some(0.0), Some(clear), Some(0.0)).center_y();
-                        if clear > 0.0 {
+                        if cfg!(feature = "sigma-sidebar") {
+                            lane.child(make_label().truncate())
+                        } else if clear > 0.0 {
                             lane.clip_fade_x_linear(0.0, FADE).child(make_label().truncate_fade_width(0.0).mr(-clear))
                         } else {
                             lane.child(fade(make_label(), font))
@@ -167,10 +172,11 @@ impl<'a> PinDetails<'a> {
                             .child(layer("hovered", end_clear).a11y_hidden().group_opacity(0.0, 1.0))
                     }
                 } else {
-                    fade(make_label(), font)
+                    if cfg!(feature = "sigma-sidebar") { make_label().truncate() } else { fade(make_label(), font) }
                 }
             }
         };
+        let title_el = if cfg!(feature = "sigma-sidebar") && !editing { title_el.key("title") } else { title_el };
         let draft = draft.filter(|_| !keep_status).map(|d| fade_for_actions(d, always_show, hover_actions));
         let status_slot = |m: El, h: f32| {
             let slot = el().key("status").size(SLOT_W, h).center().child(m);
@@ -204,11 +210,12 @@ impl<'a> PinDetails<'a> {
                     .child(title_el)
                     .children(draft)
                     .children(mark.map(|m| status_slot(m, 16.0)));
+                let lines = if cfg!(feature = "sigma-sidebar") { col().key("lines") } else { col() };
                 item.min_h(self.design.height())
                     .pt(6.0)
                     .pb(6.0)
                     .items_start()
-                    .child(col().grow(1.0).shrink().min_w(0.0).gap(LINE_GAP).child(line1).child(line2))
+                    .child(lines.grow(1.0).shrink().min_w(0.0).gap(LINE_GAP).child(line1).child(line2))
                     .children(inline)
             }
         }

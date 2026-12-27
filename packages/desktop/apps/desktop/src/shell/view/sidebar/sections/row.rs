@@ -7,6 +7,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use super::preview::Look;
+use super::super::pins::{self, SessionFacts};
 use super::*;
 use crate::session_menu::Target;
 use crate::shell::navigation::row::{AgeBucket, Design, LINE_GAP, Shown, TWO_LINE_H, slot_age_el, slot_age_width};
@@ -193,6 +194,8 @@ pub(crate) fn status_mark(p: &Pal, status: TabItemStatus) -> El {
     use session_view::style::{DOT, Dot, status_dot};
     match status {
         TabItemStatus::Busy => session_view::style::tab_busy_glyph(&crate::palette::kit(p), 14.0),
+        TabItemStatus::Attention if cfg!(feature = "sigma-sidebar") => icon(&ic::HELP, 14.0).color(p.warning),
+        TabItemStatus::Failed if cfg!(feature = "sigma-sidebar") => icon(&ic::WARNING, 14.0).color(p.danger),
         TabItemStatus::Attention => status_dot(p, Dot::Attention, DOT),
         TabItemStatus::Unread => status_dot(p, Dot::Unread, DOT),
         TabItemStatus::Failed => status_dot(p, Dot::Failed, DOT),
@@ -228,6 +231,7 @@ struct TabMeta<'a> {
     picked: bool,
     raw_mark: Option<TabItemStatus>,
     muted: bool,
+    interrupted: bool,
     has_draft: bool,
     heard: Option<u64>,
     shortcut: Option<usize>,
@@ -264,11 +268,10 @@ fn tab_meta<'a>(
     let shortcut = nav_order.iter().take(9).position(|u| u == uid).map(|i| i + 1);
     let design = if draft { Design::Plain } else { Design::of(shown, grouped, false) };
     let wants_act = !draft && look != Look::Still && !actions.is_empty();
-    let activity = if design.shows_time() || wants_act {
-        session_facts(s, &t.server, &t.id).map_or(0, |(activity, _)| activity)
-    } else {
-        0
-    };
+    let facts = (design.shows_time() || wants_act || (cfg!(feature = "sigma-sidebar") && !draft))
+        .then(|| session_facts(s, &t.server, &t.id)).flatten();
+    let activity = facts.map_or(0, |f| f.activity);
+    let interrupted = raw_mark.is_none() && !muted && facts.is_some_and(|f| f.interrupted);
     let line2 = Line2 {
         design,
         project: if design.shows_project() { project_label(face.project, face.dir) } else { "" },
@@ -289,7 +292,7 @@ fn tab_meta<'a>(
         };
         (row, actions)
     });
-    TabMeta { uid, draft, face, target, marked, active, picked, raw_mark, muted, has_draft, heard, shortcut, line2, act }
+    TabMeta { uid, draft, face, target, marked, active, picked, raw_mark, muted, interrupted, has_draft, heard, shortcut, line2, act }
 }
 
 fn lookup_facts<'a>(
@@ -297,9 +300,9 @@ fn lookup_facts<'a>(
     sessions: impl Fn(&str) -> Option<&'a opencode_kit::model::SessionInfo>,
     archived_extra: &[opencode_kit::model::SessionInfo],
     page: &crate::recent_page::Page,
-) -> Option<(i64, bool)> {
+) -> Option<SessionFacts> {
     let Some(info) = sessions(id) else {
-        return archived_extra.iter().find(|a| a.id.as_str() == id).map(|a| (page.time(a), true));
+        return archived_extra.iter().find(|a| a.id.as_str() == id).map(|a| SessionFacts::new(a, page.time(a), true));
     };
     let mut archived = info.is_archived();
     let mut cur = info.parent.as_deref();
@@ -317,14 +320,14 @@ fn lookup_facts<'a>(
             break;
         }
     }
-    Some((page.time(info), archived))
+    Some(SessionFacts::new(info, page.time(info), archived))
 }
 
 /// A session tab's last activity (as Recent dates its row) and whether it (or an ancestor) is
 /// archived or missing its ancestor, read on its own server without subscribing across live
 /// `sessions` and `sidebar_inbox.archives` (matching `navigation::source`). Returns `None` when
 /// the session record is absent (e.g. unloaded or evicted past the archived window).
-pub(crate) fn session_facts(s: &App, server: &opencode_kit::servers::ServerKey, id: &str) -> Option<(i64, bool)> {
+pub(crate) fn session_facts(s: &App, server: &opencode_kit::servers::ServerKey, id: &str) -> Option<SessionFacts> {
     let archived_extra: &[opencode_kit::model::SessionInfo] =
         s.sidebar_inbox.state_untracked().archives.get(server).map_or(&[], |a| a.list.as_slice());
     if *server == *s.checkout.active_untracked() {
@@ -340,7 +343,7 @@ pub(crate) fn session_facts(s: &App, server: &opencode_kit::servers::ServerKey, 
         })
         .flatten()
         .flatten();
-    found.or_else(|| archived_extra.iter().find(|a| a.id.as_str() == id).map(|a| (a.active_ms(), true)))
+    found.or_else(|| archived_extra.iter().find(|a| a.id.as_str() == id).map(|a| SessionFacts::new(a, a.active_ms(), true)))
 }
 
 /// The muted bell in the slot column, on the first line: `lane` is the slot's height above the
@@ -392,7 +395,7 @@ fn build_pill(
         (true, None) => icon(&crate::view::tab_strip::DRAFT_PENCIL, 16.0).color(if m.active { p.icon } else { p.icon_muted }),
         (false, _) => crate::icons::tab_badge(s, p, m.face.project, project_label(m.face.project, m.face.dir), m.shortcut, show_hints),
     };
-    let status = row_status(m).map(|st| status_mark(p, st));
+    let status = row_status(m).map(|st| status_mark(p, st)).or_else(|| m.interrupted.then(|| pins::interrupted_mark(p)));
     let has_status = status.is_some();
     let is_editing = editing.is_some();
     let has_close = !is_editing && look != Look::Still && drag_count.is_none();
@@ -458,7 +461,9 @@ fn build_pill(
             let hover_clear = (end_clear + actions_clear(count) - in_flow).max(rest_clear);
             let layer = |key: &'static str, clear: f32| {
                 let lane = row().key(key).pin(Some(0.0), Some(0.0), Some(clear), Some(0.0)).center_y();
-                if clear > 0.0 {
+                if cfg!(feature = "sigma-sidebar") {
+                    lane.child(make_label().truncate())
+                } else if clear > 0.0 {
                     lane.clip_fade_x_linear(0.0, TITLE_FADE).child(make_label().truncate_fade_width(0.0).mr(-clear))
                 } else {
                     lane.child(make_label().truncate_fade_width(TITLE_FADE / font.size))
@@ -470,6 +475,10 @@ fn build_pill(
             } else {
                 title.child(look.swap(layer("rest", rest_clear), 1.0, 0.0)).child(look.swap(layer("emph", hover_clear), 0.0, 1.0))
             }
+        }
+        None if cfg!(feature = "sigma-sidebar") => {
+            let end = if show_draft || m.heard.is_some() { 0.0 } else if has_mark || hover_none { mark_clear } else if has_close { END_CLEAR } else { 0.0 };
+            row().key("title").grow(1.0).shrink().min_w(0.0).h_full().pr(end).center_y().child(make_label().truncate())
         }
         None if show_draft || m.heard.is_some() => {
             row().key("title").grow(1.0).shrink().min_w(0.0).h_full().center_y().child(make_label().truncate_fade_width(TITLE_FADE / font.size))
@@ -544,7 +553,9 @@ fn build_pill(
             }
         }
     }).flatten();
-    let fill = if m.active || lifted {
+    let fill = if m.active && !lifted {
+        pins::current_fill(p)
+    } else if lifted {
         p.pressed
     } else if m.marked {
         p.hover
@@ -685,9 +696,8 @@ fn build_tab_row(
     if m.active {
         r = r.controls("panel-body");
     }
-    if m.raw_mark.is_some() || m.muted || show_draft {
-        r = r.description(super::super::pins::row_description(m.raw_mark, m.muted, show_draft));
-    }
+    r = pins::emphasize(r, p, m.active, false, &m.face.title, if m.line2.design.two_line() { "lines/line1/title" } else { "title" });
+    r = pins::describe(r, m.raw_mark, m.muted, show_draft, m.interrupted);
     let hover_bg = if m.active || hidden_by_preview || m.marked || is_editing { Color::TRANSPARENT } else { p.hover };
     r = r
         .on_layout_tx(move |s: &mut App, r: [f32; 4], tx: &mut Tx| {
@@ -758,7 +768,7 @@ pub(super) fn tab_row(
     }
 
     let touch_fit_count = ctx.touch_caps.and_then(|(with_av, no_av)| {
-        row_status(&meta)?;
+        if !meta.interrupted { row_status(&meta)?; }
         let cap = if meta.draft || (!place.bare && meta.line2.design.tile()) {
             with_av
         } else {
@@ -776,7 +786,7 @@ pub(super) fn tab_row(
         (ctx.pal_key, ctx.icons_ver, ctx.scale_bits, ctx.font_epoch, ctx.locale_id),
         (ctx.hover_none, ctx.reduced_motion, ctx.show_hints, ctx.sidebar_w.to_bits(), touch_fit_count),
         (uid, t.server.as_str(), t.id.as_str(), meta.draft, index, meta.heard, place.bare, place.moved),
-        (meta.active, meta.picked, meta.marked, meta.raw_mark, meta.muted, meta.has_draft, meta.shortcut, meta.face.title.as_str(), meta.face.dir, project_key),
+        (meta.active, meta.picked, meta.marked, meta.raw_mark, meta.muted, meta.interrupted, meta.has_draft, meta.shortcut, meta.face.title.as_str(), meta.face.dir, project_key),
         (&meta.line2, meta.act.as_ref().map(|(row, actions)| (row.activity, row.hideable, *actions))),
     )
         .hash(&mut h);

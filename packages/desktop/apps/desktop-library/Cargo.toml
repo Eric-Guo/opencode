@@ -7,6 +7,7 @@ license.workspace = true
 
 [features]
 sigma-charts = ["opencode-desktop/sigma-charts"]
+sigma-sidebar = ["opencode-desktop/sigma-sidebar"]
 
 [lib]
 name = "opencode_desktop_app"
