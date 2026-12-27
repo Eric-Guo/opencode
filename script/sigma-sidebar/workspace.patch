@@ -80,7 +80,18 @@
 -        disabled: state.phase === "picker",
 +        disabled: busy || state.phase === "picker",
          onPress: choose,
-@@ -307,6 +361,18 @@
+@@ -158,2 +212,3 @@
+     if (next === state) return
++    state.reviewNotice?.Dismiss()
+     state = next
+@@ -162,3 +217,5 @@
+     if (event.type === "review")
+-      Toast.Show({ title: t(event.changed ? "reconcile" : "confirm", { name: event.row.myTodo.project_name }) })
++      state.reviewNotice = Toast.Show({
++        title: t(event.changed ? "reconcile" : "confirm", { name: event.row.myTodo.project_name }),
++      })
+     if (event.notice) Toast.Show({ title: t(event.notice), variant: "error" })
+@@ -307,6 +364,18 @@
          : state
 -    case "loaded":
 -      return { phase: "picker", scope, row: state.row, choices: event.choices }

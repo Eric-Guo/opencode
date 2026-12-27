@@ -300,3 +300,20 @@ test("an unsaved draft has no picker or workspace and keeps stock first Send", a
   expect(a.send()).toBe(false)
   expect(a.pending[0].options.headers["x-sigma-message"]).toBe("m")
 })
+
+test("the named confirmation notice leaves with its review", async () => {
+  const a = windowScope()
+  const visible = new Set()
+  a.ctx.services.Toast.Show = ({ title }) => {
+    visible.add(title)
+    return { Dismiss: () => visible.delete(title) }
+  }
+  const row = project("旧项目")
+  await a.reply([row])
+  expect(a.send()).toBe(false)
+  await a.reply([row])
+  expect(visible.has("旧项目")).toBe(true)
+  await a.move({ sessionId: "other" })
+  expect(visible.has("旧项目")).toBe(false)
+  expect(a.render()).not.toContain("旧项目")
+})
