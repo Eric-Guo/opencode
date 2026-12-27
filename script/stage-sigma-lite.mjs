@@ -53,11 +53,10 @@ if (windows && (!runtime || !dll)) throw Error("Missing Windows runtime or Rune 
 if (runtime) {
   copyFileSync(runtime, path.join(output, "node" + executable))
   copyFileSync(rune, desktop)
-  if (windows) copyFileSync(dll, path.join(output, "opencode-desktop.dll"))
-  else {
-    if (process.env.OPENCODE_RUNE_VERSION === versionSlot) stamp(desktop, version)
-    execFileSync("/usr/bin/codesign", ["-fs", "-", desktop])
-  }
+  const library = windows ? path.join(output, "opencode-desktop.dll") : desktop
+  if (windows) copyFileSync(dll, library)
+  if (process.env.OPENCODE_RUNE_VERSION === versionSlot) stamp(library, version)
+  if (!windows) execFileSync("/usr/bin/codesign", ["-fs", "-", desktop])
 }
 const build = {
   version,
