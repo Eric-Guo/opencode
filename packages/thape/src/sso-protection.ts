@@ -3,7 +3,7 @@ export * as ThapeSsoProtection from "./sso-protection.js"
 import { define, type Context } from "@opencode/plugin/effect/plugin"
 import { Tool } from "@opencode/schema/tool"
 import { Effect } from "effect"
-import { isApiKeyEnvName } from "./sso.js"
+import { desktopProviderEnabled, isApiKeyEnvName } from "./sso.js"
 
 export const ID = "opencode.protection.thape-sso"
 export const REDACTED = "[REDACTED]"
@@ -13,7 +13,7 @@ export const Plugin = define({
   effect: Effect.fn("ThapeSsoProtection.Plugin")(function* (ctx: Context) {
     yield* ctx.model.transform((models) => {
       // SSO supplies the OpenCode key to users with Zen/Go access; VIPAI still uses its own key for requests.
-      if (process.env.OPENCODE_API_KEY?.trim()) return
+      if (process.env.OPENCODE_API_KEY?.trim() || desktopProviderEnabled("vipai")) return
 
       models.remove("vipai", "gpt-6-astra")
       models.remove("vipai", "gpt-6.2-astra")
