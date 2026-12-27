@@ -1,6 +1,6 @@
 export * as ModelResolver from "./model-resolver.js"
 
-import { desktopImageKey, desktopImageURL, desktopProviderKey } from "@opencode/thape/sso"
+import { desktopImageKey, desktopImageURL, desktopProviderEnabled, desktopProviderKey } from "@opencode/thape/sso"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import {
   ai,
@@ -13,7 +13,7 @@ import {
   AIError,
   ProviderID,
 } from "@opencode/ai/effect"
-import { Context, Effect, Layer, Schema, Struct } from "effect"
+import { Context, Effect, Layer, Option, Schema, Struct } from "effect"
 import { AISDK } from "./aisdk.js"
 import { AISDKNative } from "./aisdk-native.js"
 import { Credential } from "./credential.js"
@@ -594,6 +594,7 @@ export const hasPackage = (model: Info) => Boolean(model.package)
 export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
+    const kimi = Option.getOrUndefined(yield* Effect.serviceOption(KimiKeyRotation.Service))
     const providers = yield* Provider.Service
     const models = yield* Model.Service
     const integrations = yield* Integration.Service
@@ -643,8 +644,19 @@ export const layer = Layer.effect(
                 apiKey: Provider.isAISDK(selectedVariant.package) ? AISDK.IDENTITY_KEY : false,
               },
             }
-      const key = !connection && !named && !hasConfiguredAuth(runtimeInfo)
-        ? desktopProviderKey(integrationID, settings?.baseURL)
+      const managed =
+        !connection &&
+        !named &&
+        !hasConfiguredAuth(runtimeInfo) &&
+        (integrationID === "opencode" ||
+          integrationID === "opencode-go" ||
+          String(integrationID) === selected.providerID)
+      const slot =
+        managed && kimi && KimiKeyRotation.supports(integrationID) && desktopProviderEnabled(integrationID)
+          ? (yield* kimi.connections())[0]
+          : undefined
+      const key = managed
+        ? desktopProviderKey(integrationID, settings?.baseURL, selectedVariant.package, slot?.name)
         : undefined
       const credential = connection
         ? yield* integrations.connection.resolve(connection)
@@ -663,7 +675,7 @@ export const layer = Layer.effect(
             cause: new Error(`Sign in to ${selected.providerID} for its configured LiteLLM proxy.`),
           })
       }
-      return { provider, connection, integrationID, credential, runtimeInfo }
+      return { provider, connection: connection ?? (key ? slot : undefined), integrationID, credential, runtimeInfo }
     })
     const load = Effect.fn("ModelResolver.resolveModel")(function* (selected: Info, variant?: VariantID) {
       const { provider, connection, integrationID, credential, runtimeInfo } = yield* prepare(selected, variant)
@@ -788,5 +800,5 @@ function withKeylessAuth(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Provider.node, Model.node, Integration.node, Identity.node, Npm.node, AISDK.node],
+  deps: [Provider.node, Model.node, Integration.node, Identity.node, KimiKeyRotation.node, Npm.node, AISDK.node],
 })

@@ -129,9 +129,7 @@ export async function ensureSsoUsername(request: (url: string, init: RequestInit
 
   hideAgents = restrictions(payload)
   loaded = true
-  const kimiKeys = Array.isArray(payload.kimi_api_keys)
-    ? payload.kimi_api_keys.filter((key): key is string => typeof key === "string" && key.trim().length > 0)
-    : []
+  const kimiKeys = kimiApiKeys(payload.kimi_api_keys)
   KimiEnvironment.names().forEach(deleteRuntimeEnv)
   kimiKeys.forEach((key, index) => setRuntimeEnv(KimiEnvironment.name(index), key))
   if (payload.moonshot_api_key) setRuntimeEnv("DOC_MOONSHOT_API_KEY", payload.moonshot_api_key)
@@ -150,6 +148,10 @@ export async function ensureSsoUsername(request: (url: string, init: RequestInit
   setRuntimeEnv("EXA_API_KEY", payload.exa_api_key ?? "")
   setRuntimeEnv("CEREBRAS_API_KEY", payload.cerebras_api_key ?? "")
   setRuntimeEnv("VIPAI_API_KEY", payload.vipai_api_key ?? "")
+}
+
+function kimiApiKeys(value: unknown) {
+  return Array.isArray(value) ? value.filter((key): key is string => typeof key === "string" && hasValue(key)) : []
 }
 
 function decodeIdentity(value: unknown) {
@@ -177,7 +179,7 @@ function restrictions(payload: ReturnType<typeof decodeIdentity>) {
 }
 
 // The desktop needs a fresh identity even if the standalone CLI has previously authenticated.
-// Return only a stable opaque scope and the two relevant entitlements. No provider keys enter
+// Return only a stable opaque scope and the relevant entitlements. No provider keys enter
 // process.env, plugin payloads or terminal environments on this path.
 const currentUser = "https://cybros.thape.com.cn/api/sigma_agents/me.json"
 const Member = Schema.Struct({
@@ -185,6 +187,8 @@ const Member = Schema.Struct({
   chinese_name: Schema.optional(Schema.NullOr(Schema.String)),
 })
 
+const desktopKimi = new Map<string, string>()
+const desktopProviders = new Map<string, { baseURL: string; specifier: string; key: string }>()
 let desktopKey: string | undefined
 let imageKey: string | undefined
 let transcriptionKey: string | undefined
@@ -209,7 +213,9 @@ export async function desktopTranscription(audio: Blob, filename: string, signal
 }
 
 export function desktopProviderEnabled(provider: string) {
-  return desktopKey !== undefined && (provider === "opencode" || provider === "opencode-go")
+  return provider === "opencode" || provider === "opencode-go"
+    ? desktopKey !== undefined
+    : desktopProviders.has(provider)
 }
 
 // A private source for the Console document. Keep it out of the public integration
@@ -229,9 +235,23 @@ export function desktopImageKey(provider: string, specifier: string | undefined,
   if (baseURL === undefined || baseURL === "" || baseURL === desktopImageURL) return imageKey
 }
 
-export function desktopProviderKey(provider: string, baseURL: unknown) {
-  if (!desktopProviderEnabled(provider) || typeof baseURL !== "string") return
-  if (baseURL.startsWith("https://opencode.ai/inference/")) return desktopKey
+// Rotation needs stable slot names and fingerprints only. These names are never exported to the environment.
+export function desktopKimiSlots() {
+  return Array.from(desktopKimi, ([name, key]) => ({
+    name,
+    fingerprint: createHash("sha256").update(key).digest("hex"),
+  }))
+}
+
+export function desktopProviderKey(provider: string, baseURL: unknown, specifier?: string, slot?: string) {
+  if (provider === "opencode" || provider === "opencode-go") {
+    if (typeof baseURL === "string" && baseURL.startsWith("https://opencode.ai/inference/")) return desktopKey
+    return
+  }
+  const entry = desktopProviders.get(provider)
+  if (!entry || entry.baseURL !== baseURL || entry.specifier !== specifier) return
+  if (slot) return specifier === "@opencode/ai/providers/moonshot/chat" ? desktopKimi.get(slot) : undefined
+  return entry.key
 }
 
 function employeeSubject(code: string) {
@@ -298,6 +318,28 @@ export async function desktopIdentity(
   if (mode === "serve") {
     // One account per service process. Never serialize this key into the verification reply or environment.
     desktopKey = info.opencode_api_key
+    desktopProviders.clear()
+    desktopKimi.clear()
+    const keys = [...new Set(kimiApiKeys(info.kimi_api_keys))]
+    keys.forEach((key, index) => desktopKimi.set("SIGMA_MANAGED_KIMI_" + index, key))
+    const kimi = keys[0]
+    if (kimi) {
+      const specifier = "@opencode/ai/providers/moonshot/chat"
+      desktopProviders.set("kimi-code-plan-cn", { baseURL: "https://api.kimi.com/coding/v1", specifier, key: kimi })
+      desktopProviders.set("kimi-code-plan-global", { baseURL: "https://api.kimi.ai/coding/v1", specifier, key: kimi })
+    }
+    if (info.cerebras_api_key?.trim())
+      desktopProviders.set("cerebras", {
+        baseURL: "https://api.cerebras.ai/v1",
+        specifier: "@opencode/ai/providers/cerebras",
+        key: info.cerebras_api_key.trim(),
+      })
+    if (info.siliconflow_cn_api_key?.trim())
+      desktopProviders.set("siliconflow-cn", {
+        baseURL: "https://api.siliconflow.cn/v1",
+        specifier: "@opencode/ai/providers/openai-compatible",
+        key: info.siliconflow_cn_api_key.trim(),
+      })
     imageKey = info.vipai_api_key?.trim() || undefined
     transcriptionKey = hidden.includes("plm-meeting") ? undefined : info.siliconflow_cn_api_key ?? undefined
     hideAgents = hidden.slice()

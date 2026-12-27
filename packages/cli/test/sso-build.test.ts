@@ -39,6 +39,9 @@ test(
       chinese_name: "测试用户",
       clerk_code: "123",
       opencode_api_key: "sso-test-key",
+      kimi_api_keys: [" ", "kimi-test-key", "kimi-backup"],
+      cerebras_api_key: "cerebras-test-key",
+      siliconflow_cn_api_key: "siliconflow-test-key",
       vipai_api_key: "image-test-key",
       hide_agents: ["7777"],
     })
@@ -46,7 +49,7 @@ test(
     const entry = path.join(temporary.path, "entry.mjs")
     await Bun.write(
       entry,
-      `export { ensureSsoUsername, desktopIdentity, desktopImageKey, desktopProviderKey, desktopProviderEnabled, ssoHideAgents } from ${JSON.stringify(path.resolve(import.meta.dirname, "../../thape/src/sso.ts"))}`,
+      `export { ensureSsoUsername, desktopIdentity, desktopKimiSlots, desktopImageKey, desktopProviderKey, desktopProviderEnabled, ssoHideAgents } from ${JSON.stringify(path.resolve(import.meta.dirname, "../../thape/src/sso.ts"))}`,
     )
     const config = mainConfig({
       version: "test",
@@ -82,6 +85,13 @@ const url = "https://opencode.ai/inference/google/v1beta"
 const verified = await sso.desktopIdentity("test-token", "verify", request("123"))
 assert.equal(verified.status, "verified")
 assert.deepEqual(Object.keys(verified).sort(), ["hidden", "status", "subject"])
+const providers = [
+  ["kimi-code-plan-cn", "https://api.kimi.com/coding/v1", "moonshot/chat", "kimi-test-key"],
+  ["kimi-code-plan-global", "https://api.kimi.ai/coding/v1", "moonshot/chat", "kimi-test-key"],
+  ["cerebras", "https://api.cerebras.ai/v1", "cerebras", "cerebras-test-key"],
+  ["siliconflow-cn", "https://api.siliconflow.cn/v1", "openai-compatible", "siliconflow-test-key"],
+]
+for (const [id] of providers) assert.equal(sso.desktopProviderEnabled(id), false)
 assert.equal(sso.desktopProviderEnabled("opencode"), false)
 const image = "@opencode/ai/providers/vipai/images"
 const endpoint = "https://new.vipai.me/v1"
@@ -89,6 +99,19 @@ assert.equal(sso.desktopImageKey("vipai", image, endpoint), undefined)
 assert.deepEqual(await sso.desktopIdentity("test-token", "serve", request("other")), {status: "denied"})
 assert.equal(sso.desktopProviderKey("opencode", url), undefined)
 assert.deepEqual(await sso.desktopIdentity("test-token", "serve", request("123")), verified)
+for (const [id, baseURL, route, key] of providers) {
+  const specifier = "@opencode/ai/providers/" + route
+  assert.equal(sso.desktopProviderEnabled(id), true, id)
+  assert.equal(sso.desktopProviderKey(id, baseURL, specifier), key)
+  assert.equal(sso.desktopProviderKey(id, url, specifier), undefined)
+  assert.equal(sso.desktopProviderKey(id, baseURL, "custom"), undefined)
+  assert.equal(Object.values(process.env).includes(key), false)
+}
+const slots = sso.desktopKimiSlots()
+assert.equal(slots.length, 2)
+assert.equal(JSON.stringify(slots).includes("kimi-backup"), false)
+assert.equal(Object.values(process.env).includes("kimi-backup"), false)
+assert.equal(sso.desktopProviderKey(providers[0][0], providers[0][1], "@opencode/ai/providers/moonshot/chat", slots[1].name), "kimi-backup")
 assert.equal(process.env.VIPAI_API_KEY, undefined)
 assert.equal(sso.desktopImageKey("vipai", image, endpoint), "image-test-key")
 assert.equal(sso.desktopImageKey("vipai", image, ""), "image-test-key")
