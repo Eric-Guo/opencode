@@ -261,8 +261,10 @@ fn view(p: &Pal, key: Key, state: State, data: &chart::BarChart, card: El) -> El
         }
         body = body.child(table);
     }
-    if matches!(state.panel, Panel::Source(_)) {
-        return col().w_full().gap(8.0).child(body).child(card);
-    }
-    body
+    // Keep the control paths stable so opening the source retains keyboard focus.
+    col()
+        .w_full()
+        .gap(8.0)
+        .child(body)
+        .children(matches!(state.panel, Panel::Source(_)).then_some(card))
 }
