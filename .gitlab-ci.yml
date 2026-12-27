@@ -2,9 +2,9 @@
 variables:
   GIT_STRATEGY: clone
   GIT_SUBMODULE_STRATEGY: recursive
-  # Both extra renderer checkouts must use the same bridge API as the pinned host.
-  NEXUS_UI_REV: "2b6efc4a928e0cbc741778aed4fd3c183558c966"
-  PLM_MEETING_REV: "fc9533c28f4632f9fb8bc323c876a6c4c6f9d789"
+  # Both renderers regularly rebase onto the 7777 main branch.
+  NEXUS_UI_BRANCH: "nexus_backend"
+  PLM_MEETING_BRANCH: "plm-meeting"
   # Keep this version aligned with the @playwright/test catalog entry in package.json.
   PLAYWRIGHT_VERSION: "1.65.1"
   PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
@@ -72,6 +72,8 @@ default:
     # The Nexus UI uses a separate 7777 worktree and the SDK archived in nexus-runtime.
     - rm -rf packages/nexus-ui
     - git clone --no-checkout "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/ai/opencode-agent-7777.git" packages/nexus-ui
+    - NEXUS_UI_REV=$(git -C packages/nexus-ui rev-parse --verify "refs/remotes/origin/$NEXUS_UI_BRANCH")
+    - export NEXUS_UI_REV
     - git -C packages/nexus-ui checkout --detach "$NEXUS_UI_REV"
 
 .apt-update:
@@ -242,7 +244,7 @@ windows-cli-rs:
       }
     - bun .gitlab/cache-ghostty.ts
     - git clone --no-checkout "https://gitlab-ci-token:${env:CI_JOB_TOKEN}@${env:CI_SERVER_HOST}/ai/opencode-agent-7777.git" packages/nexus-ui
-    - git -C packages/nexus-ui checkout --detach "$env:NEXUS_UI_REV"
+    - git -C packages/nexus-ui checkout --detach "refs/remotes/origin/$env:NEXUS_UI_BRANCH"
     - bun install --frozen-lockfile
     - Set-Location packages/cli-rs
     - bun ../../.gitlab/windows-cli-rs.ts
@@ -345,7 +347,7 @@ build:
   variables:
     OPENCODE_TARGET: windows-x64
     OPENCODE_CHANNEL: dev
-    # Rendering the pinned Meeting UI with source maps exceeds Node's 2 GiB heap here.
+    # Rendering the Meeting UI with source maps exceeds Node's 2 GiB heap here.
     NODE_OPTIONS: "--max-old-space-size=4096"
   before_script:
     # Check availability before downloading the Windows toolchain.
@@ -358,6 +360,8 @@ build:
     # Host, web, bridge, desktop-tab, 7777 and configuration use the parent commit's submodule pins.
     - rm -rf packages/plm-meeting
     - git clone --no-checkout "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/ai/opencode-agent-7777.git" packages/plm-meeting
+    - PLM_MEETING_REV=$(git -C packages/plm-meeting rev-parse --verify "refs/remotes/origin/$PLM_MEETING_BRANCH")
+    - export PLM_MEETING_REV
     - git -C packages/plm-meeting checkout --detach "$PLM_MEETING_REV"
     # Install desktop's Windows prebuilds too; the CLI build's filtered install only links its own dependencies.
     - bun install --frozen-lockfile --os=linux --os=win32 --cpu=x64
