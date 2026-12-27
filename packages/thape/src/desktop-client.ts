@@ -150,10 +150,10 @@ export async function ready(
   const agent = verifiedAgent(adapter, info.pid, port, current)
   const authorization = "Basic " + Buffer.from("opencode:" + password).toString("base64")
 
-  const read = (method: string, url: string, presence = "0") =>
+  const read = (method: string, url: string, presence = "0", timeout?: number) =>
     new Promise<string | undefined>((resolve, reject) => {
       const healthProbe = url === "/api/info"
-      const signal = AbortSignal.timeout(healthProbe ? 2_000 : method === "POST" ? 11_000 : 900)
+      const signal = AbortSignal.timeout(timeout ?? (healthProbe ? 2_000 : method === "POST" ? 11_000 : 900))
       const headers = { authorization, "x-sigma-presence": presence }
       request({ host, port, agent, method, headers, path: url, signal }, (response) => {
         if (healthProbe && response.statusCode === 503) {
@@ -299,6 +299,11 @@ export async function ready(
     verify,
     scope: owner.scope,
     enrollmentID: owner.id,
+    async remote(method: "GET" | "PUT" | "DELETE") {
+      const value = await read(method, "/_desktop/remote", "0", method === "PUT" ? 180_000 : 15_000)
+      if (!active() || (value !== "true" && value !== "false")) throw new Error("Invalid remote access response")
+      return value === "true"
+    },
     current: active,
     invalid,
     withdraw: () => owner.retire(adapter),
