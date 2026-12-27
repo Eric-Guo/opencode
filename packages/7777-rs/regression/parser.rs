@@ -8,7 +8,7 @@ fn canonical_source() {
     assert_eq!(
         chart::recognize(&format!("报告\n\n{fence}\n\n后续"))
             .unwrap()
-            .0,
+            .source,
         raw
     );
     for other in [

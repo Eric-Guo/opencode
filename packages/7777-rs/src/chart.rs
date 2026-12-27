@@ -63,9 +63,15 @@ fn label(s: &str) -> bool {
     !s.trim().is_empty() && s.chars().count() <= 128 && !s.contains(char::is_control)
 }
 
-/// The borrowed payload is for comparison with Rune's closed CodeFrame.
-/// Never reconstruct the user's source from the presentation model.
-pub fn recognize(src: &str) -> Option<(&str, BarChart)> {
+/// Borrow both the exact payload and the document through its closing fence.
+/// The renderer uses the latter to resolve the block with its own Markdown dialect.
+pub struct Fence<'a> {
+    pub through: &'a str,
+    pub source: &'a str,
+    pub data: BarChart,
+}
+
+pub fn recognize(src: &str) -> Option<Fence<'_>> {
     let (before, rest) = src.split_once("```echarts\n")?;
     if !before.is_empty() && !before.ends_with('\n') {
         return None;
@@ -73,10 +79,14 @@ pub fn recognize(src: &str) -> Option<(&str, BarChart)> {
     // A single standalone, LF-delimited candidate per reply part. Leave
     // repeated identical blocks as code instead of coupling their controls.
     let (source, tail) = rest.split_once("\n```")?;
-    if !tail.lines().next().unwrap_or_default().trim().is_empty() || tail.contains("```echarts\n") {
+    if !(tail.is_empty() || tail.starts_with('\n')) || tail.contains("```echarts\n") {
         return None;
     }
-    Some((source, parse(source)?))
+    Some(Fence {
+        through: &src[..src.len() - tail.len()],
+        source,
+        data: parse(source)?,
+    })
 }
 
 pub fn parse(source: &str) -> Option<BarChart> {

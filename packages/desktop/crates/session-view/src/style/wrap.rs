@@ -307,6 +307,8 @@ fn scoped_wrap_overrides(
 /// code card, including its Copy, Wrap and contributed actions.
 #[derive(Clone)]
 pub struct ReplyFrame {
+    /// Absolute CodeFrame ordinal in this reply part, including diagrams.
+    pub index: usize,
     pub revision: u64,
     pub render: Rc<dyn Fn(&Pal, &rune_kit::CodeFrame<'_>, El) -> El>,
 }
@@ -638,7 +640,7 @@ fn code_card_inner(card: El, c: &rune_kit::CodeFrame<'_>, m: &super::CodeFrameSp
         .child(card)
         .child(buttons.group_opacity(idle, 1.0));
     // A plugin that claimed the block above owns its entire presentation.
-    if let Some(reply) = &m.reply && !c.open {
+    if let Some(reply) = &m.reply && !c.open && reply.index == abs_index {
         return (reply.render)(p, c, card);
     }
     card

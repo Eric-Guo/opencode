@@ -7,7 +7,8 @@ use opencode_agent_7777_rs::chart;
 use opencode_kernel::Slot;
 use opencode_ui::focus::FocusExt;
 use rune::{El, Tracked, Tx, col, row, text};
-use session_view::style::ReplyFrame;
+use rune_kit::markdown::{Block, parse_cached_with};
+use session_view::style::{REPLY_DIALECT, ReplyFrame};
 
 use crate::palette::{Pal, kit};
 use crate::{App, Source};
@@ -141,11 +142,25 @@ pub(super) fn eligible(app: &App, sid: &str, agent: Option<&str>) -> bool {
 }
 
 pub(super) fn frame(app: &App, sid: &str, row_key: &str, src: &str) -> Option<ReplyFrame> {
-    let (source, data) = chart::recognize(src)?;
+    let chart::Fence {
+        through,
+        source,
+        data,
+    } = chart::recognize(src)?;
+    // Resolve the canonical span with Rune itself. A later or earlier fence
+    // may expose exactly the same language and payload to CodeFrame.
+    let blocks = parse_cached_with(through, REPLY_DIALECT);
+    let (Block::Code(code), before) = blocks.split_last()? else {
+        return None;
+    };
+    if code != source {
+        return None;
+    }
+    let index = frame_count(before);
     let key = Key {
         session: hash(sid),
         row: hash(row_key),
-        source: hash(source),
+        source: hash((index, source)),
     };
     let state = app
         .kernel
@@ -158,6 +173,7 @@ pub(super) fn frame(app: &App, sid: &str, row_key: &str, src: &str) -> Option<Re
     // existing code card copies the exact bytes that we validated.
     let original: Rc<str> = Rc::from(source);
     Some(ReplyFrame {
+        index,
         revision: hash((key, state)),
         render: Rc::new(move |p, block, card| {
             if block.language != Some("echarts") || block.source != original.as_ref() {
@@ -166,6 +182,19 @@ pub(super) fn frame(app: &App, sid: &str, row_key: &str, src: &str) -> Option<Re
             view(p, key, state, &data, card)
         }),
     })
+}
+
+// Code and Mermaid share Rune's pre-order source counter. Diff has its own.
+fn frame_count(blocks: &[Block]) -> usize {
+    blocks
+        .iter()
+        .map(|block| match block {
+            Block::Code(_) | Block::Mermaid(_) => 1,
+            Block::List { items, .. } => items.iter().map(|item| frame_count(item)).sum(),
+            Block::Quote(inner) => frame_count(inner),
+            _ => 0,
+        })
+        .sum()
 }
 
 fn view(p: &Pal, key: Key, state: State, data: &chart::BarChart, card: El) -> El {

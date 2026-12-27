@@ -564,7 +564,6 @@ fn markdown_view_outlined(
     // eager mode.
     let allow_windowed = text_part.is_some()
         && hits.is_none()
-        && reply.is_none()
         && crate::style::allow_windowed_markdown(s.screen_reader())
         && !(scan.is_none_or(|sc| sc.has(FLAG_FENCE)) && s.has_matching_code_block(src));
     let heading_offset = Cell::new(None);
