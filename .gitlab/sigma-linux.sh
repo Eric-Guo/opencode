@@ -38,4 +38,8 @@ clang-cl --version
   cargo install --locked cargo-xwin --version 0.25.0
   cargo xwin cache xwin
 )
+# Scope the mirror fallback to this build, leaving Cargo.lock and global Git settings intact.
+SIGMA_GIT=$(command -v git)
+export SIGMA_GIT
+install -m 755 .gitlab/sigma-git.sh "$tools/git"
 bash script/build-sigma-desktop.sh windows-x64
