@@ -1,0 +1,115 @@
+--- a/init.js
++++ b/init.js
+@@ -40,3 +40,3 @@
+   function choose() {
+-    if (!current(state.scope) || state.phase === "unavailable") return refresh()
++    if (!current(state.scope) || needsRetry()) return refresh()
+     dispatch({ type: "open" })
+@@ -49,3 +49,56 @@
+   const changed = ctx.CreateSignal()
++  function needsRetry() {
++    return state.phase === "unavailable" || (state.phase === "ready" && state.suppressed)
++  }
++
++  // Sidebar slots do not receive collapsed/peek state. Keep the one picker
++  // in titlebar.end, which the host reserves across both layouts.
++  function selection() {
++    if (state.phase !== "ready" && state.phase !== "confirmed" && state.phase !== "picker") return
++    if (!state.suppressed && current(state.scope)) return state.row.myTodo?.project_name
++  }
++
++  function agent(slot) {
++    const scope = state.scope
++    if (!scope?.session || !current(scope)) return
++    const id = Sessions.Get(scope.session, scope.server)?.agent
++    if (!id) return
++    // When the composer differs, keep the routed agent in session chrome
++    // so collapsing the sidebar cannot leave only the other identity.
++    const placement = id === ctx.services.Composer.Agent() ? "sidebar.header" : "session.header"
++    if (slot === placement) return id
++  }
++
++  ctx.AddSlot({
++    id: "workspace",
++    at: "sidebar.header",
++    render() {
++      changed.Version()
++      if (!target() || state.phase === "disposed" || state.phase === "unsaved") return null
++      const name = selection()
++      if (!name) {
++        const unavailable = needsRetry() && current(state.scope)
++        const busy = !current(state.scope) || saving() || ["loading", "checking", "catalog"].includes(state.phase)
++        const label = t(unavailable ? "loadFailed" : busy ? "common.loading" : "select")
++        return ui.text(label, { px: 8, h: 28, lineHeight: 28, color: "text-muted", truncate: true, help: label })
++      }
++      const id = agent("sidebar.header")
++      const label = id ? name + " · " + id : name
++      return ui.row({ w: "full", px: 8, h: 28, gap: 6, align: "center", label, help: label }, [
++        ui.text(name, { weight: "semibold", grow: 1, color: "text-chrome", shrink: true, minW: 0, truncate: true }),
++        ...(id ? [ui.text(id, { size: 12, color: "text-muted", maxW: 56, truncate: true })] : []),
++      ])
++    },
++  })
+   ctx.AddSlot({
++    id: "session-agent",
++    at: "session.header",
++    render(view, props) {
++      changed.Version()
++      if (!props?.active || props.sessionId !== state.scope?.session) return null
++      const id = agent("session.header")
++      return id ? ui.text(id, { color: "text-muted", size: 12, maxW: 64, truncate: true, help: id }) : null
++    },
++  })
++  ctx.AddSlot({
+     id: "project",
+@@ -53,2 +106,3 @@
+     render() {
++      changed.Version()
+       if (!current(state.scope)) {
+@@ -58,6 +112,6 @@
+       if (state.phase === "unsaved") return null
+-      const name = state.row?.myTodo?.project_name
++      const name = selection()
+       const busy = saving() || state.phase === "checking" || state.phase === "loading" || state.phase === "catalog"
+       const text =
+-        state.phase === "unavailable"
++        needsRetry()
+           ? t("retry")
+@@ -80,3 +134,3 @@
+         loading: busy,
+-        disabled: state.phase === "picker",
++        disabled: busy || state.phase === "picker",
+         onPress: choose,
+@@ -158,2 +212,3 @@
+     if (next === state) return
++    state.reviewNotice?.Dismiss()
+     state = next
+@@ -162,3 +217,5 @@
+     if (event.type === "review")
+-      Toast.Show({ title: t(event.changed ? "reconcile" : "confirm", { name: event.row.myTodo.project_name }) })
++      state.reviewNotice = Toast.Show({
++        title: t(event.changed ? "reconcile" : "confirm", { name: event.row.myTodo.project_name }),
++      })
+     if (event.notice) Toast.Show({ title: t(event.notice), variant: "error" })
+@@ -307,6 +364,18 @@
+         : state
+-    case "loaded":
+-      return { phase: "picker", scope, row: state.row, choices: event.choices }
++    case "loaded": {
++      const selected = state.row.myTodo
++      const suppressed =
++        selected &&
++        !event.choices.some(
++          (item) =>
++            item.work_package_id === selected.work_package_id &&
++            item.project_id === selected.project_id &&
++            item.project_name === selected.project_name,
++        )
++      return { phase: "picker", scope, row: state.row, choices: event.choices, suppressed }
++    }
+     case "cancel":
+-      return { phase: "ready", scope, row: state.row }
++      // A catalog error hides the old name. Keep the assigned row for the
++      // normal submission-bound review, which must read it again before Send.
++      return { phase: "ready", scope, row: state.row, suppressed: !!event.notice || state.suppressed }
+     case "choose":
