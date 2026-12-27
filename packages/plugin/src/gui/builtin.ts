@@ -516,6 +516,16 @@ export interface Lifecycle {
 
 /** The main context as the desktop host builds it for every plugin, with the members only built-ins use. */
 export interface BuiltinMainContext extends MainContext {
+  /**
+   * Reads or changes remote access on the running managed service. Absent on CLI-managed installs.
+   * Rejects if the signed-in connection or the operation is unavailable.
+   *
+   * @param method - GET reads the setting, PUT enables the tunnel and DELETE disables it.
+   * @returns Whether remote access is enabled.
+   * @example
+   * const enabled = await builtinMainContext(ctx).managedRemote?.("GET")
+   */
+  readonly managedRemote?: (method: "GET" | "PUT" | "DELETE") => Promise<boolean>
   /** Synchronous storage whose stores may import older homes. */
   readonly storage: BuiltinMainStorage
   /** Restarts the app, keeping this plugin through a handoff. */
