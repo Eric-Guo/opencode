@@ -1,0 +1,19 @@
+{
+  "desktopTabs": [
+    { "id": "opencode", "title": "OpenCode", "label": "OpenCode" },
+    {
+      "id": "7777",
+      "title": "SigmaAgents",
+      "label": "SigmaAgents",
+      "type": "local",
+      "html": "sigma-agents/7777.html",
+      "devHtml": "index.html",
+      "devServerEnv": "SIGMA_RENDERER_URL",
+      "storageKeys": {
+        "sessionID": "public.7777.session",
+        "sessionDirectory": "public.7777.directory",
+        "promptDraft": "public.7777.draft"
+      }
+    }
+  ]
+}

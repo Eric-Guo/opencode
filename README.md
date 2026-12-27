@@ -43,6 +43,8 @@
 
 ---
 
+For SigmaAgents on Linux or Codex Cloud, follow the [public development setup](script/sigma-public/README.md).
+
 ### Installation
 
 ```bash
