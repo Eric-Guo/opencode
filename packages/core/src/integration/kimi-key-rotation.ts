@@ -8,6 +8,7 @@ import { Clock, Context, Effect, Layer, Option, Schema, Semaphore } from "effect
 import { isDeepStrictEqual } from "node:util"
 import { Bus } from "../bus.js"
 import { KV } from "../kv.js"
+import { desktopKimiSlots } from "@opencode/thape/sso"
 import { KimiEnvironment } from "@opencode/util/kimi-environment"
 
 export const integrationID = Integration.ID.make("kimi-for-coding")
@@ -53,8 +54,8 @@ type FailureInput = {
 }
 
 export interface Interface {
-  /** Returns distinct configured Kimi environment connections with the sticky selection first. */
-  readonly connections: (registered: readonly string[]) => Effect.Effect<Connection.EnvInfo[]>
+  /** Omit registered names for the private desktop pool. Explicit names only resolve environment keys. */
+  readonly connections: (registered?: readonly string[]) => Effect.Effect<Connection.EnvInfo[]>
   /** Marks the exact key used by a failed request unavailable and promotes one eligible backup. */
   readonly fail: (input: FailureInput) => Effect.Effect<Failure | undefined>
   /** Selects an eligible backup without assigning a quota cooldown to the busy key. */
@@ -66,6 +67,7 @@ export interface Interface {
 export class Service extends Context.Service<Service, Interface>()("@opencode/KimiKeyRotation") {}
 
 const stateKey = "integration:kimi-for-coding:key-rotation"
+const managedKey = stateKey + ":desktop"
 const decodeState = Schema.decodeUnknownOption(RotationState)
 
 export const layer = Layer.effect(
@@ -75,12 +77,12 @@ export const layer = Layer.effect(
     const kv = yield* KV.Service
     const lock = Semaphore.makeUnsafe(1)
 
-    const load = Effect.fnUntraced(function* () {
-      return Option.getOrElse(decodeState(yield* kv.get(stateKey)), () => ({ slots: {} }))
+    const load = Effect.fnUntraced(function* (key: string) {
+      return Option.getOrElse(decodeState(yield* kv.get(key)), () => ({ slots: {} }))
     })
 
-    const save = (previous: RotationState, next: RotationState) =>
-      isDeepStrictEqual(previous, next) ? Effect.void : kv.set(stateKey, next)
+    const save = (key: string, previous: RotationState, next: RotationState) =>
+      isDeepStrictEqual(previous, next) ? Effect.void : kv.set(key, next)
 
     const switched = (previous: string | undefined, promoted: string | undefined) => {
       if (!previous || !promoted || previous === promoted) return Effect.void
@@ -106,11 +108,12 @@ export const layer = Layer.effect(
         lock.withPermit(
           Effect.gen(function* () {
             const now = yield* Clock.currentTimeMillis
-            const runtime = runtimeSlots(registered)
-            const stored = yield* load()
+            const key = registered ? stateKey : managedKey
+            const runtime = registered ? runtimeSlots(registered) : desktopKimiSlots()
+            const stored = yield* load(key)
             const reconciled = reconcile(stored, runtime)
             const promoted = select(reconciled, runtime, now)
-            yield* save(stored, promoted.state)
+            yield* save(key, stored, promoted.state)
             yield* switched(reconciled.selected, promoted.state.selected)
             return runtime
               .toSorted(
@@ -124,12 +127,12 @@ export const layer = Layer.effect(
         lock.withPermit(
           Effect.gen(function* () {
             const now = yield* Clock.currentTimeMillis
-            const runtime = runtimeSlots(KimiEnvironment.names())
-            const stored = yield* load()
+            const { key, runtime } = pool(input.connection)
+            const stored = yield* load(key)
             const reconciled = reconcile(stored, runtime)
             const failed = runtime.find((slot) => slot.name === input.connection.name)
             if (!failed || failed.fingerprint !== input.fingerprint) {
-              yield* save(stored, reconciled)
+              yield* save(key, stored, reconciled)
               return undefined
             }
             const candidates = runtime.filter(
@@ -140,7 +143,7 @@ export const layer = Layer.effect(
             )
             const backup = candidates.find((slot) => slot.name === reconciled.selected) ?? candidates[0]
             const next = backup ? { ...reconciled, selected: backup.name } : reconciled
-            yield* save(stored, next)
+            yield* save(key, stored, next)
             yield* switched(reconciled.selected, next.selected)
             return backup ? connection(backup.name) : undefined
           }),
@@ -150,16 +153,16 @@ export const layer = Layer.effect(
         lock.withPermit(
           Effect.gen(function* () {
             const now = yield* Clock.currentTimeMillis
-            const runtime = runtimeSlots(KimiEnvironment.names())
-            const stored = yield* load()
+            const { key, runtime } = pool(input.connection)
+            const stored = yield* load(key)
             const reconciled = reconcile(stored, runtime)
             if (runtime.length < 2) {
-              yield* save(stored, reconciled)
+              yield* save(key, stored, reconciled)
               return undefined
             }
             const failed = runtime.find((slot) => slot.name === input.connection.name)
             if (!failed || failed.fingerprint !== input.fingerprint) {
-              yield* save(stored, reconciled)
+              yield* save(key, stored, reconciled)
               return undefined
             }
 
@@ -176,7 +179,7 @@ export const layer = Layer.effect(
               },
             }
             const promoted = select(unavailable, runtime, now)
-            yield* save(stored, promoted.state)
+            yield* save(key, stored, promoted.state)
             yield* switched(reconciled.selected, promoted.state.selected)
 
             const selected = promoted.state.selected
@@ -198,6 +201,12 @@ export const layer = Layer.effect(
     })
   }),
 )
+
+function pool(connection: Connection.EnvInfo) {
+  return KimiEnvironment.isName(connection.name)
+    ? { key: stateKey, runtime: runtimeSlots(KimiEnvironment.names()) }
+    : { key: managedKey, runtime: desktopKimiSlots() }
+}
 
 function runtimeSlots(registered: readonly string[]) {
   const configured = KimiEnvironment.names().flatMap((name) => {
