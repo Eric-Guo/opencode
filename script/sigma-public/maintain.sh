@@ -16,7 +16,9 @@ fi
 bash script/sigma-public/checkout.sh
 bun install --frozen-lockfile
 workspaces=$(bun pm ls 2>&1)
-for dir in packages/{7777,desktop-bridge,desktop-electron,desktop-tab,nexus-runtime,nexus-ui,plm-meeting,thape,thape-web/{app,gui-plugins,lab,patchmark,session-ui}}; do
+renderers=()
+while read -r name _; do renderers+=("packages/$name"); done <script/sigma-public/worktrees.txt
+for dir in "${renderers[@]}" packages/{7777,desktop-bridge,desktop-electron,desktop-tab,nexus-runtime,thape,thape-web/{app,gui-plugins,lab,patchmark,session-ui}}; do
   name=$(node -p "require('./$dir/package.json').name")
   grep -Fq "$name@workspace:$dir" <<<"$workspaces" || { echo "Unresolved $dir" >&2; exit 1; }
   echo "$name -> $dir"
