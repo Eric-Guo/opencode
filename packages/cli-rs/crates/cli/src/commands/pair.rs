@@ -43,13 +43,13 @@ pub fn run(context: &Context, args: &PairArgs) -> error::Result<()> {
         }
         return block_on(pair_server(context, args))?;
     }
+    if args.remote && args.url.is_some() {
+        bail!("--remote cannot be combined with --url");
+    }
     let local = Local::from_env()?;
     let config = local.config().read()?;
     if config.disabled == Some(true) {
         bail!("Pairing requires the background service; run `opencode service unset disabled` first");
-    }
-    if args.remote && args.url.is_some() {
-        bail!("--remote cannot be combined with --url");
     }
     if args.remote && config.remote.is_none() {
         block_on(local.assert_remote_allowed(None))??;
