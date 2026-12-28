@@ -21,8 +21,6 @@ mod pty_handoff;
 mod service;
 mod shell_env;
 mod staging;
-#[cfg(all(feature = "sigma-step1", target_os = "macos"))]
-pub(crate) mod sigma;
 #[cfg(windows)]
 pub(crate) mod trampoline;
 mod version_notice;
@@ -410,12 +408,6 @@ pub fn dispose() {
 /// turned off "Keep running in the background" (`packages/desktop/src/main/service/background-service.ts:48-57`,
 /// `opencode#66499`). Never stops a reused development server.
 pub fn shutdown_on_quit(stop_service: bool) {
-    #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
-    if sigma::origin().is_some() {
-        crate::surfaces::sigma::boundary::before_service_quit();
-        sigma::quit(sigma::Exit::Host { stop_service });
-        return;
-    }
     dispose();
     if !stop_service || !managed() {
         return;

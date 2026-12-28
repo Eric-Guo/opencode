@@ -223,7 +223,7 @@ const fn slice_ic09<const N: usize>(icns: &[u8], start: usize) -> [u8; N] { let 
 /// Initial server target: `--server` if passed, otherwise `:4096` (plus `service.json` discovery
 /// immediately when `on_ready` won't run, such as `--live --snap`).
 pub fn initial_server() -> Server {
-    #[cfg(all(target_os = "macos", feature = "sigma-dev", not(feature = "sigma-step1")))]
+    #[cfg(all(target_os = "macos", feature = "sigma-dev"))]
     if let Some(server) = crate::surfaces::sigma_dev::server() {
         return server.clone();
     }

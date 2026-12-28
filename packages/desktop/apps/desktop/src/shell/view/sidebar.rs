@@ -429,11 +429,9 @@ fn contents(s: &App, p: &Pal, top: f32, peek_shown: bool, inputs: impl std::hash
 /// The Sigma rail and plugin `sidebar.section` slots follow the navigation actions in
 /// both Manual (`contents`) and Recent (`navigation::list::view`) sidebar layouts.
 pub(crate) fn action_sections(s: &App, p: &Pal) -> impl Iterator<Item = El> {
-    #[cfg(all(target_os = "macos", feature = "sigma-step1"))]
-    let rail = Some(crate::surfaces::sigma::rail(p, s.settings.keep_service_running));
-    #[cfg(all(target_os = "macos", feature = "sigma-dev", not(feature = "sigma-step1")))]
+    #[cfg(all(target_os = "macos", feature = "sigma-dev"))]
     let rail = crate::surfaces::sigma_dev::rail(p);
-    #[cfg(not(all(target_os = "macos", any(feature = "sigma-step1", feature = "sigma-dev"))))]
+    #[cfg(not(all(target_os = "macos", feature = "sigma-dev")))]
     let rail = None;
 
     let sections = crate::plugin_host::sidebar_section_slots(s, p);

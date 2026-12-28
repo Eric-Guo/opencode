@@ -8,9 +8,7 @@ pub mod mcp_apps;
 #[cfg(feature = "office")]
 pub mod office;
 pub mod review;
-#[cfg(all(feature = "sigma-step1", target_os = "macos"))]
-pub(crate) mod sigma;
-#[cfg(all(target_os = "macos", feature = "sigma-dev", not(feature = "sigma-step1")))]
+#[cfg(all(target_os = "macos", feature = "sigma-dev"))]
 pub(crate) mod sigma_dev;
 pub(crate) mod split;
 pub mod terminal;

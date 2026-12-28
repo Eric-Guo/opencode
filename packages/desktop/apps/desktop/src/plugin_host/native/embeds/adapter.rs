@@ -145,16 +145,6 @@ impl EmbedsHost for App {
         self.workspace_panes.browser.host.cancel_cdp(request_id);
     }
 
-    #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
-    fn sigma_document(&self, url: &str) -> bool {
-        crate::surfaces::sigma::document(self, url)
-    }
-
-    #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
-    fn sigma_allocated(&mut self, url: &str, id: &str, vm: Option<u64>) -> bool {
-        crate::surfaces::sigma::allocated(self, url, id, vm)
-    }
-
     fn has_vm_live(&self, plugin_id: &str, vm_id: Option<u64>) -> bool {
         self.plugins.list.iter().any(|pl| {
             &*pl.half.id == plugin_id
@@ -217,16 +207,7 @@ pub fn apply_action(app: &mut App, plugin: &Rc<str>, action: EmbedAction, tx: &m
 
 /// Drains all inbound `Embeds.Message` payloads queued for delivery to plugin VMs.
 pub fn take_messages(app: &mut App) -> Vec<(Rc<str>, Option<u64>, String, Data)> {
-    let messages = super::bridge::take_messages(app);
-    #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
-    let messages = messages.into_iter().filter_map(|event| {
-        if event.0.as_ref() != "sigma" { return Some(event); }
-        if let Data::String(frame) = event.3 {
-            crate::surfaces::sigma::receive(app, event.1, event.2, frame);
-        }
-        None
-    }).collect();
-    messages
+    super::bridge::take_messages(app)
 }
 
 pub(super) fn caller_identity(ctx: &HostCtx<'_>) -> JsResult<(String, Option<u64>)> {

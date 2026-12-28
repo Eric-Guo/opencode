@@ -53,10 +53,6 @@ use crate::reconnect::ServerId;
 use crate::{App, Route, Source};
 
 pub(crate) fn arg(name: &str) -> Option<String> {
-    #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
-    if name == "--server" && let Some(origin) = crate::servers::sidecar::sigma::origin() {
-        return Some(origin.to_owned());
-    }
     let args = rune::extra_args();
     args.iter().position(|x| x == name).and_then(|i| args.get(i + 1).cloned())
 }

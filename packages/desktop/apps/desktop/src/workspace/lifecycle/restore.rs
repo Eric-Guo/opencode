@@ -746,11 +746,7 @@ impl App {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn draft_parked(&self, key: &str) -> Option<Parked> { draft_parked(self, key) }
     pub(crate) fn park_draft(&mut self, key: String, text: String, parked: Parked) { park_draft(self, key, text, parked); self.kernel.slots.untracked(&RESTORE).note_parked_drafts_changed(); }
-    pub(crate) fn draft_has_content(&self, key: &str) -> bool {
-        #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
-        if crate::surfaces::sigma::agent(key).is_some() { return true; }
-        draft_has_content(self, key)
-    }
+    pub(crate) fn draft_has_content(&self, key: &str) -> bool { draft_has_content(self, key) }
     pub(crate) fn has_pending_draft_blobs(&self) -> bool { draft_key_ref(&self.route).is_some_and(|k| self.kernel.slots.untracked(&RESTORE).has_pending_draft_blobs(k)) }
     pub(crate) fn has_any_draft_blobs(&self) -> bool { draft_key(&self.route).is_some_and(|k| self.kernel.slots.untracked(&RESTORE).has_any_draft_blobs(&k)) }
     pub(crate) fn cancel_draft_blobs(&mut self, key: &str) { if self.kernel.slots.untracked(&RESTORE).has_any_draft_blobs(key) { self.kernel.slots.get_mut(&RESTORE).cancel_draft_blobs(key); } }

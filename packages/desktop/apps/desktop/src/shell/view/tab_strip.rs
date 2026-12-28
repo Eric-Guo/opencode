@@ -630,10 +630,6 @@ pub(super) fn draft_project<'a>(s: &'a App, t: &crate::tabs::Tab) -> Option<&'a 
 
 fn tab_face<'a>(s: &'a App, t: &'a crate::tabs::Tab) -> TabFace<'a> {
     if t.is_draft() {
-        #[cfg(all(feature = "sigma-step1", target_os = "macos"))]
-        if let Some(label) = crate::surfaces::sigma::label(&t.id) {
-            return TabFace { title: Cow::Borrowed(label), session_title: None, dir: "", project: None };
-        }
         return TabFace { title: tab_title_cow(""), session_title: None, dir: &t.directory, project: draft_project(s, t) };
     }
     if t.server != *s.checkout.active_untracked() {

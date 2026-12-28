@@ -45,7 +45,7 @@ fn cli_flag(name: &str) -> bool {
 pub fn has_explicit_server() -> bool {
     static EXPLICIT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *EXPLICIT.get_or_init(|| {
-        #[cfg(all(target_os = "macos", feature = "sigma-dev", not(feature = "sigma-step1")))]
+        #[cfg(all(target_os = "macos", feature = "sigma-dev"))]
         if crate::surfaces::sigma_dev::server().is_some() {
             return true;
         }
