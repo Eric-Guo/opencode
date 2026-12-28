@@ -16,8 +16,15 @@ function source(directory, cargo = false) {
   const git = (...args) => command(cwd, "git", ...args)
   assert.equal(git("rev-parse", "--show-toplevel"), cwd, `Missing independent checkout: ${directory}`)
   const status = git("status", "--porcelain", "--untracked-files=all")
+  // Only the private candidate may pair the unchanged gitlink with an exact,
+  // separately committed packaging worktree. Check that worktree below too.
+  const companion = process.env.SIGMA_LITE_COMPANION
+  if (directory === "." && companion) {
+    assert.equal(status, " M packages/desktop-electron", "Unexpected candidate worktree changes")
+    assert.equal(git("-C", "packages/desktop-electron", "rev-parse", "HEAD"), companion)
+  }
   // Cargo creates this completion marker in the resolved Git checkout.
-  assert(!status || (cargo && status === "?? .cargo-ok"), `Dirty build input: ${directory}`)
+  else assert(!status || (cargo && status === "?? .cargo-ok"), `Dirty build input: ${directory}`)
   return {
     branch: git("branch", "--show-current"),
     commit: git("rev-parse", "HEAD"),
