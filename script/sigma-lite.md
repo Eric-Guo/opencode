@@ -45,7 +45,7 @@ stage="$app/resources/sigma-lite"
 node script/stage-sigma-lite.mjs "$stage" "$service" "$install/rune" "$version"
 ```
 
-Leave both Rust Sigma features off. For an optimized build add `--profile release-quick` to Cargo and copy from `target/release-quick`. The staging script builds and ad-hoc signs the macOS Keychain and lock adapter, bundles the shared launcher and records absolute paths and SHA-256 digests. Keep these paths stable. The service version comes from the build. Keep the four staged plugin files together. Rune discovers the plugin through its trusted development directory with only the server-write capability. No global plugin install is needed.
+Leave all four Rust Sigma features off for this isolated setup. For an optimized build add `--profile release-quick` to Cargo and copy from `target/release-quick`. The staging script builds and ad-hoc signs the macOS Keychain and lock adapter, bundles the shared launcher and records absolute paths and SHA-256 digests. Keep these paths stable. The service version comes from the build. Keep the four staged plugin files together. Rune discovers the plugin through its trusted development directory with only the server-write capability. No global plugin install is needed.
 
 ## Enroll once
 
@@ -149,11 +149,47 @@ Use `eric_dev`, the normal approved build environment and the existing dev chann
 
 On Apple Silicon, use Xcode Command Line Tools, Homebrew Zig **0.17.1**, Node, Bun and the Rust toolchain from `packages/desktop/rust-toolchain.toml`. Run `rustup toolchain install` from `packages/desktop`. Install the workspace dependencies from the repository root. For Windows include target binaries with `bun install --os='*' --cpu='*'`, install Homebrew LLVM and cargo-xwin 0.25.0, then run `rustup target add x86_64-pc-windows-msvc` and `cargo xwin cache xwin` from `packages/desktop`.
 
-From the repository root, choose `windows-x64`, `darwin-arm64` or `both`. The combined build reuses one dev version and runs Windows first because the packer clears the Electron output directory on each pass.
+### Selecting the native Lite experience
+
+From the repository root, give the target first. Supply `--lite-combined` once after it for Sidebar B, native 7777 charts and the matching PLM workspace header. Omission is ordinary Lite, also the rollback command. `both` still selects Windows followed by Mac with one dev ID. Windows goes first because the packer clears the Electron output directory on each pass. Version queries accept no other arguments.
 
 ```bash
+bash script/build-sigma-desktop.sh --version
+bash script/build-sigma-desktop.sh darwin-arm64
+bash script/build-sigma-desktop.sh darwin-arm64 --lite-combined
+bash script/build-sigma-desktop.sh windows-x64
+bash script/build-sigma-desktop.sh windows-x64 --lite-combined
 bash script/build-sigma-desktop.sh both
+bash script/build-sigma-desktop.sh both --lite-combined
 ```
+
+Use the normal production branch and signing workflow. The wrapper and Electron packaging hook must be deployed together. The hook calls `script/build-sigma-lite.mjs` from the desktop workspace with the existing locked release-thin arguments. The wrapper scopes its build directory to the pack process and discards inherited selections. The individual Cargo features remain available in development. Keep `sigma-step1` (separate Mac integration with WebUI) and `sigma-dev` (live debug client) disabled in Lite.
+
+The build records the selected target, version and variant in a fresh `dist/desktop/lite-*` directory. `cargo.json` records the actual compiler feature sets and unstamped payload hashes. Windows requests both features through `opencode-desktop-library`, keeping the thin executable unchanged. Staging requires those bytes, stamps the distribution copy and applies the reviewed patch to private stock PLM input only for combined. `stamped.json` and `staged.json` record the intermediate and packaged bytes separately from the runtime receipt. Keep these build records outside the app. Neither the ordinary runtime receipt nor a default workspace metadata query identifies the requested selection.
+
+To check a local output again, take the target, version and expected selection (`ordinary` or `combined`) from the build request. Set `evidence` to this target's build directory and `stage` to the packaged `sigma-lite` directory. Compare before any additional distribution signing.
+
+```bash
+node script/stage-sigma-lite.mjs --verify "$stage" "$version"
+node script/sigma-lite/verify.mjs "$evidence" "$target" "$version" "$selection" "$stage"
+```
+
+### Private review on Apple Silicon
+
+For the reviewed integration only, use a clean linked `rune-phase3ab1` worktree (mode 700) descended from `b7deb40fbb404bc8e263c626150010b8a553f7b5` with the separately committed `lite-packaging` host at `packages/desktop-electron`. The candidate script checks the exact host commit. Keep the original gitlink in the parent index. The one expected worktree difference is checked explicitly. Use the same approved environment, locked dependencies including target binaries, independent Meeting and Nexus UI checkouts and normal source checks as above. Use new output directories throughout. The private entry point refuses pre-existing packaging outputs and prints a fresh path under `artifacts/` for each invocation.
+
+```bash
+bash script/build-sigma-candidate.sh darwin-arm64
+bash script/build-sigma-candidate.sh darwin-arm64 --lite-combined
+bash script/build-sigma-candidate.sh darwin-arm64
+bash script/build-sigma-candidate.sh windows-x64
+bash script/build-sigma-candidate.sh windows-x64 --lite-combined
+bash script/build-sigma-candidate.sh windows-x64
+```
+
+The resulting Mac app is under `electron/mac-arm64/SigmaAgents.app`. Windows places its unpacked directory and installer under `desktop/`. These are private dev candidates. For rollback use the entire fresh ordinary package, including its matching service and four stock files. Do not swap components, edit a sealed app or run managed launchers during offline review.
+
+### Normal release outputs
 
 `script/sigma-zig.sh` requires `$(brew --prefix zig)/bin/zig` at 0.17.1 and separates the Ghostty cache by Zig version. For Windows it verifies the source against the workspace pin and supplies the Windows SDK to Wuffs in a cached copy keyed by the source pin, SDK paths and setup script. The desktop packer builds Rune automatically.
 
