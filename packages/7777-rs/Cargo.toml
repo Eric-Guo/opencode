@@ -11,8 +11,6 @@ charts = ["dep:serde", "dep:serde_json"]
 [dependencies]
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", features = ["raw_value"], optional = true }
-opencode-ui = { path = "../desktop/crates/opencode-ui" }
-rune.workspace = true
 
 [lints]
 workspace = true

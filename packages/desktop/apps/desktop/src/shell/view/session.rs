@@ -38,10 +38,6 @@ pub(crate) fn session_page(s: &App, p: &Pal, id: &str) -> El {
         super::clear_rendered_dock(s);
         return col().key("session").grow(1.0).w_full().child(panel);
     }
-    #[cfg(all(target_os = "macos", feature = "sigma-dev"))]
-    if crate::surfaces::sigma_dev::is_agent_session(s, id) {
-        return crate::surfaces::sigma_dev::page(s, p, id, conversation(s, p, id));
-    }
     conversation(s, p, id)
 }
 

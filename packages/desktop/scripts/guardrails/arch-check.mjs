@@ -125,7 +125,7 @@ function readOptionalText(relPath) {
 
 function tierOf(relDir) {
   // Sigma's shared UI crates live alongside the desktop workspace.
-  if (relDir.startsWith("crates/") || relDir === "../7777-rs" || relDir === "../desktop-tab-rs") return { tier: "crate", rank: 1 };
+  if (relDir.startsWith("crates/") || relDir === "../7777-rs") return { tier: "crate", rank: 1 };
   if (relDir.startsWith("features/")) return { tier: "feature", rank: 2 };
   if (relDir.startsWith("apps/")) return { tier: "app", rank: 3 };
   return { tier: "other", rank: 0 };

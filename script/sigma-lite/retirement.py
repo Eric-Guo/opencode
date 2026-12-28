@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory() as tmp:
     desktop = root / "packages/desktop"
     archive = root / "source.tar"
     subprocess.run(["git", "-C", "../..", "archive", "-o", archive, "HEAD", "packages/desktop",
-                    "packages/desktop-tab-rs", "packages/7777-rs"], check=True)
+                    "packages/7777-rs"], check=True)
     shutil.unpack_archive(archive, root)
     os.chdir(desktop)
     rejected = subprocess.run(["cargo", "tree", "--locked", "--offline", "-p", "opencode-desktop",

@@ -1,15 +1,12 @@
-# SigmaAgents Rune Dev on macOS
+# Retired SigmaAgents macOS clients
 
-From `packages/desktop`, build and launch the native conversation tabs:
+## Standalone debug client
 
-```sh
-apps/desktop/scripts/dev.sh --sigma-dev
-```
-
-This installs `~/Applications/SigmaAgents Rune Dev.app` and connects it to the running service registered in `${XDG_STATE_HOME:-$HOME/.local/state}/opencode/service-eric_dev.json`. Use the same command after the service restarts to reload its registration. The script runs the client alongside the existing service and keeps its desktop preferences in a separate directory.
-
-The sidebar opens native conversations for 7777, Cybros BI, and PLM Meeting. **New conversation**
-selects that tab's agent in the composer when the service advertises it for the current location.
+The Mac debug client (`sigma-dev`) and its separate agent rail were retired.
+For historical recovery, use the complete 3AB.1a source at
+`0716e9e98c92e99a82930261b6ff723178d17d73` with Electron companion
+`8b8c54acb2c69da2fd6490dca6ca16920834b3b6`. The six 3AB.1a packages
+preserve the previous product. None enabled the debug client.
 
 ## Retired signed-in experiment
 
