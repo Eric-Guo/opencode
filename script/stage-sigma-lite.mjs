@@ -3,7 +3,9 @@
 import { isDeepStrictEqual } from "node:util"
 import { execFileSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
-import { createHash } from "node:crypto"
+import assert from "node:assert/strict"
+import { checkCargo, digest, readPlan } from "./sigma-lite/evidence.mjs"
+import { pluginFiles, stagePlugin } from "./sigma-lite/plugin.mjs"
 import { copyFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { stamp, versionSlot } from "./sigma-stamp.mjs"
@@ -12,12 +14,10 @@ import { sigmaService } from "../packages/desktop-electron/src/shared/sigma.mjs"
 process.umask(0o077)
 const [output, service, rune, version, runtime, windowsAdapter, dll] = process.argv.slice(2)
 if (output !== "--verify" && output !== "--finalize" && !version) throw Error("Expected a new directory, service binary, Rune binary and CLI version")
-const digest = (file) => createHash("sha256").update(readFileSync(file)).digest("hex")
 const binary = (file) => ({
   path: runtime ? path.relative(realpathSync(output), realpathSync(file)) : realpathSync(file),
   sha256: digest(file),
 })
-const pluginFiles = ["init.js", "plugin.toml", "locales/en.json", "locales/zh.json"]
 // An authorized signer can refresh the hashes after signing nested code, before
 // sealing the outer app. Reconstruct fixed paths instead of trusting receipt paths.
 if (output === "--verify" || output === "--finalize") {
@@ -50,12 +50,24 @@ const windows = !!windowsAdapter
 const executable = windows ? ".exe" : ""
 const desktop = path.join(output, windows ? "opencode-desktop.exe" : "SigmaAgents Lite")
 if (windows && (!runtime || !dll)) throw Error("Missing Windows runtime or Rune library")
+const directory = process.env.SIGMA_LITE_BUILD
+const plan = directory && readPlan(directory, windows ? "windows-x64" : "darwin-arm64", version)
+if (plan && !runtime) throw Error("Packaged Lite requires the verified runtime")
 if (runtime) {
+  const native = plan && checkCargo(directory, plan)
   copyFileSync(runtime, path.join(output, "node" + executable))
   copyFileSync(rune, desktop)
   const library = windows ? path.join(output, "opencode-desktop.dll") : desktop
   if (windows) copyFileSync(dll, library)
+  if (native) {
+    assert.equal(digest(desktop), native.rune.sha256, "Stale Rune executable")
+    if (windows) assert.equal(digest(library), native.library.sha256, "Stale Rune library")
+  }
   if (process.env.OPENCODE_RUNE_VERSION === versionSlot) stamp(library, version)
+  if (plan) {
+    const stamped = { file: path.basename(library), sha256: digest(library), service: digest(service), runtime: digest(runtime) }
+    writeFileSync(path.join(directory, "stamped.json"), JSON.stringify(stamped, null, 2), { flag: "wx" })
+  }
   if (!windows) execFileSync("/usr/bin/codesign", ["-fs", "-", desktop])
 }
 const build = {
@@ -102,10 +114,6 @@ execFileSync("bun", [
 build.launcher = binary(launcher)
 copyFileSync(new URL("./sigma-lite.mjs", import.meta.url), path.join(output, "sigma-lite.mjs"))
 if (runtime) build.entry = binary(path.join(output, "sigma-lite.mjs"))
-mkdirSync(path.join(output, "sigma-plm/locales"), { recursive: true })
-for (const file of pluginFiles) {
-  const target = path.join(output, "sigma-plm", file)
-  copyFileSync(new URL("./sigma-plm/" + file, import.meta.url), target)
-  build.plugin[file] = digest(target)
-}
+build.plugin = stagePlugin(path.join(output, "sigma-plm"), plan ? plan.variant : "ordinary")
+if (plan) writeFileSync(path.join(directory, "staged.json"), JSON.stringify(build, null, 2), { flag: "wx" })
 writeFileSync(path.join(output, "lite-build.json"), JSON.stringify(build, null, 2))
