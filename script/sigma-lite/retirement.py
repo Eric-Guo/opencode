@@ -17,10 +17,15 @@ with tempfile.TemporaryDirectory() as tmp:
                     "packages/7777-rs"], check=True)
     shutil.unpack_archive(archive, root)
     os.chdir(desktop)
-    rejected = subprocess.run(["cargo", "tree", "--locked", "--offline", "-p", "opencode-desktop",
-                               "--features", "sigma-step1"], capture_output=True, text=True)
-    assert rejected.returncode and "does not contain this feature: sigma-step1" in rejected.stderr, rejected.stderr
-    print(rejected.stderr.strip(), flush=True)
+    for feature in ("sigma-step1", "sigma-dev"):
+        rejected = subprocess.run(["cargo", "tree", "--locked", "--offline", "-p", "opencode-desktop",
+                                   "--features", feature], capture_output=True, text=True)
+        expected = f"the package 'opencode-desktop' does not contain this feature: {feature}"
+        if not rejected.returncode:
+            raise SystemExit(f"opencode-desktop unexpectedly accepted {feature}")
+        if expected not in rejected.stderr:
+            raise SystemExit(rejected.stderr or f"Missing Cargo diagnostic for {feature}")
+        print(rejected.stderr.strip(), flush=True)
 
     src = desktop / "apps/desktop/src"
     for path in [src / "plugin_host/runtime/prebaked_en.json", desktop / "apps/desktop/assets/web-plugin-records-en.json"]:
