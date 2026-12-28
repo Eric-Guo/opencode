@@ -46,6 +46,9 @@ pub use schema::SCHEMA_VERSION;
 
 use crate::{Cmd, FlushReason, FlushReport, Loaded, Storage};
 
+/// One host-supplied state row (namespace, key, JSON) for a newly created profile.
+pub type InitialState = (&'static str, &'static str, String);
+
 /// Where the database is and what the open needs. Only this type names paths.
 pub struct StorageConfig {
     /// `opencode.sqlite`, in the app's data folder.
@@ -64,6 +67,7 @@ pub struct StorageConfig {
     pub(crate) after_claim: bool,
     /// Called on the open's thread as it hands the boot packet over (a launch trace's mark).
     pub(crate) on_packet: Option<fn()>,
+    pub(crate) on_new_profile: Option<fn() -> Option<InitialState>>,
 }
 
 pub(crate) type EarlyOffer = Box<dyn FnOnce(&[u8]) + Send>;
@@ -77,7 +81,7 @@ pub(crate) struct EarlyCache {
 
 impl StorageConfig {
     pub fn native(path: impl Into<PathBuf>, clock: fn() -> i64) -> StorageConfig {
-        StorageConfig { path: path.into(), import: None, official: Vec::new(), clock, early: Vec::new(), after_claim: false, on_packet: None }
+        StorageConfig { path: path.into(), import: None, official: Vec::new(), clock, early: Vec::new(), after_claim: false, on_packet: None, on_new_profile: None }
     }
 
     /// The record's raw read starts at once; SQLite's open, which takes the file's exclusive
@@ -91,6 +95,13 @@ impl StorageConfig {
     /// `sent` runs on the open's thread as the boot packet goes to the UI: for a launch trace.
     pub fn on_packet(mut self, sent: fn()) -> StorageConfig {
         self.on_packet = Some(sent);
+        self
+    }
+
+    /// On the storage thread, only when neither Rune nor Desktop has a source. Return a
+    /// row only if the host can positively establish creation of a new profile.
+    pub fn on_new_profile(mut self, init: fn() -> Option<InitialState>) -> StorageConfig {
+        self.on_new_profile = Some(init);
         self
     }
 
