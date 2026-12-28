@@ -2,15 +2,11 @@
 # One-command dev build and install of "OpenCode Dev.app" into ~/Applications.
 #   apps/desktop/scripts/dev.sh              build (dev-fast profile), install, relaunch with --live
 #   apps/desktop/scripts/dev.sh --release    same with the release profile
-# Skips the relaunch when the binary is unchanged.
+# Regular builds skip relaunching when the binary is unchanged.
 set -uo pipefail
 export PATH="$HOME/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
-APP_NAME=${OPENCODE_RUNE_APP_NAME:-OpenCode Dev}
-APP="$HOME/Applications/$APP_NAME.app"
-INSTALLED="$APP/Contents/MacOS/opencode-desktop"
-STAMP="$HOME/.cache/opencode-rune-build-sha"
 PROFILE=dev-fast; CARGO_FLAGS=(--profile dev-fast)
 for a in "$@"; do
   case "$a" in
@@ -18,6 +14,12 @@ for a in "$@"; do
     *) echo "unknown argument: $a" >&2; exit 2 ;;
   esac
 done
+APP_NAME=${OPENCODE_RUNE_APP_NAME:-OpenCode Dev}
+BUNDLE_ID=${OPENCODE_RUNE_BUNDLE_ID:-ai.opencode.desktop.local}
+APP_ARGS=(--live)
+APP="$HOME/Applications/$APP_NAME.app"
+INSTALLED="$APP/Contents/MacOS/opencode-desktop"
+STAMP="$HOME/.cache/opencode-rune-build-sha"
 if [ "$PROFILE" = dev-fast ] \
   && [ "${OPENCODE_RUNE_PACKAGED:-}" != 1 ] \
   && [ "${OPENCODE_RUNE_BUILD_CHANNEL:-local}" = local ]; then
@@ -48,7 +50,8 @@ if [ "$(cat "$STAMP" 2>/dev/null)" = "$sha" ] && [ -n "$(pids)" ]; then
   exit 0
 fi
 before="$(pids)"
-"$ROOT/apps/desktop/scripts/bundle.sh" "$bin" --live >/dev/null || { say "bundle.sh failed"; exit 1; }
+OPENCODE_RUNE_APP_NAME="$APP_NAME" OPENCODE_RUNE_BUNDLE_ID="$BUNDLE_ID" \
+  "$ROOT/apps/desktop/scripts/bundle.sh" "$bin" "${APP_ARGS[@]}" >/dev/null || { say "bundle.sh failed"; exit 1; }
 mkdir -p "$(dirname "$STAMP")"; echo "$sha" > "$STAMP"
 after=""
 for _ in $(seq 1 50); do

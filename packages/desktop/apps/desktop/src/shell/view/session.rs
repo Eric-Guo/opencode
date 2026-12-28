@@ -38,6 +38,10 @@ pub(crate) fn session_page(s: &App, p: &Pal, id: &str) -> El {
         super::clear_rendered_dock(s);
         return col().key("session").grow(1.0).w_full().child(panel);
     }
+    conversation(s, p, id)
+}
+
+fn conversation(s: &App, p: &Pal, id: &str) -> El {
     // A narrow window hides the header under its view switcher (`screen.tsx`'s `hideHeader`).
     if s.narrow() {
         let mut showed_conversation = false;
