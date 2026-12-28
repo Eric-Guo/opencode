@@ -2,7 +2,7 @@
 // build receipt next to this file. Never give Rune a service credential.
 import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
-import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync, existsSync } from "node:fs"
+import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, writeFileSync, existsSync } from "node:fs"
 import path from "node:path"
 import { homedir } from "node:os"
 import { fileURLToPath } from "node:url"
@@ -39,6 +39,20 @@ process.on("SIGTERM", () => lock("closed"))
 process.on("SIGINT", () => lock("closed"))
 
 const windows = process.platform === "win32"
+function digest(file, buffer) {
+  const hash = createHash("sha256")
+  const fd = openSync(file, "r")
+  try {
+    for (;;) {
+      const count = readSync(fd, buffer, 0, buffer.length, null)
+      if (count === 0) return hash.digest("hex")
+      hash.update(buffer.subarray(0, count))
+    }
+  } finally {
+    closeSync(fd)
+  }
+}
+
 function privatePath(file, directory) {
   const stat = lstatSync(file)
   if (
@@ -88,19 +102,15 @@ if (build.runtime) {
 if (!build.runtime || !maintenance || existsSync(root)) {
   if (privatePath(root, true) !== realpathSync(root)) lock("profile")
 }
+const buffer = Buffer.allocUnsafe(256 * 1024)
 for (const file of files) {
   file.path = path.resolve(directory, file.path)
   if (realpathSync(file.path) !== file.path) lock("build")
-  if (createHash("sha256").update(readFileSync(file.path)).digest("hex") !== file.sha256) lock("build")
+  if (digest(file.path, buffer) !== file.sha256) lock("build")
 }
 const plugin = fileURLToPath(new URL("./sigma-plm", import.meta.url))
 for (const file of ["init.js", "plugin.toml", "locales/en.json", "locales/zh.json"]) {
-  if (
-    createHash("sha256")
-      .update(readFileSync(path.join(plugin, file)))
-      .digest("hex") !== build.plugin?.[file]
-  )
-    lock("plugin")
+  if (digest(path.join(plugin, file), buffer) !== build.plugin?.[file]) lock("plugin")
 }
 const { attach, relay, logout, resetAccount, WithdrawalError, windowsEnvironment, liteLog, liteRecovery } = await import("./managed.mjs")
 if (reset) {
