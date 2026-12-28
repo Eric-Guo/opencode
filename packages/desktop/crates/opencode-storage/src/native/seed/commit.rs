@@ -158,12 +158,17 @@ fn clear_blank_retry_defaults(tx: &Transaction<'_>, bundle: &SeedBundle) -> rusq
 /// blobs, frames, boot record, and `settle_flags` commit together). Never swallows commit errors.
 pub(crate) fn commit(conn: &mut Connection, collected: Collected, settle_flags: u32, now_ms: i64) -> SeedOutcome {
     let (dir, mut bundle) = match collected {
-        Collected::NoSource => {
+        Collected::NoSource(initial) => {
             let res = (|| -> rusqlite::Result<bool> {
                 let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
                 if prior_attempts(&tx)?.is_some() {
                     // A previously seen profile can disappear while a redirected home is offline.
                     return Ok(false);
+                }
+                if let Some((name, key, value)) = initial
+                    && matches!(sql::claim_state_cas(&tx, name, key, &value, now_ms, |saved| saved.is_none())?, crate::StateClaim::Claimed)
+                {
+                    boot_record::rebuild(&tx)?;
                 }
                 schema::set_flags(&tx, settle_flags)?;
                 tx.commit()?;

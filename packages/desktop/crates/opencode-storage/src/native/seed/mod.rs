@@ -700,7 +700,7 @@ impl SeedFailure {
 /// What the seed read from Official Desktop, before any of it is written.
 pub(crate) enum Collected {
     /// No Official Desktop profile in any candidate folder.
-    NoSource,
+    NoSource(Option<super::InitialState>),
     /// One was there and couldn't be read or verified cleanly.
     Failed(SeedFailure),
     Bundle { dir: PathBuf, bundle: Box<SeedBundle> },
@@ -709,8 +709,12 @@ pub(crate) enum Collected {
 impl Collected {
     /// Builds the first-frame `BootPacket` from collected rows (matching `boot_record::rebuild`).
     pub(crate) fn packet(&self) -> Option<crate::BootPacket> {
-        let Collected::Bundle { bundle, .. } = self else { return None };
         let mut cache = crate::cache::Cache { complete: true, ..Default::default() };
+        if let Collected::NoSource(Some((name, key, value))) = self {
+            cache.set(name, (*key).into(), Some(value.as_str().into()));
+            return Some(boot_record::from_cache(&cache));
+        }
+        let Collected::Bundle { bundle, .. } = self else { return None };
         for (name, key, value) in bundle.global_rows.iter().chain(&bundle.window_rows) {
             if matches!(cache.get(name, key), crate::Lookup::Ready(None)) {
                 cache.set(name, key.clone(), Some(value.as_str().into()));
@@ -736,7 +740,7 @@ pub(crate) fn collect(dirs: &[PathBuf], scratch_parent: &Path, now_ms: i64) -> C
     let mut failed = String::new();
     for in_place in [true, false] {
         let (dir, snap) = match pick_dir(dirs, scratch_parent, in_place) {
-            PickResult::None => return Collected::NoSource,
+            PickResult::None => return Collected::NoSource(None),
             PickResult::Failed(why) => return Collected::Failed(why),
             PickResult::Picked(d, s) => (d, s),
         };

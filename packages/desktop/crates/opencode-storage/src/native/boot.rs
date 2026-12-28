@@ -214,6 +214,7 @@ fn run(mut config: StorageConfig, send: &dyn Fn(BootPacket), gate: &Gate) -> (St
     let mut held: Option<BootPacket> = None;
     let mut owe = Owe { want_journal: true, ..Owe::default() };
     let mut from_handoff = false;
+    let mut initialize = None;
     // Non-destructive check only: never claim or unlink `<db>-handoff` until this process holds
     // both the single-instance claim (`gate.wait()`) and the profile lease (`profile::hold`).
     let has_handoff = handoff_packet::exists(&config.path);
@@ -276,8 +277,16 @@ fn run(mut config: StorageConfig, send: &dyn Fn(BootPacket), gate: &Gate) -> (St
             report.boot_bytes = p.len();
             report.plugin_bytes = p.plugin_bytes();
             report.stage_a_ns = ns(t0);
-            packet = Some(p.clone());
-            send(p);
+            if let Some(init) = config.on_new_profile
+                && matches!(owe.seed, Some(super::seed::Collected::NoSource(_)))
+                && !has_handoff && !profile::relaunch()
+            {
+                initialize = Some(init);
+                owe.packet = Some(p);
+            } else {
+                packet = Some(p.clone());
+                send(p);
+            }
         }
         FastBoot::UseSqlite(why) => report.raw_miss = Some(why),
     }
@@ -290,7 +299,15 @@ fn run(mut config: StorageConfig, send: &dyn Fn(BootPacket), gate: &Gate) -> (St
         journal::decided();
         return (Storage::memory(), report);
     }
-    // Nor before it holds the profile's lease (`profile`): on macOS the claim admits every launch.
+    // Claim the new root only as the admitted instance, before the lease creates its parents.
+    let initial = initialize.and_then(|init| init());
+    // An existing or unavailable root keeps the original early packet. Leaving it pending
+    // through a failed lease would turn an empty packet into a held checkpoint.
+    if initialize.is_some() && initial.is_none() && let Some(p) = owe.packet.take() {
+        packet = Some(p.clone());
+        send(p);
+    }
+    // SQLite also waits for the profile's lease: on macOS the claim admits every launch.
     match profile::hold(&config, &mut report, t0, send, &mut owe, &mut packet, &mut held) {
         profile::Hold::Go => {}
         profile::Hold::Memory(why) => return profile::in_memory(&mut report, t0, send, &mut owe, packet, held, why),
@@ -318,6 +335,12 @@ fn run(mut config: StorageConfig, send: &dyn Fn(BootPacket), gate: &Gate) -> (St
     // SQLite in the way (another process may hold its lock). A place that doesn't hold it any
     // more: the packet goes as it is, and stage B reserves the journal again.
     if let Some(mut p) = owe.packet.take() {
+        if !from_handoff && let Some(row) = initial {
+            let seed = super::seed::Collected::NoSource(Some(row));
+            p = seed.packet().unwrap_or_default();
+            report.boot_bytes = p.len();
+            owe.seed = Some(seed);
+        }
         if journal::SUPPORTED
             && p.source == BootSource::Raw
             && let Some(loc) = owe.hint.take()

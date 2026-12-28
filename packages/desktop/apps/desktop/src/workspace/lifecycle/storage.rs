@@ -318,6 +318,17 @@ fn config() -> Option<StorageConfig> {
     // Every group of legacy files is cut over: the app reads and writes none of them.
     let groups = ImportGroup::ALL.to_vec();
     let config = StorageConfig::app(AppStorage { data: crate::dirs::data(), updates: crate::dirs::updates(), official: crate::dirs::official(), sidecar, groups, clock: crate::wall_ms })?;
+    #[cfg(all(feature = "sigma-sidebar", feature = "sigma-charts", any(target_os = "macos", target_os = "windows")))]
+    let config = if crate::launch::supervised::active() && crate::dirs::rooted() {
+        config.on_new_profile(|| {
+            use crate::settings::new_navigation::{NavMode, SidebarSort};
+            // Lite creates the private parent. All Rune and Desktop import paths live under
+            // this root. Even an empty existing root is not proof of first use.
+            std::fs::create_dir(std::env::var_os("RUNE_DIRS_ROOT")?).ok()?;
+            let navigation = serde_json::json!({"mode": NavMode::Sessions.name(), "sidebarSort": SidebarSort::Recent.name()});
+            Some(("opencode.global.dat", "settings.v3", serde_json::json!({ "navigation": navigation }).to_string()))
+        })
+    } else { config };
     // SQLite's open waits for the instance claim (`claimed`); the record's raw read doesn't.
     Some(crate::glyph_masks::early(config.after_claim().on_packet(|| rune::marks::mark("storage.packet"))))
 }

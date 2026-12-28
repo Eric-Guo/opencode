@@ -14,7 +14,7 @@ use crate::native::boot_record::{self, BootPacket, BootSource};
 use crate::native::import;
 use crate::native::schema::{self, FLAG_BITS, FLAG_BOOT_PAGE2, FLAG_MASK, FLAG_SEED_SETTLED, ImportGroup, SCHEMA_VERSION};
 use crate::native::writer::OpenJournal;
-use crate::native::{EarlyCache, StorageConfig, dbfile, journal, sql};
+use crate::native::{EarlyCache, StorageConfig, dbfile, journal, seed, sql};
 use crate::WindowFrame;
 
 /// Disable memory-mapped SQLite I/O (`mmap_size = 0`, matching `history.sqlite`) so cold
@@ -170,6 +170,13 @@ pub(super) fn stage_b(
             let path = config.path.clone();
             let scratch_parent = config.path.parent().map_or_else(|| import.dir.clone(), Path::to_path_buf);
             let reopen = move || connect(&path).and_then(|(c, _)| configure(&c, true).map(|()| c));
+            // Another writer may have won the lease after the first-frame read. Never
+            // carry an initial row into a retry, a recovered file or an existing database.
+            if let Some(seed::Collected::NoSource(initial)) = &mut owe.seed
+                && (!created || report.damaged.is_some() || report.busy_retries != 0)
+            {
+                *initial = None;
+            }
             let (summary, deferred, settled) = import::run(&mut conn, &reopen, import, &config.official, scratch_parent, flags, (config.clock)(), owe.seed.take());
             report.import = summary;
             if settled != flags {
