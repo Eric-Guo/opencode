@@ -65,7 +65,9 @@ build_target() (
     bun run pack
 
     # Compile the standalone terminal without the SigmaAgents build credentials.
+    # CI's Git wrapper in PATH needs the real Git path even for Ghostty's local merge-file.
     env -i HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}" \
+      ${SIGMA_GIT:+"SIGMA_GIT=$SIGMA_GIT"} \
       ZIG="$ZIG" ZIG_LIBC="$ZIG_LIBC" ZIG_GLOBAL_CACHE_DIR="$GHOSTTY_VT_CACHE_DIR/zig-pkg-cache" \
       bun --no-env-file --no-install ../../script/ghostty-windows/build.ts "$work/terminal"
     "${copy[@]}" "$work/terminal/package" ../../dist/desktop/app/resources/ghostty
