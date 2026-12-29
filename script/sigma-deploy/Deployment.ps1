@@ -4,12 +4,12 @@ $Outcomes = @{
     10 = 'Already installed and verified. Nothing changed.'
     11 = 'Preview only. No task or installation requested.'
     12 = 'Cancelled before handoff.'
-    20 = 'Wrong or ambiguous session. Sign in as the selected employee in one active session and rerun.'
+    20 = 'Session check failed before installation. Confirm one active session for the selected employee before a manual rerun.'
     21 = 'Trust check failed. Check the protected kit, package, version, layout, approval and policy.'
     22 = 'Busy. Ask the employee and IT to coordinate a quiet window.'
     23 = 'Conflict or incomplete installation. Have IT inspect registration, paths and layout.'
     24 = 'Installer returned an error. Inspect the employee installation before any further action.'
-    25 = 'Verification incomplete. Have IT inspect the employee installation.'
+    25 = 'NSIS exited successfully. Verification incomplete. Have IT inspect the employee installation before any further action.'
     26 = 'Timeout. Completion unknown. Do not retry. Follow run ID recovery.'
     27 = 'Completion unknown. Do not retry. Follow run ID recovery.'
     28 = 'Cleanup incomplete. Check the preceding outcome and follow run ID recovery.'
@@ -18,7 +18,7 @@ $Outcomes = @{
     31 = 'Verification failed for employee installation or uninstall registration.'
     32 = 'Verification failed for Full product, version or x64 files.'
     33 = 'Verification failed for the employee Full Start shortcut.'
-    34 = 'Verification failed for Lite launcher, service or native files.'
+    34 = 'Lite verification failed. Have IT inspect the receipt, launcher, service, native files and plugin before any further action.'
     35 = 'Verification failed for the employee Lite Start shortcut.'
     36 = 'Verification failed for bundled Ghostty files or Start shortcut.'
     37 = 'Verification failed for mixed layouts or conflicting paths.'
@@ -31,7 +31,7 @@ function Select-EmployeeSession($Sid, $Sessions) {
 }
 
 function Assert-Employee($Request, $Context) {
-    if ($Context.Sid -ne $Request.Sid -or $Context.Elevated -or
+    if ($Context.Sid -ne $Request.Sid -or $Context.Elevated -isnot [bool] -or $Context.Elevated -or
         $Context.Id -ne $Request.Session -or $Context.Id -le 0 -or
         !$Context.Active -or $Context.SessionSid -ne $Request.Sid) { throw 'Session' }
 }
@@ -48,6 +48,18 @@ function Assert-Release($Request, $Package) {
     if ($Package.Signature -eq 'Valid' -and $Package.Record -eq "$approval Signed") { return }
     if ($Package.Signature -eq 'NotSigned' -and $Package.Record -eq "$approval UnsignedApproved") { return }
     throw 'Trust'
+}
+
+function Get-StreamDigest($Stream) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $buffer = [byte[]]::new(65536)
+        while (($count = $Stream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+            $null = $sha.TransformBlock($buffer, 0, $count, $buffer, 0)
+        }
+        $null = $sha.TransformFinalBlock($buffer, 0, 0)
+        return [BitConverter]::ToString($sha.Hash).Replace('-', '').ToLowerInvariant()
+    } finally { $sha.Dispose() }
 }
 
 # Both reviewed builder layouts use a non-solid deflate header. Read that
@@ -110,11 +122,14 @@ function Invoke-EmployeeInstall($Request) {
         if ($state.Conflict) { return 23 }
         if ($state.Present) {
             if ((Get-InstallationIssue $Request $state) -ne 0) { return 23 }
+            $failure = 20
+            Assert-Employee $Request (Get-EmployeeContext)
             return 10
         }
 
         # Keep the same deny-write/delete handle open through process creation.
         $failure = 21
+        $stream.Position = 0
         if ((Get-StreamDigest $stream) -ne $Request.Hash) { return 21 }
         $failure = 20
         Assert-Employee $Request (Get-EmployeeContext)
@@ -128,13 +143,16 @@ function Invoke-EmployeeInstall($Request) {
         Assert-LiveRequest $Request
         $failure = 27
         $result = Start-Package $Request.Path '/S'
+        if ($result.Completed -isnot [bool]) { return 27 }
         if (!$result.Completed) { return 26 }
+        if ($result.ExitCode -isnot [int]) { return 27 }
         if ($result.ExitCode -ne 0) { return 24 }
 
-        $failure = 20
-        Assert-Employee $Request (Get-EmployeeContext)
+        # NSIS completed. An identity failure now needs inspection, never rerun advice.
         $failure = 25
+        Assert-Employee $Request (Get-EmployeeContext)
         $after = Read-Installation $Request
+        Assert-Employee $Request (Get-EmployeeContext)
         if ($after.Root -ne $state.Root) { return 37 }
         return Get-InstallationIssue $Request $after
     } catch {
@@ -212,13 +230,109 @@ function Test-EmployeeLink($Path, $Target, $Sid) {
     return $link.TargetPath -eq $Target -and !$link.Arguments
 }
 
-function Test-Busy($Root) {
-    foreach ($process in (Get-LocalProcesses)) {
-        if ($process.Name -match '^(SigmaAgents.*|OpenCode(?:2)?(?:-.*)?|sigma-windows|Uninstall SigmaAgents|ghostty|installer|Update)\.exe$' -or
-            $process.CommandLine -match '[\\/]sigma-lite[\\/](managed|sigma-lite)\.mjs' -or
-            ($process.ExecutablePath -and ($process.ExecutablePath.StartsWith($Root, [StringComparison]::OrdinalIgnoreCase) -or
-            $process.ExecutablePath -match '\\(@opencodedesktop-updater|ai\.opencode\.desktop\\cli)\\'))) { return $true }
+function Read-LiteReceipt($Path) {
+    if (!(Test-Payload $Path)) { throw 'Receipt' }
+    $stream = Open-InstalledFile $Path
+    try {
+        # One byte past the limit distinguishes a full receipt from a truncated read.
+        $buffer = [byte[]]::new(16385)
+        $size = 0
+        while (($n = $stream.Read($buffer, $size, ($buffer.Length - $size))) -gt 0) {
+            $size += $n
+            if ($size -eq $buffer.Length) { throw 'Receipt size' }
+        }
+        $text = [Text.UTF8Encoding]::new($false, $true).GetString($buffer, 0, $size)
+    } finally { $stream.Dispose() }
+
+    # ConvertFrom-Json accepts extensions on some engines. The staging writer emits
+    # only literal ASCII strings and objects one level deep. Exclude arrays, comments,
+    # escapes, trailing commas and coercible non-string values before decoding.
+    $word = '"[a-zA-Z0-9./_-]+"[ \t\r\n]*'
+    $key = $word + ':[ \t\r\n]*'
+    $pair = $key + $word
+    $object = '\{[ \t\r\n]*' + $pair + '(?:,[ \t\r\n]*' + $pair + ')*\}[ \t\r\n]*'
+    $field = $key + '(?:' + $word + '|' + $object + ')'
+    if ($text -cnotmatch ('\A[ \t\r\n]*\{[ \t\r\n]*' + $field + '(?:,[ \t\r\n]*' + $field + ')*\}[ \t\r\n]*\z')) {
+        throw 'Receipt syntax'
     }
+    # Count keys before JSON conversion can collapse duplicates. Each required key is
+    # checked below (metadata, components with path/hash, plugin with four entries).
+    if ([regex]::Matches($text, ':').Count -ne (3 + 7 * 3 + 1 + 4)) { throw 'Receipt fields' }
+    return ConvertFrom-Json -InputObject $text
+}
+
+function Test-LiteBuild($Resources, $Version) {
+    $lite = "$Resources\sigma-lite"
+    $receipt = Read-LiteReceipt "$lite\lite-build.json"
+    $service = "sigmaagents-v$Version-x64.exe"
+    $components = [ordered]@{
+        service = "../$service"
+        rune = 'opencode-desktop.exe'
+        runtime = 'node.exe'
+        library = 'opencode-desktop.dll'
+        adapter = 'sigma-windows.exe'
+        launcher = 'managed.mjs'
+        entry = 'sigma-lite.mjs'
+    }
+    foreach ($key in @('version','appID','target','plugin') + $components.Keys) {
+        if ($receipt.PSObject.Properties[$key].Name -cne $key) { return $false }
+    }
+    if ($receipt.version -cne $Version -or $receipt.appID -cne 'ai.opencode.desktop' -or
+        $receipt.target -cne 'win32-x64') { return $false }
+
+    # Only constants select files. The service is a sibling. Never resolve ".." from input.
+    $files = [ordered]@{}
+    foreach ($key in $components.Keys) {
+        $member = $receipt.$key
+        if ($member.PSObject.Properties['path'].Name -cne 'path' -or
+            $member.PSObject.Properties['sha256'].Name -cne 'sha256' -or $member.path -cne $components[$key]) { return $false }
+        $path = if ($key -eq 'service') { "$Resources\$service" } else { "$lite\$($components[$key])" }
+        $files[$path] = $member.sha256
+    }
+    foreach ($key in 'init.js','plugin.toml','locales/en.json','locales/zh.json') {
+        if ($receipt.plugin.PSObject.Properties[$key].Name -cne $key) { return $false }
+        $files["$lite\sigma-plm\$($key.Replace('/','\'))"] = $receipt.plugin.$key
+    }
+    foreach ($path in $files.Keys) {
+        if ($files[$path] -cnotmatch '\A[0-9a-f]{64}\z') { return $false }
+        if (!(Test-Payload $path -Native:($path -match '\.(exe|dll)$'))) { return $false }
+        $stream = Open-InstalledFile $path
+        try {
+            if ((Get-StreamDigest $stream) -cne $files[$path]) { return $false }
+        } finally { $stream.Dispose() }
+    }
+    return $true
+}
+
+function Test-Busy($Root, $Fallback) {
+    try {
+        if (Test-ProductCommand) { return $true }
+        foreach ($process in (Get-LocalProcesses)) {
+            $name = $process.Name
+            $path = $process.ExecutablePath
+            # NSIS falls back to the Full image name regardless of its location.
+            if (!$name -or $name -match '^(SigmaAgents.*|OpenCode(?:2)?(?:-.*)?|sigma-windows|Uninstall SigmaAgents)\.exe$') {
+                return $true
+            }
+            if ($path) {
+                # The builder checks a raw prefix (even @opencodedesktop-backup).
+                # Known-folder creation can fall back to LocalAppData\Programs.
+                foreach ($prefix in $Root,$Fallback) {
+                    if ($prefix -and ($path.StartsWith($prefix, [StringComparison]::CurrentCultureIgnoreCase) -or
+                        $path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase))) { return $true }
+                }
+                if ($path -match '[\\/](@opencodedesktop(?:-updater)?|ai\.opencode\.desktop|sigma-lite)[\\/]' -or
+                    $path -match '[\\/](SigmaAgents|OpenCode|sigma-windows|Uninstall SigmaAgents)') { return $true }
+            }
+
+            # A generic image alone is ambiguous. Only clear it with a consistent,
+            # absolute Windows path. Missing paths are common for unrelated system processes.
+            if ($name -notmatch '^(Update|installer|ghostty|node|OpenConsole)\.exe$') { continue }
+            if (!$path -or $path -notmatch '\A[A-Za-z]:\\[^\\]' -or
+                $path.Substring(3) -match '[:/*?"<>|%\x00-\x1f]|[. ]\\|\\\\' -or
+                !$path.EndsWith("\$name", [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        }
+    } catch { return $true }
     return $false
 }
 
@@ -252,7 +366,7 @@ function Read-Installation($Request) {
     $fullLink = "$programs\SigmaAgents.lnk"
     $liteLink = "$programs\SigmaAgents Lite.lnk"
     $ghostLink = "$programs\SigmaAgents\Ghostty.lnk"
-    $busy = Test-Busy $root
+    $busy = Test-Busy $root $fallback
     if ($root -ne $default -and (Test-LocalItem $default)) { $conflict = $true }
     if ($root -ne $fallback -and (Test-LocalItem $fallback)) { $conflict = $true }
     if ((Test-LocalItem "$root\OpenCode.exe") -or (Test-LocalItem "$programs\OpenCode.lnk")) { $conflict = $true }
@@ -295,16 +409,14 @@ function Read-Installation($Request) {
         return $state
     }
 
-    $library = "$lite\opencode-desktop.dll"
-    $state.Lite = (Test-Payload $cmd) -and (Test-Payload $service -Native) -and
-        (Test-Payload "$resources\opencode-native.exe" -Native) -and (Test-Payload "$lite\node.exe" -Native) -and
-        (Test-Payload "$lite\sigma-windows.exe" -Native) -and (Test-Payload "$lite\opencode-desktop.exe" -Native) -and
-        (Test-Payload $library -Native) -and (Test-Payload "$lite\managed.mjs") -and
-        (Test-Payload "$lite\sigma-lite.mjs") -and (Test-Payload "$lite\lite-build.json")
-    if ($state.Lite) {
-        $info = Read-Version $library
-        $state.Lite = $info.ProductName -ceq 'SigmaAgents Lite' -and $info.ProductVersion -in $version,"$version.0"
-    }
+    try {
+        $state.Lite = (Test-Payload $cmd) -and (Test-Payload "$resources\opencode-native.exe" -Native) -and
+            (Test-LiteBuild $resources $version)
+        if ($state.Lite) {
+            $info = Read-Version "$lite\opencode-desktop.dll"
+            $state.Lite = $info.ProductName -ceq 'SigmaAgents Lite' -and $info.ProductVersion -in $version,"$version.0"
+        }
+    } catch { $state.Lite = $false }
     $state.LiteLink = Test-EmployeeLink $liteLink $cmd $Request.Sid
     $state.Ghostty = (Test-Payload "$ghost\bin\ghostty.exe" -Native) -and
         (Test-Payload "$ghost\bin\OpenConsole.exe" -Native) -and (Test-Payload "$ghost\bin\conpty.dll" -Native) -and

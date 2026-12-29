@@ -80,6 +80,7 @@ function Get-EmployeeContext {
     $id = [Diagnostics.Process]::GetCurrentProcess().SessionId
     $domain = [SigmaSession]::Query($id, 7)
     $user = [SigmaSession]::Query($id, 5)
+    if (!$domain -or !$user) { throw 'Session' }
     return @{
         Sid = $identity.User.Value
         Elevated = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -93,11 +94,8 @@ function Open-Package($Request) {
     return [IO.File]::Open($Request.Path, 'Open', 'Read', 'Read')
 }
 
-function Get-StreamDigest($Stream) {
-    $Stream.Position = 0
-    $sha = [Security.Cryptography.SHA256]::Create()
-    try { return [BitConverter]::ToString($sha.ComputeHash($Stream)).Replace('-', '') }
-    finally { $sha.Dispose() }
+function Open-InstalledFile($Path) {
+    return [IO.File]::OpenRead($Path)
 }
 
 function Get-Machine($Stream) {
@@ -197,7 +195,15 @@ function Read-EmployeeFolders {
 }
 
 function Get-LocalProcesses {
-    Get-CimInstance Win32_Process -Property Name,ExecutablePath,CommandLine
+    Get-CimInstance Win32_Process -Property Name,ExecutablePath -ErrorAction Stop
+}
+
+function Test-ProductCommand {
+    # Filter inside WMI. Request only names, never materialize command lines in the worker.
+    $filter = "CommandLine LIKE '%sigma-lite%managed.mjs%' OR CommandLine LIKE '%sigma-lite%sigma-lite.mjs%' OR " +
+        "((Name = 'Update.exe' OR Name = 'installer.exe' OR Name = 'ghostty.exe') AND " +
+        "(CommandLine LIKE '%SigmaAgents%' OR CommandLine LIKE '%OpenCode%' OR CommandLine LIKE '%sigma-lite%'))"
+    return @(Get-CimInstance Win32_Process -Filter $filter -Property Name -ErrorAction Stop).Count -gt 0
 }
 
 function Read-Version($Path) {
