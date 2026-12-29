@@ -10,6 +10,8 @@ import { fileURLToPath } from "node:url"
 process.umask(0o077)
 const host = "127.0.0.1"
 let child
+let startup
+let server
 let service
 let retiring = false
 let phase = "attach"
@@ -18,8 +20,23 @@ async function lock(reason = "unavailable", withdraw, error) {
   // Rune exit and relay errors must not interrupt an in-flight withdrawal.
   if (retiring) return
   retiring = true
+  clearTimeout(startup)
   service?.close()
-  child?.kill("SIGKILL")
+  server?.close()
+  server?.closeAllConnections()
+  let stopped
+  if (child) {
+    // EOF retires a responsive reader. Also reap a stuck image before exiting.
+    const rune = child
+    stopped = new Promise((resolve) => {
+      const stop = setTimeout(() => rune.kill("SIGKILL"), 500)
+      rune.once("close", () => {
+        clearTimeout(stop)
+        resolve()
+      })
+      rune.stdin.end()
+    })
+  }
   log?.(reason, error)
   console.error(
     new Date().toLocaleString("en-AU", { timeZone: "Australia/Perth" }),
@@ -33,6 +50,7 @@ async function lock(reason = "unavailable", withdraw, error) {
           : "Credential cleanup incomplete. Retry --logout.",
       )
     })
+  if (stopped) await stopped
   process.exit(78)
 }
 process.on("uncaughtException", (error) => lock("unavailable", undefined, error))
@@ -146,6 +164,12 @@ service = await attach(root, directory).catch((error) => {
   )
 })
 phase = "startup"
+// Start before the grant POST so even the response transit counts against
+// the owner's 25 s warm reservation. Closing the service aborts local checks.
+const deadline = service.grantRequested + 24_000
+const remaining = () => Math.ceil(deadline - performance.now())
+if (!(remaining() > 0)) await lock("startup")
+startup = setTimeout(() => lock("startup"), remaining())
 const project = build.runtime ? path.join(service.home, "agent7777") : realpathSync(process.argv[3])
 if (build.runtime) {
   mkdirSync(project, { recursive: true, mode: 0o700 })
@@ -157,9 +181,9 @@ privatePath(home, true)
 if (windows) mkdirSync(path.join(home, "cache"), { recursive: true })
 const portFile = path.join(home, "port")
 const saved = existsSync(portFile)
-const server = relay(service, () => child?.pid)
+server = relay(service, () => child?.pid)
 server.on("error", (error) => lock(error.code === "EADDRINUSE" ? "Lite port already in use" : "relay"))
-server.listen(saved ? Number(readFileSync(portFile, "utf8")) : 0, host, async () => {
+server.listen(saved ? Number(readFileSync(portFile, "utf8")) : 0, host, () => {
   const address = server.address()
   if (!saved) writeFileSync(portFile, String(address.port), { flag: "wx" })
   const args = [
@@ -174,6 +198,8 @@ server.listen(saved ? Number(readFileSync(portFile, "utf8")) : 0, host, async ()
     plugin,
   ]
   if (!build.runtime && process.argv[4] === "--inspect") args.push("--inspect-socket", path.join(home, "ui.sock"))
+  const allowance = remaining()
+  if (retiring || allowance <= 0) return lock("startup")
   child = spawn(build.rune.path, args, {
     cwd: project,
     stdio: ["pipe", "pipe", "ignore"],
@@ -189,34 +215,40 @@ server.listen(saved ? Number(readFileSync(portFile, "utf8")) : 0, host, async ()
       XDG_CACHE_HOME: path.join(home, "cache"),
       XDG_DATA_HOME: path.join(home, "data"),
       OPENCODE_SUPERVISED: "2",
+      OPENCODE_STARTUP_MS: String(allowance),
     },
   })
-  // The child may close its pipe just before reporting a normal exit.
-  child.stdin.once("error", (error) => {
-    if (error.code !== "EPIPE") return lock("disconnected")
-    setTimeout(() => lock("disconnected"), 2000).unref()
-  })
+  child.stdin.once("error", () => lock("disconnected"))
+  child.once("error", () => lock("disconnected"))
   child.once("exit", (code) => {
     child = undefined
     if (retiring) return
-    if (code !== 0) return lock("disconnected")
+    if (code !== 0 || phase !== "attached") return lock("disconnected")
+    clearTimeout(startup)
     service.close()
     process.exit(0)
   })
-  const startup = setTimeout(() => lock("startup"), 15000)
-  await new Promise((resolve) => {
-    child.stdout.once("data", (message) => {
-      if (message.toString().trim() !== "ready-v2") return lock("unsupported")
+  child.stdout.once("data", async (message) => {
+    if (retiring) return
+    if (message.toString().trim() !== "ready-v2") return lock("unsupported")
+    if (remaining() <= 0) return lock("startup")
+    // Recheck the original binding before permitting profile access.
+    try {
+      await service.start(root, lock, deadline)
+    } catch (error) {
+      return lock("startup", undefined, error)
+    }
+    if (retiring || !child || !service.current() || remaining() <= 0) return lock("startup")
+    const user = service.user
+    const label = user.chinese_name ? `${user.chinese_name} (${user.clerk_code})` : user.clerk_code
+    child.stdout.once("data", (reply) => {
+      if (reply.toString().trim() !== "attached-v2") return lock("unsupported")
+      if (retiring || !child || !service.current() || remaining() <= 0) return lock("startup")
       clearTimeout(startup)
-      resolve()
+      phase = "attached"
+      log("attached")
+      console.log(new Date().toLocaleString("en-AU", { timeZone: "Australia/Perth" }), "Lite attached", child.pid)
     })
+    child.stdin.write(JSON.stringify(label) + "\n")
   })
-  // Recheck the original binding before permitting profile access.
-  await service.start(root, lock)
-  const user = service.user
-  const label = user.chinese_name ? `${user.chinese_name} (${user.clerk_code})` : user.clerk_code
-  child.stdin.write(JSON.stringify(label) + "\n")
-  phase = "attached"
-  log("attached")
-  console.log(new Date().toLocaleString("en-AU", { timeZone: "Australia/Perth" }), "Lite attached", child.pid)
 })

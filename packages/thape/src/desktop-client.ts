@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process"
 import { lstatSync, readFileSync, statSync, watch, type FSWatcher } from "node:fs"
-import { Agent, createServer, request, type IncomingMessage, type ServerResponse } from "node:http"
+import { Agent, createServer, request, type IncomingMessage } from "node:http"
 import { connect, type Socket } from "node:net"
 import path from "node:path"
 import { setTimeout } from "node:timers/promises"
@@ -66,15 +66,17 @@ const grant = Schema.decodeUnknownOption(
 
 const exec = promisify(execFile)
 
-async function command(file: string, ...args: string[]) {
+async function command(cancel: AbortSignal | undefined, file: string, ...args: string[]) {
   // An explicit abort distinguishes a helper timeout from a failed identity check.
-  const result = await exec(file, args, { signal: AbortSignal.timeout(750), windowsHide: true })
+  const timeout = AbortSignal.timeout(750)
+  const signal = cancel ? AbortSignal.any([cancel, timeout]) : timeout
+  const result = await exec(file, args, { signal, windowsHide: true })
 
   return result.stdout.trim()
 }
 
-async function lsof(pid: number, ...args: string[]) {
-  const result = await command("/usr/sbin/lsof", "-nP", "-a", "-p", String(pid), ...args)
+async function lsof(cancel: AbortSignal | undefined, pid: number, ...args: string[]) {
+  const result = await command(cancel, "/usr/sbin/lsof", "-nP", "-a", "-p", String(pid), ...args)
 
   return result.split("\n")
 }
@@ -82,17 +84,24 @@ async function lsof(pid: number, ...args: string[]) {
 // Rune opens many sockets at once during restore. Bound concurrent peer helpers.
 const peers = Semaphore.makeUnsafe(4)
 
-function peer(adapter: string, pid: number, socket: Socket) {
+function peer(adapter: string, pid: number, socket: Socket, cancel?: AbortSignal) {
   const check = Effect.tryPromise(async () => {
     if (socket.destroyed) return false
 
     if (windows) {
-      const result = await command(adapter, "peer", String(pid), String(socket.remotePort), String(socket.localPort))
+      const result = await command(
+        cancel,
+        adapter,
+        "peer",
+        String(pid),
+        String(socket.remotePort),
+        String(socket.localPort),
+      )
 
       return result === "accepted"
     }
 
-    const sockets = await lsof(pid, "-iTCP", "-sTCP:ESTABLISHED", "-Fn")
+    const sockets = await lsof(cancel, pid, "-iTCP", "-sTCP:ESTABLISHED", "-Fn")
 
     return sockets.includes("n" + host + ":" + socket.remotePort + "->" + host + ":" + socket.localPort)
   })
@@ -114,27 +123,29 @@ export async function ready(
 ) {
   function bound() {
     try {
-      return !closed && current()
+      return !cancel.aborted && current()
     } catch {
       // An unreadable or replaced registration cannot authorize a socket.
       return false
     }
   }
 
-  let closed = false
+  const lifetime = new AbortController()
+  const cancel = lifetime.signal
+  let startingUntil = Infinity
   const identity = async () => {
     const pid = String(info.pid)
 
     if (windows) {
-      const started = await command(adapter, "owner", pid, String(port), binary)
+      const started = await command(cancel, adapter, "owner", pid, String(port), binary)
 
       if (!bound() || !started || info.windowsStarted !== started) throw new VerificationError("owner")
 
       return started
     }
 
-    const value = await command("/bin/ps", "-p", pid, "-o", "uid=,lstart=,comm=")
-    const listeners = await lsof(info.pid, "-iTCP", "-sTCP:LISTEN", "-Fn")
+    const value = await command(cancel, "/bin/ps", "-p", pid, "-o", "uid=,lstart=,comm=")
+    const listeners = await lsof(cancel, info.pid, "-iTCP", "-sTCP:LISTEN", "-Fn")
 
     if (
       !bound() ||
@@ -144,20 +155,21 @@ export async function ready(
     )
       throw new VerificationError("owner")
 
-    const files = await lsof(info.pid, "-d", "txt,3", "-Ffin")
+    const files = await lsof(cancel, info.pid, "-d", "txt,3", "-Ffin")
     if (!files.includes("i" + statSync(binary).ino) || !files.includes("n" + owner.lease))
       throw new VerificationError("lease")
     return value
   }
 
   const original = await identity()
-  const agent = verifiedAgent(adapter, info.pid, port, bound)
+  const agent = verifiedAgent(adapter, info.pid, port, bound, cancel)
   const authorization = "Basic " + Buffer.from("opencode:" + password).toString("base64")
 
   const read = (method: string, url: string, timeout?: number) =>
     new Promise<string | undefined>((resolve, reject) => {
       const healthProbe = url === "/api/info"
-      const signal = AbortSignal.timeout(timeout ?? (healthProbe ? 2_000 : method === "POST" ? 11_000 : 3_000))
+      const limit = timeout ?? (healthProbe ? 2_000 : method === "POST" ? 11_000 : 3_000)
+      const signal = AbortSignal.any([cancel, AbortSignal.timeout(limit)])
       const headers = { authorization, "x-sigma-protocol": "2" }
       request({ host, port, agent, method, headers, path: url, signal }, (response) => {
         if (healthProbe && response.statusCode === 503) {
@@ -197,7 +209,7 @@ export async function ready(
     const server = health(body)
     if (server.pid !== info.pid || server.version !== info.version) throw new Error("Incompatible managed owner")
     log?.("service-grant")
-    const requested = Date.now()
+    const requested = performance.now()
     const initial = Option.getOrUndefined(grant(await read("POST", "/_desktop/grant")))
     if (
       initial?.status === "unavailable" ||
@@ -207,17 +219,19 @@ export async function ready(
     )
       throw new DesktopAuthError(initial.status)
     if (initial?.status !== "verified")
-      throw new VerificationError("grant-" + (initial?.status ?? "response"), Date.now() - requested)
+      throw new VerificationError("grant-" + (initial?.status ?? "response"), Math.round(performance.now() - requested))
     if (initial.instance !== info.id || initial.scope !== owner.scope) throw new Error("Managed grant mismatch")
     if (!initial.attachment) throw new Error("Incompatible managed service protocol")
-    return { attachment: initial.attachment, generation: initial.generation }
+    return { attachment: initial.attachment, generation: initial.generation, requested }
   }
 
   const initial = await authenticate().catch((error) => {
+    lifetime.abort()
     agent.destroy()
     throw error
   })
   if (!initial) {
+    lifetime.abort()
     agent.destroy()
     return
   }
@@ -231,8 +245,8 @@ export async function ready(
   let lastUse = Date.now()
 
   function close() {
-    if (closed) return
-    closed = true
+    if (cancel.aborted) return
+    lifetime.abort()
     watchers.forEach((watcher) => watcher.close())
     presence?.destroy()
     agent.destroy()
@@ -240,13 +254,17 @@ export async function ready(
   }
 
   function lost(check: string, withdraw?: () => Promise<void>) {
-    if (closed) return
+    if (cancel.aborted) return
     close()
     notify?.(check, withdraw, new VerificationError(check))
   }
 
   function binding() {
-    if (closed) return false
+    if (cancel.aborted) return false
+    if (startingUntil !== Infinity && performance.now() >= startingUntil) {
+      lost("startup")
+      return false
+    }
     if (bound()) return true
     lost("binding")
     return false
@@ -256,7 +274,13 @@ export async function ready(
     return binding() && confirmed && !!presence && !presence.destroyed
   }
 
-  const transport = verifiedAgent(adapter, info.pid, port, active)
+  // An admitted request can finish across a recheck. Keep its response
+  // paused until the original binding is confirmed, without admitting new work.
+  function confirmedReply() {
+    return recovery ?? confirmed
+  }
+
+  const transport = verifiedAgent(adapter, info.pid, port, binding, cancel, { active, confirmedReply, recover })
 
   // A single acknowledgement, then silence. Bound only the opening handshake.
   function connectPresence() {
@@ -267,7 +291,7 @@ export async function ready(
         "x-sigma-attachment": attachment,
         "x-sigma-generation": generation,
       }
-      const call = request({ host, port, agent, headers, path: "/_desktop/presence" }, (response) => {
+      const call = request({ host, port, agent, headers, signal: cancel, path: "/_desktop/presence" }, (response) => {
         response.on("error", reject)
         if (response.statusCode === 503) {
           response.destroy()
@@ -280,7 +304,7 @@ export async function ready(
         response.once("close", () => {
           if (presence !== response) return reject(new Error("Presence disconnected"))
           presence = undefined
-          if (!closed) void recover()
+          if (!cancel.aborted) void recover()
         })
         let ack = ""
         response.on("data", (chunk: Buffer) => {
@@ -310,16 +334,15 @@ export async function ready(
       throw new VerificationError("generation")
   }
 
-  // Coalesce a transport interruption into one bounded local check. Failure
+  // Coalesce attachment rechecks into one bounded local check. Failure
   // to reach the owner keeps forwarding blocked until another operation tries.
-  function recover(interrupted = true) {
-    if (closed) return Promise.resolve(false)
+  function recover() {
+    if (cancel.aborted) return Promise.resolve(false)
     if (recovery) return recovery
     confirmed = false
     recovery = reconcile().finally(() => {
       recovery = undefined
     })
-    if (interrupted) transport.destroy()
     return recovery
   }
 
@@ -333,17 +356,19 @@ export async function ready(
 
   async function reconcile() {
     for (const delay of [0, 150, 600]) {
-      if (delay) await setTimeout(delay)
-      if (!binding()) return false
       try {
+        if (delay) await setTimeout(delay, undefined, { signal: cancel })
+        if (!binding()) return false
         await verify()
+        if (!binding()) return false
         if (!presence || presence.destroyed) await connectPresence()
+        if (!binding()) return false
         confirmed = true
         lastUse = Date.now()
         if (active()) return true
       } catch (error) {
         failure(error)
-        if (closed) return false
+        if (cancel.aborted) return false
       }
     }
     return false
@@ -353,14 +378,14 @@ export async function ready(
     if (!notify || !binding()) return false
     const now = Date.now()
     // Reconcile on first use after inactivity (including sleep), never on a timer.
-    if (!active()) return recover()
-    if (now - lastUse > 30_000 || now < lastUse) return recover(false)
+    if (!active() || now - lastUse > 30_000 || now < lastUse) return recover()
     lastUse = now
     return true
   }
 
   return {
     ...info,
+    grantRequested: initial.requested,
     binary,
     adapter,
     authorization,
@@ -368,39 +393,33 @@ export async function ready(
     port,
     close,
     current: active,
+    confirmedReply,
     ensure,
     recover,
     lost,
-    async start(root: string, lock: Lock) {
-      if (closed) throw new Error("Managed attachment closed")
+    async start(root: string, lock: Lock, deadline = Infinity) {
+      if (cancel.aborted) throw new Error("Managed attachment closed")
       notify = lock
+      startingUntil = deadline
       // Independent of UI streams, including while reconnecting the control socket.
       for (const directory of [root, path.join(root, "state/opencode")]) {
         const watcher = watch(directory, () => binding())
         watcher.on("error", () => lost("binding"))
         watchers.push(watcher)
       }
-      if (!(await recover())) throw new Error("Managed attachment unavailable")
-    },
-    async permission() {
-      try {
-        await verify()
-        return active()
-      } catch (error) {
-        failure(error)
-        return recover()
-      }
+      if (!(await recover()) || !active()) throw new Error("Managed attachment unavailable")
+      startingUntil = Infinity
     },
     scope: owner.scope,
     enrollmentID: owner.id,
     async remote(method: "GET" | "PUT" | "DELETE") {
-      if (!(await ensure())) throw new Error("Managed attachment unavailable")
+      if (!(await ensure()) || !active()) throw new Error("Managed attachment unavailable")
       const value = await read(method, "/_desktop/remote", method === "PUT" ? 180_000 : 15_000).catch((error) => {
         failure(error)
-        if (!closed) void recover()
         throw error
       })
-      if (!active() || (value !== "true" && value !== "false")) throw new Error("Invalid remote access response")
+      if (!(await confirmedReply()) || !active() || (value !== "true" && value !== "false"))
+        throw new Error("Invalid remote access response")
       return value === "true"
     },
     withdraw: () => owner.retire(adapter),
@@ -409,34 +428,51 @@ export async function ready(
 }
 
 // Authenticate the actual socket before sending credentials, including on reconnect.
-function verifiedAgent(adapter: string, pid: number, port: number, current: () => boolean) {
+function verifiedAgent(
+  adapter: string,
+  pid: number,
+  port: number,
+  current: () => boolean,
+  cancel: AbortSignal,
+  admission?: {
+    active: () => boolean
+    confirmedReply: () => boolean | Promise<boolean>
+    recover: () => Promise<boolean>
+  },
+) {
   const agent = new Agent({ keepAlive: true })
   Object.assign(agent, {
     createConnection(
       _: Parameters<Agent["createConnection"]>[0],
       done: (error: Error | null, socket?: Socket) => void,
     ) {
-      const socket = connect(port, host, async () => {
+      const socket = connect({ port, host, signal: cancel }, async () => {
         // lsof only sees the server end after accept. Never write while waiting.
-        const deadline = Date.now() + 500
+        const deadline = performance.now() + 500
 
         try {
           while (!socket.destroyed && current()) {
-            if (await peer(adapter, pid, socket)) {
+            if (await peer(adapter, pid, socket, cancel)) {
+              if (admission && (!(await admission.confirmedReply()) || !admission.active())) {
+                socket.destroy(new Error("Managed attachment unavailable"))
+                return
+              }
               if (socket.destroyed || !current()) break
               socket.off("error", done)
 
               return done(null, socket)
             }
 
-            if (Date.now() >= deadline) break
-            await setTimeout(25)
+            if (performance.now() >= deadline) break
+            await setTimeout(25, undefined, { signal: cancel })
           }
 
           // An unaccepted socket has no peer record yet. Withhold credentials
           // and fail this request. Only a failed owner check can confirm a change.
+          if (!socket.destroyed && current()) void admission?.recover()
           socket.destroy(new Error("Managed peer unavailable"))
         } catch (error) {
+          if (!socket.destroyed && current()) void admission?.recover()
           socket.destroy(
             error instanceof Error && error.name === "AbortError" ? error : new Error("Unknown managed peer"),
           )
@@ -459,13 +495,6 @@ export function privateRelay(
 ) {
   const clients = new WeakMap<Socket, Promise<boolean>>()
 
-  function valid(res: ServerResponse) {
-    if (service.current()) return true
-    res.destroy()
-
-    return false
-  }
-
   return createServer(async (req, res) => {
     const caller = pid()
 
@@ -477,14 +506,14 @@ export function privateRelay(
 
       if (!(await check) || res.destroyed) return res.destroy()
     }
-    if (!(await service.ensure()) || res.destroyed) return res.destroy()
+    if (!(await service.ensure()) || res.destroyed || !service.current()) return res.destroy()
 
     // Lite has no local CLI. Only the verified Rune peer can change its supervisor's tunnel.
     if (client.lite && req.url === "/_desktop/remote") {
       const method = req.method
       if (method !== "GET" && method !== "PUT" && method !== "DELETE") return res.writeHead(405).end()
       const enabled = await service.remote(method).catch(() => undefined)
-      if (!valid(res) || res.destroyed) return res.destroy()
+      if (!service.current() || res.destroyed) return res.destroy()
       if (enabled === undefined) return res.writeHead(503).end()
       return res
         .writeHead(200, { "content-type": "application/json", "cache-control": "no-store" })
@@ -505,37 +534,29 @@ export function privateRelay(
     const call = request(
       { host, port: service.port, method: req.method, path: req.url, agent: service.agent, headers },
       async (response) => {
-        if (!valid(res)) return response.destroy()
+        // Install before any await. A truncated stream wakes just its subscriber.
+        response.once("error", () => res.destroy())
         if (response.statusCode === 401) {
           service.lost("denied", service.deny)
           response.destroy()
           return res.destroy()
         }
 
-        // A permission denial is local to the action if the original
-        // grant is still live. Never extend presence on this check.
-        if (response.statusCode === 403 && !(await service.permission())) {
+        // A 403 needs fresh proof, even on a healthy connection. Other
+        // responses only join an existing check. IncomingMessage stays paused.
+        const allowed = response.statusCode === 403 ? await service.recover() : await service.confirmedReply()
+        if (!allowed || res.destroyed || !service.current()) {
           response.destroy()
           return res.destroy()
         }
-
-        if (res.destroyed) return response.destroy()
         res.writeHead(response.statusCode ?? 502, response.headers)
-        // A truncated event stream must wake its subscriber so it can reconnect.
-        response.on("error", () => {
-          if (res.destroyed) return
-          res.destroy()
-          if (service.current()) void service.recover()
-        })
         response.pipe(res)
       },
     )
 
     call.on("error", () => {
-      if (res.destroyed || !valid(res)) return
       // Fail only the ambiguous request. Recovery never replays its body.
       res.destroy()
-      void service.recover()
     })
     res.on("close", () => {
       if (!res.writableFinished) call.destroy()

@@ -124,20 +124,33 @@ pub(crate) fn enter() {
     if std::env::var("OPENCODE_SUPERVISED").as_deref() != Ok("2") {
         lock();
     }
+    // The supervisor owns the deadline from grant request through label
+    // delivery. This spawn-time remainder only guards a frozen supervisor.
+    let Some(allowance) = std::env::var("OPENCODE_STARTUP_MS")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+        .filter(|ms| (1..=24_000).contains(ms))
+    else {
+        lock();
+    };
     println!("ready-v2");
     let (ready, start) = std::sync::mpsc::sync_channel(1);
     std::thread::spawn(move || {
-        let mut lines = std::io::stdin().lock().lines();
-        let Some(Ok(label)) = lines.next() else { lock() };
-        let Ok(label) = serde_json::from_str::<String>(&label) else { lock() };
+        let mut pipe = std::io::stdin().lock();
+        let mut line = String::new();
+        if pipe.read_line(&mut line).is_err() || !line.ends_with('\n') {
+            lock();
+        }
+        let Ok(label) = serde_json::from_str::<String>(&line) else { lock() };
         if label.is_empty() || ACCOUNT_LABEL.set(label).is_err() || ready.send(()).is_err() {
             lock();
         }
         // EOF, an explicit stop or any unexpected input terminates the whole host.
-        let _ = lines.next();
+        let _ = pipe.fill_buf();
         lock();
     });
-    if start.recv_timeout(Duration::from_secs(10)).is_err() {
+    if start.recv_timeout(Duration::from_millis(allowance)).is_err() {
         lock();
     }
+    println!("attached-v2");
 }

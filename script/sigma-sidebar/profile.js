@@ -20,7 +20,7 @@ function saved(home) {
 async function boot(home, probe = "read", args = [], managed = true, binary = process.env.PROBE) {
   const env = { HOME: home, CFFIXED_USER_HOME: home, TMPDIR: home, RUNE_DIRS_ROOT: path.join(home, "profile"),
     PATH: "/usr/bin:/bin", LANG: "en_US.UTF-8", TZ: "UTC" }
-  if (managed) env.OPENCODE_SUPERVISED = "2"
+  if (managed) Object.assign(env, { OPENCODE_SUPERVISED: "2", OPENCODE_STARTUP_MS: "24000" })
   const child = Bun.spawn(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)(deny network*)",
     binary, "--server", "http://127.0.0.1:1", "--no-local-server", "--read-only", "--probe", probe, ...args],
     { env, cwd: home, stdin: "pipe", stdout: "pipe", stderr: "inherit" })
