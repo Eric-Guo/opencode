@@ -166,8 +166,8 @@ service = await attach(root, directory).catch((error) => {
   )
 })
 phase = "startup"
-// Start before the grant POST so even the response transit counts against
-// the owner's 25 s warm reservation. Closing the service aborts local checks.
+// Lite's 24 s budget includes the grant POST. The owner's separate 25 s
+// reservation starts at issuance and ends early on confirmed presence.
 const deadline = service.grantRequested + 24_000
 const remaining = () => Math.ceil(deadline - performance.now())
 if (!(remaining() > 0)) await lock("startup")

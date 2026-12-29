@@ -165,12 +165,12 @@ export async function ready(
   const agent = verifiedAgent(adapter, info.pid, port, bound, cancel)
   const authorization = "Basic " + Buffer.from("opencode:" + password).toString("base64")
 
-  const read = (method: string, url: string, timeout?: number) =>
+  const read = (method: string, url: string, timeout?: number, extra?: Record<string, string>) =>
     new Promise<string | undefined>((resolve, reject) => {
       const healthProbe = url === "/api/info"
       const limit = timeout ?? (healthProbe ? 2_000 : method === "POST" ? 11_000 : 3_000)
       const signal = AbortSignal.any([cancel, AbortSignal.timeout(limit)])
-      const headers = { authorization, "x-sigma-protocol": "2" }
+      const headers = { ...extra, authorization, "x-sigma-protocol": "2" }
       request({ host, port, agent, method, headers, path: url, signal }, (response) => {
         if (healthProbe && response.statusCode === 503) {
           response.resume()
@@ -235,8 +235,8 @@ export async function ready(
     agent.destroy()
     return
   }
-  const attachment = initial.attachment
   const generation = initial.generation
+  const attachmentHeaders = { "x-sigma-attachment": initial.attachment, "x-sigma-generation": generation }
   const watchers: FSWatcher[] = []
   let notify: Lock | undefined
   let presence: IncomingMessage | undefined
@@ -285,12 +285,7 @@ export async function ready(
   // A single acknowledgement, then silence. Bound only the opening handshake.
   function connectPresence() {
     return new Promise<void>((resolve, reject) => {
-      const headers = {
-        authorization,
-        "x-sigma-protocol": "2",
-        "x-sigma-attachment": attachment,
-        "x-sigma-generation": generation,
-      }
+      const headers = { authorization, "x-sigma-protocol": "2", ...attachmentHeaders }
       const call = request({ host, port, agent, headers, signal: cancel, path: "/_desktop/presence" }, (response) => {
         response.on("error", reject)
         if (response.statusCode === 503) {
@@ -408,6 +403,19 @@ export async function ready(
         watchers.push(watcher)
       }
       if (!(await recover()) || !active()) throw new Error("Managed attachment unavailable")
+      // Only start confirms, after the complete ready line and binding check.
+      // Loss can delay idle retirement, but must never invalidate a healthy host.
+      const attempt = presence?.headers["x-sigma-attempt"]
+      if (typeof attempt === "string") {
+        const timeout = 1000
+        const receipt = read("POST", "/_desktop/presence", timeout, {
+          ...attachmentHeaders,
+          "x-sigma-attempt": attempt,
+        }).catch(() => undefined)
+        // Give a quick quit time to confirm without taking Lite's remaining budget.
+        if (deadline - performance.now() > timeout) await receipt
+        if (!active()) throw new Error("Managed attachment unavailable")
+      }
       startingUntil = Infinity
     },
     scope: owner.scope,

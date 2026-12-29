@@ -21,10 +21,25 @@ const grant = {
 }
 const held = new Map()
 let writes = 0
+let confirmations = 0
+const attempt = randomUUID()
 const upstream = createServer((req, res) => {
   res.setHeader("cache-control", "no-store")
   if (req.url === "/api/info") return res.end(JSON.stringify(info))
-  if (req.url === "/_desktop/presence") return res.write("ready\n")
+  if (req.url === "/_desktop/presence") {
+    if (req.method === "POST") {
+      assert.equal(req.headers["x-sigma-protocol"], "2")
+      assert.equal(req.headers["x-sigma-generation"], grant.generation)
+      assert.equal(req.headers["x-sigma-attachment"], grant.attachment)
+      assert.equal(req.headers["x-sigma-attempt"], attempt)
+      confirmations++
+      // A lost reply must leave a healthy relay usable.
+      return res.destroy()
+    }
+    res.setHeader("x-sigma-attempt", attempt)
+    res.write("rea")
+    return setImmediate(() => res.write("dy\n"))
+  }
   if (held.has(req.url)) {
     if (req.method === "POST") writes++
     return held.get(req.url).resolve(res)
@@ -61,6 +76,8 @@ async function hold(url, method = "GET") {
 }
 
 try {
+  const privateURL = "http://127.0.0.1:" + server.address().port + "/_desktop/presence"
+  assert.equal((await fetch(privateURL, { method: "POST" })).status, 404)
   const events = await hold("/api/events")
   events.response.writeHead(200, { "content-type": "text/event-stream" })
   events.response.write("data: first\n\n")
@@ -73,6 +90,7 @@ try {
   assert.deepEqual(await prompt.result, [202, "accepted"])
   assert.deepEqual(await read.result, [200, "history"])
   assert.equal(writes, 1)
+  assert.equal(confirmations, 1)
 
   const denied = await hold("/api/denied")
   held.set("/_desktop/grant", Promise.withResolvers())

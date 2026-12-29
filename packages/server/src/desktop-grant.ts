@@ -174,7 +174,7 @@ export function superviseGrant(
   // retaining disconnected hosts or turning a local reconnect into a login.
   const secret = randomUUID()
   const starting = new Map<string, NodeJS.Timeout>()
-  const attached = new Map<string, symbol>()
+  const attached = new Map<string, string>()
   let departed: number | undefined
 
   const attach = async () => {
@@ -184,7 +184,7 @@ export function superviseGrant(
     if (latest.status !== "verified") return latest
     const id = randomUUID()
     const attachment = id + "." + instancePassword(secret, id)
-    // Cover Lite's 15s image handshake and final local check on a warm owner.
+    // Cover Lite's 24s startup budget on a warm owner, including opening retries.
     // An owner that has never reached ready still gets just its original 30s.
     starting.set(attachment, setTimeout(() => starting.delete(attachment), 25000).unref())
     return { ...latest, attachment }
@@ -194,15 +194,25 @@ export function superviseGrant(
     if (expected !== generation || read().status !== "verified") return
     const id = attachment.slice(0, 36)
     if (attachment !== id + "." + instancePassword(secret, id)) return
+    const attempt = randomUUID()
+    attached.set(attachment, attempt)
+    return {
+      attempt,
+      release: () => {
+        if (attached.get(attachment) !== attempt) return
+        attached.delete(attachment)
+        if (!attached.size) departed = Date.now()
+      },
+    }
+  }
+
+  // Registering a stream doesn't prove its acknowledgement reached the host.
+  // Only the current opening can retire the original, non-renewable reservation.
+  const confirm = (attachment: string, expected: string, attempt: string) => {
+    if (expected !== generation || read().status !== "verified" || attached.get(attachment) !== attempt) return false
     clearTimeout(starting.get(attachment))
     starting.delete(attachment)
-    const connection = Symbol()
-    attached.set(attachment, connection)
-    return () => {
-      if (attached.get(attachment) !== connection) return
-      attached.delete(attachment)
-      if (!attached.size) departed = Date.now()
-    }
+    return true
   }
 
   loss.signal.addEventListener(
@@ -227,6 +237,7 @@ export function superviseGrant(
     remoteValid,
     verifyRemote: async () => (await renew()).status === "verified" && remoteValid(),
     present,
+    confirm,
     idle,
     signal: loss.signal,
     dispose: () => loss.abort(),

@@ -38,11 +38,16 @@ const managed = Effect.fnUntraced(function* (
         present: (id) => {
           if (id !== "issued") return
           state.connected = true
-          return () => {
-            state.connected = false
-            released.resolve()
+          return {
+            attempt: "opening",
+            release: () => {
+              state.connected = false
+              released.resolve()
+            },
           }
         },
+        confirm: (id, generation, attempt) =>
+          state.connected && id === "issued" && generation === "current" && attempt === "opening",
         dispose: () => {},
         idle: () => false,
         catalog: undefined,
@@ -77,6 +82,7 @@ it.live("external access can expire independently and only the instance can cont
     expect((yield* request("/api/info", "client")).status).toBe(200)
     expect((yield* request("/api/info", "wrong")).status).toBe(401)
     expect((yield* request("/_desktop/presence", "client")).status).toBe(401)
+    expect((yield* request("/_desktop/presence", "client", "POST")).status).toBe(401)
     expect((yield* request("/_desktop/grant", "client", "POST")).status).toBe(401)
     expect((yield* request("/_desktop/grant", "instance", "POST")).status).toBe(200)
     expect((yield* request("/_desktop/remote", "client", "PUT")).status).toBe(401)
@@ -86,6 +92,7 @@ it.live("external access can expire independently and only the instance can cont
     const token = yield* pair("client")
     expect((yield* request("/api/info", token)).status).toBe(200)
     expect((yield* request("/_desktop/presence", token)).status).toBe(401)
+    expect((yield* request("/_desktop/presence", token, "POST")).status).toBe(401)
     expect((yield* request("/_desktop/grant", token)).status).toBe(401)
     expect((yield* request("/_desktop/grant", token, "POST")).status).toBe(401)
     expect((yield* request("/_desktop/remote", token, "DELETE")).status).toBe(401)
@@ -167,8 +174,29 @@ it.live("the private presence response holds one host until cancellation and ref
     const first = yield* Effect.promise(() => reader.read())
     expect(new TextDecoder().decode(first.value)).toBe("ready\n")
     expect(service.state.connected).toBe(true)
+    expect(response.headers.get("x-sigma-attempt")).toBe("opening")
+    const confirm = (extra: Record<string, string> = {}) =>
+      Effect.promise(() =>
+        fetch(url, {
+          method: "POST",
+          headers: {
+            ...headers,
+            "x-sigma-protocol": "2",
+            "x-sigma-attachment": "issued",
+            "x-sigma-generation": "current",
+            "x-sigma-attempt": "opening",
+            ...extra,
+          },
+        }),
+      )
+    expect((yield* confirm({ "x-sigma-protocol": "1" })).status).toBe(409)
+    expect((yield* confirm({ "sec-fetch-site": "same-origin" })).status).toBe(403)
+    expect((yield* confirm({ "x-sigma-attempt": "old" })).status).toBe(409)
+    expect((yield* confirm()).status).toBe(200)
+    expect(service.state.connected).toBe(true)
     yield* Effect.promise(() => reader.cancel())
     yield* Effect.promise(() => service.released)
+    expect((yield* confirm()).status).toBe(409)
     expect(service.state.connected).toBe(false)
   }),
 )

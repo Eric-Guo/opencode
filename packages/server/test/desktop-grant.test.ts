@@ -142,29 +142,35 @@ test.each(losses)("confirmed $terminal withdraws the original generation once", 
   }
 })
 
-test("only live attachments hold a used owner, and a delayed close cannot remove its replacement", async () => {
-  jest.useFakeTimers()
-  const grant = superviseGrant(
+function localGrant(current = () => true) {
+  return superviseGrant(
     Date.now(),
     "instance",
     "scope",
     verified,
-    () => true,
+    current,
     () => {},
     async () => verified,
   )
+}
+
+test("only live attachments hold a used owner, and a delayed close cannot remove its replacement", async () => {
+  jest.useFakeTimers()
+  const grant = localGrant()
   const idle = () => grant.idle(() => true)
   try {
     const first = await grant.renew()
     if (first.status !== "verified") throw new Error("Attach failed")
     expect(grant.present(first.attachment, "wrong")).toBeUndefined()
     expect(grant.present("unknown", first.generation)).toBeUndefined()
-    const close = grant.present(first.attachment, first.generation)!
-    const replace = grant.present(first.attachment, first.generation)!
-    close()
+    const previous = grant.present(first.attachment, first.generation)!
+    const replacement = grant.present(first.attachment, first.generation)!
+    expect(grant.confirm(first.attachment, first.generation, previous.attempt)).toBe(false)
+    expect(grant.confirm(first.attachment, first.generation, replacement.attempt)).toBe(true)
+    previous.release()
     jest.advanceTimersByTime(31000)
     expect(idle()).toBe(false)
-    replace()
+    replacement.release()
     jest.advanceTimersByTime(5000)
     expect(idle()).toBe(false)
     jest.advanceTimersByTime(1)
@@ -174,11 +180,67 @@ test("only live attachments hold a used owner, and a delayed close cannot remove
     if (next.status !== "verified") throw new Error("Attach failed")
     jest.advanceTimersByTime(15000)
     expect(idle()).toBe(false)
-    const leave = grant.present(next.attachment, next.generation)!
-    leave()
-    jest.advanceTimersByTime(5001)
-    leave()
+    const connection = grant.present(next.attachment, next.generation)!
+    expect(grant.confirm(next.attachment, next.generation, connection.attempt)).toBe(true)
+    expect(grant.confirm(next.attachment, next.generation, connection.attempt)).toBe(true)
+    connection.release()
+    jest.advanceTimersByTime(5000)
+    expect(idle()).toBe(false)
+    jest.advanceTimersByTime(1)
+    connection.release()
     expect(idle()).toBe(true)
+  } finally {
+    grant.dispose()
+  }
+})
+
+test("an unconfirmed close preserves the original reservation across a long gap and a replacement", async () => {
+  jest.useFakeTimers()
+  const grant = localGrant()
+  const idle = () => grant.idle(() => true)
+  try {
+    const full = await grant.renew()
+    const lite = await grant.renew()
+    if (full.status !== "verified" || lite.status !== "verified") throw new Error("Attach failed")
+    const host = grant.present(full.attachment, full.generation)!
+    const open = () => grant.present(lite.attachment, lite.generation)!
+    const first = open()
+    expect(grant.confirm(full.attachment, full.generation, host.attempt)).toBe(true)
+    host.release()
+    jest.advanceTimersByTime(4000)
+    first.release()
+    jest.advanceTimersByTime(6500)
+    expect(idle()).toBe(false)
+
+    const retry = open()
+    expect(grant.confirm(lite.attachment, lite.generation, first.attempt)).toBe(false)
+    expect(grant.confirm(lite.attachment, "wrong", retry.attempt)).toBe(false)
+    expect(grant.confirm(full.attachment, full.generation, retry.attempt)).toBe(false)
+    retry.release()
+    expect(grant.confirm(lite.attachment, lite.generation, retry.attempt)).toBe(false)
+    jest.advanceTimersByTime(24999 - 4000 - 6500)
+    expect(idle()).toBe(false)
+    jest.advanceTimersByTime(1)
+    expect(idle()).toBe(true)
+  } finally {
+    grant.dispose()
+  }
+})
+
+test.each(["withdraw", "dispose"])("an outstanding presence cannot confirm after %s", async (action) => {
+  jest.useFakeTimers()
+  let current = true
+  const grant = localGrant(() => current)
+  try {
+    const host = await grant.renew()
+    if (host.status !== "verified") throw new Error("Attach failed")
+    const connection = grant.present(host.attachment, host.generation)!
+    if (action === "withdraw") current = false
+    if (action === "dispose") grant.dispose()
+    expect(grant.confirm(host.attachment, host.generation, connection.attempt)).toBe(false)
+    expect(grant.signal.aborted).toBe(true)
+    expect(grant.present(host.attachment, host.generation)).toBeUndefined()
+    connection.release()
   } finally {
     grant.dispose()
   }

@@ -51,7 +51,8 @@ export interface Lifecycle<E = never, R = never> {
     readonly allowClient: (socket: Socket) => boolean
     readonly read: () => { readonly status: string }
     readonly renew: () => Promise<{ readonly status: string }>
-    readonly present: (attachment: string, generation: string) => (() => void) | undefined
+    readonly present: (attachment: string, generation: string) => { attempt: string; release: () => void } | undefined
+    readonly confirm: (attachment: string, generation: string, attempt: string) => boolean
     readonly dispose: () => void
     readonly idle: () => boolean
     readonly signal: AbortSignal
@@ -462,16 +463,20 @@ function dispatch(
       }
       if (state.status !== "verified") return HttpServerResponse.empty({ status: 403, headers })
       if (presence) {
+        const attachment = request.headers["x-sigma-attachment"] ?? ""
+        const generation = request.headers["x-sigma-generation"] ?? ""
+        if (request.method === "POST") {
+          const ok = grant.confirm(attachment, generation, request.headers["x-sigma-attempt"] ?? "")
+          return HttpServerResponse.empty({ status: ok ? 200 : 409, headers })
+        }
         if (request.method !== "GET") return HttpServerResponse.empty({ status: 405 })
-        const release = yield* Effect.acquireRelease(
-          Effect.sync(() =>
-            grant.present(request.headers["x-sigma-attachment"] ?? "", request.headers["x-sigma-generation"] ?? ""),
-          ),
-          (leave) => Effect.sync(() => leave?.()),
+        const connection = yield* Effect.acquireRelease(
+          Effect.sync(() => grant.present(attachment, generation)),
+          (handle) => Effect.sync(() => handle?.release()),
         )
-        if (!release) return HttpServerResponse.empty({ status: 409 })
+        if (!connection) return HttpServerResponse.empty({ status: 409 })
         return HttpServerResponse.stream(Stream.make("ready\n").pipe(Stream.concat(Stream.never), Stream.encodeText), {
-          headers,
+          headers: { ...headers, "x-sigma-attempt": connection.attempt },
           contentType: "application/octet-stream",
         })
       }
