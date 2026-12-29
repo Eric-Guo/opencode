@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process"
 import { lstatSync, readFileSync, statSync } from "node:fs"
-import { Agent, createServer, request } from "node:http"
+import { Agent, createServer, request, type ServerResponse } from "node:http"
 import { connect, type Socket } from "node:net"
 import { setTimeout } from "node:timers/promises"
 import { promisify } from "node:util"
@@ -217,6 +217,10 @@ export async function ready(
 
   const generation = initial.generation
   let until = 0
+  let expires = initial.expires
+
+  // Rune polls every 25 ms and macOS can take several frames to hide a window.
+  const timing = () => ({ deadline: until - 125, expires })
 
   async function verify(starting = false, extend = true) {
     const start = Date.now()
@@ -265,11 +269,12 @@ export async function ready(
 
     if (!starting && Date.now() >= until) throw failure("heartbeat-late")
 
-    if (extend) until = next
+    if (extend) {
+      until = next
+      expires = state.expires
+    }
 
-    // Start closing before the grant deadline. Rune polls every 25 ms and
-    // macOS can keep a destroyed window visible for several more frames.
-    return until - 125
+    return timing().deadline
   }
 
   await verify(true)
@@ -297,6 +302,13 @@ export async function ready(
     },
     port,
     verify,
+    timing,
+    suspend() {
+      // Invalidate in-flight heartbeats and cut off streams. Keep the separate
+      // grant socket so the same verified service can be checked again.
+      until = 0
+      transport.destroy()
+    },
     scope: owner.scope,
     enrollmentID: owner.id,
     async remote(method: "GET" | "PUT" | "DELETE") {
@@ -359,17 +371,18 @@ export function privateRelay(
 ) {
   const clients = new WeakMap<Socket, Promise<boolean>>()
 
-  function valid() {
+  function valid(res: ServerResponse) {
     const error = service.invalid()
 
     if (!error) return true
     lock("expired", undefined, error)
+    res.destroy()
 
     return false
   }
 
   return createServer(async (req, res) => {
-    if (!valid()) return
+    if (!valid(res)) return
     const caller = pid()
 
     if (!caller) return res.destroy()
@@ -380,7 +393,7 @@ export function privateRelay(
 
       if (!(await check) || res.destroyed) return res.destroy()
 
-      if (!valid()) return
+      if (!valid(res)) return
     }
 
     // Lite has no local CLI. Only the verified Rune peer can change its supervisor's tunnel.
@@ -388,9 +401,11 @@ export function privateRelay(
       const method = req.method
       if (method !== "GET" && method !== "PUT" && method !== "DELETE") return res.writeHead(405).end()
       const enabled = await service.remote(method).catch(() => undefined)
-      if (!valid() || res.destroyed) return res.destroy()
+      if (!valid(res) || res.destroyed) return res.destroy()
       if (enabled === undefined) return res.writeHead(503).end()
-      return res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }).end(String(enabled))
+      return res
+        .writeHead(200, { "content-type": "application/json", "cache-control": "no-store" })
+        .end(String(enabled))
     }
 
     const discovery = client.openapi && req.method === "GET" && req.url === "/openapi.json"
@@ -407,17 +422,18 @@ export function privateRelay(
     const call = request(
       { host, port: service.port, method: req.method, path: req.url, agent: service.agent, headers },
       async (response) => {
-        if (!valid()) return
-
         if (response.statusCode === 401) return lock("denied", service.deny)
+        if (!valid(res)) return response.destroy()
 
         // A permission denial is local to the action if the original
         // grant is still live. Never extend presence on this check.
         if (response.statusCode === 403) {
           try {
             await service.verify(false, false)
-          } catch {
-            return lock("denied")
+          } catch (error) {
+            lock("denied", undefined, error instanceof VerificationError ? error : undefined)
+            response.destroy()
+            return res.destroy()
           }
         }
 
@@ -430,7 +446,7 @@ export function privateRelay(
     )
 
     call.on("error", () => {
-      if (!res.destroyed) lock("disconnected")
+      if (!res.destroyed && valid(res)) lock("disconnected")
     })
     res.on("close", () => {
       if (!res.writableFinished) call.destroy()
