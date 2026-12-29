@@ -1,28 +1,16 @@
 //! A supervisor owns the authenticated transport. Its anonymous stdin pipe
-//! carries the account label followed by display deadlines. Losing it retires every window,
+//! carries one verified account label. Losing it retires every window,
 //! worker and in-flight callback together, without a save or reconnect pass.
 use opencode_kit::client::access;
 use std::io::BufRead;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 static ORIGIN: OnceLock<String> = OnceLock::new();
 static ACCOUNT_LABEL: OnceLock<String> = OnceLock::new();
-static UNTIL: AtomicU64 = AtomicU64::new(0);
-
-fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(u64::MAX, |d| d.as_millis() as u64)
-}
 
 fn lock() -> ! {
     std::process::exit(78)
-}
-
-pub(crate) fn check() {
-    if active() && now() >= UNTIL.load(Ordering::Acquire) {
-        lock();
-    }
 }
 
 pub(crate) fn account_label() -> Option<&'static str> {
@@ -50,7 +38,6 @@ pub(crate) fn review(app: &mut crate::App, tx: &mut rune::Tx) -> Result<Option<S
     if !active() {
         return Ok(None);
     }
-    check();
     let submission = match &*app.route {
         crate::Route::Draft(_) => reserve(app, None),
         crate::Route::Session { id, .. } => {
@@ -93,7 +80,6 @@ pub(crate) fn allow_retry(app: &mut crate::App, id: &str, tx: &mut rune::Tx) -> 
     if !active() { return true; }
     let Some(sent) = app.unsent.get(id) else { return false };
     if !sent.creates() { return true; }
-    check();
     confirm(app, (sent.session.clone(), sent.id.clone()), tx).is_ok()
 }
 
@@ -114,7 +100,6 @@ fn confirm(app: &mut crate::App, submission: Submission, tx: &mut rune::Tx) -> R
 }
 
 fn permit(origin: &str, _: &str, _: &str, phase: access::Phase<'_>) -> bool {
-    check();
     // The relay forwards a 403 only after rechecking the original grant.
     if let access::Phase::Response { status: 401, .. } = phase {
         lock();
@@ -135,36 +120,24 @@ pub(crate) fn enter() {
     {
         lock();
     }
-    // Cold OS image validation can outlast a display lease. Ask for the
-    // first fresh deadline only once the host is ready to consume it.
-    println!("ready");
+    // Refuse deadline-based launchers before opening the profile.
+    if std::env::var("OPENCODE_SUPERVISED").as_deref() != Ok("2") {
+        lock();
+    }
+    println!("ready-v2");
     let (ready, start) = std::sync::mpsc::sync_channel(1);
     std::thread::spawn(move || {
         let mut lines = std::io::stdin().lock().lines();
         let Some(Ok(label)) = lines.next() else { lock() };
         let Ok(label) = serde_json::from_str::<String>(&label) else { lock() };
-        if ACCOUNT_LABEL.set(label).is_err() {
+        if label.is_empty() || ACCOUNT_LABEL.set(label).is_err() || ready.send(()).is_err() {
             lock();
         }
-        for line in lines {
-            let Some(end) = line.ok().and_then(|value| value.parse::<u64>().ok()) else { lock() };
-            let time = now();
-            if end <= time || end - time > 2000 {
-                lock();
-            }
-            match UNTIL.swap(end, Ordering::AcqRel) {
-                0 => { let _ = ready.send(()); }
-                previous if previous <= time => lock(),
-                _ => {}
-            }
-        }
+        // EOF, an explicit stop or any unexpected input terminates the whole host.
+        let _ = lines.next();
         lock();
     });
-    if start.recv_timeout(Duration::from_secs(2)).is_err() {
+    if start.recv_timeout(Duration::from_secs(10)).is_err() {
         lock();
     }
-    std::thread::spawn(|| loop {
-        check();
-        std::thread::sleep(Duration::from_millis(25));
-    });
 }

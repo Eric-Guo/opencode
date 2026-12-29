@@ -10,9 +10,7 @@ import path from "node:path"
 const windowMs = 45000
 
 type Failure = "denied" | "rejected" | "unavailable" | "mismatch" | "missing"
-type State =
-  | { status: "verified"; scope: string; expires: number; instance: string; generation: string }
-  | { status: Failure }
+type State = { status: "verified"; scope: string; instance: string; generation: string } | { status: Failure }
 
 export async function desktopGrant(root: string, instance: string) {
   const windows = process.platform === "win32"
@@ -95,8 +93,7 @@ export function superviseGrant(
   const read = (): State => {
     if (failure) return { status: failure }
     if (loss.signal.aborted || !current()) return lock("missing")
-    // A fresh local observation bounds recovery. It never refreshes external access.
-    return { status: "verified", scope, instance, generation, expires: Date.now() + windowMs }
+    return { status: "verified", scope, instance, generation }
   }
 
   // Paired and password clients can stream past a request boundary. Cut those
@@ -173,24 +170,55 @@ export function superviseGrant(
     },
     { once: true },
   )
-  // Only a ready desktop renews presence. A contender whose launcher
-  // disappeared during startup must not become a permanent background owner.
-  let last: number | undefined
-  const pulse = (starting = false) => {
-    if (starting && last === undefined) return
-    last = Date.now()
-  }
-  // A verified attach needs time to start its first heartbeat. A periodic
-  // renewal alone must never extend presence or claim an abandoned service.
+  // The per-service secret lets the same host resume after a reset without
+  // retaining disconnected hosts or turning a local reconnect into a login.
+  const secret = randomUUID()
+  const starting = new Map<string, NodeJS.Timeout>()
+  const attached = new Map<string, symbol>()
+  let departed: number | undefined
+
   const attach = async () => {
     const result = await renew()
-    if (result.status === "unavailable") return result
+    if (result.status !== "verified") return result
     const latest = read()
-    if (latest.status === "verified") pulse(true)
-    return latest
+    if (latest.status !== "verified") return latest
+    const id = randomUUID()
+    const attachment = id + "." + instancePassword(secret, id)
+    // Cover Lite's 15s image handshake and final local check on a warm owner.
+    // An owner that has never reached ready still gets just its original 30s.
+    starting.set(attachment, setTimeout(() => starting.delete(attachment), 25000).unref())
+    return { ...latest, attachment }
   }
+
+  const present = (attachment: string, expected: string) => {
+    if (expected !== generation || read().status !== "verified") return
+    const id = attachment.slice(0, 36)
+    if (attachment !== id + "." + instancePassword(secret, id)) return
+    clearTimeout(starting.get(attachment))
+    starting.delete(attachment)
+    const connection = Symbol()
+    attached.set(attachment, connection)
+    return () => {
+      if (attached.get(attachment) !== connection) return
+      attached.delete(attachment)
+      if (!attached.size) departed = Date.now()
+    }
+  }
+
+  loss.signal.addEventListener(
+    "abort",
+    () => {
+      starting.forEach((timer) => clearTimeout(timer))
+      starting.clear()
+      attached.clear()
+    },
+    { once: true },
+  )
+
   const idle = (stopping: () => boolean) =>
-    !pending && (last === undefined ? Date.now() - start > 30000 : Date.now() - last > 5000 && stopping())
+    !pending &&
+    !attached.size &&
+    (departed === undefined ? Date.now() - start > 30000 : !starting.size && Date.now() - departed > 5000 && stopping())
   return {
     read,
     renew: attach,
@@ -198,7 +226,7 @@ export function superviseGrant(
     watchTunnel,
     remoteValid,
     verifyRemote: async () => (await renew()).status === "verified" && remoteValid(),
-    pulse,
+    present,
     idle,
     signal: loss.signal,
     dispose: () => loss.abort(),

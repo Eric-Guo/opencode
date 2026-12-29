@@ -23,7 +23,7 @@ import type { NexusRuntime } from "@opencode/nexus-runtime"
 import { LocationServiceMap } from "@opencode/core/location-services"
 import { Session } from "@opencode/core/session"
 import { Global } from "@opencode/util/global"
-import { Cause, Context, Effect, Exit, Latch, Layer, Option, Ref, Scope } from "effect"
+import { Cause, Context, Effect, Exit, Latch, Layer, Option, Ref, Scope, Stream } from "effect"
 import { HttpBody, HttpMiddleware, HttpRouter, HttpServerRequest, HttpServerResponse, UrlParams } from "effect/http"
 import { NetAddress } from "effect/net"
 import { createServer } from "node:http"
@@ -51,7 +51,8 @@ export interface Lifecycle<E = never, R = never> {
     readonly allowClient: (socket: Socket) => boolean
     readonly read: () => { readonly status: string }
     readonly renew: () => Promise<{ readonly status: string }>
-    readonly pulse: (starting: boolean) => void
+    readonly present: (attachment: string, generation: string) => (() => void) | undefined
+    readonly dispose: () => void
     readonly idle: () => boolean
     readonly signal: AbortSignal
     readonly catalog: typeof MyTodo.Catalog.Service
@@ -338,7 +339,11 @@ const startScoped = Effect.fnUntraced(function* <E = never, R = never>(
             yield* Effect.sleep("1 second")
             if (!grant.idle() || (yield* jobs.executing) || CodeModeJob.delivering() || (yield* sessions.active).size)
               continue
-            if (grant.idle()) return yield* shutdown.open
+            if (grant.idle()) {
+              // Seal admission in the same synchronous step as the last idle check.
+              grant.dispose()
+              return yield* shutdown.open
+            }
           }
         }),
         applicationScope,
@@ -428,28 +433,48 @@ function dispatch(
     if (grant) {
       // The desktop owns grant renewal. A one-use pairing code is checked by the connect handler.
       const control = request.url === "/_desktop/grant"
+      const presence = request.url === "/_desktop/presence"
       const remote = request.url === "/_desktop/remote"
       const connect = grant.clientPassword && request.method === "GET" && url && isPairingConnectURL(url)
-      if (!connect && !(yield* authorizedRequest(request, control || remote ? desktop : auth)))
+      if (!connect && !(yield* authorizedRequest(request, control || presence || remote ? desktop : auth)))
         return unauthorizedResponse(request)
       if (
         grant.clientPassword &&
         !control &&
+        !presence &&
         !remote &&
         (connect || (yield* pairedRequest(request, auth))) &&
         !grant.allowClient(NodeHttpServerRequest.toIncomingMessage(request).socket)
       )
         return HttpServerResponse.empty({ status: 403 })
+      if (presence || control) {
+        if (request.headers.origin !== undefined || request.headers["sec-fetch-site"] !== undefined)
+          return HttpServerResponse.empty({ status: 403 })
+        if (request.headers["x-sigma-protocol"] !== "2") return HttpServerResponse.empty({ status: 409 })
+      }
       const attach = request.method === "POST" && control
       const fresh = attach ? yield* Effect.promise(grant.renew) : undefined
-      const state = fresh?.status === "unavailable" ? fresh : grant.read()
+      const current = grant.read()
+      const state = current.status === "verified" && fresh ? fresh : current
       const headers = { "cache-control": "no-store" }
       if (attach || (request.method === "GET" && control)) {
-        const presence = request.headers["x-sigma-presence"]
-        if (presence === "1" || presence === "starting") grant.pulse(presence === "starting")
         return HttpServerResponse.jsonUnsafe(state, { headers })
       }
       if (state.status !== "verified") return HttpServerResponse.empty({ status: 403, headers })
+      if (presence) {
+        if (request.method !== "GET") return HttpServerResponse.empty({ status: 405 })
+        const release = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            grant.present(request.headers["x-sigma-attachment"] ?? "", request.headers["x-sigma-generation"] ?? ""),
+          ),
+          (leave) => Effect.sync(() => leave?.()),
+        )
+        if (!release) return HttpServerResponse.empty({ status: 409 })
+        return HttpServerResponse.stream(Stream.make("ready\n").pipe(Stream.concat(Stream.never), Stream.encodeText), {
+          headers,
+          contentType: "application/octet-stream",
+        })
+      }
       if (remote && grant.remote) {
         const method = request.method
         if (method !== "GET" && method !== "PUT" && method !== "DELETE")

@@ -20,23 +20,17 @@ function saved(home) {
 async function boot(home, probe = "read", args = [], managed = true, binary = process.env.PROBE) {
   const env = { HOME: home, CFFIXED_USER_HOME: home, TMPDIR: home, RUNE_DIRS_ROOT: path.join(home, "profile"),
     PATH: "/usr/bin:/bin", LANG: "en_US.UTF-8", TZ: "UTC" }
-  if (managed) env.OPENCODE_SUPERVISED = "1"
+  if (managed) env.OPENCODE_SUPERVISED = "2"
   const child = Bun.spawn(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)(deny network*)",
     binary, "--server", "http://127.0.0.1:1", "--no-local-server", "--read-only", "--probe", probe, ...args],
     { env, cwd: home, stdin: "pipe", stdout: "pipe", stderr: "inherit" })
-  // Feed the real supervisor handshake, including its bounded display deadlines.
-  const renew = () => {
-    child.stdin.write(String(Date.now() + 1700) + "\n")
-    child.stdin.flush()
-  }
   if (managed) {
     const reader = child.stdout.getReader()
-    expect(new TextDecoder().decode((await reader.read()).value).trim()).toBe("ready")
+    expect(new TextDecoder().decode((await reader.read()).value).trim()).toBe("ready-v2")
     reader.releaseLock()
     child.stdin.write('"Offline"\n')
-    renew()
+    child.stdin.flush()
   }
-  const timer = managed && setInterval(renew, 250)
   try {
     const chunks = []
     for await (const chunk of child.stdout) chunks.push(chunk)
@@ -47,7 +41,6 @@ async function boot(home, probe = "read", args = [], managed = true, binary = pr
     console.log(probe, JSON.stringify(result))
     return result
   } finally {
-    clearInterval(timer)
     child.stdin.end()
   }
 }

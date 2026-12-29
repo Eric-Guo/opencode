@@ -10,13 +10,15 @@ import { fileURLToPath } from "node:url"
 process.umask(0o077)
 const host = "127.0.0.1"
 let child
+let service
 let retiring = false
 let phase = "attach"
 let log
 async function lock(reason = "unavailable", withdraw, error) {
-  // Rune exit and failed heartbeats must not interrupt an in-flight withdrawal.
+  // Rune exit and relay errors must not interrupt an in-flight withdrawal.
   if (retiring) return
   retiring = true
+  service?.close()
   child?.kill("SIGKILL")
   log?.(reason, error)
   console.error(
@@ -135,7 +137,7 @@ if (signingOut) {
 }
 log = (event, error) => liteLog(root, event, phase, error)
 log("launch")
-const service = await attach(root, directory).catch((error) => {
+service = await attach(root, directory).catch((error) => {
   console.error(liteRecovery(error))
   return lock(
     error instanceof WithdrawalError ? "withdrawal incomplete, restore profile write access and retry --logout" : "unavailable",
@@ -149,18 +151,13 @@ if (build.runtime) {
   mkdirSync(project, { recursive: true, mode: 0o700 })
   if (!lstatSync(project).isDirectory() || realpathSync(project) !== project) lock("project")
 }
-async function verify(starting = false, extend = true) {
-  const until = await service.verify(starting, extend)
-  if (extend) child?.stdin.write(until + "\n")
-}
-
 const home = service.liteHome
 mkdirSync(home, { recursive: true, mode: 0o700 })
 privatePath(home, true)
 if (windows) mkdirSync(path.join(home, "cache"), { recursive: true })
 const portFile = path.join(home, "port")
 const saved = existsSync(portFile)
-const server = relay(service, () => child?.pid, lock)
+const server = relay(service, () => child?.pid)
 server.on("error", (error) => lock(error.code === "EADDRINUSE" ? "Lite port already in use" : "relay"))
 server.listen(saved ? Number(readFileSync(portFile, "utf8")) : 0, host, async () => {
   const address = server.address()
@@ -177,7 +174,6 @@ server.listen(saved ? Number(readFileSync(portFile, "utf8")) : 0, host, async ()
     plugin,
   ]
   if (!build.runtime && process.argv[4] === "--inspect") args.push("--inspect-socket", path.join(home, "ui.sock"))
-  await verify(true)
   child = spawn(build.rune.path, args, {
     cwd: project,
     stdio: ["pipe", "pipe", "ignore"],
@@ -192,48 +188,35 @@ server.listen(saved ? Number(readFileSync(portFile, "utf8")) : 0, host, async ()
       XDG_CONFIG_HOME: path.join(home, "config"),
       XDG_CACHE_HOME: path.join(home, "cache"),
       XDG_DATA_HOME: path.join(home, "data"),
-      OPENCODE_SUPERVISED: "1",
+      OPENCODE_SUPERVISED: "2",
     },
   })
-  // Rune can close stdin just before its normal exit reaches Node. Let
-  // the exit status decide, bounded by the last display deadline.
+  // The child may close its pipe just before reporting a normal exit.
   child.stdin.once("error", (error) => {
-    if (error.code !== "EPIPE") lock("disconnected")
-    setTimeout(() => lock("disconnected"), 1500)
+    if (error.code !== "EPIPE") return lock("disconnected")
+    setTimeout(() => lock("disconnected"), 2000).unref()
   })
   child.once("exit", (code) => {
     child = undefined
     if (retiring) return
-    if (code !== 0) lock("disconnected")
+    if (code !== 0) return lock("disconnected")
+    service.close()
     process.exit(0)
   })
-  // Keep an existing owner present during image validation, without issuing
-  // display deadlines or claiming a service that has never had a ready client.
-  const presence = setInterval(() => {
-    void service.verify(true, false).catch((error) => lock("unavailable", undefined, error))
-  }, 2000)
   const startup = setTimeout(() => lock("startup"), 15000)
   await new Promise((resolve) => {
     child.stdout.once("data", (message) => {
-      if (message.toString().trim() !== "ready") lock("unsupported")
-      clearInterval(presence)
+      if (message.toString().trim() !== "ready-v2") return lock("unsupported")
       clearTimeout(startup)
       resolve()
     })
   })
-  // The OS may have spent several seconds verifying the signed image.
-  // Recheck the original binding before permitting any profile access.
-  // The private pipe carries the verified display label once, then only deadlines.
+  // Recheck the original binding before permitting profile access.
+  await service.start(root, lock)
   const user = service.user
   const label = user.chinese_name ? `${user.chinese_name} (${user.clerk_code})` : user.clerk_code
   child.stdin.write(JSON.stringify(label) + "\n")
-  await verify(true)
-  await verify()
-  phase = "heartbeat"
+  phase = "attached"
   log("attached")
   console.log(new Date().toLocaleString("en-AU", { timeZone: "Australia/Perth" }), "Lite attached", child.pid)
-  for (;;) {
-    await new Promise((resolve) => setTimeout(resolve, 250))
-    await verify()
-  }
 })

@@ -29,7 +29,7 @@ test("local reads survive an outage without online renewal or retry, but each ne
     expect(attempts).toBe(0)
     expect(await grant.renew()).toEqual({ status: "unavailable" })
     jest.advanceTimersByTime(15000)
-    expect(grant.read()).toEqual({ ...original, expires: start + 90000 })
+    expect(grant.read()).toEqual(original)
     expect(grant.signal.aborted).toBe(false)
     expect(grant.remoteValid()).toBe(false)
     expect(retired).toBe(false)
@@ -137,6 +137,48 @@ test.each(losses)("confirmed $terminal withdraws the original generation once", 
     expect(grant.read()).toEqual({ status: terminal })
     expect(grant.signal.aborted).toBe(true)
     expect(withdrawals).toBe(1)
+  } finally {
+    grant.dispose()
+  }
+})
+
+test("only live attachments hold a used owner, and a delayed close cannot remove its replacement", async () => {
+  jest.useFakeTimers()
+  const grant = superviseGrant(
+    Date.now(),
+    "instance",
+    "scope",
+    verified,
+    () => true,
+    () => {},
+    async () => verified,
+  )
+  const idle = () => grant.idle(() => true)
+  try {
+    const first = await grant.renew()
+    if (first.status !== "verified") throw new Error("Attach failed")
+    expect(grant.present(first.attachment, "wrong")).toBeUndefined()
+    expect(grant.present("unknown", first.generation)).toBeUndefined()
+    const close = grant.present(first.attachment, first.generation)!
+    const replace = grant.present(first.attachment, first.generation)!
+    close()
+    jest.advanceTimersByTime(31000)
+    expect(idle()).toBe(false)
+    replace()
+    jest.advanceTimersByTime(5000)
+    expect(idle()).toBe(false)
+    jest.advanceTimersByTime(1)
+    expect(idle()).toBe(true)
+    expect(grant.idle(() => false)).toBe(false)
+    const next = await grant.renew()
+    if (next.status !== "verified") throw new Error("Attach failed")
+    jest.advanceTimersByTime(15000)
+    expect(idle()).toBe(false)
+    const leave = grant.present(next.attachment, next.generation)!
+    leave()
+    jest.advanceTimersByTime(5001)
+    leave()
+    expect(idle()).toBe(true)
   } finally {
     grant.dispose()
   }

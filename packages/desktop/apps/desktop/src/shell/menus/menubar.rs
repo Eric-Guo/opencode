@@ -222,7 +222,6 @@ pub(super) fn full_desktop() -> Option<MenuItem<App>> {
     let target = desktop_target(&std::env::current_exe().ok()?)?;
     let label = format!("{} SigmaAgents", t!("common.open"));
     Some(MenuItem::with_action(label, move |app: &mut App, tx| {
-        crate::launch::supervised::check();
         if harness_log::record("launchApp", &[("app", "SigmaAgents")]) {
             return;
         }

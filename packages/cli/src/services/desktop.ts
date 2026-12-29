@@ -1,9 +1,9 @@
 import { Service } from "@opencode/client/effect/service"
 import { privateRelay, ready, registration, snapshot } from "@opencode/thape/desktop-client"
 import { credential, enrollment, instancePassword, serviceConfig } from "@opencode/thape/managed"
-import { desktopEmployee } from "@opencode/thape/sso"
+import { DesktopAuthError, desktopEmployee } from "@opencode/thape/sso"
 import { Global } from "@opencode/util/global"
-import { Effect, Schedule } from "effect"
+import { Effect } from "effect"
 import { existsSync, lstatSync, realpathSync } from "node:fs"
 import path from "node:path"
 import pkg from "../../package.json" with { type: "json" }
@@ -48,31 +48,42 @@ export const attach = Effect.fn("cli.desktop.attach")(function* () {
   const current = () => owner.current() && snapshot(file) === original
   const service = yield* Effect.tryPromise(async () => {
     const token = credential(adapter, "read", owner.id)
-    const employee = await desktopEmployee(token, fetch)
-    if (employee.subject !== owner.subject || !current()) throw new Error("SigmaAgents account changed")
+    const employee = await desktopEmployee(token, fetch).catch((error) => {
+      if (error instanceof DesktopAuthError && error.reason !== "unavailable" && owner.current()) owner.retire(adapter)
+      throw error
+    })
+    if (!current()) throw new Error("SigmaAgents account changed")
+    if (employee.subject !== owner.subject) {
+      owner.retire(adapter)
+      throw new DesktopAuthError("mismatch")
+    }
     const active = await ready(info, port, binary, adapter, owner, current, instancePassword(token, info.id))
     if (!active) throw new Error("SigmaAgents Desktop is still starting")
     return active
   })
 
   // The private relay checks the calling PID and authenticates every upstream socket.
-  const server = privateRelay(service, () => process.pid, close, { openapi: true })
+  const server = privateRelay(service, () => process.pid, { openapi: true })
+  let closed = false
   function close() {
+    if (closed) return
+    closed = true
     server.close()
     server.closeAllConnections()
     service.close()
   }
   yield* Effect.addFinalizer(() => Effect.sync(close))
-  yield* Effect.tryPromise(
-    () => new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve)),
-  )
+  server.once("close", close)
+  server.on("error", close)
+  yield* Effect.tryPromise(async () => {
+    await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve))
+    await service.start(root, (_reason, withdraw) => {
+      close()
+      void withdraw?.().catch(() => undefined)
+    })
+  }).pipe(Effect.onError(() => Effect.sync(close)))
   const address = server.address()
   if (!address || typeof address === "string") return yield* Effect.fail(new Error("Missing SigmaAgents endpoint"))
-  yield* Effect.tryPromise(() => service.verify()).pipe(
-    Effect.repeat(Schedule.spaced("250 millis")),
-    Effect.catch(() => Effect.sync(close)),
-    Effect.forkScoped,
-  )
   const remote = (method: "GET" | "PUT" | "DELETE") => Effect.tryPromise(() => service.remote(method))
   return { url: "http://127.0.0.1:" + address.port, desktopURL: info.url, remote }
 })

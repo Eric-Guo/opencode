@@ -384,8 +384,6 @@ pub(crate) fn commit_mono_fonts() -> &'static [&'static [u8]] {
 pub(crate) fn commit_mono_fonts() -> &'static [&'static [u8]] { COMMIT_FONTS }
 
 fn view_app(s: &App, cx: &mut rune::Cx<App>) -> rune::El {
-    #[cfg(not(target_arch = "wasm32"))]
-    launch::supervised::check();
     plugin_host::with_surface_version_cache(|| view::app(s, cx))
 }
 
