@@ -69,7 +69,8 @@ const grant = Schema.decodeUnknownOption(
 const exec = promisify(execFile)
 
 async function command(file: string, ...args: string[]) {
-  const result = await exec(file, args, { timeout: 750, windowsHide: true })
+  // An explicit abort distinguishes a helper timeout from a failed identity check.
+  const result = await exec(file, args, { signal: AbortSignal.timeout(750), windowsHide: true })
 
   return result.stdout.trim()
 }
@@ -99,7 +100,7 @@ function peer(adapter: string, pid: number, socket: Socket) {
     return sockets.includes("n" + host + ":" + socket.remotePort + "->" + host + ":" + socket.localPort)
   })
 
-  return Effect.runPromise(peers.withPermit(check))
+  return Effect.runPromise(peers.withPermit(check).pipe(Effect.mapError((error) => error.cause)))
 }
 
 export async function ready(
@@ -349,8 +350,10 @@ function verifiedAgent(adapter: string, pid: number, port: number, current: () =
           }
 
           socket.destroy(new Error("Managed peer changed"))
-        } catch {
-          socket.destroy(new Error("Unknown managed peer"))
+        } catch (error) {
+          socket.destroy(
+            error instanceof Error && error.name === "AbortError" ? error : new Error("Unknown managed peer"),
+          )
         }
       })
 
@@ -419,6 +422,7 @@ export function privateRelay(
 
     if (client.lite) headers["x-sigma-lite"] = "1"
 
+    const started = Date.now()
     const call = request(
       { host, port: service.port, method: req.method, path: req.url, agent: service.agent, headers },
       async (response) => {
@@ -445,8 +449,16 @@ export function privateRelay(
       },
     )
 
-    call.on("error", () => {
-      if (!res.destroyed && valid(res)) lock("disconnected")
+    call.on("error", (error) => {
+      if (res.destroyed || !valid(res)) return
+      // A recovering desktop keeps its windows. Fail this request without
+      // replaying it, even if the next heartbeat confirms the same service.
+      res.destroy()
+      lock(
+        "disconnected",
+        undefined,
+        new VerificationError("relay-request", Date.now() - started, undefined, undefined, error),
+      )
     })
     res.on("close", () => {
       if (!res.writableFinished) call.destroy()
