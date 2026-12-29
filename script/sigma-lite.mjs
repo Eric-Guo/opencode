@@ -11,6 +11,7 @@ process.umask(0o077)
 const host = "127.0.0.1"
 let child
 let startup
+let stopReading
 let server
 let service
 let retiring = false
@@ -21,6 +22,7 @@ async function lock(reason = "unavailable", withdraw, error) {
   if (retiring) return
   retiring = true
   clearTimeout(startup)
+  stopReading?.()
   service?.close()
   server?.close()
   server?.closeAllConnections()
@@ -181,7 +183,7 @@ privatePath(home, true)
 if (windows) mkdirSync(path.join(home, "cache"), { recursive: true })
 const portFile = path.join(home, "port")
 const saved = existsSync(portFile)
-server = relay(service, () => child?.pid)
+server = relay(service, () => (phase === "permitted" || phase === "attached" ? child?.pid : undefined))
 server.on("error", (error) => lock(error.code === "EADDRINUSE" ? "Lite port already in use" : "relay"))
 server.listen(saved ? Number(readFileSync(portFile, "utf8")) : 0, host, () => {
   const address = server.address()
@@ -200,7 +202,7 @@ server.listen(saved ? Number(readFileSync(portFile, "utf8")) : 0, host, () => {
   if (!build.runtime && process.argv[4] === "--inspect") args.push("--inspect-socket", path.join(home, "ui.sock"))
   const allowance = remaining()
   if (retiring || allowance <= 0) return lock("startup")
-  child = spawn(build.rune.path, args, {
+  const rune = spawn(build.rune.path, args, {
     cwd: project,
     stdio: ["pipe", "pipe", "ignore"],
     env: {
@@ -214,41 +216,97 @@ server.listen(saved ? Number(readFileSync(portFile, "utf8")) : 0, host, () => {
       XDG_CONFIG_HOME: path.join(home, "config"),
       XDG_CACHE_HOME: path.join(home, "cache"),
       XDG_DATA_HOME: path.join(home, "data"),
-      OPENCODE_SUPERVISED: "2",
+      OPENCODE_SUPERVISED: "3",
       OPENCODE_STARTUP_MS: String(allowance),
     },
   })
-  child.stdin.once("error", () => lock("disconnected"))
-  child.once("error", () => lock("disconnected"))
-  child.once("exit", (code) => {
+  child = rune
+  const disconnected = () => lock("disconnected")
+  rune.stdin.once("error", disconnected)
+  rune.stdout.once("error", disconnected)
+  rune.once("error", disconnected)
+  rune.once("close", (code) => {
     child = undefined
     if (retiring) return
-    if (code !== 0 || phase !== "attached") return lock("disconnected")
-    clearTimeout(startup)
+    if (code !== 0 || phase !== "attached") return disconnected()
     service.close()
     process.exit(0)
   })
-  child.stdout.once("data", async (message) => {
-    if (retiring) return
-    if (message.toString().trim() !== "ready-v2") return lock("unsupported")
+
+  // Each record requires an intervening reply. Any suffix in the same
+  // read is premature, even if it looks like the next expected record.
+  const frames = { startup: "ready-v3", preparing: "prepared-v3", permitted: "attached-v3" }
+  let line = ""
+  let delivery
+  rune.stdout.on("data", read)
+  rune.stdout.once("end", disconnected)
+  stopReading = () => {
+    rune.stdout.off("data", read)
+    rune.stdout.off("end", disconnected)
+    stopReading = undefined
+  }
+
+  function read(chunk) {
+    const expected = frames[phase]
+    if (!expected || line.length + chunk.length > expected.length + 2) return lock("unsupported")
+    // Latin-1 preserves each byte, including invalid high bits, for exact comparison.
+    line += chunk.toString("latin1")
+    if (!line.endsWith("\n")) {
+      if (expected.startsWith(line) || line === expected + "\r") return
+      return lock("unsupported")
+    }
+    if (line !== expected + "\n" && line !== expected + "\r\n") return lock("unsupported")
+    line = ""
+    if (phase === "startup") return propose()
+    if (phase === "permitted") return receipt()
+
+    // The sole decision. No await between the live binding/presence check,
+    // the final monotonic sample and issuing permission to this child.
+    if (!eligible()) return lock("startup")
+    phase = "permitted"
+    clearTimeout(startup)
+    delivery = new Promise((resolve) => {
+      rune.stdin.write("open-v3\n", (error) => {
+        if (error) disconnected()
+        resolve()
+      })
+    })
+  }
+
+  function eligible() {
+    return (
+      !retiring &&
+      child === rune &&
+      rune.exitCode === null &&
+      rune.signalCode === null &&
+      rune.stdin.writable &&
+      service.current() &&
+      remaining() > 0
+    )
+  }
+
+  async function propose() {
     if (remaining() <= 0) return lock("startup")
-    // Recheck the original binding before permitting profile access.
+    phase = "verifying"
     try {
       await service.start(root, lock, deadline)
     } catch (error) {
       return lock("startup", undefined, error)
     }
-    if (retiring || !child || !service.current() || remaining() <= 0) return lock("startup")
     const user = service.user
-    const label = user.chinese_name ? `${user.chinese_name} (${user.clerk_code})` : user.clerk_code
-    child.stdout.once("data", (reply) => {
-      if (reply.toString().trim() !== "attached-v2") return lock("unsupported")
-      if (retiring || !child || !service.current() || remaining() <= 0) return lock("startup")
-      clearTimeout(startup)
-      phase = "attached"
-      log("attached")
-      console.log(new Date().toLocaleString("en-AU", { timeZone: "Australia/Perth" }), "Lite attached", child.pid)
-    })
-    child.stdin.write(JSON.stringify(label) + "\n")
-  })
+    const label = JSON.stringify(user.chinese_name ? `${user.chinese_name} (${user.clerk_code})` : user.clerk_code)
+    if (Buffer.byteLength(label) > 4096 || !eligible()) return lock("startup")
+    phase = "preparing"
+    rune.stdin.write(label + "\n")
+  }
+
+  async function receipt() {
+    stopReading()
+    rune.stdout.once("data", () => lock("unsupported"))
+    await delivery
+    if (retiring || child !== rune) return
+    phase = "attached"
+    log("attached")
+    console.log(new Date().toLocaleString("en-AU", { timeZone: "Australia/Perth" }), "Lite attached", rune.pid)
+  }
 })
