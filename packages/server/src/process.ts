@@ -1,7 +1,7 @@
 import type { MyTodo } from "@opencode/core/my-todo"
 export * as ServerProcess from "./process"
 
-import { NodeHttpServer } from "@effect/platform-node"
+import { NodeHttpServer, NodeHttpServerRequest } from "@effect/platform-node"
 import { NodeHttpCompression, NodeStream } from "@effect/platform-node-shared"
 import { BrowserTunnelGateway } from "@opencode/core/experimental/browser-tunnel/index"
 import { CodeModeJob } from "@opencode/core/codemode/job"
@@ -27,10 +27,11 @@ import { Cause, Context, Effect, Exit, Latch, Layer, Option, Ref, Scope } from "
 import { HttpBody, HttpMiddleware, HttpRouter, HttpServerRequest, HttpServerResponse, UrlParams } from "effect/http"
 import { NetAddress } from "effect/net"
 import { createServer } from "node:http"
+import type { Socket } from "node:net"
 import { ServerAuth } from "./auth"
 import { isAllowedCorsOrigin } from "./cors"
 import { machinesEnabled } from "./handlers/machine"
-import { authorizedRequest, unauthorizedResponse } from "./middleware/authorization"
+import { authorizedRequest, pairedRequest, unauthorizedResponse } from "./middleware/authorization"
 import { etagMiddleware } from "./middleware/etag"
 import { REDACTED_URL_PARAMS, withoutParentSpan } from "./request-tracing"
 import { RemoteAccess } from "./remote-access"
@@ -47,6 +48,7 @@ export interface Lifecycle<E = never, R = never> {
     readonly scope: string
     readonly clientPassword?: string
     readonly remote?: (method: "GET" | "PUT" | "DELETE") => Effect.Effect<boolean, unknown>
+    readonly allowClient: (socket: Socket) => boolean
     readonly read: () => { readonly status: string }
     readonly renew: () => Promise<{ readonly status: string }>
     readonly pulse: (starting: boolean) => void
@@ -430,6 +432,14 @@ function dispatch(
       const connect = grant.clientPassword && request.method === "GET" && url && isPairingConnectURL(url)
       if (!connect && !(yield* authorizedRequest(request, control || remote ? desktop : auth)))
         return unauthorizedResponse(request)
+      if (
+        grant.clientPassword &&
+        !control &&
+        !remote &&
+        (connect || (yield* pairedRequest(request, auth))) &&
+        !grant.allowClient(NodeHttpServerRequest.toIncomingMessage(request).socket)
+      )
+        return HttpServerResponse.empty({ status: 403 })
       const attach = request.method === "POST" && control
       const fresh = attach ? yield* Effect.promise(grant.renew) : undefined
       const state = fresh?.status === "unavailable" ? fresh : grant.read()

@@ -1,13 +1,15 @@
 import { afterEach, expect, jest, test } from "bun:test"
+import { Socket } from "node:net"
 import { superviseGrant } from "../src/desktop-grant"
 
 afterEach(() => jest.useRealTimers())
 
 const verified = { status: "verified" as const, subject: "employee", hidden: [] }
 
-test("failed attach cannot borrow or extend a live grant, and expiry preserves enrollment", async () => {
+test("local reads survive an outage without online renewal or retry, but each new attach must verify", async () => {
   jest.useFakeTimers()
   const start = Date.now()
+  let attempts = 0
   let retired = false
   const grant = superviseGrant(
     start,
@@ -18,31 +20,34 @@ test("failed attach cannot borrow or extend a live grant, and expiry preserves e
     () => {
       retired = true
     },
-    async () => ({ status: "unavailable" }),
+    async () => (++attempts === 1 ? { status: "unavailable" } : verified),
   )
   try {
     const original = grant.read()
+    if (original.status !== "verified") throw new Error("Expected an initial grant")
+    jest.advanceTimersByTime(30000)
+    expect(attempts).toBe(0)
     expect(await grant.renew()).toEqual({ status: "unavailable" })
-    expect(grant.read()).toBe(original)
-    jest.advanceTimersByTime(44999)
-    expect(grant.read()).toMatchObject({ status: "verified", expires: start + 45000 })
-    jest.advanceTimersByTime(1)
-    expect(grant.read().status).toBe("expired")
+    jest.advanceTimersByTime(15000)
+    expect(grant.read()).toEqual({ ...original, expires: start + 90000 })
+    expect(grant.signal.aborted).toBe(false)
+    expect(grant.remoteValid()).toBe(false)
     expect(retired).toBe(false)
-    expect(grant.signal.aborted).toBe(true)
+    expect(attempts).toBe(1)
+    expect((await grant.renew()).status).toBe("verified")
+    expect(grant.remoteValid()).toBe(true)
+    expect(attempts).toBe(2)
   } finally {
     grant.dispose()
   }
 })
 
-test("a temporary outage retries within the original deadline and cannot revive a withdrawn grant", async () => {
-  jest.useFakeTimers()
-  const start = Date.now()
+test.each(["withdraw", "dispose"])("coalesced checks cannot restore authority after %s", async (action) => {
   const delayed = Promise.withResolvers<typeof verified>()
   let current = true
   let attempts = 0
   const grant = superviseGrant(
-    start,
+    Date.now(),
     "instance",
     "scope",
     verified,
@@ -50,28 +55,60 @@ test("a temporary outage retries within the original deadline and cannot revive 
     () => {
       current = false
     },
-    async () => {
+    () => {
       attempts++
-      if (attempts === 1) return { status: "unavailable" }
-      if (attempts === 2) return verified
       return delayed.promise
     },
   )
   try {
-    jest.advanceTimersByTime(30000)
+    const pending = Promise.all([grant.renew(), grant.renew()])
     expect(attempts).toBe(1)
-    expect(grant.read()).toMatchObject({ expires: start + 45000 })
-    jest.advanceTimersByTime(2000)
-    expect(attempts).toBe(2)
-    expect(grant.read()).toMatchObject({ expires: start + 77000 })
-    const pending = grant.renew()
-    current = false
+    if (action === "dispose") grant.dispose()
+    if (action === "withdraw") current = false
     delayed.resolve(verified)
-    await pending
-    expect(grant.read().status).toBe("missing")
+    expect(await pending).toEqual([{ status: "missing" }, { status: "missing" }])
     expect(grant.signal.aborted).toBe(true)
   } finally {
     grant.dispose()
+  }
+})
+
+test("only a live tunnel renews online, and its outage cuts off external streams without locking local work", () => {
+  jest.useFakeTimers()
+  let attempts = 0
+  let closed = false
+  const grant = superviseGrant(
+    Date.now(),
+    "instance",
+    "scope",
+    verified,
+    () => true,
+    () => {},
+    async () => (++attempts === 2 ? verified : { status: "unavailable" }),
+  )
+  const socket = new Socket()
+  try {
+    expect(grant.allowClient(socket)).toBe(true)
+    grant.watchTunnel(() => {
+      closed = true
+    })
+    jest.advanceTimersByTime(30000)
+    expect(attempts).toBe(1)
+    jest.advanceTimersByTime(2000)
+    expect(attempts).toBe(2)
+    jest.advanceTimersByTime(44999)
+    expect(socket.destroyed).toBe(false)
+    jest.advanceTimersByTime(1)
+    expect(closed).toBe(true)
+    expect(socket.destroyed).toBe(true)
+    expect(grant.read().status).toBe("verified")
+    expect(grant.allowClient(socket)).toBe(false)
+    const stopped = attempts
+    jest.advanceTimersByTime(30000)
+    expect(attempts).toBe(stopped)
+  } finally {
+    grant.dispose()
+    socket.destroy()
   }
 })
 

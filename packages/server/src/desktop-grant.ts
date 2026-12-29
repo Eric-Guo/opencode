@@ -3,10 +3,13 @@ import { desktopIdentity } from "@opencode/thape/sso"
 import { randomUUID } from "node:crypto"
 import { existsSync, fstatSync, statSync } from "node:fs"
 import { credential, enrollment, instancePassword, workspaceRoot } from "@opencode/thape/managed"
+import type { Socket } from "node:net"
 import { homedir } from "node:os"
 import path from "node:path"
 
-type Failure = "denied" | "rejected" | "expired" | "unavailable" | "mismatch" | "missing"
+const windowMs = 45000
+
+type Failure = "denied" | "rejected" | "unavailable" | "mismatch" | "missing"
 type State =
   | { status: "verified"; scope: string; expires: number; instance: string; generation: string }
   | { status: Failure }
@@ -39,7 +42,7 @@ export async function desktopGrant(root: string, instance: string) {
     throw new Error("Corporate verification failed")
   }
 
-  if (Date.now() >= start + 45000) throw new Error("Initial verification expired")
+  if (Date.now() >= start + windowMs) throw new Error("Initial verification expired")
 
   const grant = superviseGrant(
     start,
@@ -75,62 +78,101 @@ export function superviseGrant(
 ) {
   const hidden = JSON.stringify(verified.hidden)
   const generation = randomUUID()
-  let state: State = { status: "verified", scope, instance, generation, expires: start + 45000 }
   const loss = new AbortController()
+  let failure: Failure | undefined
   const lock = (status: Failure) => {
-    state = { status }
+    failure = status
     loss.abort()
-    // Expiration ends this service's authority, not the employee's SSO session.
     if ((status === "denied" || status === "rejected" || status === "mismatch") && current()) {
       try {
         retire()
       } catch {
         // Withdrawal quarantines the marker or leaves credential cleanup for Logout.
-        return state
       }
     }
-    return state
+    return { status }
   }
   const read = (): State => {
-    if (state.status !== "verified") return state
-    if (Date.now() >= state.expires) return lock("expired")
+    if (failure) return { status: failure }
     if (loss.signal.aborted || !current()) return lock("missing")
-    return state
+    // A fresh local observation bounds recovery. It never refreshes external access.
+    return { status: "verified", scope, instance, generation, expires: Date.now() + windowMs }
   }
+
+  // Paired and password clients can stream past a request boundary. Cut those
+  // sockets and the tunnel at the last online deadline, leaving local relays up.
+  const clients = new Set<Socket>()
+  let remoteUntil = start + windowMs
+  let due = start + 30000
+  let tunnel: (() => void) | undefined
+  const disconnect = () => {
+    clients.forEach((socket) => socket.destroy())
+    clients.clear()
+    tunnel?.()
+    tunnel = undefined
+  }
+  const remoteValid = () => Date.now() < remoteUntil && read().status === "verified"
+  const allowClient = (socket: Socket) => {
+    if (!remoteValid()) return false
+    if (!clients.has(socket)) {
+      clients.add(socket)
+      socket.once("close", () => clients.delete(socket))
+    }
+    return true
+  }
+
   const check = async (): Promise<State> => {
     const previous = read()
     if (previous.status !== "verified") return previous
     const started = Date.now()
     const next = await verify().catch(() => ({ status: "unavailable" }) as const)
-    if (read() !== previous) return state
-    if (next.status === "unavailable") {
-      // A new attachment needs a fresh check. Existing displays may use only
-      // the remainder of their original grant while the service retries.
-      return { status: "unavailable" }
-    }
+    const latest = read()
+    if (latest.status !== "verified") return latest
+    if (next.status === "unavailable") return next
     if (next.status !== "verified") return lock(next.status)
     if (next.subject !== verified.subject) return lock("mismatch")
     if (JSON.stringify(next.hidden) !== hidden) return lock("denied")
-    state = { ...previous, expires: started + 45000 }
-    return state
+    if (Date.now() >= started + windowMs) return { status: "unavailable" }
+    if (Date.now() >= remoteUntil) {
+      disconnect()
+      // A late renewal cannot reopen a lapsed tunnel or its streams.
+      if (started < remoteUntil) return latest
+    }
+    remoteUntil = started + windowMs
+    due = started + 30000
+    return latest
   }
   let pending: Promise<State> | undefined
-  let retry: ReturnType<typeof setTimeout> | undefined
   const renew = () =>
-    (pending ??= check().then((result) => {
+    (pending ??= check().finally(() => {
       pending = undefined
-      clearTimeout(retry)
-      if (!loss.signal.aborted && result.status === "unavailable") retry = setTimeout(renew, 2000)
-      return result
     }))
-  const monitor = setInterval(read, 100)
-  const renewal = setInterval(renew, 30000)
-  function dispose() {
-    clearInterval(monitor)
-    clearInterval(renewal)
-    clearTimeout(retry)
+
+  // Only an explicitly enabled tunnel retains the online renewal and retry policy.
+  const watchTunnel = (close: () => void) => {
+    if (!remoteValid()) return close()
+    tunnel = close
+    return () => {
+      if (tunnel === close) tunnel = undefined
+    }
   }
-  loss.signal.addEventListener("abort", dispose, { once: true })
+  const monitor = setInterval(() => {
+    if (read().status !== "verified" || (!tunnel && clients.size === 0)) return
+    const now = Date.now()
+    if (now >= remoteUntil) return disconnect()
+    if (!tunnel || pending || now < due) return
+    void renew().then((result) => {
+      if (result.status === "unavailable") due = Date.now() + 2000
+    })
+  }, 100)
+  loss.signal.addEventListener(
+    "abort",
+    () => {
+      clearInterval(monitor)
+      disconnect()
+    },
+    { once: true },
+  )
   // Only a ready desktop renews presence. A contender whose launcher
   // disappeared during startup must not become a permanent background owner.
   let last: number | undefined
@@ -149,5 +191,16 @@ export function superviseGrant(
   }
   const idle = (stopping: () => boolean) =>
     !pending && (last === undefined ? Date.now() - start > 30000 : Date.now() - last > 5000 && stopping())
-  return { read, renew: attach, pulse, idle, signal: loss.signal, dispose: () => loss.abort() }
+  return {
+    read,
+    renew: attach,
+    allowClient,
+    watchTunnel,
+    remoteValid,
+    verifyRemote: async () => (await renew()).status === "verified" && remoteValid(),
+    pulse,
+    idle,
+    signal: loss.signal,
+    dispose: () => loss.abort(),
+  }
 }

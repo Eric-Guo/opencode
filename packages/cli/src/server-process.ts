@@ -281,17 +281,22 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
             ? `127.0.0.1:${server.address.port}`
             : NetAddress.formatInet(server.address)
         const tunnel = yield* FiberHandle.make()
-        const open = (route: string) =>
-          FiberHandle.run(
-            tunnel,
-            RemoteTunnel.run({
-              route,
-              target,
-              onURL: (url) => {
-                remote.urls = url === undefined ? [] : [url]
-              },
-            }),
-          )
+        const open = (route: string) => {
+          const connection = RemoteTunnel.run({
+            route,
+            target,
+            onURL: (url) => {
+              remote.urls = url === undefined ? [] : [url]
+            },
+          })
+          if (!grant) return FiberHandle.run(tunnel, connection)
+          if (!grant.remoteValid()) return Effect.void
+          const expired = Effect.callback<void>((resume) => {
+            const cancel = grant.watchTunnel(() => resume(Effect.void))
+            if (cancel) return Effect.sync(cancel)
+          })
+          return FiberHandle.run(tunnel, Effect.raceFirst(expired, connection))
+        }
         const saved = grant ? grant.access.remote : config.remote
         if (saved) {
           const denied = yield* server.remoteAccessDenied
@@ -305,7 +310,8 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           const context = yield* Effect.context<FileSystem.FileSystem | Global.Service>()
           remote.change = (method) =>
             Effect.gen(function* () {
-              if (method === "GET") return !!(yield* ServiceConfig.read()).remote
+              if (method === "GET")
+                return Option.isSome(yield* FiberHandle.get(tunnel)) && !!(yield* ServiceConfig.read()).remote
               if (method === "DELETE") {
                 yield* FiberHandle.clear(tunnel)
                 yield* ServiceConfig.disableRemote()
@@ -314,7 +320,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
               const denied = yield* server.remoteAccessDenied
               if (denied) return yield* Effect.fail(new Error(denied))
               yield* RemoteTunnel.ensure()
-              if (grant.read().status !== "verified" || (yield* server.remoteAccessDenied))
+              if (!(yield* Effect.promise(grant.verifyRemote)) || (yield* server.remoteAccessDenied))
                 return yield* Effect.fail(new Error("Desktop remote access unavailable"))
               const route = yield* ServiceConfig.remote()
               yield* FiberHandle.clear(tunnel)

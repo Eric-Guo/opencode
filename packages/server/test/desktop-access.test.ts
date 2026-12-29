@@ -13,7 +13,7 @@ const managed = Effect.fnUntraced(function* (
   options: { database?: string; content?: string } = {},
 ) {
   const tmp = yield* tmpdirScoped("opencode-desktop-")
-  const state = { active: true, remote: false }
+  const state = { active: true, remote: false, external: true }
   const status = () => ({ status: state.active ? "verified" : "expired" })
   const server = yield* ServerProcess.start(
     {
@@ -32,6 +32,7 @@ const managed = Effect.fnUntraced(function* (
         scope: "test",
         signal: new AbortController().signal,
         read: status,
+        allowClient: () => state.external,
         renew: async () => status(),
         pulse: () => {},
         idle: () => false,
@@ -60,9 +61,9 @@ const managed = Effect.fnUntraced(function* (
   return { state, request, client, pair }
 })
 
-it.live("managed clients cannot control the desktop and lose access when the grant expires", () =>
+it.live("external access can expire independently and only the instance can control the desktop", () =>
   Effect.gen(function* () {
-    const { state, request, pair } = yield* managed("instance", "client")
+    const { state, request, pair, client } = yield* managed("instance", "client")
     expect((yield* request("/api/info", "instance")).status).toBe(200)
     expect((yield* request("/api/info", "client")).status).toBe(200)
     expect((yield* request("/api/info", "wrong")).status).toBe(401)
@@ -75,9 +76,18 @@ it.live("managed clients cannot control the desktop and lose access when the gra
     const token = yield* pair("client")
     expect((yield* request("/api/info", token)).status).toBe(200)
     expect((yield* request("/_desktop/grant", token)).status).toBe(401)
+    expect((yield* request("/_desktop/grant", token, "POST")).status).toBe(401)
     expect((yield* request("/_desktop/remote", token, "DELETE")).status).toBe(401)
     expect((yield* request("/_desktop/remote", "instance", "DELETE")).status).toBe(200)
     expect(state.remote).toBe(false)
+    const pending = yield* Effect.promise(() => client("instance").server.pair())
+    state.external = false
+    expect((yield* request("/_desktop/grant", "instance")).status).toBe(200)
+    expect((yield* request("/api/info", "instance")).status).toBe(200)
+    expect((yield* request("/api/info", "client")).status).toBe(403)
+    expect((yield* request("/api/info", token)).status).toBe(403)
+    expect((yield* request("/auth/connect/" + pending.code)).status).toBe(403)
+    state.external = true
     state.active = false
     expect((yield* request("/api/info", "client")).status).toBe(403)
     expect((yield* request("/api/info", token)).status).toBe(403)
