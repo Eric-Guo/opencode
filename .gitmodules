@@ -12,11 +12,11 @@
 
 [submodule "packages/desktop-bridge"]
   path = packages/desktop-bridge
-  url = ../thape-desktop-bridge.git
+  url = https://git.thape.com.cn/ai/thape-desktop-bridge.git
 
 [submodule "packages/thape-web"]
   path = packages/thape-web
-  url = ../thape-opencode-web.git
+  url = https://git.thape.com.cn/ai/thape-opencode-web.git
 
 [submodule "resources/thape-config"]
   path = resources/thape-config
@@ -24,4 +24,4 @@
 
 [submodule "packages/desktop-electron"]
   path = packages/desktop-electron
-  url = ../thape-desktop-electron.git
+  url = https://git.thape.com.cn/ai/thape-desktop-electron.git
