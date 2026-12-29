@@ -21,6 +21,8 @@ const SsoUserInfo = Schema.fromJsonString(
     exa_api_key: Schema.optional(Schema.NullOr(Schema.String)),
     cerebras_api_key: Schema.optional(Schema.NullOr(Schema.String)),
     vipai_api_key: Schema.optional(Schema.NullOr(Schema.String)),
+    skywalk_kimi_key: Schema.optional(Schema.NullOr(Schema.String)),
+    skywalk_deepseek_key: Schema.optional(Schema.NullOr(Schema.String)),
     hide_agents: Schema.optional(Schema.Unknown),
   }),
 )
@@ -36,6 +38,8 @@ const API_KEY_ENV_NAMES: readonly string[] = [
   "EXA_API_KEY",
   "CEREBRAS_API_KEY",
   "VIPAI_API_KEY",
+  "SKYWALK_KIMI_API_KEY",
+  "SKYWALK_DEEPSEEK_API_KEY",
 ]
 
 export function isApiKeyEnvName(name: string) {
@@ -148,6 +152,8 @@ export async function ensureSsoUsername(request: (url: string, init: RequestInit
   setRuntimeEnv("EXA_API_KEY", payload.exa_api_key ?? "")
   setRuntimeEnv("CEREBRAS_API_KEY", payload.cerebras_api_key ?? "")
   setRuntimeEnv("VIPAI_API_KEY", payload.vipai_api_key ?? "")
+  setRuntimeEnv("SKYWALK_KIMI_API_KEY", payload.skywalk_kimi_key?.trim() ?? "")
+  setRuntimeEnv("SKYWALK_DEEPSEEK_API_KEY", payload.skywalk_deepseek_key?.trim() ?? "")
 }
 
 function kimiApiKeys(value: unknown) {
@@ -189,6 +195,7 @@ const Member = Schema.Struct({
 
 const desktopKimi = new Map<string, string>()
 const desktopProviders = new Map<string, { baseURL: string; specifier: string; key: string }>()
+const desktopSkywalk = new Map<string, { specifier: string; key: string }>()
 let desktopKey: string | undefined
 let transcriptionKey: string | undefined
 
@@ -212,6 +219,7 @@ export async function desktopTranscription(audio: Blob, filename: string, signal
 }
 
 export function desktopProviderEnabled(provider: string) {
+  if (provider === "skywalk") return desktopSkywalk.size > 0
   return provider === "opencode" || provider === "opencode-go"
     ? desktopKey !== undefined
     : desktopProviders.has(provider)
@@ -242,9 +250,21 @@ export function desktopKimiSlots() {
   }))
 }
 
-export function desktopProviderKey(provider: string, baseURL: unknown, specifier?: string, slot?: string) {
+export function desktopProviderKey(
+  provider: string,
+  baseURL: unknown,
+  specifier?: string,
+  slot?: string,
+  modelID?: string,
+) {
   if (provider === "opencode" || provider === "opencode-go") {
     if (typeof baseURL === "string" && baseURL.startsWith("https://opencode.ai/inference/")) return desktopKey
+    return
+  }
+  if (provider === "skywalk") {
+    if (baseURL !== "https://ai.skywalk.cloud/v1" || !modelID || slot) return
+    const model = desktopSkywalk.get(modelID)
+    if (model && model.specifier === specifier) return model.key
     return
   }
   const entry = desktopProviders.get(provider)
@@ -319,6 +339,7 @@ export async function desktopIdentity(
     desktopKey = info.opencode_api_key
     desktopProviders.clear()
     desktopKimi.clear()
+    desktopSkywalk.clear()
     const keys = [...new Set(kimiApiKeys(info.kimi_api_keys))]
     keys.forEach((key, index) => desktopKimi.set("SIGMA_MANAGED_KIMI_" + index, key))
     const kimi = keys[0]
@@ -345,6 +366,16 @@ export async function desktopIdentity(
         specifier: "@opencode/ai/providers/openai/responses",
         key: info.vipai_api_key.trim(),
       })
+    if (info.skywalk_kimi_key?.trim()) {
+      const route = { specifier: "@opencode/ai/providers/moonshot/chat", key: info.skywalk_kimi_key.trim() }
+      desktopSkywalk.set("kimi-k3", route)
+      desktopSkywalk.set("kimi-k3.1-pro", route)
+    }
+    if (info.skywalk_deepseek_key?.trim()) {
+      const route = { specifier: "@opencode/ai/providers/openai/responses", key: info.skywalk_deepseek_key.trim() }
+      desktopSkywalk.set("deepseek-v4.1-flash-1214", route)
+      desktopSkywalk.set("deepseek-v4-pro", route)
+    }
     transcriptionKey = hidden.includes("plm-meeting") ? undefined : info.siliconflow_cn_api_key ?? undefined
     hideAgents = hidden.slice()
     setRuntimeEnv("THAPE_SSO_CLERK_CODE", subject)

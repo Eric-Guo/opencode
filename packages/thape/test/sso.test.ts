@@ -20,6 +20,8 @@ const keys = [
   "EXA_API_KEY",
   "CEREBRAS_API_KEY",
   "VIPAI_API_KEY",
+  "SKYWALK_KIMI_API_KEY",
+  "SKYWALK_DEEPSEEK_API_KEY",
 ]
 const original = new Map(keys.map((key) => [key, process.env[key]]))
 const aesKey = "0123456789abcdef"
@@ -48,6 +50,8 @@ test("keeps the bearer key available to tools", () => {
   expect(isApiKeyEnvName("KIMI_API_KEY_123")).toBe(true)
   expect(isApiKeyEnvName("KIMI_API_KEY_BACKUP")).toBe(false)
   expect(isApiKeyEnvName("VIPAI_API_KEY")).toBe(true)
+  expect(isApiKeyEnvName("SKYWALK_KIMI_API_KEY")).toBe(true)
+  expect(isApiKeyEnvName("SKYWALK_DEEPSEEK_API_KEY")).toBe(true)
 })
 
 test("populates the runtime environment and caches the SSO identity", async () => {

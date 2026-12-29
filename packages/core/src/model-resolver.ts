@@ -658,7 +658,13 @@ export const layer = Layer.effect(
           ? (yield* kimi.connections())[0]
           : undefined
       const key = managed
-        ? desktopProviderKey(integrationID, settings?.baseURL, selectedVariant.package, slot?.name)
+        ? desktopProviderKey(
+            integrationID,
+            settings?.baseURL,
+            selectedVariant.package,
+            slot?.name,
+            selectedVariant.modelID,
+          )
         : undefined
       const credential = connection
         ? yield* integrations.connection.resolve(connection)

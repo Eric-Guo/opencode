@@ -43,6 +43,8 @@ test(
       cerebras_api_key: "cerebras-test-key",
       siliconflow_cn_api_key: "siliconflow-test-key",
       vipai_api_key: "image-test-key",
+      skywalk_kimi_key: "skywalk-kimi-test-key",
+      skywalk_deepseek_key: "skywalk-deepseek-test-key",
       hide_agents: ["7777"],
     })
     const data = cipher.update(payload, "utf8", "base64") + cipher.final("base64")
@@ -89,6 +91,10 @@ const providers = [
   ["kimi-code-plan-cn", "https://api.kimi.com/coding/v1", "moonshot/chat", "kimi-test-key"],
   ["kimi-code-plan-global", "https://api.kimi.ai/coding/v1", "moonshot/chat", "kimi-test-key"],
   ["vipai", "https://new.vipai.me/v1", "openai/responses", "image-test-key"],
+  ["skywalk", "https://ai.skywalk.cloud/v1", "moonshot/chat", "skywalk-kimi-test-key", "kimi-k3"],
+  ["skywalk", "https://ai.skywalk.cloud/v1", "moonshot/chat", "skywalk-kimi-test-key", "kimi-k3.1-pro"],
+  ["skywalk", "https://ai.skywalk.cloud/v1", "openai/responses", "skywalk-deepseek-test-key", "deepseek-v4.1-flash-1214"],
+  ["skywalk", "https://ai.skywalk.cloud/v1", "openai/responses", "skywalk-deepseek-test-key", "deepseek-v4-pro"],
   ["cerebras", "https://api.cerebras.ai/v1", "cerebras", "cerebras-test-key"],
   ["siliconflow-cn", "https://api.siliconflow.cn/v1", "openai-compatible", "siliconflow-test-key"],
 ]
@@ -100,14 +106,19 @@ assert.equal(sso.desktopImageKey("vipai", image, endpoint), undefined)
 assert.deepEqual(await sso.desktopIdentity("test-token", "serve", request("other")), {status: "denied"})
 assert.equal(sso.desktopProviderKey("opencode", url), undefined)
 assert.deepEqual(await sso.desktopIdentity("test-token", "serve", request("123")), verified)
-for (const [id, baseURL, route, key] of providers) {
+for (const [id, baseURL, route, key, modelID] of providers) {
   const specifier = "@opencode/ai/providers/" + route
   assert.equal(sso.desktopProviderEnabled(id), true, id)
-  assert.equal(sso.desktopProviderKey(id, baseURL, specifier), key)
-  assert.equal(sso.desktopProviderKey(id, url, specifier), undefined)
-  assert.equal(sso.desktopProviderKey(id, baseURL, "custom"), undefined)
+  assert.equal(sso.desktopProviderKey(id, baseURL, specifier, undefined, modelID), key)
+  assert.equal(sso.desktopProviderKey(id, url, specifier, undefined, modelID), undefined)
+  assert.equal(sso.desktopProviderKey(id, baseURL, "custom", undefined, modelID), undefined)
   assert.equal(Object.values(process.env).includes(key), false)
 }
+const skywalk = (route, id) =>
+  sso.desktopProviderKey("skywalk", "https://ai.skywalk.cloud/v1", "@opencode/ai/providers/" + route, undefined, id)
+assert.equal(skywalk("openai/responses", "unknown"), undefined)
+assert.equal(skywalk("openai/responses", "kimi-k3"), undefined)
+assert.equal(skywalk("moonshot/chat", "deepseek-v4-pro"), undefined)
 const slots = sso.desktopKimiSlots()
 assert.equal(slots.length, 2)
 assert.equal(JSON.stringify(slots).includes("kimi-backup"), false)
@@ -130,7 +141,9 @@ assert.equal(sso.desktopProviderKey("opencode", "https://opencode.ai.example.com
 process.env.THAPE_SSO_BEARER_API_KEY = "test-token"
 await sso.ensureSsoUsername(response)
 assert.equal(process.env.THAPE_SSO_USER_NAME, "测试用户")
-assert.equal(process.env.OPENCODE_API_KEY, "sso-test-key")`,
+assert.equal(process.env.OPENCODE_API_KEY, "sso-test-key")
+assert.equal(process.env.SKYWALK_KIMI_API_KEY, "skywalk-kimi-test-key")
+assert.equal(process.env.SKYWALK_DEEPSEEK_API_KEY, "skywalk-deepseek-test-key")`,
       ],
       env: {
         ...process.env,
@@ -139,6 +152,8 @@ assert.equal(process.env.OPENCODE_API_KEY, "sso-test-key")`,
         THAPE_SSO_BEARER_API_KEY: undefined,
         OPENCODE_API_KEY: undefined,
         VIPAI_API_KEY: undefined,
+        SKYWALK_KIMI_API_KEY: undefined,
+        SKYWALK_DEEPSEEK_API_KEY: undefined,
       },
       stdout: "pipe",
       stderr: "pipe",
