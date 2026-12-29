@@ -9,9 +9,10 @@ import { pluginFiles, stagePlugin } from "./sigma-lite/plugin.mjs"
 import { copyFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { stamp, versionSlot } from "./sigma-stamp.mjs"
-import { sigmaService } from "../packages/desktop-electron/src/shared/sigma.mjs"
+import { sigmaService, windowsRelease } from "../packages/desktop-electron/src/shared/sigma.mjs"
 
 process.umask(0o077)
+const release = windowsRelease(process.env)
 const [output, service, rune, version, runtime, windowsAdapter, dll] = process.argv.slice(2)
 if (output !== "--verify" && output !== "--finalize" && !version) throw Error("Expected a new directory, service binary, Rune binary and CLI version")
 const binary = (file) => ({
@@ -25,6 +26,10 @@ if (output === "--verify" || output === "--finalize") {
   const receipt = path.join(stage, "lite-build.json")
   const saved = JSON.parse(readFileSync(receipt))
   const win = saved.target === "win32-x64"
+  if (saved.version !== rune || (release ? !win || rune !== release : !/^0\.0\.0-dev-\d+(?:\.\d+)?$/.test(rune)))
+    throw Error("Unexpected service version")
+  assert.equal(saved.appID, "ai.opencode.desktop")
+  assert.equal(saved.target, win ? "win32-x64" : "darwin-arm64")
   const suffix = win ? ".exe" : ""
   const entry = (name) => ({ path: name, sha256: digest(path.join(stage, name)) })
   const expected = {
@@ -40,11 +45,12 @@ if (output === "--verify" || output === "--finalize") {
     entry: entry("sigma-lite.mjs"),
     plugin: Object.fromEntries(pluginFiles.map((file) => [file, digest(path.join(stage, "sigma-plm", file))])),
   }
-  if (saved.version !== rune || !/^0\.0\.0-dev-\d+(?:\.\d+)?$/.test(rune)) throw Error("Unexpected service version")
   if (output === "--finalize") writeFileSync(receipt, JSON.stringify(expected, null, 2))
   else if (!isDeepStrictEqual(saved, expected)) throw Error("Packaged component receipt mismatch")
   process.exit(0)
 }
+if (release && (!windowsAdapter || version !== release || process.env.OPENCODE_RUNE_VERSION !== release))
+  throw Error("Expected the matching Windows release runtime")
 mkdirSync(output, { mode: 0o700 })
 const windows = !!windowsAdapter
 const executable = windows ? ".exe" : ""
@@ -107,6 +113,8 @@ const launcher = path.join(output, "managed.mjs")
 execFileSync("bun", [
   "build",
   "--target=node",
+  "--define",
+  "__SIGMA_WINDOWS_RELEASE__=" + JSON.stringify(release),
   "--outfile",
   launcher,
   fileURLToPath(new URL("../packages/desktop-electron/src/main/service/managed.ts", import.meta.url)),

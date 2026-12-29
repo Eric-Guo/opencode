@@ -7,12 +7,20 @@ const features = ["sigma-charts", "sigma-sidebar"]
 export function parse(args) {
   const target = args[0]
   if (target === "--version" && args.length === 1) return { targets: [], variant: "version" }
+  const flags = args.slice(1)
+  const release = flags.includes("--release")
   if (
     (!platforms.includes(target) && target !== "both") ||
-    (args.length !== 1 && !(args.length === 2 && args[1] === "--lite-combined"))
+    (release && target !== "windows-x64") ||
+    flags.some((flag) => flag !== "--lite-combined" && flag !== "--release") ||
+    new Set(flags).size !== flags.length
   )
-    throw Error("Usage: windows-x64|darwin-arm64|both [--lite-combined] or --version alone")
-  return { targets: target === "both" ? platforms : [target], variant: args.length === 2 ? "combined" : "ordinary" }
+    throw Error("Usage: windows-x64 [--release] [--lite-combined], darwin-arm64|both [--lite-combined] or --version alone")
+  return {
+    targets: target === "both" ? platforms : [target],
+    variant: flags.includes("--lite-combined") ? "combined" : "ordinary",
+    ...(release ? { release } : {}),
+  }
 }
 
 export function featureArgs(target, variant) {
@@ -39,5 +47,5 @@ export function checkFeatures(target, variant, resolved) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const selection = parse(process.argv.slice(2))
-  console.log(selection.variant, ...selection.targets)
+  console.log(selection.variant, selection.release ? "release" : "dev", ...selection.targets)
 }

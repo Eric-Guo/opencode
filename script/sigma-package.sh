@@ -3,18 +3,25 @@ source script/sigma-zig.sh
 
 sigma_prepare() {
   companion=""
-  unset SIGMA_LITE_BUILD SIGMA_LITE_COMPANION
+  unset SIGMA_LITE_BUILD SIGMA_LITE_COMPANION SIGMA_WINDOWS_RELEASE
   selection=$(node script/sigma-lite/selection.mjs "$@")
   read -r -a args <<< "$selection"
   variant=${args[0]}
-  targets=("${args[@]:1}")
+  mode=${args[1]}
+  targets=("${args[@]:2}")
   unset OPENCODE_DESKTOP_APP OPENCODE_CLI_DIST OPENCODE_DESKTOP_CLI OPENCODE_DESKTOP_NATIVE_CLI
   unset OPENCODE_PTY_BIN OPENCODE_VERSION OPENCODE_WEB_DIR RUST_TARGET CARGO_BUILD_TARGET CARGO_TARGET_DIR RUSTC
   unset OPENCODE_RUNE_BUNDLE_ASSETS OPENCODE_RUNE_BUNDLE_I18N OPENCODE_RUNE_TRACK_GIT_HEAD
   export OPENCODE_CHANNEL=dev OPENCODE_DESKTOP_EXTENSION=../desktop-tab
+  release=$(node -p "require('./packages/desktop-electron/package.json').version")
+  if [[ $mode == release ]]; then
+    unset OPENCODE_NATIVE_COMMIT OPENCODE_RUNE_VERSION
+    export OPENCODE_VERSION="$release" SIGMA_WINDOWS_RELEASE=1
+    OPENCODE_TARGET=windows-x64 node script/sigma-windows-release.mjs --check
+    return
+  fi
   OPENCODE_VERSION=$(bun -e 'import { Script } from "./packages/script/src/index.ts"; console.log(Script.version)' | tail -1)
   export OPENCODE_VERSION
-  release=$(node -p "require('./packages/desktop-electron/package.json').version")
   [[ $release =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $OPENCODE_VERSION =~ ^0\.0\.0-dev-[0-9]+(\.[0-9]+)?$ ]] || {
     echo "Invalid SigmaAgents product version or dev build ID" >&2
     exit 1
@@ -41,7 +48,7 @@ sigma_package() {
 
   # A subshell keeps the cross-compiler settings out of the native build.
   build_target() (
-    local target=$1 work app resources bin evidence
+    local target=$1 work app resources bin evidence started
     shift
     export OPENCODE_TARGET="$target"
     work=$(mktemp -d "${TMPDIR:-/tmp}/sigma-$target.XXXXXX")
@@ -79,12 +86,17 @@ sigma_package() {
       test -f "$app/SigmaAgents Lite.cmd"
       diff -qr "$work/terminal/package" "$app/resources/ghostty"
       verify "$app/resources/sigma-lite"
+      if [[ $mode == release ]]; then started=$(node -p 'Date.now()'); fi
       if [[ $(uname -s) == Linux ]]; then
         # NSIS creates its uninstaller with a 32-bit bootstrapper, even on x64.
         SIGMA_LITE_BUILD="$evidence" OPENCODE_DESKTOP_APP="$app" WINEARCH=win32 WINEPREFIX="$work/wine" DEBUG=electron-builder \
           xvfb-run -a bash -ec 'bun run pack; wineserver -w'
       else
         OPENCODE_DESKTOP_APP="$app" pack
+      fi
+      if [[ $mode == release ]]; then
+        node ../../script/sigma-windows-release.mjs --collect "$started" "$app"
+        return
       fi
       shasum -a 256 "../../dist/desktop/SigmaAgents-win-x64-$OPENCODE_VERSION.exe"
       if [[ $(uname -s) == Linux ]]; then bun ../../.gitlab/sigma-artifacts.ts; fi

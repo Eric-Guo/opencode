@@ -34,3 +34,21 @@ test("compiler evidence must include both features and the parser only for combi
   }
   expect(() => checkFeatures("darwin-arm64", "combined", { ...compiled, opencode_agent_7777_rs: [] })).toThrow()
 })
+
+test.each([
+  [["--release"], "ordinary"],
+  [["--lite-combined", "--release"], "combined"],
+  [["--release", "--lite-combined"], "combined"],
+])("Windows release %j preserves the Lite selection", (flags, variant) => {
+  expect(parse(["windows-x64", ...flags])).toEqual({ targets: ["windows-x64"], variant, release: true })
+  expect(parse(["windows-x64"]).release).toBeFalsy()
+})
+
+test.each([
+  ["--release"], ["--release", "windows-x64"], ["--version", "--release"], ["both", "--release"],
+  ["darwin-arm64", "--release"], ["both", "--lite-combined", "--release"], ["windows-x64", "--release", "--version"],
+  ["windows-x64", "--release", "--release"], ["windows-x64", "--release", "--other"],
+  ["windows-x64", "--lite-combined", "--release", "--lite-combined"],
+].map((args) => [args]))("rejects misplaced or repeated flags %j", (args) => {
+  expect(() => parse(args)).toThrow("Usage")
+})

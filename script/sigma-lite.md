@@ -145,7 +145,7 @@ Download the four seven-day artifacts from a branch pipeline for verification. T
 
 ## Normal SigmaAgents release
 
-Use `eric_dev`, the normal approved build environment and the existing dev channel. Start with clean checkouts. The build records all resolved source revisions and trees in `dist/desktop/SigmaAgents-inputs-<dev version>.json` and compares them before each pack. Cargo’s untracked `.cargo-ok` completion marker is reported and permitted. The preflight exercises equal-time Meeting recovery across two controllers and verifies managed and standalone Nexus discovery. Load the normal CLI entitlement build environment without putting secrets on the command line.
+Use `eric_dev`, the normal approved build environment and the existing dev channel. Start with clean checkouts. The build records all resolved source revisions and trees in `dist/desktop/SigmaAgents-inputs-<build version>.json` and compares them before each pack. Cargo’s untracked `.cargo-ok` completion marker is reported and permitted. The preflight exercises equal-time Meeting recovery across two controllers and verifies managed and standalone Nexus discovery. Load the normal CLI entitlement build environment without putting secrets on the command line.
 
 On Apple Silicon, use Xcode Command Line Tools, Homebrew Zig **0.17.1**, Node, Bun and the Rust toolchain from `packages/desktop/rust-toolchain.toml`. Run `rustup toolchain install` from `packages/desktop`. Install the workspace dependencies from the repository root. For Windows include target binaries with `bun install --os='*' --cpu='*'`, install Homebrew LLVM and cargo-xwin 0.25.0, then run `rustup target add x86_64-pc-windows-msvc` and `cargo xwin cache xwin` from `packages/desktop`.
 
@@ -174,6 +174,32 @@ node script/stage-sigma-lite.mjs --verify "$stage" "$version"
 node script/sigma-lite/verify.mjs "$evidence" "$target" "$version" "$selection" "$stage"
 ```
 
+### Windows x64 product version
+
+For a paired one-click, per-user NSIS release from a clean, pinned `eric_dev` checkout, run one of these commands. The order of the two flags is interchangeable.
+
+```bash
+bash script/build-sigma-desktop.sh windows-x64 --lite-combined --release
+bash script/build-sigma-desktop.sh windows-x64 --release
+```
+
+The first selects combined Lite, the second ordinary Lite. Choose one variant per version. The Electron and parent manifests must agree on a stable numeric `MAJOR.MINOR.PATCH` that fits the Windows version fields. Full, Lite, the bundled service and CLI use that version at build time. The dev channel, `ai.opencode.desktop`, `service-eric_dev.json` and the generic dev feed on channel `latest` stay unchanged. Omit `--release` to resume timestamped dev packaging with the same Lite selection. Mac, `both` and the standalone version query do not accept this flag.
+
+Keep the verified `SigmaAgents-win-x64-<version>.exe`, its `.exe.blockmap` and `latest.yml` together in `dist/desktop/release/windows-x64/<version>/`. The wrapper refuses an existing version directory. It checks the installed updater configuration, SHA-512, size, date, paths and regenerated blockmap before exposing the directory. Keep build evidence separate. Never distribute different bytes under one version. Any later signing that changes the installer requires fresh metadata, a new blockmap and verification before distribution.
+
+For release receipt checks on trusted output, use the pinned manifest and a scoped build environment. On a signing host, run the same check with `--finalize` after signing nested components, then verify again.
+
+```bash
+(
+  export OPENCODE_CHANNEL=dev OPENCODE_TARGET=windows-x64 SIGMA_WINDOWS_RELEASE=1
+  OPENCODE_VERSION=$(node -p "require('./packages/desktop-electron/package.json').version")
+  export OPENCODE_VERSION
+  node script/stage-sigma-lite.mjs --verify "$stage" "$OPENCODE_VERSION"
+)
+```
+
+Packaging does not publish or prove Windows upgrades. The updater permits downgrades. Test older manifests on a private feed before deployment.
+
 ### Private review on Apple Silicon
 
 For the reviewed integration only, use a clean linked `rune-phase3ab1` worktree (mode 700) descended from `b7deb40fbb404bc8e263c626150010b8a553f7b5` with the separately committed `lite-packaging` host at `packages/desktop-electron`. The candidate script checks the exact host commit. Keep the original gitlink in the parent index. The one expected worktree difference is checked explicitly. Use the same approved environment, locked dependencies including target binaries, independent Meeting and Nexus UI checkouts and normal source checks as above. Use new output directories throughout. The private entry point refuses pre-existing packaging outputs and prints a fresh path under `artifacts/` for each invocation.
@@ -193,7 +219,7 @@ The resulting Mac app is under `electron/mac-arm64/SigmaAgents.app`. Windows pla
 
 `script/sigma-zig.sh` requires `$(brew --prefix zig)/bin/zig` at 0.17.1 and separates the Ghostty cache by Zig version. For Windows it verifies the source against the workspace pin and supplies the Windows SDK to Wuffs in a cached copy keyed by the source pin, SDK paths and setup script. The desktop packer builds Rune automatically.
 
-* Windows produces `dist/desktop/SigmaAgents-win-x64-<dev version>.exe`. The helper adds the standalone Ghostty terminal to `dist/desktop/app/resources/ghostty`. The second pack uses a fresh temporary copy after comparing the executables, Electron code, Lite component hashes and Ghostty files.
+* Windows without `--release` produces `dist/desktop/SigmaAgents-win-x64-<dev version>.exe`. The helper adds the standalone Ghostty terminal to `dist/desktop/app/resources/ghostty`. The second pack uses a fresh temporary copy after comparing the executables, Electron code, Lite component hashes and Ghostty files.
 * macOS produces `packages/desktop-electron/dist/mac-arm64/SigmaAgents.app` using `bun run pack --app-only`. The helper verifies the arm64 executables, component hashes and local signature. It skips the tar archive.
 
 For macOS arm64 and Windows x64, the first build compiles the native CLI and Rune with fixed-width placeholders for the dev build ID and native CLI commit. Subsequent TypeScript-only builds reuse Cargo’s normal target directories. The packer fills the current values in the bundle copies before signing and generating the Lite receipt. Run the packaged executables to check their versions. The files under Cargo’s target directories still contain placeholders. Windows keeps the thin launcher unchanged and stamps the Rune DLL’s runtime version and both Windows version strings. Dev IDs outside the standard 12-digit timestamp format use the ordinary compile-time version.
