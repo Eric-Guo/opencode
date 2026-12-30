@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <iphlpapi.h>
 #include <wincred.h>
+#include <tlhelp32.h>
 #include <aclapi.h>
 #include <userenv.h>
 #include <stdio.h>
@@ -246,10 +247,81 @@ static int desktop(PSID sid, BOOL lite) {
   return 0;
 }
 
+// Start the thin image outside the launcher's console and any enclosing
+// kill-on-close job. The launcher owns the pipes, this helper never reads them.
+static int launch(int argc, wchar_t **argv) {
+  wchar_t line[32768] = L"";
+  size_t used = 0;
+  for (int i = 2; i < argc; ++i) {
+    size_t length = wcslen(argv[i]);
+    if (!length || wcschr(argv[i], L'"') || argv[i][length - 1] == L'\\' ||
+        used + length + 4 > _countof(line)) return 1;
+    if (used) line[used++] = L' ';
+    line[used++] = L'"';
+    memcpy(line + used, argv[i], length * sizeof(wchar_t));
+    used += length;
+    line[used++] = L'"';
+    line[used] = 0;
+  }
+  HANDLE pipes[3] = {GetStdHandle(STD_INPUT_HANDLE), GetStdHandle(STD_OUTPUT_HANDLE),
+                     GetStdHandle(STD_ERROR_HANDLE)};
+  STARTUPINFOEXW startup = {0};
+  startup.StartupInfo.cb = sizeof(startup);
+  startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+  startup.StartupInfo.hStdInput = pipes[0];
+  startup.StartupInfo.hStdOutput = pipes[1];
+  startup.StartupInfo.hStdError = pipes[2];
+  SIZE_T bytes = 0;
+  InitializeProcThreadAttributeList(NULL, 1, 0, &bytes);
+  startup.lpAttributeList = HeapAlloc(GetProcessHeap(), 0, bytes);
+  if (!startup.lpAttributeList || !InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &bytes)) return 1;
+  for (int i = 0; i < 3; ++i) {
+    if (!SetHandleInformation(pipes[i], HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)) return 1;
+  }
+  if (!UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                 pipes, sizeof(pipes), NULL, NULL)) return 1;
+  BOOL job;
+  if (!IsProcessInJob(GetCurrentProcess(), NULL, &job)) return 1;
+  DWORD flags = EXTENDED_STARTUPINFO_PRESENT | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
+  if (job) flags |= CREATE_BREAKAWAY_FROM_JOB;
+  PROCESS_INFORMATION child;
+  if (!CreateProcessW(argv[2], line, NULL, NULL, TRUE, flags, NULL, NULL, &startup.StartupInfo, &child)) return 1;
+  CloseHandle(child.hThread);
+  CloseHandle(child.hProcess);
+  return 0;
+}
+
+static int identity(DWORD pid, PSID sid) {
+  HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
+  if (!process) return GetLastError() == ERROR_INVALID_PARAMETER ? 3 : 2;
+  if (WaitForSingleObject(process, 0) == WAIT_OBJECT_0) return 3;
+  BYTE buffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+  PSID subject = user(process, buffer);
+  if (!subject || !EqualSid(subject, sid)) return 2;
+  HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  PROCESSENTRY32W entry = {0};
+  entry.dwSize = sizeof(entry);
+  if (!Process32FirstW(snapshot, &entry)) return 2;
+  while (entry.th32ProcessID != pid) if (!Process32NextW(snapshot, &entry)) return 2;
+  wchar_t image[32768];
+  DWORD length = _countof(image);
+  FILETIME created, exited, kernel, time;
+  if (!QueryFullProcessImageNameW(process, 0, image, &length) ||
+      !GetProcessTimes(process, &created, &exited, &kernel, &time) ||
+      WaitForSingleObject(process, 0) != WAIT_TIMEOUT) return 2;
+  char utf8[4 * 32768];
+  if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, image, -1, utf8, sizeof(utf8), NULL, NULL)) return 2;
+  printf("%lu %llu %s\n", entry.th32ParentProcessID,
+         ((uint64_t)created.dwHighDateTime << 32) | created.dwLowDateTime, utf8);
+  return 0;
+}
+
 int wmain(int argc, wchar_t **argv) {
   BYTE self[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE], other[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
   PSID sid = user(GetCurrentProcess(), self);
   if (!sid) return 1;
+  if (argc >= 3 && !wcscmp(argv[1], L"launch-lite")) return launch(argc, argv);
+  if (argc == 3 && !wcscmp(argv[1], L"identity")) return identity(wcstoul(argv[2], NULL, 10), sid);
   if (argc == 2 && !wcscmp(argv[1], L"focus-lite")) return desktop(sid, TRUE);
   if (argc == 2 && !wcscmp(argv[1], L"open-full")) return desktop(sid, FALSE);
   if (argc == 3 && !wcscmp(argv[1], L"profile")) return profile(argv[2], sid);

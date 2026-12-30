@@ -13,7 +13,7 @@ import {
   MACHINE_LINK_PATH,
 } from "@opencode/protocol/groups/machine"
 import { PAIRING_CONNECT_PATH } from "@opencode/protocol/groups/server"
-import { Effect, Layer, Redacted } from "effect"
+import { Context, Effect, Layer, Redacted } from "effect"
 import { Base64 } from "effect/encoding"
 import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 
@@ -79,8 +79,20 @@ export function unauthorizedResponse(request: HttpServerRequest.HttpServerReques
   )
 }
 
+// Only the private listener may supply this exact, authenticated request.
+// A forwarded header or a nested operation cannot opt into Lite routing.
+export const LiteRequest = Context.Reference<unknown>("opencode/LiteRequest", { defaultValue: () => undefined })
+
+export function fromLite(request: HttpServerRequest.HttpServerRequest) {
+  return Effect.map(LiteRequest, (source) => source !== undefined && source === request.source)
+}
+
 export function authorizedRequest(request: HttpServerRequest.HttpServerRequest, config: ServerAuth.Info) {
-  return credentialFromRequest(request).pipe(Effect.map((credential) => ServerAuth.authorized(credential, config)))
+  return Effect.flatMap(fromLite(request), (lite) =>
+    lite
+      ? Effect.succeed(true)
+      : credentialFromRequest(request).pipe(Effect.map((credential) => ServerAuth.authorized(credential, config))),
+  )
 }
 
 /** Paired sessions and direct desktop client logins are subject to the same remote policy. */
@@ -123,10 +135,7 @@ export const authorizationLayer = Layer.effect(
         if (route.route.path === MACHINE_LINK_PATH && isWebSocketUpgrade(request)) return yield* effect
         // Media elements cannot send credentials, so a machine file read may carry a signed ticket instead. Verify the
         // ticket against the router's parsed path here so authorization and handler see the exact same parameters.
-        if (
-          route.route.path === MACHINE_FILE_READ_PATH &&
-          (request.method === "GET" || request.method === "HEAD")
-        ) {
+        if (route.route.path === MACHINE_FILE_READ_PATH && (request.method === "GET" || request.method === "HEAD")) {
           const ticket = singleSearchParam(params, MACHINE_FILE_TICKET_QUERY)
           const path = singleSearchParam(params, "path")
           if (ticket !== undefined && path !== undefined && ServerAuth.verifyFileTicket(ticket, path, config))

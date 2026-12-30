@@ -7,6 +7,8 @@ import type { Socket } from "node:net"
 import { homedir } from "node:os"
 import path from "node:path"
 
+import { liteGrant } from "./lite"
+
 const windowMs = 45000
 
 type Failure = "denied" | "rejected" | "unavailable" | "mismatch" | "missing"
@@ -51,15 +53,21 @@ export async function desktopGrant(root: string, instance: string) {
     () => owner.retire(adapter),
     () => desktopIdentity(token, "verify"),
   )
+  const lite = liteGrant(grant, adapter, path.join(root, "state/opencode/service-eric_dev.json"), owner.lease)
   return {
     ...grant,
+    lite,
     enrollment: owner.id,
     scope: owner.scope,
     database: owner.database,
     password: instancePassword(token, instance),
     catalog: () => MyTodo.lookup(token, grant),
     idle: () =>
-      grant.idle(() => existsSync(path.join(root, "stop-idle")) || existsSync(path.join(root, "retire-" + instance))),
+      grant.idle(
+        () =>
+          (existsSync(path.join(root, "stop-idle")) || existsSync(path.join(root, "retire-" + instance))) &&
+          !lite.occupied(),
+      ),
   }
 }
 
@@ -173,7 +181,7 @@ export function superviseGrant(
   // The per-service secret lets the same host resume after a reset without
   // retaining disconnected hosts or turning a local reconnect into a login.
   const secret = randomUUID()
-  const starting = new Map<string, NodeJS.Timeout>()
+  const starting = new Map<string, { timer: NodeJS.Timeout; expires: number; claimed: boolean }>()
   const attached = new Map<string, string>()
   let departed: number | undefined
 
@@ -186,7 +194,11 @@ export function superviseGrant(
     const attachment = id + "." + instancePassword(secret, id)
     // Cover Lite's 24s startup budget on a warm owner, including opening retries.
     // An owner that has never reached ready still gets just its original 30s.
-    starting.set(attachment, setTimeout(() => starting.delete(attachment), 25000).unref())
+    starting.set(attachment, {
+      expires: performance.now() + 25000,
+      timer: setTimeout(() => starting.delete(attachment), 25000).unref(),
+      claimed: false,
+    })
     return { ...latest, attachment }
   }
 
@@ -210,7 +222,7 @@ export function superviseGrant(
   // Only the current opening can retire the original, non-renewable reservation.
   const confirm = (attachment: string, expected: string, attempt: string) => {
     if (expected !== generation || read().status !== "verified" || attached.get(attachment) !== attempt) return false
-    clearTimeout(starting.get(attachment))
+    clearTimeout(starting.get(attachment)?.timer)
     starting.delete(attachment)
     return true
   }
@@ -218,7 +230,7 @@ export function superviseGrant(
   loss.signal.addEventListener(
     "abort",
     () => {
-      starting.forEach((timer) => clearTimeout(timer))
+      starting.forEach((entry) => clearTimeout(entry.timer))
       starting.clear()
       attached.clear()
     },
@@ -232,6 +244,12 @@ export function superviseGrant(
   return {
     read,
     renew: attach,
+    claim(attachment: string) {
+      const entry = starting.get(attachment)
+      if (!entry || entry.claimed || attached.has(attachment) || performance.now() >= entry.expires) return
+      entry.claimed = true
+      return entry.expires
+    },
     allowClient,
     watchTunnel,
     remoteValid,

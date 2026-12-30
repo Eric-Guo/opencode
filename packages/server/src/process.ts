@@ -26,12 +26,13 @@ import { Global } from "@opencode/util/global"
 import { Cause, Context, Effect, Exit, Latch, Layer, Option, Ref, Scope, Stream } from "effect"
 import { HttpBody, HttpMiddleware, HttpRouter, HttpServerRequest, HttpServerResponse, UrlParams } from "effect/http"
 import { NetAddress } from "effect/net"
-import { createServer } from "node:http"
+import { createServer, IncomingMessage } from "node:http"
 import type { Socket } from "node:net"
 import { ServerAuth } from "./auth"
 import { isAllowedCorsOrigin } from "./cors"
 import { machinesEnabled } from "./handlers/machine"
-import { authorizedRequest, pairedRequest, unauthorizedResponse } from "./middleware/authorization"
+import type { liteGrant } from "./lite"
+import { LiteRequest, authorizedRequest, pairedRequest, unauthorizedResponse } from "./middleware/authorization"
 import { etagMiddleware } from "./middleware/etag"
 import { REDACTED_URL_PARAMS, withoutParentSpan } from "./request-tracing"
 import { RemoteAccess } from "./remote-access"
@@ -45,6 +46,7 @@ import { AudioRecordingNode } from "./audio-node"
 
 export interface Lifecycle<E = never, R = never> {
   readonly grant?: {
+    readonly lite?: ReturnType<typeof liteGrant>
     readonly scope: string
     readonly clientPassword?: string
     readonly remote?: (method: "GET" | "PUT" | "DELETE") => Effect.Effect<boolean, unknown>
@@ -102,7 +104,10 @@ function acceptsExplicitGzip(header: string | undefined) {
   if (header === undefined) return false
   let quality: number | undefined
   for (const part of header.split(",")) {
-    const member = part.trim().toLowerCase().replace(/[ \t]*;[ \t]*/g, ";")
+    const member = part
+      .trim()
+      .toLowerCase()
+      .replace(/[ \t]*;[ \t]*/g, ";")
     if (member === "") continue
     const match = acceptEncodingMember.exec(member)
     if (match === null) return false
@@ -199,7 +204,7 @@ const startScoped = Effect.fnUntraced(function* <E = never, R = never>(
   const application = yield* Ref.make(Option.none<App>())
   // Off until the routes are up, which is when the flag can be read.
   const machinesFlag = yield* Ref.make(Effect.succeed(false))
-  const app = dispatch(
+  const routes = dispatch(
     password,
     status,
     application,
@@ -209,6 +214,7 @@ const startScoped = Effect.fnUntraced(function* <E = never, R = never>(
     Global.Path.tmp,
     lifecycle?.grant,
   )
+  const app = lifecycle?.grant?.lite ? managedLite(lifecycle.grant.lite, password, routes) : routes
   // Request fibers may continue inbound trace context, but must not inherit the server startup parent.
   yield* bound.http
     .serve(
@@ -416,6 +422,73 @@ function addressInUse(error: unknown) {
   return typeof cause === "object" && cause !== null && "code" in cause && cause.code === "EADDRINUSE"
 }
 
+function managedLite(lite: ReturnType<typeof liteGrant>, password: string, routes: App): App {
+  const desktop = ServerAuth.Config.of({ password: Option.some(password), username: "opencode" })
+  const headers = { "cache-control": "no-store" }
+  const deny = (status = 403) => HttpServerResponse.empty({ status, headers })
+  return Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest
+    const method = request.method
+    const path = request.url
+    const bind = path === "/_desktop/lite" && method === "PUT"
+    if (!bind && !request.headers.authorization?.startsWith("Lite ")) return yield* routes
+    const raw = NodeHttpServerRequest.toIncomingMessage(request)
+    if (
+      !(raw instanceof IncomingMessage) ||
+      request.headers.origin !== undefined ||
+      request.headers["sec-fetch-site"] !== undefined ||
+      request.headers.upgrade !== undefined ||
+      request.headers["x-sigma-lite"] !== undefined
+    )
+      return deny()
+    if (bind) {
+      if (request.headers["x-sigma-handoff"] !== "4" || !(yield* authorizedRequest(request, desktop))) return deny()
+      const result = yield* Effect.promise(() => lite.bind(raw).catch(() => undefined))
+      return result ? HttpServerResponse.jsonUnsafe(result, { headers }) : deny()
+    }
+    const client = yield* Effect.promise(() => lite.admit(raw).catch(() => undefined))
+    if (!client) return deny()
+    const attempt = request.headers["x-sigma-attempt"] ?? ""
+    if (path === "/_desktop/lite") {
+      const state =
+        method === "GET"
+          ? client.check()
+          : method === "POST"
+            ? client.activate(request.headers["x-sigma-permission"] ?? "", attempt)
+            : undefined
+      return state ? HttpServerResponse.jsonUnsafe(state, { headers }) : deny()
+    }
+    if (path === "/_desktop/presence") {
+      if (method === "POST")
+        return client.confirm(attempt) ? HttpServerResponse.empty({ headers, status: 200 }) : deny(409)
+      if (method !== "GET") return deny()
+      const connection = yield* Effect.acquireRelease(Effect.sync(client.present), (handle) =>
+        Effect.sync(() => handle?.release()),
+      )
+      if (!connection) return deny(409)
+      return HttpServerResponse.stream(Stream.make("ready\n").pipe(Stream.concat(Stream.never), Stream.encodeText), {
+        headers: { ...headers, "x-sigma-attempt": connection.attempt },
+        contentType: "application/octet-stream",
+      })
+    }
+    const url = rawRequestURL(path)
+    const remote = path === "/_desktop/remote" && ["GET", "PUT", "DELETE"].includes(method)
+    if (
+      !client.live() ||
+      !url ||
+      url.searchParams.has("auth_token") ||
+      (!remote &&
+        (!url.pathname.startsWith("/api/") ||
+          /^\/api\/(?:experimental\/(?:browser\/tunnel|nexus\/pair)|admin|service)(?:\/|$)/i.test(url.pathname)))
+    )
+      return deny()
+    // Pass request-local authority, never a synthesized service password. The
+    // same router, remote policy and Authorization middleware still run.
+    const answer = yield* routes.pipe(Effect.provideService(LiteRequest, request.source))
+    return client.live() ? answer : deny(503)
+  })
+}
+
 function dispatch(
   password: string,
   status: Status.Interface,
@@ -502,9 +575,7 @@ function dispatch(
     const ticket =
       url !== undefined &&
       ((request.method === "GET" &&
-        (hasPtyConnectTicketURL(url) ||
-          hasPersistentPtyConnectTicketURL(url) ||
-          hasMcpClientTicketURL(url))) ||
+        (hasPtyConnectTicketURL(url) || hasPersistentPtyConnectTicketURL(url) || hasMcpClientTicketURL(url))) ||
         ((request.method === "GET" || request.method === "HEAD") && hasMachineFileTicketURL(url)))
     if (
       !(url !== undefined && isPairingConnectURL(url)) &&

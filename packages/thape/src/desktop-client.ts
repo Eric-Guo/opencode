@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process"
+import { execFile, spawnSync } from "node:child_process"
 import { lstatSync, readFileSync, statSync, watch, type FSWatcher } from "node:fs"
 import { Agent, createServer, request, type IncomingMessage } from "node:http"
 import { connect, type Socket } from "node:net"
@@ -64,6 +64,20 @@ const grant = Schema.decodeUnknownOption(
   ),
 )
 
+const key = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))
+const handoff = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      status: Schema.Literal("verified"),
+      scope: uuid,
+      instance: uuid,
+      generation: uuid,
+      proof: key,
+      permission: key,
+    }),
+  ),
+)
+
 const exec = promisify(execFile)
 
 async function command(cancel: AbortSignal | undefined, file: string, ...args: string[]) {
@@ -84,9 +98,22 @@ async function lsof(cancel: AbortSignal | undefined, pid: number, ...args: strin
 // Rune opens many sockets at once during restore. Bound concurrent peer helpers.
 const peers = Semaphore.makeUnsafe(4)
 
-function peer(adapter: string, pid: number, socket: Socket, cancel?: AbortSignal) {
+// Null means confirmed departure. A timeout or unreadable process is
+// inconclusive and must never transfer an occupied profile to another writer.
+export function processIdentity(adapter: string, pid: number) {
+  const result = spawnSync(adapter, ["identity", String(pid)], {
+    timeout: 750,
+    windowsHide: true,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  })
+  if (result.status === 3) return null
+  if (result.status === 0) return result.stdout.trim()
+}
+
+export function peer(adapter: string, pid: number, socket: Socket, cancel?: AbortSignal) {
   const check = Effect.tryPromise(async () => {
-    if (socket.destroyed) return false
+    if (socket.destroyed || socket.localAddress !== host || socket.remoteAddress !== host) return false
 
     if (windows) {
       const result = await command(
@@ -144,12 +171,15 @@ export async function ready(
       return started
     }
 
-    const value = await command(cancel, "/bin/ps", "-p", pid, "-o", "uid=,lstart=,comm=")
+    const value = adapter
+      ? processIdentity(adapter, info.pid)
+      : await command(cancel, "/bin/ps", "-p", pid, "-o", "uid=,lstart=,comm=")
     const listeners = await lsof(cancel, info.pid, "-iTCP", "-sTCP:LISTEN", "-Fn")
 
     if (
       !bound() ||
-      Number(value.split(/\s/)[0]) !== process.getuid?.() ||
+      !value ||
+      (!adapter && Number(value.split(/\s/)[0]) !== process.getuid?.()) ||
       !value.endsWith(" " + binary) ||
       !listeners.includes("n" + host + ":" + port)
     )
@@ -158,7 +188,7 @@ export async function ready(
     const files = await lsof(cancel, info.pid, "-d", "txt,3", "-Ffin")
     if (!files.includes("i" + statSync(binary).ino) || !files.includes("n" + owner.lease))
       throw new VerificationError("lease")
-    return value
+    return adapter ? value.slice(value.indexOf(" ") + 1) : value
   }
 
   const original = await identity()
@@ -185,7 +215,12 @@ export async function ready(
         }
 
         const chunks: Buffer[] = []
-        response.on("data", (chunk: Buffer) => chunks.push(chunk))
+        let length = 0
+        response.on("data", (chunk: Buffer) => {
+          length += chunk.length
+          if (length > 65536) return response.destroy(new VerificationError("size"))
+          chunks.push(chunk)
+        })
         response.on("error", reject)
         response.on("end", () => resolve(Buffer.concat(chunks).toString()))
       })
@@ -381,6 +416,50 @@ export async function ready(
   return {
     ...info,
     grantRequested: initial.requested,
+    async bind(root: string, pid: number, parent: number, image: string, deadline: number) {
+      const child = processIdentity(adapter, pid)
+      if (!child || !child.startsWith(parent + " ") || !child.endsWith(" " + image))
+        throw new VerificationError("child")
+      const registration = path.join(root, "state/opencode/service-eric_dev.json")
+      const marker = path.join(root, "enrolled-" + owner.id)
+      const stamp = (file: string) => lstatSync(file, { bigint: true }).ino.toString()
+      const files = [registration, owner.lease, marker]
+      const stamps = files.map(stamp)
+      await verify()
+      const timeout = Math.ceil(deadline - performance.now())
+      if (timeout <= 0) throw new VerificationError("startup")
+      const result = handoff(
+        await read("PUT", "/_desktop/lite", Math.min(3000, timeout), {
+          ...attachmentHeaders,
+          "x-sigma-handoff": "4",
+          "x-sigma-child": String(pid),
+          "x-sigma-helper": String(parent),
+          "x-sigma-launcher": String(process.pid),
+          "x-sigma-image": Buffer.from(child).toString("base64url"),
+        }),
+      )
+      if (result.scope !== owner.scope || result.generation !== generation || result.instance !== info.id)
+        throw new VerificationError("generation")
+      return {
+        current: () =>
+          bound() && processIdentity(adapter, pid) === child && files.every((file, i) => stamp(file) === stamps[i]),
+        permission: result.permission,
+        binding: {
+          adapter,
+          binary,
+          registration,
+          lease: owner.lease,
+          stamps,
+          port,
+          pid: info.pid,
+          birth: original.split(" ")[0],
+          scope: result.scope,
+          instance: result.instance,
+          generation,
+          proof: result.proof,
+        },
+      }
+    },
     binary,
     adapter,
     authorization,

@@ -3,6 +3,8 @@
 #import <AppKit/AppKit.h>
 #import <Security/Security.h>
 #include <fcntl.h>
+#include <libproc.h>
+#include <signal.h>
 #include <unistd.h>
 
 static int focusLite(void) {
@@ -30,6 +32,17 @@ static int focusLite(void) {
 
 int main(int argc, char **argv) {
   @autoreleasepool {
+    if (argc == 3 && !strcmp(argv[1], "identity")) {
+      pid_t pid = atoi(argv[2]);
+      if (pid <= 1) return 1;
+      if (kill(pid, 0) == -1 && errno == ESRCH) return 3;
+      struct proc_bsdinfo info = {0};
+      char image[PROC_PIDPATHINFO_MAXSIZE];
+      if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) != sizeof(info) ||
+          info.pbi_uid != getuid() || proc_pidpath(pid, image, sizeof(image)) <= 0) return 2;
+      printf("%u %llu.%06llu %s\n", info.pbi_ppid, info.pbi_start_tvsec, info.pbi_start_tvusec, image);
+      return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "focus-lite")) return focusLite();
     if (argc == 4 && !strcmp(argv[1], "serve")) {
       // ProcessOwner's directory lease is Linux-only. Carry a macOS exclusive

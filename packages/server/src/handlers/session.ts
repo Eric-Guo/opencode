@@ -19,6 +19,7 @@ import { HttpServerResponse } from "effect/http"
 import { HttpApiBuilder, HttpApiSchema } from "effect/http-api"
 import { SessionMediaMessageResponse } from "@opencode/protocol/groups/message"
 import { SessionMediaInboxResponse } from "@opencode/protocol/groups/session"
+import { fromLite } from "../middleware/authorization"
 import { Api } from "../api"
 import { wantsMediaRefs } from "../media-uri"
 import {
@@ -157,7 +158,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         Effect.fnUntraced(function* (ctx) {
           const catalog = yield* MyTodo.Catalog
           const id = ctx.payload.id
-          const managed = ctx.request.headers["x-sigma-lite"] === "1" && !ctx.payload.parentID && catalog
+          const managed = (yield* fromLite(ctx.request)) && !ctx.payload.parentID && catalog
           const review = managed && id ? draftReviews(managed).get(id) : undefined
           const unsaved = managed && id && !review ? { session: id, choice: null } : undefined
           if (managed) {
@@ -415,7 +416,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
           const catalog = yield* MyTodo.Catalog
           const id = ctx.params.sessionID
           const message = ctx.payload.id
-          const entries = catalog && ctx.request.headers["x-sigma-lite"] === "1" ? draftReviews(catalog) : undefined
+          const entries = catalog && (yield* fromLite(ctx.request)) ? draftReviews(catalog) : undefined
           const info = entries && (yield* requireSession(id))
           const first = info && !info.parentID ? info.metadata?.sigmaDraft : undefined
           const review = entries?.get(id)

@@ -10,6 +10,7 @@ import { Effect, Schema } from "effect"
 import { HttpServerResponse } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
 import { isAbsolute } from "node:path"
+import { fromLite } from "../middleware/authorization"
 import { Api } from "../api"
 import { requestRef } from "../location"
 
@@ -39,7 +40,7 @@ export const ProjectHandler = HttpApiBuilder.group(Api, "server.project", (handl
           if (project === null) return HttpServerResponse.empty({ status: 503 })
           const session = ctx.request.headers["x-sigma-session"]
           const message = ctx.request.headers["x-sigma-message"]
-          if (ctx.request.headers["x-sigma-lite"] === "1" && session && message) {
+          if ((yield* fromLite(ctx.request)) && session && message) {
             if (!Schema.is(Session.ID)(session) || !Schema.is(SessionMessage.ID)(message))
               return HttpServerResponse.empty({ status: 400 })
             const entries = draftReviews(catalog)
