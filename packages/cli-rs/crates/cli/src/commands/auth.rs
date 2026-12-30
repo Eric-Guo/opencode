@@ -1164,7 +1164,14 @@ fn command_login(server: &Server, integration: &IntegrationInfo, method: &str) -
 fn connected_message(server: &Server, integration: &IntegrationInfo) -> String {
     let updated = location().ok().and_then(|location| {
         let input = IntegrationGetInput { integration_id: integration.id.clone(), location };
-        server.run(server.client().integration_get(&input)).ok().map(|response| response.data)
+        // Authentication already succeeded. Match the TS client's deadline for the optional label.
+        server.run(async {
+            tokio::time::timeout(Duration::from_millis(500), server.client().integration_get(&input))
+                .await
+                .ok()?
+                .ok()
+                .map(|response| response.data)
+        })
     });
     format_connected(&integration.name, updated.as_ref())
 }
