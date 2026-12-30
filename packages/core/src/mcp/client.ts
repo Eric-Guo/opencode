@@ -53,6 +53,7 @@ import {
 import { ConfigMCP } from "@opencode/schema/config/mcp"
 import { Mcp } from "@opencode/schema/mcp"
 import type { Session } from "@opencode/schema/session"
+import { desktopMcp } from "@opencode/thape/sso"
 import { isRecord } from "@opencode/util/record"
 import { codecFor } from "../tool/runtime.js"
 import { McpStdio } from "./stdio.js"
@@ -769,6 +770,7 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
     const { McpOAuth } = yield* Effect.promise(() => import("./oauth.js"))
     const fetch = yield* McpOAuth.loggedFetch({
       server,
+      transport: desktopMcp(server, target.config)?.fetch,
       directory: options.directory,
       redactErrors: options.redactErrors,
     })
