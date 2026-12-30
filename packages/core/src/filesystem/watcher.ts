@@ -25,6 +25,7 @@ import {
 import { lazy } from "../util/lazy.js"
 import { realpathSync, statSync, watch } from "node:fs"
 import path from "path"
+import { subscribeFSEvents } from "./fsevents.js"
 import loadBinding from "./watcher-binding.js"
 
 const SUBSCRIBE_TIMEOUT_MS = 10_000
@@ -556,14 +557,18 @@ function subscribeDirectory(
     )
   }
   const callback: ParcelWatcher.SubscribeCallback = (error, updates) => {
-    if (error) runFork(Effect.logError("watcher callback failed", { error }))
+    if (error) runFork(Effect.logError("watcher callback failed", { path: directory, error }))
     for (const update of updates) publish(update)
   }
   return Effect.uninterruptibleMask((restore) =>
     Effect.suspend(() => {
       // Copy `ignore`: it aliases the RcMap key, whose structural hash is cached,
       // so the array handed to native code must never be the mutable original.
-      const pending = native.subscribe(directory, callback, { ignore: [...ignore], backend })
+      const options = { ignore: [...ignore], backend }
+      const pending =
+        backend === "fs-events"
+          ? subscribeFSEvents(native, directory, callback, options)
+          : native.subscribe(directory, callback, options)
       return restore(Effect.promise(() => pending)).pipe(
         Effect.map((subscription) => ({ unsubscribe: () => subscription.unsubscribe(), backend })),
         // Interruption (including the timeout below) abandons the pending native
