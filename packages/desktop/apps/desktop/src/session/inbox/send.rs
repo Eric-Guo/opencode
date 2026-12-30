@@ -754,7 +754,7 @@ impl App {
 
     /// Queues a write to the server; false (with a toast that says why) when this build can't write.
     pub fn write(&mut self, w: Write) -> bool {
-        match self.offer(w) {
+        match self.write_quiet(w) {
             Ok(sent) => sent,
             Err(Unsent::ReadOnly) => {
                 crate::status_toast::fail(self, opencode_i18n::t!("rune.send.nothingSent"), opencode_i18n::t!("rune.jobs.readOnly"));
@@ -770,11 +770,6 @@ impl App {
     /// [`Self::write`] that says nothing itself when the write can't go, and hands back why: for
     /// a write whose own machine says so, once, in its own words.
     pub(crate) fn write_quiet(&mut self, w: Write) -> Result<bool, Unsent> {
-        self.offer(w)
-    }
-
-    /// Hands `w` to the server's writer: whether it went, or why this window has none to hand it to.
-    fn offer(&mut self, w: Write) -> Result<bool, Unsent> {
         if self.fixture_run.stage.is_some() {
             // A story's answers go nowhere; it acts as if they were sent.
             *self.diag.status = "Storybook: not sent".into();
