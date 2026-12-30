@@ -841,7 +841,7 @@ fn handle_json_document(
             item.url.as_deref(),
             media_type
                 .as_deref()
-                .or_else(|| item.b64_json.is_none().then_some(fallback.as_str())),
+                .or_else(|| item.b64_json.is_none().then_some(fallback.as_ref())),
             info.clone(),
             None,
         )?;
