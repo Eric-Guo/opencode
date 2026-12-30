@@ -294,7 +294,7 @@ export async function runNonInteractivePrompt(input: Input) {
   const cancel = async () => {
     state.phase = "cancelling"
     // Before any request: a signal's shutdown deadline can end the process while the cancellation waits.
-    await render.flush()
+    await render.flush().catch(() => {})
     if (!(await state.admission?.catch(() => undefined))) return
     if (!state.promoted)
       await input.client.session.inbox.cancel({ sessionID: input.sessionID, inboxID: messageID }).catch(() => {})
@@ -344,8 +344,7 @@ export async function runNonInteractivePrompt(input: Input) {
     controller.abort()
     void stream.return?.(undefined).catch(() => {})
     // A run that throws never reconciles, so print what its open step still holds.
-    await render.flush()
-    await stopPersistentShells()
+    await render.flush().finally(stopPersistentShells)
   }
 }
 
@@ -403,7 +402,7 @@ function renderer(input: Input) {
   const retried = new Set<string>()
   // The session can go idle before the last live events arrive; reconcile prints what they missed.
   const printed = new Map<string, string>()
-  // Uncommitted default-format output (text, reasoning, and hosted/uncalled tools) of a step that has not
+  // Uncommitted default-format output (text, reasoning, files, and hosted/uncalled tools) of a step that has not
   // ended yet. A failed step is retried as a new assistant message, so its held output is dropped once the
   // retry is scheduled (or seen superseded in reconcile) instead of reaching stdout.
   const held = new Map<string, Array<{ id: string; previous: string | undefined; write: () => void | Promise<void> }>>()
@@ -468,15 +467,19 @@ function renderer(input: Input) {
     printed.set(id, "")
     const part = { ...file, sessionID: input.sessionID, messageID }
     if (emit("file", timestamp, { part })) return
-    if (!file.url.startsWith("data:")) {
-      process.stdout.write(file.url + EOL)
-      return
-    }
+    const write = async () => {
+      if (!file.url.startsWith("data:")) {
+        process.stdout.write(file.url + EOL)
+        return
+      }
 
-    const filename = path.join(Global.Path.data, "generated", input.sessionID, path.basename(file.filename ?? file.id))
-    await mkdir(path.dirname(filename), { recursive: true })
-    await writeFile(filename, Buffer.from(file.url.slice(file.url.indexOf(",") + 1), "base64"))
-    process.stdout.write(filename + EOL)
+      const filename = path.join(Global.Path.data, "generated", input.sessionID, path.basename(file.filename ?? file.id))
+      await mkdir(path.dirname(filename), { recursive: true })
+      await writeFile(filename, Buffer.from(file.url.slice(file.url.indexOf(",") + 1), "base64"))
+      process.stdout.write(filename + EOL)
+    }
+    if (steps.get(messageID) === "started") return hold(messageID, id, undefined, write)
+    return write()
   }
 
   const block = (line: string) => {
