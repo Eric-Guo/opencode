@@ -4,6 +4,7 @@ import type { EventDomain } from "@opencode/plugin/effect/event"
 import { define } from "@opencode/plugin/effect/plugin"
 import { Document, type Entry } from "@opencode/schema/config"
 import type { ServerConfig } from "@opencode/schema/mcp"
+import { desktopMcp } from "@opencode/thape/sso"
 import { Effect, Stream } from "effect"
 import { Config } from "../../config.js"
 import { Mcp } from "../../mcp/index.js"
@@ -25,7 +26,10 @@ function apply(mcp: Mcp.Interface, loaded: { readonly entries: readonly Entry[] 
     }
     for (const [name, server] of servers) {
       if (editor.get(name)) continue
-      editor.set(name, { ...server, timeout: { ...timeout, ...server.timeout } })
+      const managed = desktopMcp(name, server)
+      if (managed?.disabled) continue
+      const config = managed && server.type === "remote" ? { ...server, oauth: false as const } : server
+      editor.set(name, { ...config, timeout: { ...timeout, ...server.timeout } })
     }
   })
 }

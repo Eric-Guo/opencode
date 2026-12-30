@@ -51,7 +51,7 @@ test(
     const entry = path.join(temporary.path, "entry.mjs")
     await Bun.write(
       entry,
-      `export { ensureSsoUsername, desktopIdentity, desktopKimiSlots, desktopImageKey, desktopProviderKey, desktopProviderEnabled, ssoHideAgents } from ${JSON.stringify(path.resolve(import.meta.dirname, "../../thape/src/sso.ts"))}`,
+      `export { ensureSsoUsername, desktopIdentity, desktopMcp, desktopKimiSlots, desktopImageKey, desktopProviderKey, desktopProviderEnabled, ssoHideAgents } from ${JSON.stringify(path.resolve(import.meta.dirname, "../../thape/src/sso.ts"))}`,
     )
     const config = mainConfig({
       version: "test",
@@ -85,6 +85,10 @@ const request = (code) => (url) => url.endsWith("/me.json")
   : response()
 const url = "https://opencode.ai/inference/google/v1beta"
 const verified = await sso.desktopIdentity("test-token", "verify", request("123"))
+const cybros = "https://cybros.thape.com.cn/mcp"
+const plm = "https://plm.thape.com.cn/mcp"
+const remote = url => ({ type: "remote", url, headers: { Authorization: "Bearer " } })
+assert.equal(sso.desktopMcp("cybros", remote(cybros)), undefined)
 assert.equal(verified.status, "verified")
 assert.deepEqual(Object.keys(verified).sort(), ["hidden", "status", "subject"])
 const providers = [
@@ -105,7 +109,38 @@ const endpoint = "https://new.vipai.me/v1"
 assert.equal(sso.desktopImageKey("vipai", image, endpoint), undefined)
 assert.deepEqual(await sso.desktopIdentity("test-token", "serve", request("other")), {status: "denied"})
 assert.equal(sso.desktopProviderKey("opencode", url), undefined)
-assert.deepEqual(await sso.desktopIdentity("test-token", "serve", request("123")), verified)
+const requests = []
+const send = (url, init) => {
+  if (!url.includes("/mcp")) return request("123")(url)
+  requests.push({ url, init })
+  return Promise.resolve(Response.json({}))
+}
+assert.deepEqual(await sso.desktopIdentity("test-token", "serve", send), verified)
+for (const [name, endpoint] of [["cybros", cybros], ["plm-mcp", plm]]) {
+  const config = remote(endpoint)
+  const transport = sso.desktopMcp(name, config)
+  for (const address of [endpoint, endpoint + "?codemode=false"]) {
+    await transport.fetch(new URL(address), { method: "POST", headers: { "mcp-session-id": "example" } })
+    const { url, init } = requests.at(-1)
+    assert.equal(url, address)
+    assert.equal(init.headers.get("authorization"), "Bearer test-token")
+    assert.equal(init.headers.get("mcp-session-id"), "example")
+    assert.equal(init.redirect, "error")
+  }
+  await assert.rejects(transport.fetch(endpoint + "/other"))
+  assert.equal(config.headers.Authorization, "Bearer ")
+  assert.equal(sso.desktopMcp(name, { ...config, identity: "custom" }), undefined)
+  assert.equal(sso.desktopMcp(name, { ...config, oauth: {} }), undefined)
+  assert.equal(sso.desktopMcp(name, { ...config, headers: { Authorization: "Bearer custom" } }), undefined)
+}
+assert.equal(requests.length, 4)
+assert.equal(sso.desktopMcp("cybros", remote(plm)), undefined)
+assert.equal(sso.desktopMcp("cybros", remote("https://cybros.thape.com.cn.example.org/mcp")), undefined)
+assert.equal(sso.desktopMcp("mcdonalds-mcp", remote("https://mcp.mcd.cn/mcp-servers/mcd-mcp")).disabled, true)
+assert.equal(sso.desktopMcp("mcdonalds-mcp", {
+  ...remote("https://mcp.mcd.cn/mcp-servers/mcd-mcp"), headers: { Authorization: "Bearer separate" }
+}), undefined)
+assert.equal(process.env.THAPE_SSO_BEARER_API_KEY, undefined)
 for (const [id, baseURL, route, key, modelID] of providers) {
   const specifier = "@opencode/ai/providers/" + route
   assert.equal(sso.desktopProviderEnabled(id), true, id)

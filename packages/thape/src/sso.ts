@@ -2,6 +2,7 @@ export * as ThapeSso from "./sso.js"
 
 import { Effect, Schema } from "effect"
 import { createDecipheriv, createHash } from "node:crypto"
+import type { Mcp } from "@opencode/schema/mcp"
 import { Observability } from "@opencode/util/observability"
 import { KimiEnvironment } from "@opencode/util/kimi-environment"
 
@@ -198,6 +199,33 @@ const desktopProviders = new Map<string, { baseURL: string; specifier: string; k
 const desktopSkywalk = new Map<string, { specifier: string; key: string }>()
 let desktopKey: string | undefined
 let transcriptionKey: string | undefined
+let sendMcp: ((url: string, init?: RequestInit) => Promise<Response>) | undefined
+
+// Managed launches strip inherited secrets. Resolve only the bundled empty bearer
+// placeholders here, keeping the employee credential out of config and plugin state.
+export function desktopMcp(name: string, config: Mcp.ServerConfig) {
+  const send = sendMcp
+  if (!send || config.type !== "remote" || config.identity || config.oauth) return
+  if (config.headers?.Authorization?.trim() !== "Bearer" || Object.keys(config.headers).length !== 1) return
+  const endpoint = config.url
+  if (name === "mcdonalds-mcp" && endpoint === "https://mcp.mcd.cn/mcp-servers/mcd-mcp")
+    return { disabled: true } as const
+  if (
+    !(name === "cybros" && endpoint === "https://cybros.thape.com.cn/mcp") &&
+    !(name === "plm-mcp" && endpoint === "https://plm.thape.com.cn/mcp")
+  )
+    return
+  return {
+    disabled: false,
+    async fetch(url: string | URL, init?: RequestInit) {
+      // The SDK can follow redirects itself. Check every actual destination.
+      const target = String(url)
+      if (target !== endpoint && target !== endpoint + "?codemode=false")
+        throw new Error("Invalid managed MCP endpoint")
+      return send(target, init)
+    },
+  } as const
+}
 
 // The packaged Meeting service never exports provider credentials to the plugin environment.
 export async function desktopTranscription(audio: Blob, filename: string, signal: AbortSignal) {
@@ -337,6 +365,11 @@ export async function desktopIdentity(
   if (mode === "serve") {
     // One account per service process. Never serialize this key into the verification reply or environment.
     desktopKey = info.opencode_api_key
+    sendMcp = (url, init) => {
+      const headers = new Headers(init?.headers)
+      headers.set("Authorization", "Bearer " + token)
+      return request(url, { ...init, headers, redirect: "error" })
+    }
     desktopProviders.clear()
     desktopKimi.clear()
     desktopSkywalk.clear()

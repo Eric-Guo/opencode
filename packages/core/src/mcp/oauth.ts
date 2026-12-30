@@ -62,19 +62,21 @@ const rejections = new Set<string>([
 
 export const loggedFetch = ({
   target,
+  transport,
   ...fields
 }: {
   readonly server: string
+  readonly transport?: FetchLike
   readonly directory?: string
   readonly target?: McpTarget.Remote
   readonly redactErrors?: boolean
 }) =>
   Effect.gen(function* () {
     const run = Effect.runPromiseWith(yield* Effect.context())
-    const fetch = yield* FetchHttpClient.Fetch
+    const fetch = transport ?? (yield* FetchHttpClient.Fetch)
     const configured = target?.config.headers
     // Bun's idle deadline is off because a tool call can stay silent for minutes; the MCP execution timeout still
-    // applies. Requests use `FetchHttpClient.Fetch`, which an embedder can replace, rather than the global fetch.
+    // applies. Use the embedder's Fetch service unless the caller supplies a credential-bound transport.
     // OAuth requests to the server's own origin carry its configured headers, which a gateway in front of it
     // (Cloudflare Access) may require; other origins never receive them.
     const send: FetchLike = (url, init) => {
