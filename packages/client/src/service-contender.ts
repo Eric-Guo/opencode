@@ -25,11 +25,12 @@ export function spawnServiceContender(
   command: string,
   args: ReadonlyArray<string>,
   env?: Readonly<Record<string, string | undefined>>,
+  stdout: "ignore" | "pipe" = "ignore",
 ): ServiceContender {
   const child = spawn(command, args, {
     detached: true,
     windowsHide: true,
-    stdio: ["ignore", "ignore", "pipe"],
+    stdio: ["ignore", stdout, "pipe"],
     env: { ...process.env, ...appImageEnv, ...env },
   })
   let error: Error | undefined
@@ -62,6 +63,7 @@ export function spawnServiceContender(
     exited: () => exited,
     stderr: () => stderr.toString("utf8").trim(),
     release: () => {
+      child.stdout?.destroy()
       child.stderr?.off("data", onStderr)
       child.stderr?.resume()
       stderr = Buffer.alloc(0)

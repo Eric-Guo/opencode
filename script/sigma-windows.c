@@ -107,12 +107,28 @@ static int serve(const wchar_t *lease, const wchar_t *binary) {
   start.cb = sizeof(start);
   start.dwFlags = STARTF_USESTDHANDLES;
   start.hStdInput = handle;
-  start.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+  // Only this helper may write the launch receipt. Keep the service's stdout
+  // discarded and its diagnostic stream independent of the receipt pipe.
+  HANDLE receipt = GetStdHandle(STD_OUTPUT_HANDLE);
+  if (!SetHandleInformation(receipt, HANDLE_FLAG_INHERIT, 0)) return 1;
+  start.hStdOutput = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                 &attributes, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+  if (start.hStdOutput == INVALID_HANDLE_VALUE) return 1;
   start.hStdError = GetStdHandle(STD_ERROR_HANDLE);
   PROCESS_INFORMATION child;
   if (!CreateProcessW(binary, command, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &start, &child)) return 1;
   CloseHandle(handle);
   CloseHandle(child.hThread);
+  CloseHandle(start.hStdOutput);
+  FILETIME created, exited, kernel, time;
+  if (GetProcessTimes(child.hProcess, &created, &exited, &kernel, &time)) {
+    char record[40];
+    int length = sprintf_s(record, sizeof(record), "%lu %llu\n", child.dwProcessId,
+                           ((uint64_t)created.dwHighDateTime << 32) | created.dwLowDateTime);
+    DWORD written;
+    if (length > 0) WriteFile(receipt, record, (DWORD)length, &written, NULL);
+  }
+  CloseHandle(receipt);
   DWORD code;
   if (WaitForSingleObject(child.hProcess, INFINITE) != WAIT_OBJECT_0 || !GetExitCodeProcess(child.hProcess, &code)) return 1;
   CloseHandle(child.hProcess);

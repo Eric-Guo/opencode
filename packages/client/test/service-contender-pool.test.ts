@@ -1,4 +1,5 @@
 import { afterEach, expect, jest, setSystemTime, test } from "bun:test"
+import { text } from "node:stream/consumers"
 import {
   contenderFinished,
   contenderPool,
@@ -172,3 +173,19 @@ async function finished(contender: ServiceContender) {
   if (contenderFinished(contender)) return
   await new Promise((resolve) => contender.child.once("close", resolve))
 }
+
+test("an opted-in contender has private stdout separate from diagnostics", async () => {
+  const attempt = spawnServiceContender(
+    process.execPath,
+    ["-e", 'process.stdout.write("receipt"); process.stderr.write("diagnostic")'],
+    undefined,
+    "pipe",
+  )
+  spawned.push(attempt)
+  if (!attempt.child.stdout) throw new Error("Missing receipt pipe")
+  const output = await text(attempt.child.stdout)
+
+  await finished(attempt)
+  expect(output).toBe("receipt")
+  expect(attempt.stderr()).toBe("diagnostic")
+})
