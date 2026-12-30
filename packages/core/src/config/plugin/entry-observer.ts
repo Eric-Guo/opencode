@@ -74,10 +74,12 @@ export const observeSources = Effect.fnUntraced(function* <A>(input: {
   return loaded
 })
 
-// Matches anything at or under <root>/<name> for a config directory. No file-suffix
-// check: directory-level events such as renames carry no per-file paths.
+// A root invalidation after lost events must also rescan sources whose
+// additions or deletions were not reported individually.
 export function isDirectorySource(entries: readonly Entry[], file: string, names: readonly string[]) {
   return entries.some(
-    (entry) => entry.type === "directory" && names.some((name) => FSUtil.contains(path.join(entry.path, name), file)),
+    (entry) =>
+      entry.type === "directory" &&
+      (entry.path === file || names.some((name) => FSUtil.contains(path.join(entry.path, name), file))),
   )
 }
