@@ -191,10 +191,9 @@ pub(crate) fn agent_for(base: &str) -> ureq::Agent {
         .max_idle_connections_per_host(MAX_IDLE_CONNECTIONS_PER_SERVER);
     let config = if loopback(base) { config.proxy(None) } else { config };
     #[cfg(not(target_arch = "wasm32"))]
-    if super::local::authorization().is_some() {
-        return super::local::agent(config.proxy(None).build());
-    }
-    net_trust::build_agent(config.build())
+    { super::local::agent(config) }
+    #[cfg(target_arch = "wasm32")]
+    { net_trust::build_agent(config.build()) }
 }
 
 impl Server {
@@ -587,10 +586,13 @@ impl Server {
     }
 
     pub(crate) fn dress<B>(&self, mut req: ureq::RequestBuilder<B>, headers: &[(&str, &str)], timeout: Option<Duration>) -> ureq::RequestBuilder<B> {
+        let auth = self.auth.as_ref();
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(value) = super::local::authorization() {
+        let auth = if let Some(value) = super::local::authorization() {
             req = req.header("Authorization", value);
-        } else if let Some(a) = &self.auth {
+            None
+        } else { auth };
+        if let Some(a) = auth {
             req = req.header("Authorization", a);
         }
         #[cfg(not(target_arch = "wasm32"))]

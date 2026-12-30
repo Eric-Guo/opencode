@@ -87,7 +87,7 @@ impl Mode {
 // Each control stream is independent of application pooling and cancellation.
 // Only a completely decoded opening record turns off its handshake deadline.
 pub fn control(deadline: Instant, ready: Arc<AtomicBool>) -> ureq::Agent {
-    let config = ureq::Agent::config_builder()
+    let config = net_trust::agent_config_for("http://127.0.0.1")
         .proxy(None)
         .http_status_as_error(false)
         .max_redirects(0)
@@ -101,8 +101,17 @@ pub fn control(deadline: Instant, ready: Arc<AtomicBool>) -> ureq::Agent {
     )
 }
 
-pub(super) fn agent(config: ureq::config::Config) -> ureq::Agent {
-    ureq::Agent::with_parts(config, Mode::Application, DefaultResolver::default())
+pub(super) fn agent(
+    config: ureq::config::ConfigBuilder<ureq::typestate::AgentScope>,
+) -> ureq::Agent {
+    if LINK.get().is_none() {
+        return net_trust::build_agent(config.build());
+    }
+    ureq::Agent::with_parts(
+        config.proxy(None).build(),
+        Mode::Application,
+        DefaultResolver::default(),
+    )
 }
 
 struct Socket {
