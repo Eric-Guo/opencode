@@ -562,7 +562,9 @@ impl super::Server {
                 .timeout_per_read(Some(Duration::from_secs(60)))
                 .build()
                 .header("Accept-Encoding", "identity");
-            if let Some(auth) = &self.auth {
+            if let Some(value) = super::local::authorization() {
+                req = req.header("Authorization", value);
+            } else if let Some(auth) = &self.auth {
                 req = req.header("Authorization", auth);
             }
             req

@@ -13,7 +13,7 @@ use rune_deflate::{Decoder, Format};
 
 use super::framing::{ChunkState, ChunkStep, down};
 use crate::client::polled::SseTransport;
-use crate::client::{Server, http, split_base_query, worker};
+use crate::client::{Server, http, local, split_base_query, worker};
 use crate::wire_error::{WireError, WireKind};
 
 const MAX_HEADER_BYTES: usize = 16 * 1024;
@@ -29,6 +29,7 @@ pub(in crate::client) enum ContentEncoding {
 
 /// Handshaked non-blocking `/api/event` stream ready to attach to the shared poller reactor.
 pub(in crate::client) struct ConnectedSse {
+    pub binding: Option<u64>,
     pub transport: SseTransport,
     pub leftover: Vec<u8>,
     pub chunk_state: ChunkState,
@@ -76,14 +77,15 @@ struct ResponseHead {
 pub(in crate::client) fn dial_sse(server: &Server) -> Result<ConnectedSse, WireError> {
     crate::client::access::check(server, "GET", "/api/event")?;
     let deadline = Instant::now() + worker::CONNECT_TIMEOUT;
-    let parsed = parse_base(&server.base)?;
+    let binding = local::epoch();
+    let parsed = parse_base(local::endpoint(&server.base))?;
     if let Some(auth) = &server.auth
         && auth.bytes().any(|b| b == b'\r' || b == b'\n')
     {
         return Err(down(WireKind::Other("invalid Authorization header".into())));
     }
 
-    let (mut transport, request_target, proxy_auth) = match select_proxy(&server.base) {
+    let (mut transport, request_target, proxy_auth) = match select_proxy(local::endpoint(&server.base)) {
         Some(proxy) => connect_via_proxy(&proxy, &parsed, deadline)?,
         None => {
             let transport = connect_direct(&parsed, deadline)?;
@@ -91,6 +93,7 @@ pub(in crate::client) fn dial_sse(server: &Server) -> Result<ConnectedSse, WireE
         }
     };
 
+    local::verify(transport.tcp()).map_err(|e| down(map_io_err(e)))?;
     let mut req = String::with_capacity(224);
     req.push_str("GET ");
     req.push_str(&request_target);
@@ -102,7 +105,7 @@ pub(in crate::client) fn dial_sse(server: &Server) -> Result<ConnectedSse, WireE
         req.push_str(pa);
         req.push_str("\r\n");
     }
-    if let Some(auth) = &server.auth {
+    if let Some(auth) = local::authorization().and_then(|v| v.to_str().ok()).or(server.auth.as_deref()) {
         req.push_str("Authorization: ");
         req.push_str(auth);
         req.push_str("\r\n");
@@ -118,6 +121,11 @@ pub(in crate::client) fn dial_sse(server: &Server) -> Result<ConnectedSse, WireE
         ChunkState::identity(head.content_length)
     };
 
+    if matches!(head.status, 401 | 403) && local::authorization().is_some() {
+        crate::client::access::authorize(server, "GET", "/api/event", crate::client::access::Phase::Response {
+            request: None, status: head.status, bytes: &mut Vec::new(),
+        })?;
+    }
     if head.status != 200 {
         let body = if matches!(head.status, 204 | 304) || (300..=399).contains(&head.status) {
             Vec::new()
@@ -152,7 +160,7 @@ pub(in crate::client) fn dial_sse(server: &Server) -> Result<ConnectedSse, WireE
     }
 
     crate::client::access::check(server, "GET", "/api/event")?;
-    Ok(ConnectedSse { transport, leftover, chunk_state, encoding: head.encoding, handshake_deadline: deadline })
+    Ok(ConnectedSse { binding, transport, leftover, chunk_state, encoding: head.encoding, handshake_deadline: deadline })
 }
 
 fn select_proxy(base: &str) -> Option<ureq::Proxy> {

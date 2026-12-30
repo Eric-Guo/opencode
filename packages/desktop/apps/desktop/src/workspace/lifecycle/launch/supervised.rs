@@ -1,6 +1,9 @@
-//! A supervisor owns the authenticated transport. Its anonymous stdin pipe
-//! carries a private proposal and permission. Losing it retires every window,
-//! worker and in-flight callback together, without a save or reconnect pass.
+//! Managed startup owns one native link across all windows. The launch
+//! pipes have no authority after the owner consumes permission.
+mod binding;
+mod lifetime;
+mod presence;
+
 use opencode_kit::client::access;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::OnceLock;
@@ -99,12 +102,24 @@ fn confirm(app: &mut crate::App, submission: Submission, tx: &mut rune::Tx) -> R
     Ok(submission)
 }
 
-fn permit(origin: &str, _: &str, _: &str, phase: access::Phase<'_>) -> bool {
-    // The relay forwards a 403 only after rechecking the original grant.
-    if let access::Phase::Response { status: 401, .. } = phase {
-        lock();
+fn permit(origin: &str, _: &str, path: &str, phase: access::Phase<'_>) -> bool {
+    if !ORIGIN.get().is_some_and(|base| base == origin.trim_end_matches('/')) {
+        return false;
     }
-    ORIGIN.get().is_some_and(|base| base == origin.trim_end_matches('/'))
+    match phase {
+        access::Phase::Response { status: 401, .. } => lock(),
+        access::Phase::Response { status: 403, .. } => presence::check(true),
+        access::Phase::Request if path != "/api/event" => presence::check(false),
+        _ => presence::epoch().is_some(),
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Proposal {
+    version: u8,
+    label: String,
+    binding: binding::Binding,
 }
 
 pub(crate) fn enter() {
@@ -112,94 +127,51 @@ pub(crate) fn enter() {
         return;
     }
     let Some(origin) = std::env::args().skip_while(|v| v != "--server").nth(1) else { lock() };
-    if !origin.starts_with("http://127.0.0.1:")
+    if std::env::var("OPENCODE_SUPERVISED").as_deref() != Ok("4")
+        || origin.strip_prefix("http://127.0.0.1:").and_then(|p| p.parse::<u16>().ok()).is_none()
         || !std::env::args().any(|v| v == "--no-local-server")
         || std::env::var_os("RUNE_DIRS_ROOT").is_none()
-        || ORIGIN.set(origin).is_err()
-        || !access::install(permit)
+        || ORIGIN.set(origin).is_err() || !access::install(permit)
     {
         lock();
     }
-    // A v2 child would treat the proposal itself as permission.
-    if std::env::var("OPENCODE_SUPERVISED").as_deref() != Ok("3") {
-        lock();
-    }
-    let Some(allowance) = std::env::var("OPENCODE_STARTUP_MS")
-        .ok()
-        .and_then(|s| s.parse::<u64>().ok())
-        .filter(|ms| (1..=24_000).contains(ms))
-    else {
-        lock();
-    };
-    // One frozen-parent fallback covers both reads. Only the supervisor
-    // knows the grant clock, including time spent loading this image.
-    let (permit, start) = std::sync::mpsc::sync_channel(1);
+    let Some(allowance) = std::env::var("OPENCODE_STARTUP_MS").ok()
+        .and_then(|s| s.parse::<u64>().ok()).filter(|ms| (1..=24_000).contains(ms))
+    else { lock() };
+    let (done, rx) = std::sync::mpsc::sync_channel(1);
     std::thread::spawn(move || {
         let mut pipe = BufReader::new(std::io::stdin().lock());
-        let mut gate = Gate::Label;
-        signal(b"ready-v3\n");
-        loop {
-            let limit = match gate {
-                Gate::Label => 4096,
-                Gate::Prepared(_) => b"open-v3".len(),
-                Gate::Open(label) => {
-                    if permit.send(label).is_err() {
-                        lock();
-                    }
-                    // An explicit stop, any other input or EOF retires the host.
-                    let _ = pipe.fill_buf();
-                    lock();
-                }
-            };
-            let mut bytes = Vec::new();
-            let mut frame = pipe.by_ref().take((limit + 2) as u64);
-            if frame.read_until(b'\n', &mut bytes).is_err() || !pipe.buffer().is_empty() {
-                // Both messages require a reply first. Buffered suffixes are out of order.
-                lock();
-            }
-            let Some(line) = bytes.strip_suffix(b"\n") else { lock() };
-            let line = line.strip_suffix(b"\r").unwrap_or(line);
-            if line.len() > limit {
-                lock();
-            }
-            gate = gate.step(line).unwrap_or_else(|| lock());
-            if matches!(gate, Gate::Prepared(_)) {
-                signal(b"prepared-v3\n");
-            }
-        }
+        signal(format!("ready-v4 {}\n", std::process::id()).as_bytes());
+        let proposal: Proposal = serde_json::from_slice(&frame(&mut pipe, 16384)).unwrap_or_else(|_| lock());
+        if proposal.version != 4 || proposal.label.trim().is_empty() || proposal.label.len() > 4096 ||
+            proposal.label.chars().any(char::is_control) { lock() }
+        binding::install(proposal.binding).unwrap_or_else(|_| lock());
+        let prepared = presence::open().unwrap_or_else(|_| lock());
+        signal(b"prepared-v4\n");
+        let line = frame(&mut pipe, 72);
+        let Some(key) = line.strip_prefix(b"open-v4 ").and_then(|v| std::str::from_utf8(v).ok()) else { lock() };
+        // The launcher closes its write half. A duplicate in a later packet
+        // must not be mistaken for an independent permission.
+        if !matches!(pipe.fill_buf(), Ok([])) { lock() }
+        drop(pipe);
+        presence::activate(prepared, key).unwrap_or_else(|_| lock());
+        if done.send(proposal.label).is_err() { lock() }
     });
-    let Ok(label) = start.recv_timeout(Duration::from_millis(allowance)) else { lock() };
-    signal(b"attached-v3\n");
-    if ACCOUNT_LABEL.set(label).is_err() {
-        lock();
-    }
+    let Ok(label) = rx.recv_timeout(Duration::from_millis(allowance)) else { lock() };
+    if ACCOUNT_LABEL.set(label).is_err() { lock() }
+    // The owner has committed. Even a dead launcher must not lock this host.
+    let _ = std::io::stdout().lock().write_all(b"attached-v4\n");
+    lifetime::close_pipes();
 }
 
-enum Gate {
-    Label,
-    Prepared(String),
-    Open(String),
-}
-
-impl Gate {
-    fn step(self, line: &[u8]) -> Option<Self> {
-        match self {
-            Self::Label => {
-                let label = serde_json::from_slice::<String>(line).ok()?;
-                if label.trim().is_empty() || label.chars().any(char::is_control) {
-                    return None;
-                }
-                Some(Self::Prepared(label))
-            }
-            Self::Prepared(label) if line == b"open-v3" => Some(Self::Open(label)),
-            _ => None,
-        }
-    }
+fn frame(pipe: &mut BufReader<std::io::StdinLock<'_>>, limit: usize) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    if pipe.by_ref().take((limit + 1) as u64).read_until(b'\n', &mut bytes).is_err()
+        || bytes.pop() != Some(b'\n') || !pipe.buffer().is_empty() { lock() }
+    bytes
 }
 
 fn signal(record: &[u8]) {
     let mut out = std::io::stdout().lock();
-    if out.write_all(record).and_then(|()| out.flush()).is_err() {
-        lock();
-    }
+    if out.write_all(record).and_then(|()| out.flush()).is_err() { lock() }
 }

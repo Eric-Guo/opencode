@@ -29,7 +29,11 @@ impl Server {
     ) -> Result<Answer, WireError> {
         // Authorize each caller, including followers sharing an in-flight GET.
         access::dispatch(self, method, path, body, headers)?;
+        let binding = super::super::local::epoch();
         let answer = self.exchange_native(method, path, body, timeout, headers, limit)?;
+        if binding.is_none() || binding != super::super::local::epoch() {
+            return Err(WireError::new(method, path, WireKind::Other("binding changed".into())));
+        }
         access::response(self, method, path, body, answer)
     }
 

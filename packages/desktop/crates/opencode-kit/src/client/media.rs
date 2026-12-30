@@ -318,7 +318,7 @@ impl Server {
         use std::io::Read as _;
 
         let agent = self.agent();
-        let url = format!("{}{path}", self.base);
+        let url = self.endpoint_url(path);
         let mut resp = super::http::call_idempotent(None, || {
             let mut req = agent
                 .get(&url)
@@ -329,7 +329,9 @@ impl Server {
                 .timeout_per_read(Some(MEDIA_PER_READ_TIMEOUT))
                 .build()
                 .header("Accept-Encoding", "identity");
-            if let Some(auth) = &self.auth {
+            if let Some(value) = super::local::authorization() {
+                req = req.header("Authorization", value);
+            } else if let Some(auth) = &self.auth {
                 req = req.header("Authorization", auth);
             }
             req

@@ -19,6 +19,8 @@ mod automations;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod browser_rpc;
 pub mod access;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod local;
 mod downloads;
 #[cfg(not(target_arch = "wasm32"))]
 mod etag_cache;
@@ -339,6 +341,8 @@ impl Server {
     /// `path`, preserving any query string carried on `self.base`.
     pub(crate) fn endpoint_url(&self, path: &str) -> String {
         let base = self.base.trim();
+        #[cfg(not(target_arch = "wasm32"))]
+        let base = local::endpoint(base);
         let (raw_base, base_query) = if base.contains(['?', '#']) { split_base_query(base) } else { (base, "") };
         let clean_base = raw_base.trim_end_matches('/');
         if base_query.is_empty() {
