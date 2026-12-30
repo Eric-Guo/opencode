@@ -1,8 +1,8 @@
-// Native supervisor. Run from a private installation with a trusted
+// Short-lived native launcher. Run from a private installation with a trusted
 // build receipt next to this file. Never give Rune a service credential.
 import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
-import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, writeFileSync, existsSync } from "node:fs"
+import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, existsSync } from "node:fs"
 import path from "node:path"
 import { homedir } from "node:os"
 import { fileURLToPath } from "node:url"
@@ -12,27 +12,32 @@ const host = "127.0.0.1"
 let child
 let startup
 let stopReading
-let server
 let service
 let retiring = false
 let phase = "attach"
 let log
 async function lock(reason = "unavailable", withdraw, error) {
-  // Rune exit and relay errors must not interrupt an in-flight withdrawal.
+  // Once permission can have reached the owner, only the owner and Rune know the outcome.
   if (retiring) return
   retiring = true
   clearTimeout(startup)
   stopReading?.()
   service?.close()
-  server?.close()
-  server?.closeAllConnections()
+  if (phase === "permitted" || phase === "acknowledged") {
+    child?.stdin.destroy()
+    child?.stdout.destroy()
+    child?.unref()
+    log?.("indeterminate", error)
+    console.error("Lite startup indeterminate. Check the existing window before reopening.")
+    process.exit(79)
+  }
   let stopped
-  if (child) {
+  if (child && child.exitCode === null && child.signalCode === null) {
     // EOF retires a responsive reader. Also reap a stuck image before exiting.
     const rune = child
     stopped = new Promise((resolve) => {
       const stop = setTimeout(() => rune.kill("SIGKILL"), 500)
-      rune.once("close", () => {
+      rune.once("exit", () => {
         clearTimeout(stop)
         resolve()
       })
@@ -134,7 +139,7 @@ const plugin = fileURLToPath(new URL("./sigma-plm", import.meta.url))
 for (const file of ["init.js", "plugin.toml", "locales/en.json", "locales/zh.json"]) {
   if (digest(path.join(plugin, file), buffer) !== build.plugin?.[file]) lock("plugin")
 }
-const { attach, relay, logout, resetAccount, WithdrawalError, windowsEnvironment, liteLog, liteRecovery } = await import("./managed.mjs")
+const { attach, logout, resetAccount, WithdrawalError, windowsEnvironment, liteLog, liteRecovery } = await import("./managed.mjs")
 if (reset) {
   if (!build.runtime) await lock("packaged desktop required")
   try {
@@ -182,15 +187,16 @@ mkdirSync(home, { recursive: true, mode: 0o700 })
 privatePath(home, true)
 if (windows) mkdirSync(path.join(home, "cache"), { recursive: true })
 const portFile = path.join(home, "port")
-const saved = existsSync(portFile)
-server = relay(service, () => (phase === "permitted" || phase === "attached" ? child?.pid : undefined))
-server.on("error", (error) => lock(error.code === "EADDRINUSE" ? "Lite port already in use" : "relay"))
-server.listen(saved ? Number(readFileSync(portFile, "utf8")) : 0, host, () => {
-  const address = server.address()
-  if (!saved) writeFileSync(portFile, String(address.port), { flag: "wx" })
+// The previous relay port is part of every persisted ServerKey. Preserve
+// it as a logical name only. New profiles have a stable, non-routable key.
+const logical = existsSync(portFile) ? readFileSync(privatePath(portFile, false), "utf8") : "0"
+if (!/^(0|[1-9][0-9]{0,4})$/.test(logical) || Number(logical) > 65535) await lock("profile")
+launch()
+
+function launch() {
   const args = [
     "--server",
-    "http://" + host + ":" + address.port,
+    "http://" + host + ":" + logical,
     "--no-local-server",
     "--pairing-service",
     "managed",
@@ -202,7 +208,11 @@ server.listen(saved ? Number(readFileSync(portFile, "utf8")) : 0, host, () => {
   if (!build.runtime && process.argv[4] === "--inspect") args.push("--inspect-socket", path.join(home, "ui.sock"))
   const allowance = remaining()
   if (retiring || allowance <= 0) return lock("startup")
-  const rune = spawn(build.rune.path, args, {
+  const command = windows ? service.adapter : build.rune.path
+  const parameters = windows ? ["launch-lite", String(process.pid), build.rune.path, ...args] : args
+  const rune = spawn(command, parameters, {
+    detached: true,
+    windowsHide: true,
     cwd: project,
     stdio: ["pipe", "pipe", "ignore"],
     env: {
@@ -216,7 +226,7 @@ server.listen(saved ? Number(readFileSync(portFile, "utf8")) : 0, host, () => {
       XDG_CONFIG_HOME: path.join(home, "config"),
       XDG_CACHE_HOME: path.join(home, "cache"),
       XDG_DATA_HOME: path.join(home, "data"),
-      OPENCODE_SUPERVISED: "3",
+      OPENCODE_SUPERVISED: "4",
       OPENCODE_STARTUP_MS: String(allowance),
     },
   })
@@ -225,88 +235,72 @@ server.listen(saved ? Number(readFileSync(portFile, "utf8")) : 0, host, () => {
   rune.stdin.once("error", disconnected)
   rune.stdout.once("error", disconnected)
   rune.once("error", disconnected)
-  rune.once("close", (code) => {
-    child = undefined
-    if (retiring) return
-    if (code !== 0 || phase !== "attached") return disconnected()
-    service.close()
-    process.exit(0)
-  })
-
-  // Each record requires an intervening reply. Any suffix in the same
-  // read is premature, even if it looks like the next expected record.
-  const frames = { startup: "ready-v3", preparing: "prepared-v3", permitted: "attached-v3" }
-  let line = ""
-  let delivery
   rune.stdout.on("data", read)
-  rune.stdout.once("end", disconnected)
+  rune.stdout.once("end", end)
   stopReading = () => {
     rune.stdout.off("data", read)
-    rune.stdout.off("end", disconnected)
+    rune.stdout.off("end", end)
     stopReading = undefined
   }
 
+  let line = ""
+  let pid
+  let binding
   function read(chunk) {
-    const expected = frames[phase]
-    if (!expected || line.length + chunk.length > expected.length + 2) return lock("unsupported")
-    // Latin-1 preserves each byte, including invalid high bits, for exact comparison.
+    if (line.length + chunk.length > 32 || phase === "verifying" || phase === "acknowledged") return lock("unsupported")
     line += chunk.toString("latin1")
-    if (!line.endsWith("\n")) {
-      if (expected.startsWith(line) || line === expected + "\r") return
-      return lock("unsupported")
-    }
-    if (line !== expected + "\n" && line !== expected + "\r\n") return lock("unsupported")
+    if (!line.includes("\n")) return
+    const record = line.replace(/\r?\n$/, "")
     line = ""
-    if (phase === "startup") return propose()
-    if (phase === "permitted") return receipt()
-
-    // The sole decision. No await between the live binding/presence check,
-    // the final monotonic sample and issuing permission to this child.
+    if (phase === "startup" && /^ready-v4 [1-9]\d{0,9}$/.test(record)) {
+      pid = Number(record.slice(9))
+      if (!windows && pid !== rune.pid) return lock("unsupported")
+      return propose()
+    }
+    if (phase === "permitted" && record === "attached-v4") {
+      phase = "acknowledged"
+      return
+    }
+    if (phase !== "preparing" || record !== "prepared-v4") return lock("unsupported")
     if (!eligible()) return lock("startup")
     phase = "permitted"
     clearTimeout(startup)
-    delivery = new Promise((resolve) => {
-      rune.stdin.write("open-v3\n", (error) => {
-        if (error) disconnected()
-        resolve()
-      })
-    })
+    // Do not renew the grant or kill Rune if this write or its receipt is lost.
+    startup = setTimeout(disconnected, 2500)
+    rune.stdin.end("open-v4 " + binding.permission + "\n")
+    binding = undefined
   }
 
   function eligible() {
-    return (
-      !retiring &&
-      child === rune &&
-      rune.exitCode === null &&
-      rune.signalCode === null &&
-      rune.stdin.writable &&
-      service.current() &&
-      remaining() > 0
-    )
+    return !retiring && child === rune && rune.exitCode === null && rune.signalCode === null &&
+      rune.stdin.writable && binding.current() && remaining() > 0
   }
 
   async function propose() {
     if (remaining() <= 0) return lock("startup")
     phase = "verifying"
-    try {
-      await service.start(root, lock, deadline)
-    } catch (error) {
-      return lock("startup", undefined, error)
-    }
+    binding = await service.bind(root, pid, windows ? rune.pid : process.pid, build.rune.path, deadline)
     const user = service.user
-    const label = JSON.stringify(user.chinese_name ? `${user.chinese_name} (${user.clerk_code})` : user.clerk_code)
-    if (Buffer.byteLength(label) > 4096 || !eligible()) return lock("startup")
+    const label = user.chinese_name ? `${user.chinese_name} (${user.clerk_code})` : user.clerk_code
+    const record = JSON.stringify({ version: 4, label, binding: binding.binding })
+    if (Buffer.byteLength(label) > 4096 || Buffer.byteLength(record) > 16384 || !eligible()) return lock("startup")
     phase = "preparing"
-    rune.stdin.write(label + "\n")
+    rune.stdin.write(record + "\n")
   }
 
-  async function receipt() {
+  function end() {
+    if (phase !== "acknowledged" || line) return disconnected()
+    retiring = true
+    clearTimeout(startup)
     stopReading()
-    rune.stdout.once("data", () => lock("unsupported"))
-    await delivery
-    if (retiring || child !== rune) return
+    rune.stdin.destroy()
+    rune.stdout.destroy()
+    rune.unref()
+    child = undefined
+    service.close()
+    service = undefined
     phase = "attached"
     log("attached")
-    console.log(new Date().toLocaleString("en-AU", { timeZone: "Australia/Perth" }), "Lite attached", rune.pid)
+    console.log(new Date().toLocaleString("en-AU", { timeZone: "Australia/Perth" }), "Lite attached", pid)
   }
-})
+}

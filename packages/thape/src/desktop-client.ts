@@ -573,12 +573,12 @@ function verifiedAgent(
   return agent
 }
 
-// Each launcher owns a private relay. The main process can use its own
+// Full and the managed CLI own private relays. The main process can use its own
 // endpoint. Only Electron's trusted top-level frame gets a per-run header.
 export function privateRelay(
   service: NonNullable<Awaited<ReturnType<typeof ready>>>,
   pid: () => number | undefined,
-  client: { renderer?: string; lite?: boolean; openapi?: boolean } = {},
+  client: { renderer?: string; openapi?: boolean; /** Ignored by the pinned Electron caller. */ lite?: boolean } = {},
 ) {
   const clients = new WeakMap<Socket, Promise<boolean>>()
 
@@ -595,18 +595,6 @@ export function privateRelay(
     }
     if (!(await service.ensure()) || res.destroyed || !service.current()) return res.destroy()
 
-    // Lite has no local CLI. Only the verified Rune peer can change its supervisor's tunnel.
-    if (client.lite && req.url === "/_desktop/remote") {
-      const method = req.method
-      if (method !== "GET" && method !== "PUT" && method !== "DELETE") return res.writeHead(405).end()
-      const enabled = await service.remote(method).catch(() => undefined)
-      if (!service.current() || res.destroyed) return res.destroy()
-      if (enabled === undefined) return res.writeHead(503).end()
-      return res
-        .writeHead(200, { "content-type": "application/json", "cache-control": "no-store" })
-        .end(String(enabled))
-    }
-
     const discovery = client.openapi && req.method === "GET" && req.url === "/openapi.json"
     if (!req.url?.startsWith("/api/") && !discovery) return res.writeHead(404).end()
 
@@ -616,7 +604,7 @@ export function privateRelay(
       authorization: service.authorization,
     }
 
-    if (client.lite) headers["x-sigma-lite"] = "1"
+    delete headers["x-sigma-lite"]
 
     const call = request(
       { host, port: service.port, method: req.method, path: req.url, agent: service.agent, headers },

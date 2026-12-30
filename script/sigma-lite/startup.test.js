@@ -8,7 +8,6 @@ import { pluginFiles } from "./plugin.mjs"
 // Drive the staged entry. The pipe controls the clock at each handoff so a
 // preparation can arrive later than the label, independently of OS scheduling.
 const managed = `
-import { createServer } from "node:http"
 import { ChildProcess } from "node:child_process"
 let now = 11000
 let current = true
@@ -17,14 +16,6 @@ const mode = process.env.MODE
 const spawn = ChildProcess.prototype.spawn
 ChildProcess.prototype.spawn = function (...args) {
   const result = spawn.apply(this, args)
-  if (mode === "broken") {
-    const write = this.stdin.write.bind(this.stdin)
-    this.stdin.write = (data, callback) => {
-      if (!data.startsWith("open-v3")) return write(data, callback)
-      queueMicrotask(() => callback(new Error("EPIPE")))
-      return false
-    }
-  }
   const emit = this.stdout.emit
   this.stdout.emit = function (event, ...args) {
     if (event !== "data") return emit.call(this, event, ...args)
@@ -35,7 +26,7 @@ ChildProcess.prototype.spawn = function (...args) {
       if (mode === "exact") now = 24000
       if (mode === "late") now = 24001
     }
-    if (line.startsWith("attached-v3")) now = 25000
+    if (line.startsWith("attached-v4")) now = 25000
     if (mode !== "fragmented") return emit.call(this, event, ...args)
     for (const byte of args[0]) emit.call(this, event, Buffer.of(byte))
     return true
@@ -43,10 +34,12 @@ ChildProcess.prototype.spawn = function (...args) {
   return result
 }
 export const liteLog = () => {}
-export const relay = () => createServer()
 export const attach = async root => ({
   liteHome: root, user: { clerk_code: "fixture", chinese_name: "合成用户" }, grantRequested: 0,
-  current: () => current, close() {}, async start() { now = mode === "verification" ? 24000 : 23999 }
+  close() {}, async bind() {
+    now = mode === "verification" ? 24000 : 23999
+    return { current: () => current, binding: {}, permission: "a".repeat(64) }
+  }
 })`
 
 // The private executable observes what the supervisor actually wrote. A v2
@@ -56,29 +49,29 @@ const fs = require("node:fs")
 const mode = fs.readFileSync("mode", "utf8")
 const old = process.env.OPENCODE_SUPERVISED === "2"
 const opened = () => fs.writeFileSync("opened", "")
-const ready = old || mode === "legacy" ? "ready-v2" : "ready-v3"
+const ready = old || mode === "legacy" ? "ready-v2" : "ready-v4 " + process.pid
 if (process.env.OPENCODE_STARTUP_MS !== "13000") process.exit(1)
 if (mode === "overflow") process.stdout.write("x".repeat(8192))
-else if (mode === "partial") process.stdout.end("ready-v3")
-else if (mode === "order") console.log("prepared-v3")
+else if (mode === "partial") process.stdout.end("ready-v4")
+else if (mode === "order") console.log("prepared-v4")
 else if (mode === "duplicate") process.stdout.write(ready + "\\n" + ready + "\\n")
 else process.stdout.write(ready + "\\r\\n")
 const lines = require("node:readline").createInterface({ input: process.stdin })
 lines.once("line", label => {
   fs.writeFileSync("proposed", "")
-  if (JSON.parse(label) !== "合成用户 (fixture)") process.exit(1)
+  if (JSON.parse(label).label !== "合成用户 (fixture)") process.exit(1)
   if (old) {
     opened()
     return console.log("attached-v2")
   }
   if (mode === "death") process.exit(0)
-  if (mode === "extra") return process.stdout.write("prepared-v3\\nprepared-v3\\n")
-  if (mode === "malformed") return console.log(" prepared-v3")
-  console.log("prepared-v3")
+  if (mode === "extra") return process.stdout.write("prepared-v4\\nprepared-v4\\n")
+  if (mode === "malformed") return console.log(" prepared-v4")
+  console.log("prepared-v4")
   lines.once("line", permission => {
-    if (permission !== "open-v3") process.exit(1)
+    if (permission !== "open-v4 " + "a".repeat(64)) process.exit(1)
     opened()
-    console.log("attached-v3")
+    if (mode !== "lost") console.log("attached-v4")
     process.exit(0)
   })
 })`
@@ -111,7 +104,7 @@ test.skipIf(process.platform === "win32")(
         "duplicate",
         "extra",
         "malformed",
-        "broken",
+        "lost",
         "death",
         "fragmented",
         "normal",
@@ -125,11 +118,11 @@ test.skipIf(process.platform === "win32")(
           timeout: 4000,
         })
         const permitted = mode === "fragmented" || mode === "normal"
-        expect(result.status, mode + " " + result.stderr).toBe(permitted ? 0 : 78)
+        expect(result.status, mode + " " + result.stderr).toBe(permitted ? 0 : mode === "lost" ? 79 : 78)
         expect(result.stdout.includes("Lite attached"), mode).toBe(permitted)
-        expect(existsSync(path.join(project, "opened")), mode).toBe(permitted)
+        expect(existsSync(path.join(project, "opened")), mode).toBe(permitted || mode === "lost")
         expect(existsSync(path.join(project, "proposed")), mode).toBe(
-          permitted || ["exact", "late", "withdraw", "extra", "malformed", "broken", "death"].includes(mode),
+          permitted || ["exact", "late", "withdraw", "extra", "malformed", "lost", "death"].includes(mode),
         )
         expect(result.stdout + result.stderr).not.toContain("合成用户")
       }

@@ -252,7 +252,7 @@ static int desktop(PSID sid, BOOL lite) {
 static int launch(int argc, wchar_t **argv) {
   wchar_t line[32768] = L"";
   size_t used = 0;
-  for (int i = 2; i < argc; ++i) {
+  for (int i = 3; i < argc; ++i) {
     size_t length = wcslen(argv[i]);
     if (!length || wcschr(argv[i], L'"') || argv[i][length - 1] == L'\\' ||
         used + length + 4 > _countof(line)) return 1;
@@ -285,8 +285,15 @@ static int launch(int argc, wchar_t **argv) {
   DWORD flags = EXTENDED_STARTUPINFO_PRESENT | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
   if (job) flags |= CREATE_BREAKAWAY_FROM_JOB;
   PROCESS_INFORMATION child;
-  if (!CreateProcessW(argv[2], line, NULL, NULL, TRUE, flags, NULL, NULL, &startup.StartupInfo, &child)) return 1;
+  HANDLE launcher = OpenProcess(SYNCHRONIZE, FALSE, wcstoul(argv[2], NULL, 10));
+  if (!launcher || !CreateProcessW(argv[3], line, NULL, NULL, TRUE, flags, NULL, NULL, &startup.StartupInfo, &child)) return 1;
   CloseHandle(child.hThread);
+  // libuv closes a child's stdin when it observes process exit. Relinquish
+  // every pipe now but keep this process handle alive through bootstrap.
+  for (int i = 0; i < 3; ++i) CloseHandle(pipes[i]);
+  HANDLE wait[] = {launcher, child.hProcess};
+  WaitForMultipleObjects(2, wait, FALSE, 27000);
+  CloseHandle(launcher);
   CloseHandle(child.hProcess);
   return 0;
 }
@@ -320,7 +327,7 @@ int wmain(int argc, wchar_t **argv) {
   BYTE self[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE], other[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
   PSID sid = user(GetCurrentProcess(), self);
   if (!sid) return 1;
-  if (argc >= 3 && !wcscmp(argv[1], L"launch-lite")) return launch(argc, argv);
+  if (argc >= 4 && !wcscmp(argv[1], L"launch-lite")) return launch(argc, argv);
   if (argc == 3 && !wcscmp(argv[1], L"identity")) return identity(wcstoul(argv[2], NULL, 10), sid);
   if (argc == 2 && !wcscmp(argv[1], L"focus-lite")) return desktop(sid, TRUE);
   if (argc == 2 && !wcscmp(argv[1], L"open-full")) return desktop(sid, FALSE);
