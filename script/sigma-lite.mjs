@@ -32,7 +32,7 @@ async function lock(reason = "unavailable", withdraw, error) {
     process.exit(79)
   }
   let stopped
-  if (child && child.exitCode === null && child.signalCode === null) {
+  if (child?.pid && child.exitCode === null && child.signalCode === null) {
     // EOF retires a responsive reader. Also reap a stuck image before exiting.
     const rune = child
     stopped = new Promise((resolve) => {
@@ -255,7 +255,7 @@ function launch() {
     if (phase === "startup" && /^ready-v4 [1-9]\d{0,9}$/.test(record)) {
       pid = Number(record.slice(9))
       if (!windows && pid !== rune.pid) return lock("unsupported")
-      return propose()
+      return propose().catch((error) => lock("unavailable", undefined, error))
     }
     if (phase === "permitted" && record === "attached-v4") {
       phase = "acknowledged"

@@ -42,7 +42,7 @@ export const attach = async root => ({
   }
 })`
 
-// The private executable observes what the supervisor actually wrote. A v2
+// The private executable observes what the launcher actually wrote. A v2
 // image crosses its gate on the label alone.
 const imageSource = `#!${Bun.which("node")}
 const fs = require("node:fs")
