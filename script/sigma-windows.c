@@ -11,6 +11,7 @@
 #include <userenv.h>
 #include <stdio.h>
 #include <stdint.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <wchar.h>
 
@@ -136,19 +137,59 @@ static int serve(const wchar_t *lease, const wchar_t *binary) {
   return (int)code;
 }
 
-static int socketOwner(DWORD pid, int local, int remote) {
+// Only a complete table can disprove ownership. The caller also bounds the
+// helper lifetime (750 ms), including time inside the Windows API.
+typedef enum { SOCKET_MATCH = 0, SOCKET_MISMATCH = 1, SOCKET_UNAVAILABLE = 2 } SocketOwner;
+
+static SocketOwner socketOwner(DWORD pid, int local, int remote) {
   DWORD size = 0;
-  if (GetExtendedTcpTable(NULL, &size, FALSE, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0) != ERROR_INSUFFICIENT_BUFFER) return 1;
-  MIB_TCPTABLE_OWNER_PID *table = malloc(size);
-  if (!table || GetExtendedTcpTable(table, &size, FALSE, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0)) return 1;
-  for (DWORD i = 0; i < table->dwNumEntries; i++) {
-    MIB_TCPROW_OWNER_PID row = table->table[i];
-    if (row.dwOwningPid != pid || row.dwLocalAddr != htonl(INADDR_LOOPBACK) || ntohs((u_short)row.dwLocalPort) != local) continue;
-    if (!remote && row.dwState == MIB_TCP_STATE_LISTEN) return 0;
-    if (remote && row.dwState == MIB_TCP_STATE_ESTAB && row.dwRemoteAddr == htonl(INADDR_LOOPBACK) &&
-        ntohs((u_short)row.dwRemotePort) == remote) return 0;
+  if (GetExtendedTcpTable(NULL, &size, FALSE, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0) != ERROR_INSUFFICIENT_BUFFER)
+    return SOCKET_UNAVAILABLE;
+  for (int attempt = 0; attempt < 3; attempt++) {
+    const DWORD capacity = size;
+    const size_t header = offsetof(MIB_TCPTABLE_OWNER_PID, table);
+    if (capacity < header || capacity > 16 * 1024 * 1024) return SOCKET_UNAVAILABLE;
+    MIB_TCPTABLE_OWNER_PID *table = malloc(capacity);
+    if (!table) return SOCKET_UNAVAILABLE;
+    DWORD error = GetExtendedTcpTable(table, &size, FALSE, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0);
+    if (error != NO_ERROR) {
+      free(table);
+      if (error == ERROR_INSUFFICIENT_BUFFER && size > capacity) continue;
+      return SOCKET_UNAVAILABLE;
+    }
+    if (size > capacity || size < header || table->dwNumEntries > (size - header) / sizeof(table->table[0])) {
+      free(table);
+      return SOCKET_UNAVAILABLE;
+    }
+    SocketOwner result = SOCKET_MISMATCH;
+    for (DWORD i = 0; i < table->dwNumEntries; i++) {
+      MIB_TCPROW_OWNER_PID row = table->table[i];
+      if (row.dwOwningPid != pid || row.dwLocalAddr != htonl(INADDR_LOOPBACK) || ntohs((u_short)row.dwLocalPort) != local) continue;
+      if ((!remote && row.dwState == MIB_TCP_STATE_LISTEN) ||
+          (remote && row.dwState == MIB_TCP_STATE_ESTAB && row.dwRemoteAddr == htonl(INADDR_LOOPBACK) &&
+           ntohs((u_short)row.dwRemotePort) == remote)) {
+        result = SOCKET_MATCH;
+        break;
+      }
+    }
+    free(table);
+    return result;
   }
-  return 1;
+  return SOCKET_UNAVAILABLE;
+}
+
+static SocketOwner listenerOwner(HANDLE process, DWORD pid, int port, const wchar_t *binary, FILETIME *created) {
+  wchar_t image[32768];
+  DWORD length = 32768;
+  FILETIME exited, kernel, time;
+  if (!QueryFullProcessImageNameW(process, 0, image, &length)) return SOCKET_UNAVAILABLE;
+  if (_wcsicmp(image, binary)) return SOCKET_MISMATCH;
+  if (!GetProcessTimes(process, created, &exited, &kernel, &time)) return SOCKET_UNAVAILABLE;
+  SocketOwner result = socketOwner(pid, port, 0);
+  if (result != SOCKET_MATCH) return result;
+  DWORD state = WaitForSingleObject(process, 0);
+  if (state == WAIT_OBJECT_0) return SOCKET_MISMATCH;
+  return state == WAIT_TIMEOUT ? SOCKET_MATCH : SOCKET_UNAVAILABLE;
 }
 
 typedef struct {
@@ -326,7 +367,7 @@ static int identity(DWORD pid, PSID sid) {
 int wmain(int argc, wchar_t **argv) {
   BYTE self[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE], other[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
   PSID sid = user(GetCurrentProcess(), self);
-  if (!sid) return 1;
+  if (!sid) return argc == 5 && (!wcscmp(argv[1], L"peer") || !wcscmp(argv[1], L"owner")) ? 2 : 1;
   if (argc >= 4 && !wcscmp(argv[1], L"launch-lite")) return launch(argc, argv);
   if (argc == 3 && !wcscmp(argv[1], L"identity")) return identity(wcstoul(argv[2], NULL, 10), sid);
   if (argc == 2 && !wcscmp(argv[1], L"focus-lite")) return desktop(sid, TRUE);
@@ -346,20 +387,24 @@ int wmain(int argc, wchar_t **argv) {
   if (argc != 5) return 1;
   DWORD pid = wcstoul(argv[2], NULL, 10);
   HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
-  if (!process) return 1;
+  if (!process) return 2;
   PSID subject = user(process, other);
-  if (!subject || !EqualSid(sid, subject)) return 1;
-  if (!wcscmp(argv[1], L"peer")) {
-    if (socketOwner(pid, _wtoi(argv[3]), _wtoi(argv[4])) == 0) puts("accepted");
-    return 0;
+  if (!subject) {
+    CloseHandle(process);
+    return 2;
   }
-  if (wcscmp(argv[1], L"owner")) return 1;
-  wchar_t image[32768];
-  DWORD length = 32768;
-  FILETIME created, exited, kernel, time;
-  if (!QueryFullProcessImageNameW(process, 0, image, &length) || _wcsicmp(image, argv[4]) ||
-      !GetProcessTimes(process, &created, &exited, &kernel, &time) ||
-      socketOwner(pid, _wtoi(argv[3]), 0) || WaitForSingleObject(process, 0) != WAIT_TIMEOUT) return 1;
+  if (!wcscmp(argv[1], L"peer")) {
+    SocketOwner result = EqualSid(sid, subject)
+        ? socketOwner(pid, _wtoi(argv[3]), _wtoi(argv[4])) : SOCKET_MISMATCH;
+    CloseHandle(process);
+    if (result == SOCKET_UNAVAILABLE) return 2;
+    return puts(result == SOCKET_MATCH ? "accepted" : "rejected") == EOF ? 2 : 0;
+  }
+  FILETIME created;
+  SocketOwner result = !wcscmp(argv[1], L"owner") && EqualSid(sid, subject)
+      ? listenerOwner(process, pid, _wtoi(argv[3]), argv[4], &created) : SOCKET_MISMATCH;
+  CloseHandle(process);
+  if (result != SOCKET_MATCH) return result;
   printf("%llu\n", ((uint64_t)created.dwHighDateTime << 32) | created.dwLowDateTime);
   return 0;
 }

@@ -125,7 +125,9 @@ export function peer(adapter: string, pid: number, socket: Socket, cancel?: Abor
         String(socket.localPort),
       )
 
-      return result === "accepted"
+      if (result === "accepted") return true
+      if (result === "rejected") return false
+      throw new Error("Incomplete managed peer observation")
     }
 
     const sockets = await lsof(cancel, pid, "-iTCP", "-sTCP:ESTABLISHED", "-Fn")
@@ -166,7 +168,8 @@ export async function ready(
     if (windows) {
       const started = await command(cancel, adapter, "owner", pid, String(port), binary)
 
-      if (!bound() || !started || info.windowsStarted !== started) throw new VerificationError("owner")
+      if (!/^[1-9]\d*$/.test(started)) throw new Error("Incomplete managed listener observation")
+      if (!bound() || info.windowsStarted !== started) throw new VerificationError("owner")
 
       return started
     }
@@ -380,8 +383,9 @@ export async function ready(
     if (error instanceof VerificationError) return lost(error.check)
     if (!(error instanceof Error)) return
     if ("httpStatus" in error && [401, 403, 409].includes(Number(error.httpStatus))) return lost("denied")
-    // A helper timeout is inconclusive. A completed negative owner check is definitive.
-    if ("code" in error && typeof error.code === "number") lost("owner")
+    // On Windows only exit 1 confirms a listener mismatch. Exit 2, a
+    // timeout or an interrupted observation leaves the attachment paused.
+    if ("code" in error && typeof error.code === "number" && (!windows || error.code === 1)) lost("owner")
   }
 
   async function reconcile() {
