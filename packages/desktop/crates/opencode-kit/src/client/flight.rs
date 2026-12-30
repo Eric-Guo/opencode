@@ -20,6 +20,7 @@ mod imp {
     use rune_core::time::Instant;
 
     use super::super::http::{Answer, AnswerBody};
+    use super::super::local::Generation;
 
     const SHRINK_CAPACITY: usize = 64;
 
@@ -34,6 +35,7 @@ mod imp {
     /// Canonical request identity shared by `InFlight` and `EtagCache`.
     #[derive(Clone, Debug, PartialEq, Eq, Hash)]
     pub(crate) struct RequestKey {
+        pub(in crate::client) binding: Generation,
         url: String,
         headers: Vec<(String, String)>,
         auth_digest: Option<(u64, u64, usize)>,
@@ -47,6 +49,7 @@ mod imp {
             url: &str,
             headers: &[(&str, &str)],
             auth: Option<&str>,
+            binding: Generation,
         ) -> Option<Self> {
             let mut canonical = Vec::new();
             for &(raw_name, raw_val) in headers {
@@ -65,6 +68,7 @@ mod imp {
             }
             canonical.sort();
             Some(Self {
+                binding,
                 url: normalize_url(url),
                 headers: canonical,
                 auth_digest: auth.map(digest_auth),
@@ -281,7 +285,7 @@ mod imp {
         pub(crate) fn finish(mut self, answer: Option<&mut Answer>) {
             self.done = true;
             self.remove_entry();
-            self.slot.resolve(answer);
+            self.slot.resolve(answer.filter(|_| self.key.1.request.binding.current()));
         }
 
         fn remove_entry(&self) {

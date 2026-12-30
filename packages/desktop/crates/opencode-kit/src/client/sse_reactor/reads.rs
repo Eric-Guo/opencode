@@ -43,6 +43,7 @@ fn wake_if_needed(conn: &ActiveSse, needs_wake: bool) {
 /// `Incoming::Delta`, preserving strict event ordering and always flushing before the current
 /// socket read chunk finishes.
 struct ChunkSink<'a> {
+    binding: Option<u64>,
     stream: &'a streams::Stream,
     stream_state: &'a mut StreamState,
     socket_state: &'a mut SseSocketState,
@@ -53,6 +54,9 @@ struct ChunkSink<'a> {
 
 impl ChunkSink<'_> {
     fn deliver(&mut self, event: Incoming) -> Result<bool, WireError> {
+        if self.binding.is_none() || self.binding != crate::client::local::epoch() {
+            return Err(down(WireKind::Dropped("binding changed".into())));
+        }
         let idle_limit = self.stream.idle;
         let socket_state = &mut *self.socket_state;
         match deliver_frame_effects(self.stream_state, event, &self.stream.inbox, || {
@@ -402,6 +406,7 @@ fn finalize_eof(conn: &mut ActiveSse, inflate_buf: &mut [u8], needs_wake: &mut b
         return SseExit::Failed(down(WireKind::Dropped("the stream ended".into())));
     };
     let mut sink = ChunkSink {
+        binding: conn.binding,
         stream: &conn.stream,
         stream_state: &mut conn.stream_state,
         socket_state: &mut conn.socket_state,
@@ -424,6 +429,7 @@ fn feed_wire_bytes(conn: &mut ActiveSse, raw: &[u8], inflate_buf: &mut [u8], nee
     let ActiveSse { chunk_state, gzip, line_buf, accumulator, stream, epoch, stream_state, socket_state, .. } = conn;
     let epoch = *epoch;
     let mut sink = ChunkSink {
+        binding: conn.binding,
         stream,
         stream_state,
         socket_state,

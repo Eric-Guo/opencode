@@ -51,6 +51,7 @@ struct PendingAttach {
 }
 
 struct ActiveSse {
+    binding: Option<u64>,
     sock: SseReactorStream,
     stream: Arc<streams::Stream>,
     epoch: u64,
@@ -267,7 +268,7 @@ fn run_reactor(poller: Arc<polling::Poller>) {
             }
             let key = next_key;
             next_key = next_key.wrapping_add(1);
-            let ConnectedSse { transport, leftover, chunk_state, encoding, handshake_deadline } = pending.connected;
+            let ConnectedSse { binding, transport, leftover, chunk_state, encoding, handshake_deadline } = pending.connected;
             let attached = match transport {
                 SseTransport::Tcp(tcp) => {
                     PolledSocket::add(Arc::clone(&poller), tcp, polling::Event::readable(key))
@@ -297,6 +298,7 @@ fn run_reactor(poller: Arc<polling::Poller>) {
                         }
                     };
                     guard.conns.insert(key, ActiveSse {
+                        binding,
                         sock,
                         stream: pending.stream,
                         epoch: pending.epoch,

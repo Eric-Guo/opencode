@@ -9,14 +9,40 @@ use std::time::Duration;
 
 use rune_core::time::Instant;
 
-use super::super::Server;
+use super::super::{Server, access};
 use super::super::etag_cache::{has_no_store, is_cacheable_path};
 use super::super::flight::{Enter, FlightKey, RequestKey, WaitOutcome};
+use super::super::local::Generation;
 use super::super::output_head;
 use super::{Answer, AnswerBody, call_idempotent, is_message_route};
 use crate::wire_error::{WireError, WireKind, is_json, read_failure, transport};
 
 impl Server {
+    #[inline(never)]
+    pub(crate) fn get_ready_answer_sync(&self, path: &str, timeout: Duration) -> Result<Answer, WireError> {
+        let limit = super::inline_limit(path);
+        let attempt = || {
+            let answer = self.exchange_with_limit_sync("GET", path, None, Some(timeout), &[], limit)?;
+            match answer.refusal("GET", path) {
+                Some(error) => Err(error),
+                None => Ok(answer),
+            }
+        };
+        let mut wait = Duration::from_millis(250);
+        for _ in 0..5 {
+            match attempt() {
+                Err(e) if e.status() == Some(503) => {
+                    let binding = Generation::capture("GET", path)?;
+                    rune_core::task::sleep(wait);
+                    binding.check("GET", path)?;
+                }
+                done => return done,
+            }
+            wait *= 2;
+        }
+        attempt()
+    }
+
     #[inline(never)]
     pub(super) fn exchange_with_limit_sync(
         &self,
@@ -27,19 +53,29 @@ impl Server {
         headers: &[(&str, &str)],
         limit: u64,
     ) -> Result<Answer, WireError> {
+        // Authorize each caller, including followers sharing an in-flight GET.
+        access::dispatch(self, method, path, body, headers)?;
+        let binding = Generation::capture(method, path)?;
         let url = self.endpoint_url(path);
-        if method == "GET" && body.is_none() && let Some(req_key) = RequestKey::build(&url, headers, self.auth.as_deref()) {
-            return self.exchange_get_singleflight_sync(path, &url, timeout, headers, limit, req_key);
-        }
-        let is_write = !matches!(method, "GET" | "HEAD");
-        if is_write {
-            self.transport.flight.bump_generation();
-        }
-        let result = self.exchange_once_sync(method, path, &url, body, timeout, headers, limit, None);
-        if is_write {
-            self.transport.flight.bump_generation();
-        }
-        result
+        let answer = if method == "GET" && body.is_none()
+            && let Some(key) = RequestKey::build(&url, headers, self.auth.as_deref(), binding)
+        {
+            self.exchange_get_singleflight_sync(path, &url, timeout, headers, limit, key)?
+        } else {
+            let is_write = !matches!(method, "GET" | "HEAD");
+            if is_write {
+                self.transport.flight.bump_generation();
+            }
+            let result = self.exchange_once_sync(method, path, &url, body, timeout, headers, limit, None);
+            if is_write {
+                self.transport.flight.bump_generation();
+            }
+            result?
+        };
+        binding.check(method, path)?;
+        let answer = access::response(self, method, path, body, answer)?;
+        binding.check(method, path)?;
+        Ok(answer)
     }
 
     #[inline(never)]
@@ -53,11 +89,10 @@ impl Server {
         req_key: RequestKey,
     ) -> Result<Answer, WireError> {
         let started = Instant::now();
-        let cache_key = is_cacheable_path(path).then(|| req_key.clone());
-        let key = FlightKey::from_request(req_key, limit);
+        let key = FlightKey::from_request(req_key.clone(), limit);
         match self.transport.flight.enter(key) {
             Enter::Lead(guard) => {
-                let mut result = self.exchange_get_cached_sync(path, url, timeout, headers, limit, cache_key.as_ref());
+                let mut result = self.exchange_get_cached_sync(path, url, timeout, headers, limit, &req_key);
                 guard.finish(result.as_mut().ok().filter(|a| (200..300).contains(&a.status)));
                 result
             }
@@ -65,11 +100,8 @@ impl Server {
                 WaitOutcome::Answer(answer) => Ok(answer),
                 WaitOutcome::TimedOut => Err(WireError::new("GET", path, WireKind::TimedOut)),
                 WaitOutcome::Retry => {
-                    let remaining = timeout.map(|t| t.saturating_sub(started.elapsed()));
-                    if remaining == Some(Duration::ZERO) {
-                        return Err(WireError::new("GET", path, WireKind::TimedOut));
-                    }
-                    self.exchange_get_cached_sync(path, url, remaining, headers, limit, cache_key.as_ref())
+                    let remaining = self.retry_get(path, headers, started, timeout, req_key.binding)?;
+                    self.exchange_get_cached_sync(path, url, remaining, headers, limit, &req_key)
                 }
             },
         }
@@ -83,9 +115,11 @@ impl Server {
         timeout: Option<Duration>,
         headers: &[(&str, &str)],
         limit: u64,
-        cache_key: Option<&RequestKey>,
+        req_key: &RequestKey,
     ) -> Result<Answer, WireError> {
         let started = Instant::now();
+        req_key.binding.check("GET", path)?;
+        let cache_key = is_cacheable_path(path).then_some(req_key);
         let cached_etag = cache_key.and_then(|k| self.transport.etag.etag_for(k, limit));
         let answer = if let Some(ref etag) = cached_etag {
             let mut extra = Vec::with_capacity(headers.len() + 1);
@@ -96,13 +130,30 @@ impl Server {
             self.exchange_once_sync("GET", path, url, None, timeout, headers, limit, cache_key.map(|k| (k, None)))?
         };
         if answer.status == 304 && cached_etag.is_some() {
-            let remaining = timeout.map(|t| t.saturating_sub(started.elapsed()));
-            if remaining == Some(Duration::ZERO) {
-                return Err(WireError::new("GET", path, WireKind::TimedOut));
-            }
+            let remaining = self.retry_get(path, headers, started, timeout, req_key.binding)?;
             return self.exchange_once_sync("GET", path, url, None, remaining, headers, limit, cache_key.map(|k| (k, None)));
         }
         Ok(answer)
+    }
+
+    // Waiting on a leader or a validator can outlive the caller's grant. A new
+    // wire request needs its own authorization, within the original deadline.
+    fn retry_get(
+        &self,
+        path: &str,
+        headers: &[(&str, &str)],
+        started: Instant,
+        timeout: Option<Duration>,
+        binding: Generation,
+    ) -> Result<Option<Duration>, WireError> {
+        binding.check("GET", path)?;
+        access::dispatch(self, "GET", path, None, headers)?;
+        binding.check("GET", path)?;
+        let remaining = timeout.map(|t| t.saturating_sub(started.elapsed()));
+        if remaining == Some(Duration::ZERO) {
+            return Err(WireError::new("GET", path, WireKind::TimedOut));
+        }
+        Ok(remaining)
     }
 
     #[inline(never)]
@@ -142,6 +193,7 @@ impl Server {
         let no_store = cache.is_some()
             && resp.headers().get_all("cache-control").iter().filter_map(|v| v.to_str().ok()).any(has_no_store);
         if let Some((key, sent_etag)) = cache {
+            key.binding.check(method, path)?;
             if no_store {
                 self.transport.etag.remove(key);
                 if status == 304 && sent_etag.is_some() {

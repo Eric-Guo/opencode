@@ -21,6 +21,7 @@ pub(super) enum ConnectOutcome {
 }
 
 pub(super) fn dial(server: &Server, url: &str) -> ConnectOutcome {
+    if crate::client::local::authorization().is_some() { return ConnectOutcome::Unsupported; }
     match p2p::connect_websocket(server, url, None, CONNECT_TIMEOUT, true) {
         Ok(ws) => ConnectOutcome::Connected(Box::new(ws)),
         Err(tungstenite::Error::Http(resp))

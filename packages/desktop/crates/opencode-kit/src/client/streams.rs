@@ -218,10 +218,33 @@ fn check(s: &Arc<Stream>, expected_epoch: u64, at: Instant, wall: SystemTime) {
     sse_reactor::start_epoch(Arc::clone(s), epoch, true);
 }
 
+impl Server {
+    /// A quick TCP check, so a missing server falls back to the fixture without waiting.
+    pub fn reachable(&self) -> bool {
+        // A managed base is a persisted name. The owner already accepted
+        // this process on the authenticated presence connection.
+        if super::local::authorization().is_some() {
+            return super::access::check(self, "GET", "/api/info").is_ok();
+        }
+        if self.is_p2p() { return opencode_p2p::is_library_available(); }
+        let addrs = super::resolve_url_addrs(&self.base);
+        if addrs.is_empty() {
+            return false;
+        }
+        let deadline = Instant::now() + Duration::from_millis(250);
+        super::connect_first_tcp(&addrs, deadline, Duration::from_millis(75)).is_some()
+    }
+}
+
 /// Probes `server` on a fresh connection (a pooled one may be dead): returns `Ok(true)` only for
 /// HTTP `2xx` responses, `Ok(false)` for non-`2xx` HTTP errors (e.g. `401`/`503`, which must not
 /// be treated as healthy), and `Err(WireError)` on transport refusal or silence past [`CHECK`].
 fn answers(server: &Server) -> Result<bool, WireError> {
+    if super::local::authorization().is_some() {
+        // A fresh agent keeps resume checks independent of pooled connections.
+        let fresh = Server::new(&server.base);
+        return crate::async_task::block_on_fast(fresh.get_within("/api/info", CHECK)).map(|_| true);
+    }
     let agent = if let Some(cfg) = server.p2p_config() {
         super::p2p::p2p_agent(cfg, 0)
     } else {

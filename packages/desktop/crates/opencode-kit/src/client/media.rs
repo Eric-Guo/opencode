@@ -37,7 +37,7 @@ impl Server {
     /// (`auth_token`); password-protected servers download media through the authenticated API
     /// (`Authorization` header) instead.
     pub fn stream_url(&self, path: &str) -> Option<String> {
-        if self.auth.is_some() || self.p2p.is_some() {
+        if self.has_auth() || self.is_p2p() {
             return None;
         }
         Some(format!("{}{path}", self.base))
@@ -46,6 +46,8 @@ impl Server {
     /// Whether this server authenticates API requests (via an `Authorization` header or a
     /// peer-authenticated `p2p://` transport) and therefore cannot be streamed via a bare URL.
     pub fn has_auth(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if super::local::authorization().is_some() { return true; }
         self.auth.is_some() || self.p2p.is_some()
     }
 
@@ -318,6 +320,8 @@ impl Server {
     ) -> Result<TempMediaFile, String> {
         use std::io::Read as _;
 
+        super::access::check(self, "GET", path).map_err(|e| e.to_string())?;
+        let binding = super::local::Generation::capture("GET", path).map_err(|e| e.to_string())?;
         let agent = self.agent();
         let url = self.endpoint_url(path);
         let mut resp = super::http::call_idempotent(None, || {
@@ -330,12 +334,15 @@ impl Server {
                 .timeout_per_read(Some(MEDIA_PER_READ_TIMEOUT))
                 .build()
                 .header("Accept-Encoding", "identity");
-            if let Some(auth) = &self.auth {
+            if let Some(value) = super::local::authorization() {
+                req = req.header("Authorization", value);
+            } else if let Some(auth) = &self.auth {
                 req = req.header("Authorization", auth);
             }
             req
         })
         .map_err(|e| WireError::new("GET", path, crate::wire_error::transport(e)).to_string())?;
+        binding.check("GET", path).map_err(|e| e.to_string())?;
         let status = resp.status().as_u16();
         if status == 206 {
             return Err(format!("GET {path}: unexpected partial content (http status: 206)"));
@@ -379,7 +386,7 @@ impl Server {
         let (temp_path, mut file) =
             OwnedTempPath::create_file_in(&dir, "opencode-media-", &format!(".{safe_ext}"))
                 .map_err(|e| format!("media cache temp file: {e}"))?;
-        let mut reader = resp.body_mut().as_reader();
+        let mut reader = binding.reader(resp.body_mut());
         let mut buf = vec![0u8; MEDIA_STREAM_CHUNK_BYTES];
         let mut total = 0u64;
         loop {
@@ -418,6 +425,7 @@ impl Server {
         // Close the write handle immediately so Windows Media Foundation can open the file with
         // `FILE_SHARE_READ` without `ERROR_SHARING_VIOLATION`.
         drop(file);
+        binding.check("GET", path).map_err(|e| e.to_string())?;
         Ok(TempMediaFile(Arc::new(temp_path)))
     }
 

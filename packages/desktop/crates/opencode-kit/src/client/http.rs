@@ -137,7 +137,7 @@ fn call_idempotent_dyn(
 ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
     let deadline = timeout.map(|t| Instant::now() + t);
     match build().call() {
-        Err(err) if is_stale_socket_error(&err) => {
+        Err(err) if !super::access::installed() && is_stale_socket_error(&err) => {
             let remaining = match deadline {
                 Some(dl) => {
                     let rem = dl.saturating_duration_since(Instant::now());
@@ -190,7 +190,10 @@ pub(crate) fn agent_for(base: &str) -> ureq::Agent {
         .max_idle_connections(MAX_IDLE_CONNECTIONS_PER_SERVER)
         .max_idle_connections_per_host(MAX_IDLE_CONNECTIONS_PER_SERVER);
     let config = if loopback(base) { config.proxy(None) } else { config };
-    net_trust::build_agent(config.build())
+    #[cfg(not(target_arch = "wasm32"))]
+    { super::local::agent(config) }
+    #[cfg(target_arch = "wasm32")]
+    { net_trust::build_agent(config.build()) }
 }
 
 impl Server {
@@ -265,10 +268,12 @@ impl Server {
     #[cfg(target_arch = "wasm32")] #[inline(never)]
     fn exchange_with_limit_boxed<'a>(&'a self, method: &'static str, path: &'a str, body: Option<&'a [u8]>, timeout: Option<Duration>, headers: &'a [(&'a str, &'a str)], limit: u64) -> BoxFuture<'a, Result<Answer, WireError>> {
         Box::pin(async move {
+            super::access::dispatch(self, method, path, body, headers)?;
             let url = self.endpoint_url(path);
             let send = self.start_wasm_exchange(method, &url, body, timeout, headers, limit);
             drop(url);
-            self.finish_wasm_exchange(method, path, send.await, limit)
+            let answer = self.finish_wasm_exchange(method, path, send.await, limit)?;
+            super::access::response(self, method, path, body, answer)
         })
     }
 
@@ -447,28 +452,17 @@ impl Server {
 
     #[cfg(not(target_arch = "wasm32"))] #[inline(never)]
     pub(crate) fn write_json_sync(&self, method: &'static str, path: &str, body: Option<Value>, timeout: Duration) -> Result<Value, WireError> {
-        let bytes = body.map(|b| b.to_string().into_bytes());
+        let bytes = super::access::encode(self, method, path, body)?;
         self.write_raw_sync(method, path, bytes.as_deref(), Some(timeout))
     }
     #[cfg(target_arch = "wasm32")] #[inline(never)]
     pub(crate) fn write_json_boxed<'a>(&'a self, method: &'static str, path: &'a str, body: Option<Value>, timeout: Duration) -> BoxFuture<'a, Result<Value, WireError>> {
         Box::pin(async move {
-            let bytes = body.map(|b| b.to_string().into_bytes());
+            let bytes = super::access::encode(self, method, path, body)?;
             Ok(self.exchange_with_limit_boxed(method, path, bytes.as_deref(), Some(timeout), &[], inline_limit(path)).await?.json(method, path)?.0)
         })
     }
 
-    #[cfg(not(target_arch = "wasm32"))] #[inline(never)]
-    pub(crate) fn get_ready_answer_sync(&self, path: &str, timeout: Duration) -> Result<Answer, WireError> {
-        let limit = inline_limit(path);
-        let attempt = || self.exchange_with_limit_sync("GET", path, None, Some(timeout), &[], limit).and_then(|a| match a.refusal("GET", path) { Some(e) => Err(e), None => Ok(a) });
-        let mut wait = Duration::from_millis(250);
-        for _ in 0..5 {
-            match attempt() { Err(e) if e.status() == Some(503) => rune_core::task::sleep(wait), done => return done }
-            wait *= 2;
-        }
-        attempt()
-    }
     #[cfg(target_arch = "wasm32")] #[inline(never)]
     pub(crate) fn get_ready_answer_boxed<'a>(&'a self, path: &'a str, timeout: Duration) -> BoxFuture<'a, Result<Answer, WireError>> {
         Box::pin(async move {
@@ -581,7 +575,13 @@ impl Server {
     }
 
     pub(crate) fn dress<B>(&self, mut req: ureq::RequestBuilder<B>, headers: &[(&str, &str)], timeout: Option<Duration>) -> ureq::RequestBuilder<B> {
-        if let Some(a) = &self.auth {
+        let auth = self.auth.as_ref();
+        #[cfg(not(target_arch = "wasm32"))]
+        let auth = if let Some(value) = super::local::authorization() {
+            req = req.header("Authorization", value);
+            None
+        } else { auth };
+        if let Some(a) = auth {
             req = req.header("Authorization", a);
         }
         #[cfg(not(target_arch = "wasm32"))]

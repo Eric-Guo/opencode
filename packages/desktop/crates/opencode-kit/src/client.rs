@@ -18,6 +18,9 @@ use crate::wire_error::{WireError, WireKind};
 mod automations;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod browser_rpc;
+pub mod access;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod local;
 mod downloads;
 #[cfg(not(target_arch = "wasm32"))]
 mod etag_cache;
@@ -348,6 +351,8 @@ impl Server {
     pub(crate) fn endpoint_url(&self, path: &str) -> String {
         if let Some(cfg) = &self.p2p { return format!("http://{}{path}", cfg.virtual_host()); }
         let base = self.base.trim();
+        #[cfg(not(target_arch = "wasm32"))]
+        let base = local::endpoint(base);
         let (raw_base, base_query) = if base.contains(['?', '#']) { split_base_query(base) } else { (base, "") };
         let clean_base = raw_base.trim_end_matches('/');
         if base_query.is_empty() {
@@ -417,18 +422,6 @@ impl Server {
         self.get_with(path, self.media_refs.then_some(MEDIA_CAPABILITY)).await
     }
 
-    /// A quick TCP check, so a missing server falls back to the fixture without waiting.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn reachable(&self) -> bool {
-        if self.p2p.is_some() { return opencode_p2p::is_library_available(); }
-        let addrs = resolve_url_addrs(&self.base);
-        if addrs.is_empty() {
-            return false;
-        }
-        let deadline = Instant::now() + Duration::from_millis(250);
-        connect_first_tcp(&addrs, deadline, Duration::from_millis(75)).is_some()
-    }
-
     /// The server shares this machine's filesystem, so a local path means the same file there.
     pub fn is_local(&self) -> bool {
         !self.remote_files && crate::servers::loopback_origin(&self.base).is_some()
@@ -453,13 +446,14 @@ impl Server {
         F: FnMut() -> Fut,
         Fut: std::future::Future<Output = Result<T, WireError>>,
     {
-        let mut wait = Duration::from_millis(250);
-        for _ in 0..5 {
-            match f().await {
-                Err(e) if e.status() == Some(503) => crate::async_task::sleep_async(wait).await,
+        for ms in [250, 500, 1000, 2000, 4000] {
+            let _error = match f().await {
+                Err(e) if e.status() == Some(503) => e,
                 done => return done,
-            }
-            wait *= 2;
+            };
+            #[cfg(not(target_arch = "wasm32"))] let binding = local::Generation::capture(_error.method, &_error.path)?;
+            crate::async_task::sleep_async(Duration::from_millis(ms)).await;
+            #[cfg(not(target_arch = "wasm32"))] binding.check(_error.method, &_error.path)?;
         }
         f().await
     }
@@ -581,9 +575,8 @@ impl Server {
     /// session) switches the session's agent, then its model, before it's admitted. A queued one
     /// mustn't reconfigure the turn it waits behind, so it only records its choice.
     pub(crate) async fn apply_choice(&self, session: &str, prompt: &Prompt) -> Result<(), WireError> {
-        if prompt.delivery == Some(Delivery::Queue) {
-            return Ok(());
-        }
+        access::choice(self, session, prompt)?;
+        if prompt.delivery == Some(Delivery::Queue) { return Ok(()); }
         if let Some(agent) = &prompt.agent {
             self.switch_agent(session, agent).await?;
         }
@@ -674,7 +667,7 @@ impl Server {
             Err(e) => {
                 // A lost reply may be the only missing part of a successful first turn.
                 // Deleting the session then destroys both the message and its receipt.
-                if e.is_skill_load_error() || matches!(e.kind, WireKind::Status { status, .. } if (400..500).contains(&status) && ![408, 409, 425, 429].contains(&status)) {
+                if !access::installed() && (e.is_skill_load_error() || matches!(e.kind, WireKind::Status { status, .. } if (400..500).contains(&status) && ![408, 409, 425, 429].contains(&status))) {
                     self.delete_session(id).await.ok();
                 }
                 Err(e)
@@ -703,6 +696,7 @@ impl Server {
     /// `StartInNewWorktree`: the worktree, then `start_as` in it.
     #[allow(clippy::too_many_arguments)]
     pub async fn start_in_new_worktree(&self, id: &str, project: &str, from: &str, branch: Option<&str>, prompt: &Prompt, made: impl FnOnce(), after_create: impl FnOnce(&SessionInfo)) -> Result<SessionInfo, WireError> {
+        if access::installed() { return Err(WireError::new("POST", "/api/worktree", WireKind::Other("Choose a verified workspace".into()))); }
         let directory = self.create_worktree(project, from, branch).await?;
         made();
         self.start_as(id, &directory, prompt, after_create).await
