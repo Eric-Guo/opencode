@@ -17,6 +17,14 @@ export PATH="$(dirname "$(rustup which cargo)"):$PATH"
 )
 cd "$scratch/packages/desktop"
 mkdir -p apps/desktop/examples
+# Offline layout tests only. Supply the storage mode in the scratch copy,
+# without installing a transport, credential, or service.
+cat >> apps/desktop/src/workspace/lifecycle/launch/supervised.rs <<'RS'
+
+pub(crate) fn profile_probe() {
+    ORIGIN.set(crate::arg("--server").unwrap()).unwrap();
+}
+RS
 cp "$root/script/sigma-sidebar/profile.rs" apps/desktop/src/profile_probe.rs
 printf '\npub mod profile_probe;\n' >> apps/desktop/src/lib.rs
 echo 'fn main() { opencode_desktop::profile_probe::run(); }' > apps/desktop/examples/profile_probe.rs

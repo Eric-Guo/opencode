@@ -20,52 +20,17 @@ function saved(home) {
 function launch(home, probe, args, managed, binary) {
   const env = { HOME: home, CFFIXED_USER_HOME: home, TMPDIR: home, RUNE_DIRS_ROOT: path.join(home, "profile"),
     PATH: "/usr/bin:/bin", LANG: "en_US.UTF-8", TZ: "UTC" }
-  if (managed) Object.assign(env, { OPENCODE_SUPERVISED: "3", OPENCODE_STARTUP_MS: "24000" })
+  if (managed === "gate") Object.assign(env, { OPENCODE_SUPERVISED: "4", OPENCODE_STARTUP_MS: "24000" })
+  if (managed === true) env.SIGMA_PROFILE_PROBE = "1"
   return Bun.spawn(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)(deny network*)",
     binary, "--server", "http://127.0.0.1:1", "--no-local-server", "--read-only", "--probe", probe, ...args],
     { env, cwd: home, stdin: "pipe", stdout: "pipe", stderr: "inherit" })
 }
 
-// The final receipt can share a read with the probe's JSON output.
-async function exchange(child, replies) {
-  try {
-    const chunks = []
-    let line = ""
-    for await (const chunk of child.stdout) {
-      let start = 0
-      while (replies.length && start < chunk.length) {
-        const end = chunk.indexOf(10, start)
-        const next = end < 0 ? chunk.length : end + 1
-        expect(line.length + next - start).toBeLessThanOrEqual(13)
-        line += Buffer.from(chunk.subarray(start, next)).toString("latin1")
-        start = next
-        if (end < 0) break
-        const [expected, reply] = replies.shift()
-        expect(line.replace(/\r?\n$/, "")).toBe(expected)
-        line = ""
-        if (reply === null) child.stdin.end()
-        if (reply) {
-          expect(start).toBe(chunk.length)
-          child.stdin.write(reply + "\n")
-          await child.stdin.flush()
-        }
-      }
-      if (start < chunk.length) chunks.push(chunk.subarray(start))
-    }
-    expect(replies).toHaveLength(0)
-    return Buffer.concat(chunks).toString()
-  } finally {
-    child.stdin.end()
-  }
-}
-
 async function boot(home, probe = "read", args = [], managed = true, binary = process.env.PROBE) {
   const child = launch(home, probe, args, managed, binary)
-  const output = await exchange(child, managed ? [
-    ["ready-v3", '"合成用户"'],
-    ["prepared-v3", "open-v3"],
-    ["attached-v3"],
-  ] : [])
+  child.stdin.end()
+  const output = await new Response(child.stdout).text()
   expect(await child.exited).toBe(0)
   const result = JSON.parse(output.trim().split("\n").at(-1))
   expect(result.supervised).toBe(managed)
@@ -73,12 +38,14 @@ async function boot(home, probe = "read", args = [], managed = true, binary = pr
   return result
 }
 
-test.each(["EOF", "stop", '"duplicate"'])("prepared Rune leaves the profile untouched on %s", async (reply) => {
+test.each(["", "stop\n", '"duplicate"\n'])("Rune leaves the profile untouched on invalid v4 proposal %s", async (reply) => {
   const home = profile()
-  const child = launch(home, "read", [], true, process.env.PROBE)
-  const output = await exchange(child, [["ready-v3", '"合成用户"'], ["prepared-v3", reply === "EOF" ? null : reply]])
+  const child = launch(home, "read", [], "gate", process.env.PROBE)
+  if (reply) child.stdin.write(reply)
+  child.stdin.end()
+  const output = await new Response(child.stdout).text()
   expect(await child.exited).toBe(78)
-  expect(output).toBe("")
+  expect(output).toBe("ready-v4 " + child.pid + "\n")
   expect(existsSync(path.join(home, "profile"))).toBe(false)
 })
 

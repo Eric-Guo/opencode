@@ -12,6 +12,9 @@ fn window(id: &str) -> App {
 pub fn run() {
     assert!(crate::dirs::rooted() && crate::flag("--no-local-server") && crate::flag("--read-only"));
     launch::supervised::enter();
+    if std::env::var_os("SIGMA_PROFILE_PROBE").is_some() {
+        launch::supervised::profile_probe();
+    }
     crate::init_features();
     launch::defer();
     storage::start();
