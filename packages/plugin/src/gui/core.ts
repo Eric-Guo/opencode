@@ -327,26 +327,9 @@ export interface IpcProvider<S extends IpcSpec> {
  * (`ctx.layout`, `ctx.storage`, …), created on first read, and `provide` for the contracts it hosts.
  */
 export interface BaseContext {
-  /**
-   * The plugin's options from `opencode.json`, as `ctx.options` in its server and TUI halves. Empty for a built-in.
-   *
-   * @example
-   * ```ts
-   * // "plugins": [{ "package": "opencode-acme", "options": { "team": "core" } }]
-   * const team = ctx.options.team
-   * ```
-   */
+  /** Bundled entries receive empty options. */
   readonly options: PluginOptions
-  /**
-   * The client of the server that runs the plugin, the desktop app's own server, as `context.client` in a TUI plugin.
-   * Call the plugin's server part through it. A new client after that server restarts; read it where you call it.
-   * While the server is unreachable, every call rejects. A built-in plugin gets a client whose calls all reject.
-   *
-   * @example
-   * ```ts
-   * const result = await ctx.client.rpc(Acme).search({ query })
-   * ```
-   */
+  /** Bundled entries have no associated server. Calls on this client reject. */
   readonly client: OpenCodeClient
   /**
    * The plugin's id, as its `Plugin.define` declares it.

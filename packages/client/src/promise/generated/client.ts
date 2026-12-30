@@ -21,8 +21,6 @@ import type {
   PluginUpdateOutput,
   ExperimentalPluginGuiBundleInput,
   ExperimentalPluginGuiBundleOutput,
-  ExperimentalPluginElectronInput,
-  ExperimentalPluginElectronOutput,
   SessionListInput,
   SessionListOutput,
   SessionCreateInput,
@@ -775,18 +773,6 @@ export function make(options: ClientOptions) {
               requestOptions,
             ),
         },
-        electron: (input: ExperimentalPluginElectronInput, requestOptions?: RequestOptions) =>
-          request<ExperimentalPluginElectronOutput>(
-            {
-              method: "GET",
-              path: `/api/experimental/plugin/electron`,
-              query: { location: input["location"], id: input["id"] },
-              successStatus: 200,
-              declaredStatuses: [400, 401, 404],
-              empty: false,
-            },
-            requestOptions,
-          ),
       },
       session: {
         stats: (input?: ExperimentalSessionStatsInput, requestOptions?: RequestOptions) =>

@@ -47,7 +47,7 @@ export type PluginSource =
   | { type: "local"; path: string }
   | { type: "sdk" }
 
-export type PluginFeatures = { server?: true; tui?: true; rpc?: true; gui?: true; experimental?: { electron: true } }
+export type PluginFeatures = { server?: true; tui?: true; rpc?: true; gui?: true }
 
 export type PluginState = { status: "active" } | { status: "failed"; error: string; ref?: string }
 
@@ -57,8 +57,6 @@ export type PluginGuiBundle = {
   revision: string
   options: { [x: string]: JsonValue }
 }
-
-export type PluginElectronBundle = { code: string; revision: string; options: { [x: string]: JsonValue } }
 
 export type SessionID = string
 
@@ -4205,13 +4203,6 @@ export type ExperimentalPluginGuiBundleInput = {
 }
 
 export type ExperimentalPluginGuiBundleOutput = globalThis.Uint8Array
-
-export type ExperimentalPluginElectronInput = {
-  readonly location?: { readonly directory?: string | undefined } | undefined
-  readonly id: string
-}
-
-export type ExperimentalPluginElectronOutput = { location: LocationPublicRef; data: PluginElectronBundle }
 
 export type SessionListInput = {
   readonly limit?: number | undefined

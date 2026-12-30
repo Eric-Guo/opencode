@@ -3054,20 +3054,11 @@ declare module "opencode:plugin" {
     terminal: PersistentPtyInfo
   }>
 
-  export type PluginElectronBundle = {
-    code: string
-    revision: string
-    options: Record<string, unknown>
-  }
-
   export type PluginFeatures = {
     server?: true
     tui?: true
     rpc?: true
     gui?: true
-    experimental?: {
-      electron: true
-    }
   }
 
   export type PluginGuiBundle = {
@@ -6409,13 +6400,6 @@ declare module "opencode:plugin" {
         }) => Promise<PersistentPtyInfo>
       }
       plugin: {
-        electron: (input: {
-          location?: { directory?: string }
-          id: string
-        }) => Promise<{
-          location: LocationPublicRef
-          data: PluginElectronBundle
-        }>
         gui: {
           bundle: (input: {
             pluginID: string

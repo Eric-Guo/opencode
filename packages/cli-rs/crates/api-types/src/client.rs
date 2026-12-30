@@ -113,16 +113,6 @@ pub fn experimental_plugin_gui_bundle(input: &ExperimentalPluginGuiBundleInput) 
     call
 }
 
-/// `GET /api/experimental/plugin/electron` (`electron`)
-pub fn experimental_plugin_electron(input: &ExperimentalPluginElectronInput) -> Call<ExperimentalPluginElectronOutput> {
-    let mut call = Call::new("GET", "/api/experimental/plugin/electron".to_owned(), Reply::Json, 200, &[400, 401, 404]);
-    if let Some(value) = &input.location {
-        call.query("location", value);
-    }
-    call.query("id", &input.id);
-    call
-}
-
 /// `GET /api/session` (`list`)
 pub fn session_list(input: &SessionListInput) -> Call<SessionListOutput> {
     let mut call = Call::new("GET", "/api/session".to_owned(), Reply::Json, 200, &[400, 401]);
@@ -2975,13 +2965,6 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
             Ok(experimental_plugin_gui_bundle(&ExperimentalPluginGuiBundleInput {
                 plugin_id: field(input, "pluginID")?,
                 location: field(input, "location")?,
-            })
-            .cast())
-        })()),
-        "experimental.plugin.electron" => Some((|| {
-            Ok(experimental_plugin_electron(&ExperimentalPluginElectronInput {
-                location: field(input, "location")?,
-                id: field(input, "id")?,
             })
             .cast())
         })()),

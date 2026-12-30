@@ -142,22 +142,6 @@ export interface PluginApi<E = never> {
   readonly update: PluginUpdateOperation<E>
 }
 
-export type ExperimentalPluginElectronInput = {
-  readonly location?: { readonly directory?: string | undefined } | undefined
-  readonly id: Plugin.ID
-}
-export type ExperimentalPluginElectronOutput = {
-  readonly location: Location.PublicRef
-  readonly data: Plugin.ElectronBundle
-}
-export type ExperimentalPluginElectronOperation<E = never> = (
-  input: ExperimentalPluginElectronInput,
-) => Effect.Effect<ExperimentalPluginElectronOutput, E>
-
-export interface ExperimentalPluginApi<E = never> {
-  readonly electron: ExperimentalPluginElectronOperation<E>
-}
-
 export type SessionListInput = {
   readonly limit?: number | undefined
   readonly order?: "asc" | "desc" | undefined
@@ -5243,8 +5227,8 @@ export interface AppApi<E = never> {
   readonly location: LocationApi<E>
   readonly agent: AgentApi<E>
   readonly plugin: PluginApi<E>
+  readonly session: SessionApi<E>
   readonly experimental: ExperimentalApi<E> & {
-    readonly plugin: ExperimentalPluginApi<E>
     readonly session: ExperimentalSessionApi<E>
     readonly generate: ExperimentalGenerateApi<E>
     readonly voice: ExperimentalVoiceApi<E>
@@ -5259,7 +5243,6 @@ export interface AppApi<E = never> {
     readonly flag: ExperimentalFlagApi<E>
     readonly config: ExperimentalConfigApi<E>
   }
-  readonly session: SessionApi<E>
   readonly message: MessageApi<E>
   readonly model: ModelApi<E>
   readonly provider: ProviderApi<E>

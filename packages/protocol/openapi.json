@@ -818,109 +818,6 @@
         "summary": "Download plugin GUI bundle"
       }
     },
-    "/api/experimental/plugin/electron": {
-      "get": {
-        "tags": ["plugin"],
-        "operationId": "experimental.plugin.electron",
-        "parameters": [
-          {
-            "name": "location",
-            "in": "query",
-            "schema": {
-              "type": "object",
-              "properties": {
-                "directory": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ],
-                  "description": "Absolute path of the directory."
-                }
-              },
-              "additionalProperties": false
-            },
-            "required": false,
-            "style": "deepObject",
-            "explode": true,
-            "description": "Location to run the request in, sent as location[directory]. Omit to use the server's default location."
-          },
-          {
-            "name": "id",
-            "in": "query",
-            "schema": {
-              "$ref": "#/components/schemas/Plugin.ID"
-            },
-            "required": true
-          }
-        ],
-        "security": [],
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "location": {
-                      "$ref": "#/components/schemas/Location.PublicRef"
-                    },
-                    "data": {
-                      "$ref": "#/components/schemas/Plugin.ElectronBundle"
-                    }
-                  },
-                  "required": ["location", "data"],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "InvalidRequestError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "UnauthorizedError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "PluginNotFoundError | LocationNotFoundError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/PluginNotFoundErrorEncoded"
-                    },
-                    {
-                      "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
-                    }
-                  ]
-                }
-              }
-            }
-          }
-        },
-        "description": "Experimental: may change without compatibility guarantees.",
-        "summary": "Read an active Electron plugin bundle"
-      }
-    },
     "/api/plugin/check": {
       "post": {
         "tags": ["plugin"],
@@ -36095,22 +35992,6 @@
         },
         "additionalProperties": false
       },
-      "Plugin.ElectronBundle": {
-        "type": "object",
-        "properties": {
-          "code": {
-            "type": "string"
-          },
-          "revision": {
-            "type": "string"
-          },
-          "options": {
-            "type": "object"
-          }
-        },
-        "required": ["code", "revision", "options"],
-        "additionalProperties": false
-      },
       "Plugin.Features": {
         "type": "object",
         "properties": {
@@ -36129,17 +36010,6 @@
           "gui": {
             "type": "boolean",
             "enum": [true]
-          },
-          "experimental": {
-            "type": "object",
-            "properties": {
-              "electron": {
-                "type": "boolean",
-                "enum": [true]
-              }
-            },
-            "required": ["electron"],
-            "additionalProperties": false
           }
         },
         "additionalProperties": false

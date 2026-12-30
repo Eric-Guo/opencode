@@ -571,8 +571,7 @@ export type BuiltinCatalog = {
 }
 
 /**
- * Declares a built-in's catalog with lazily loaded locales. Both hosts load a locale's loader when the user picks it;
- * a plugin bundle's catalog is checked to be inline.
+ * Declares a built-in's catalog with lazily loaded locales. Both hosts load a locale when the user picks it.
  *
  * @param catalog - English inline, other locales inline or as loaders.
  * @returns The catalog, as `Plugin.define` takes it.

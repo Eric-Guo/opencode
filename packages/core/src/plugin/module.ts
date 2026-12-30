@@ -168,7 +168,7 @@ const load = Effect.fn("PluginModule.load")(function* (
       reason: entrypoints.guiError,
     })
   }
-  const loaded = entrypoints.gui
+  const gui = entrypoints.gui
     ? yield* loadGui(
         entrypoints.gui,
         installed?.directory ?? operation.target,
@@ -179,8 +179,6 @@ const load = Effect.fn("PluginModule.load")(function* (
         watch,
       )
     : undefined
-  const electron = loaded?.code !== undefined ? loaded : undefined
-  const gui = loaded?.manifest !== undefined ? loaded : undefined
   return {
     id: plugin.id,
     features: {
@@ -188,10 +186,8 @@ const load = Effect.fn("PluginModule.load")(function* (
       ...(entrypoints.tui ? { tui: true as const } : {}),
       ...(entrypoint && entrypoints.rpc ? { rpc: true as const } : {}),
       ...(gui ? { gui: true as const } : {}),
-      ...(electron ? { experimental: { electron: true as const } } : {}),
     },
     gui,
-    electron,
     revision,
     source: source(operation.target, installed?.version),
     effect: (host) => plugin.effect({ ...host, options: operation.options }),
@@ -208,18 +204,11 @@ const loadGui = Effect.fn("PluginModule.loadGui")(function* (
   watch: (file: string, ignore?: readonly string[]) => Effect.Effect<void>,
 ) {
   if (entry.format === "legacy-cjs") {
-    yield* Effect.logWarning("legacy Electron .cjs GUI bundle is only available to Electron clients", {
-      pluginID,
-      file: entry.file,
-    })
-    const file = fileURLToPath(entry.file)
-    if (local) yield* watch(file)
-    const code = yield* Effect.promise(() => readFile(file, "utf8").catch(() => undefined))
-    if (code === undefined) return undefined
-    const settings = yield* Schema.decodeUnknownEffect(GuiOptions)(options).pipe(
-      Effect.mapError((cause) => new LoadError({ message: "Plugin options must be JSON", cause })),
+    yield* Effect.logWarning(
+      "legacy Electron .cjs GUI bundle is no longer supported; migrate to Psychoscript plugin.toml",
+      { pluginID, file: entry.file },
     )
-    return { code, revision: Hash.sha256(JSON.stringify([revision, code])), options: settings }
+    return undefined
   }
   const resolved = yield* Effect.promise(async () => {
     try {

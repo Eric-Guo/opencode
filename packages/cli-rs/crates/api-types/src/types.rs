@@ -477,11 +477,6 @@ impl PluginSource {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-pub struct PluginFeaturesExperimental {
-    pub electron: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct PluginFeatures {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<bool>,
@@ -491,8 +486,6 @@ pub struct PluginFeatures {
     pub rpc: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gui: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub experimental: Option<PluginFeaturesExperimental>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -606,26 +599,6 @@ pub struct PluginUpdateInput {
 pub struct ExperimentalPluginGuiBundleInput {
     pub plugin_id: PluginID,
     pub location: Option<LocationQueryInput>,
-}
-
-/// Input of `Client::experimental_plugin_electron`.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct ExperimentalPluginElectronInput {
-    pub location: Option<LocationQueryInput>,
-    pub id: PluginID,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-pub struct PluginElectronBundle {
-    pub code: String,
-    pub revision: String,
-    pub options: IndexMap<String, serde_json::Value>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-pub struct ExperimentalPluginElectronOutput {
-    pub location: LocationPublicRef,
-    pub data: PluginElectronBundle,
 }
 
 literal_enum! {

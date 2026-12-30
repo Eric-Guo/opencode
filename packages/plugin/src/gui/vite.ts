@@ -16,11 +16,9 @@ export interface GuiOptions {
 const provided = new Set<string>([...pluginSharedModules, ...pluginWindowModules])
 
 /**
- * Builds a plugin's `./gui-experimental` bundle with Vite: compiles Solid JSX, writes one CommonJS file with every
- * dynamic `import()` inlined, since the app loads no second chunk, and keeps the modules the app provides external,
- * with Electron and Node built-ins. Another module of Effect, Solid or OpenCode fails the build: the app does not
- * provide it, and a bundled copy would not share the app's instance.
+ * Builds a legacy CommonJS GUI bundle with Solid JSX support for older Electron hosts.
  *
+ * @deprecated Electron loads only bundled entries. Rune uses a Psychoscript `plugin.toml` manifest.
  * @param options - The entry and the bundle to write.
  * @returns The Vite plugins.
  *

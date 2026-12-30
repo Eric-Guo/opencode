@@ -44,8 +44,7 @@ export type Setup<D extends Declarations = Declarations<{}, {}>> = (ctx: SetupCo
 export type MainSetup = (ctx: MainContext) => Cleanup | void | Promise<Cleanup | void>
 
 /**
- * A plugin's GUI: the default export of its `./gui-experimental` bundle. Its `Declarations`, then a window setup, a
- * main-process setup, or both. The app's built-in plugins declare with it too.
+ * A GUI plugin's declarations and its window setup, main-process setup, or both.
  */
 export type Definition<S extends Stores = Stores, I extends Icons = Icons> = Declarations<S, I> & {
   /** Runs in every desktop app window. See `Setup`. */
@@ -55,10 +54,8 @@ export type Definition<S extends Stores = Stores, I extends Icons = Icons> = Dec
 }
 
 /**
- * Defines a plugin's GUI, the default export of its `./gui-experimental` bundle, as `Plugin.define` from
- * `@opencode/plugin` and `@opencode/plugin/tui` define its server and terminal halves. It declares no id: the host
- * assigns the server plugin's (`ctx.id`). The window setup's `ctx.stores` and `ctx.icons` are typed from the declared
- * stores and icons.
+ * Defines a GUI plugin. The host assigns the bundled entry's id (`ctx.id`). The window setup's `ctx.stores`
+ * and `ctx.icons` are typed from the declared stores and icons.
  *
  * @param plugin - The declarations and at least one setup.
  * @returns The same object.

@@ -10,13 +10,13 @@ export type Icons = Readonly<Record<string, string>>
  * What a plugin's GUI declares: its window state, its icons, its copy and the systems it runs on. `Plugin.define`
  * returns this for a definition without setups, so setups in other files are typed from it
  * (`Plugin.Setup<typeof definition>`). The host reads it before any setup runs. The plugin's id is not declared here:
- * the host assigns it (`ctx.id`), from the server plugin for a `./gui-experimental` bundle. Contracts are provided and
+ * the host assigns the bundled entry's id (`ctx.id`). Contracts are provided and
  * read at runtime, with `ctx.provide`, `ctx.use` and `ctx.main`.
  */
 export interface Declarations<S extends Stores = Stores, I extends Icons = Icons> {
   /**
-   * The operating systems the plugin runs on. Omit it to run on every OS. A plugin from the config runs only in the
-   * desktop app; a built-in that lists any OS does not run on the web, where no OS is known.
+   * The operating systems the plugin runs on. Omit it to run on every OS. A plugin that lists an OS
+   * is excluded on the web, where no OS is known.
    */
   readonly os?: readonly OS[]
   /** The plugin's copy. `ctx.t` reads it first, then the app's shared keys such as `common.*`. */
