@@ -222,6 +222,11 @@ fn check(s: &Arc<Stream>, expected_epoch: u64, at: Instant, wall: SystemTime) {
 /// HTTP `2xx` responses, `Ok(false)` for non-`2xx` HTTP errors (e.g. `401`/`503`, which must not
 /// be treated as healthy), and `Err(WireError)` on transport refusal or silence past [`CHECK`].
 fn answers(server: &Server) -> Result<bool, WireError> {
+    if super::local::authorization().is_some() {
+        // A fresh agent keeps resume checks independent of pooled connections.
+        let fresh = Server::new(&server.base);
+        return crate::async_task::block_on_fast(fresh.get_within("/api/info", CHECK)).map(|_| true);
+    }
     let config = net_trust::agent_config_for(&server.base)
         .timeout_global(Some(CHECK))
         .http_status_as_error(false)

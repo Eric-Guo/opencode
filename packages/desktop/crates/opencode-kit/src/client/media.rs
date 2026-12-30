@@ -37,7 +37,7 @@ impl Server {
     /// (`auth_token`); password-protected servers download media through the authenticated API
     /// (`Authorization` header) instead.
     pub fn stream_url(&self, path: &str) -> Option<String> {
-        if self.auth.is_some() {
+        if self.has_auth() {
             return None;
         }
         Some(format!("{}{path}", self.base))
@@ -45,6 +45,8 @@ impl Server {
 
     /// Whether this server sends an `Authorization` header on API requests.
     pub fn has_auth(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if super::local::authorization().is_some() { return true; }
         self.auth.is_some()
     }
 
@@ -317,6 +319,7 @@ impl Server {
     ) -> Result<TempMediaFile, String> {
         use std::io::Read as _;
 
+        super::access::check(self, "GET", path).map_err(|e| e.to_string())?;
         let agent = self.agent();
         let url = self.endpoint_url(path);
         let mut resp = super::http::call_idempotent(None, || {

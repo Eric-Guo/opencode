@@ -550,6 +550,7 @@ impl super::Server {
             ));
         }
         let fail = |kind| DownloadError::Wire(WireError::new("GET", path, kind));
+        super::access::check(self, "GET", path).map_err(DownloadError::Wire)?;
         let agent = self.agent();
         let url = self.endpoint_url(path);
         let mut resp = super::http::call_idempotent(None, || {

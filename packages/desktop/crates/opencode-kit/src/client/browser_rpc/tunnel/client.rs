@@ -107,6 +107,9 @@ pub fn open_authenticated_websocket(
     connection_id: &str,
     ticket: &TunnelTicket,
 ) -> Result<WebSocket<MaybeTlsStream<TcpStream>>, TunnelUpgradeError> {
+    if crate::client::local::authorization().is_some() {
+        return Err(TunnelUpgradeError::new(TunnelUpgradeFailureKind::Protocol, "Managed browser tunnel unavailable."));
+    }
     if ticket.protocol != STREAM_PROTOCOL_VERSION {
         return Err(TunnelUpgradeError::new(
             TunnelUpgradeFailureKind::Protocol,

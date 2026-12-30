@@ -58,6 +58,12 @@ impl Server {
     #[inline(never)]
     fn machine_file_ticket_boxed<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<MachineFileTicket, WireError>> {
         Box::pin(async move {
+            // A player cannot verify the local peer. Keep the authenticated
+            // temporary-file path instead of giving it a bearer URL.
+            #[cfg(not(target_arch = "wasm32"))]
+            if super::local::authorization().is_some() {
+                return Err(WireError::new("POST", path, WireKind::Other("Managed stream requires a private read".into())));
+            }
             let req = route("ticket", path);
             let res = self.write("POST", &req, None).await;
             finish_machine_file_ticket(self, &req, res)

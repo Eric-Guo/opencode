@@ -324,6 +324,9 @@ impl Server {
             .timeout_connect(Some(PREVIEW_CONNECT_TIMEOUT))
             .timeout_recv_response(Some(PREVIEW_HEADER_TIMEOUT))
             .timeout_per_read(Some(PREVIEW_PER_READ_TIMEOUT));
+        if super::local::authorization().is_some() {
+            return super::local::agent(cfg);
+        }
         let built = if http::loopback(&self.base) {
             cfg.proxy(None).build()
         } else {
@@ -378,39 +381,20 @@ impl Server {
         if abort.is_aborted() {
             return false;
         }
+        let verb = if method.eq_ignore_ascii_case("HEAD") { "HEAD" } else { "GET" };
+        if super::access::check(self, verb, path).is_err() { return false; }
+        let binding = super::local::epoch();
         let agent = self.preview_agent(abort);
         let Some(_lease) = abort.register_agent(&agent) else {
             return false;
         };
-        let url = format!("{}{path}", self.base);
-        let is_head = method.eq_ignore_ascii_case("HEAD");
-        let mut resp = if is_head {
-            let mut req = agent.head(&url).header("Accept-Encoding", "identity");
-            if let Some(auth) = &self.auth {
-                req = req.header("Authorization", auth);
-            }
-            if let Some(r) = range {
-                req = req.header("Range", r);
-            }
-            let Ok(r) = req.call() else {
-                return false;
-            };
-            r
-        } else {
-            let mut req = agent.get(&url).header("Accept-Encoding", "identity");
-            if let Some(auth) = &self.auth {
-                req = req.header("Authorization", auth);
-            }
-            if let Some(r) = range {
-                req = req.header("Range", r);
-            }
-            let Ok(r) = req.call() else {
-                return false;
-            };
-            r
-        };
-
-        if abort.is_aborted() {
+        let url = self.endpoint_url(path);
+        let is_head = verb == "HEAD";
+        let req = if is_head { agent.head(&url) } else { agent.get(&url) };
+        let mut req = self.dress(req.header("Accept-Encoding", "identity"), &[], None);
+        if let Some(r) = range { req = req.header("Range", r); }
+        let Ok(mut resp) = req.call() else { return false };
+        if binding.is_none() || binding != super::local::epoch() || abort.is_aborted() {
             return false;
         }
         let head = extract_head(&resp);
@@ -426,7 +410,7 @@ impl Server {
         let mut buf = vec![0u8; PREVIEW_CHUNK_BYTES];
         let mut total = 0u64;
         loop {
-            if abort.is_aborted() {
+            if abort.is_aborted() || binding != super::local::epoch() {
                 return false;
             }
             match reader.read(&mut buf) {

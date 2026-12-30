@@ -27,6 +27,7 @@ pub(super) enum ConnectOutcome {
 }
 
 pub(super) fn dial(server: &Server, url: &str) -> ConnectOutcome {
+    if crate::client::local::authorization().is_some() { return ConnectOutcome::Unsupported; }
     let Ok(mut req) = url.into_client_request() else { return ConnectOutcome::Failed };
     if let Some(auth) = &server.auth
         && let Ok(val) = HeaderValue::from_str(auth)

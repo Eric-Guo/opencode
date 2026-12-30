@@ -414,6 +414,11 @@ impl Server {
     /// A quick TCP check, so a missing server falls back to the fixture without waiting.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn reachable(&self) -> bool {
+        // A managed base is a persisted name. The owner already accepted
+        // this process on the authenticated presence connection.
+        if local::authorization().is_some() {
+            return access::check(self, "GET", "/api/info").is_ok();
+        }
         let addrs = resolve_url_addrs(&self.base);
         if addrs.is_empty() {
             return false;
