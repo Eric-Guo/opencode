@@ -446,8 +446,8 @@ function managedLite(lite: ReturnType<typeof liteGrant>, password: string, route
       const result = yield* Effect.promise(() => lite.bind(raw).catch(() => undefined))
       return result ? HttpServerResponse.jsonUnsafe(result, { headers }) : deny()
     }
-    const client = yield* Effect.promise(() => lite.admit(raw).catch(() => undefined))
-    if (!client) return deny()
+    const client = yield* Effect.promise(() => lite.admit(raw).catch(() => null))
+    if (!client) return deny(client === null ? 503 : 403)
     const attempt = request.headers["x-sigma-attempt"] ?? ""
     if (path === "/_desktop/lite") {
       const state =

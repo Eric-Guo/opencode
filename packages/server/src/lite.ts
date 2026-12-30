@@ -53,14 +53,19 @@ export function liteGrant(grant: Grant, adapter: string, registration: string, l
     { once: true },
   )
 
-  // Only inspect a disconnected holder at a lifecycle decision or a new
-  // launch. An inconclusive observation cannot free a live profile.
+  // Parentage proves startup provenance only. macOS reparents the child
+  // when the launcher exits, leaving its birth time and image unchanged.
+  function processKey(identity: string) {
+    return identity.slice(identity.indexOf(" ") + 1)
+  }
+
+  // An inconclusive observation cannot free a live profile.
   function occupied() {
     const client = holder
     if (!client) return false
     if (client.presence && !client.presence.socket.destroyed) return true
     const identity = processIdentity(adapter, client.pid)
-    if (identity === undefined || identity === client.identity) return true
+    if (identity === undefined || (identity !== null && processKey(identity) === client.identity)) return true
     retire(client)
     return false
   }
@@ -100,7 +105,7 @@ export function liteGrant(grant: Grant, adapter: string, registration: string, l
     const proof = randomBytes(32).toString("hex")
     const client: Holder = {
       pid,
-      identity,
+      identity: processKey(identity),
       attachment,
       proof,
       state: { phase: "preparing", permission, expires },
@@ -128,14 +133,10 @@ export function liteGrant(grant: Grant, adapter: string, registration: string, l
     )
       return
     if (!client.sockets.has(socket)) {
-      if (
-        !(await peer(adapter, client.pid, socket)) ||
-        socket.destroyed ||
-        client !== holder ||
-        processIdentity(adapter, client.pid) !== client.identity ||
-        !current()
-      )
-        return
+      if (!(await peer(adapter, client.pid, socket)) || socket.destroyed || client !== holder) return
+      const identity = processIdentity(adapter, client.pid)
+      if (identity === undefined) return null
+      if (!identity || processKey(identity) !== client.identity || !current()) return
       client.sockets.add(socket)
       socket.once("close", () => client.sockets.delete(socket))
     }
@@ -153,7 +154,12 @@ export function liteGrant(grant: Grant, adapter: string, registration: string, l
         return {
           attempt: handle.attempt,
           release() {
-            if (client.presence?.handle === handle) client.presence = undefined
+            if (client.presence?.handle === handle) {
+              client.presence = undefined
+              setTimeout(() => {
+                if (client === holder && !client.presence) occupied()
+              }, 250).unref()
+            }
             handle.release()
           },
         }
