@@ -118,6 +118,8 @@ impl Server {
                 encode_component(directory),
                 encode_component(&target)
             );
+            #[cfg(not(target_arch = "wasm32"))]
+            let binding = super::local::Generation::capture("POST", &path).map_err(|_| failed(None))?;
             let agent = self.agent();
             #[cfg(target_arch = "wasm32")]
             let timeout = Some(UPLOAD_RESPONSE_TIMEOUT);
@@ -149,6 +151,8 @@ impl Server {
                 ureq::Error::Timeout(_) => UploadError::failed("Upload timed out waiting for server response"),
                 _ => failed(None),
             })?;
+            #[cfg(not(target_arch = "wasm32"))]
+            if !binding.current() { return Err(failed(None)); }
             let status = resp.status().as_u16();
             if (300..400).contains(&status) {
                 return Err(UploadError::Redirected(status));
@@ -198,6 +202,8 @@ impl Server {
             let text = read_response_bounded(resp.body_mut(), reader.sent, reader.report)?;
             let v: Value = crate::json::from_str(&text).map_err(|_| failed(None))?;
             let written = v["data"]["path"].as_str().map(str::to_owned).ok_or_else(|| failed(None))?;
+            #[cfg(not(target_arch = "wasm32"))]
+            if !binding.current() { return Err(failed(None)); }
             crate::servers::fs::invalidate_file(&self.base, directory, &target);
             if written != target {
                 crate::servers::fs::invalidate_file(&self.base, directory, &written);

@@ -120,6 +120,9 @@ impl EtagCache {
     /// Returns the stored `ETag` for `key` if present and its decoded body fits within `limit`.
     pub(crate) fn etag_for(&self, key: &RequestKey, limit: u64) -> Option<String> {
         let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        if !key.binding.current() {
+            return None;
+        }
         let entry = inner.entries.get(key)?;
         (entry.body.len() as u64 <= limit).then(|| entry.etag.clone())
     }
@@ -135,6 +138,9 @@ impl EtagCache {
         new_etag: Option<&str>,
     ) -> Option<(String, Arc<Vec<u8>>)> {
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        if !key.binding.current() {
+            return None;
+        }
         let next_clock = inner.clock.wrapping_add(1);
         let (result, action) = {
             let entry = inner.entries.get_mut(key)?;
@@ -237,6 +243,9 @@ impl EtagCache {
             last_used: 0,
         };
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        if !key.binding.current() {
+            return AnswerBody::Shared(shared);
+        }
         if let Some(prev) = inner.entries.remove(&key) {
             inner.total_bytes = inner.total_bytes.saturating_sub(prev.size());
         }
@@ -252,6 +261,9 @@ impl EtagCache {
     /// Removes any cached entry for `key` (e.g. on `Cache-Control: no-store`).
     pub(crate) fn remove(&self, key: &RequestKey) {
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        if !key.binding.current() {
+            return;
+        }
         if let Some(removed) = inner.entries.remove(key) {
             inner.total_bytes = inner.total_bytes.saturating_sub(removed.size());
             inner.shrink_if_sparse();

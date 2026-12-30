@@ -463,17 +463,6 @@ impl Server {
         })
     }
 
-    #[cfg(not(target_arch = "wasm32"))] #[inline(never)]
-    pub(crate) fn get_ready_answer_sync(&self, path: &str, timeout: Duration) -> Result<Answer, WireError> {
-        let limit = inline_limit(path);
-        let attempt = || self.exchange_with_limit_sync("GET", path, None, Some(timeout), &[], limit).and_then(|a| match a.refusal("GET", path) { Some(e) => Err(e), None => Ok(a) });
-        let mut wait = Duration::from_millis(250);
-        for _ in 0..5 {
-            match attempt() { Err(e) if e.status() == Some(503) => rune_core::task::sleep(wait), done => return done }
-            wait *= 2;
-        }
-        attempt()
-    }
     #[cfg(target_arch = "wasm32")] #[inline(never)]
     pub(crate) fn get_ready_answer_boxed<'a>(&'a self, path: &'a str, timeout: Duration) -> BoxFuture<'a, Result<Answer, WireError>> {
         Box::pin(async move {

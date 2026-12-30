@@ -5,6 +5,8 @@ use std::fmt;
 
 use serde_json::Value;
 
+#[cfg(not(target_arch = "wasm32"))]
+use super::local::Generation;
 use crate::wire_error::WireError;
 
 /// Maximum size of a user-initiated file download (`2 GiB` native, streamed directly to disk;
@@ -317,6 +319,7 @@ fn publish_part_file(
     part: PartFile,
     mut part_file: std::fs::File,
     safe_name: &str,
+    binding: Option<Generation>,
 ) -> Result<String, String> {
     let Some(tmp) = part.0.clone() else {
         drop(part_file);
@@ -325,6 +328,10 @@ fn publish_part_file(
     let mut copy_only = false;
     for n in 0..MAX_DOWNLOAD_COLLISIONS {
         let dest = dir.join(numbered_filename(safe_name, n));
+        if binding.is_some_and(|b| !b.current()) {
+            drop(part_file);
+            return Err("binding changed".into());
+        }
         if !copy_only {
             match std::fs::hard_link(&tmp, &dest) {
                 Ok(()) => {
@@ -358,6 +365,9 @@ fn publish_part_file(
                 drop(part);
                 match copy_res {
                     Ok(()) => {
+                        if binding.is_some_and(|b| !b.current()) {
+                            return Err("binding changed".into());
+                        }
                         dest_guard.0 = None;
                         return Ok(dest.display().to_string());
                     }
@@ -384,6 +394,7 @@ fn publish_part_file(
 fn write_download_atomic<E: From<String>>(
     dir: &std::path::Path,
     safe_name: &str,
+    binding: Option<Generation>,
     write: impl FnOnce(&mut std::fs::File) -> Result<(), E>,
 ) -> Result<String, E> {
     std::fs::create_dir_all(dir).map_err(|e| E::from(e.to_string()))?;
@@ -397,7 +408,7 @@ fn write_download_atomic<E: From<String>>(
         drop(part);
         return Err(e);
     }
-    publish_part_file(dir, part, file, safe_name).map_err(E::from)
+    publish_part_file(dir, part, file, safe_name, binding).map_err(E::from)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -437,7 +448,7 @@ fn copy_limited(
 pub fn save_download_bytes(name: &str, bytes: &[u8]) -> Result<String, String> {
     use std::io::Write as _;
     let (dir, safe_name) = resolve_download_target(name)?;
-    write_download_atomic(dir, safe_name, |file| {
+    write_download_atomic(dir, safe_name, None, |file| {
         file.write_all(bytes).map_err(|e| e.to_string())
     })
 }
@@ -484,7 +495,7 @@ pub fn save_download_file(
             },
         )));
     }
-    write_download_atomic(dir, safe_name, |file| {
+    write_download_atomic(dir, safe_name, None, |file| {
         copy_limited(&mut input, file, limit)
             .map(|_| ())
             .map_err(|e| match e {
@@ -504,6 +515,7 @@ pub fn save_download_file(
 
 #[cfg(not(target_arch = "wasm32"))]
 fn finish_download_stream(
+    binding: Generation,
     path: &str,
     resp: &mut ureq::http::Response<ureq::Body>,
     declared_len: Option<u64>,
@@ -513,7 +525,7 @@ fn finish_download_stream(
     use crate::wire_error::{WireKind, read_failure};
 
     let fail = |kind| DownloadError::Wire(WireError::new("GET", path, kind));
-    let mut reader = resp.body_mut().as_reader();
+    let mut reader = binding.reader(resp.body_mut());
     let total = copy_limited(&mut reader, writer, limit).map_err(|e| match e {
         CopyError::TooLarge => fail(WireKind::TooLarge {
             limit,
@@ -538,7 +550,7 @@ impl super::Server {
         &self,
         path: &str,
         limit: u64,
-    ) -> Result<(ureq::http::Response<ureq::Body>, Option<u64>), DownloadError> {
+    ) -> Result<(ureq::http::Response<ureq::Body>, Option<u64>, Generation), DownloadError> {
         use std::io::Read as _;
         use std::time::Duration;
 
@@ -551,6 +563,7 @@ impl super::Server {
         }
         let fail = |kind| DownloadError::Wire(WireError::new("GET", path, kind));
         super::access::check(self, "GET", path).map_err(DownloadError::Wire)?;
+        let binding = Generation::capture("GET", path).map_err(DownloadError::Wire)?;
         let agent = self.agent();
         let url = self.endpoint_url(path);
         let mut resp = super::http::call_idempotent(None, || {
@@ -572,6 +585,7 @@ impl super::Server {
         })
         .map_err(|e| fail(transport(e)))?;
 
+        binding.check("GET", path).map_err(DownloadError::Wire)?;
         let status = resp.status().as_u16();
         let content_type = resp
             .headers()
@@ -594,6 +608,7 @@ impl super::Server {
                 .take(64 << 10)
                 .read_to_end(&mut err_body)
                 .ok();
+            binding.check("GET", path).map_err(DownloadError::Wire)?;
             let (tag, message, _) = explanation(&content_type, &err_body);
             return Err(fail(WireKind::Status {
                 status,
@@ -645,7 +660,7 @@ impl super::Server {
             }));
         }
 
-        Ok((resp, declared_len))
+        Ok((resp, declared_len, binding))
     }
 
     /// Streams raw bytes from `path` directly into the Downloads folder as `name` (up to `limit`
@@ -660,9 +675,9 @@ impl super::Server {
         limit: u64,
     ) -> Result<String, DownloadError> {
         let (dir, safe_name) = resolve_download_target(name).map_err(DownloadError::Local)?;
-        let (mut resp, declared_len) = self.send_download_get(path, limit)?;
-        write_download_atomic(dir, safe_name, |file| {
-            finish_download_stream(path, &mut resp, declared_len, limit, file)
+        let (mut resp, declared_len, binding) = self.send_download_get(path, limit)?;
+        write_download_atomic(dir, safe_name, Some(binding), |file| {
+            finish_download_stream(binding, path, &mut resp, declared_len, limit, file)
         })
     }
 
@@ -670,10 +685,11 @@ impl super::Server {
     /// identity`, requiring exact HTTP `200`, rejecting non-`identity` `Content-Encoding`, and
     /// verifying `Content-Length` truncation.
     pub async fn download_bytes(&self, path: &str, limit: u64) -> Result<Vec<u8>, DownloadError> {
-        let (mut resp, declared_len) = self.send_download_get(path, limit)?;
+        let (mut resp, declared_len, binding) = self.send_download_get(path, limit)?;
         let cap = declared_len.map_or(0, |n| usize::try_from(n.min(limit)).unwrap_or(0));
         let mut out = Vec::with_capacity(cap);
-        finish_download_stream(path, &mut resp, declared_len, limit, &mut out)?;
+        finish_download_stream(binding, path, &mut resp, declared_len, limit, &mut out)?;
+        binding.check("GET", path).map_err(DownloadError::Wire)?;
         Ok(out)
     }
 }

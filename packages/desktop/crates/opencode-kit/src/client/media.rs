@@ -320,6 +320,7 @@ impl Server {
         use std::io::Read as _;
 
         super::access::check(self, "GET", path).map_err(|e| e.to_string())?;
+        let binding = super::local::Generation::capture("GET", path).map_err(|e| e.to_string())?;
         let agent = self.agent();
         let url = self.endpoint_url(path);
         let mut resp = super::http::call_idempotent(None, || {
@@ -340,6 +341,7 @@ impl Server {
             req
         })
         .map_err(|e| WireError::new("GET", path, crate::wire_error::transport(e)).to_string())?;
+        binding.check("GET", path).map_err(|e| e.to_string())?;
         let status = resp.status().as_u16();
         if status == 206 {
             return Err(format!("GET {path}: unexpected partial content (http status: 206)"));
@@ -383,7 +385,7 @@ impl Server {
         let (temp_path, mut file) =
             OwnedTempPath::create_file_in(&dir, "opencode-media-", &format!(".{safe_ext}"))
                 .map_err(|e| format!("media cache temp file: {e}"))?;
-        let mut reader = resp.body_mut().as_reader();
+        let mut reader = binding.reader(resp.body_mut());
         let mut buf = vec![0u8; MEDIA_STREAM_CHUNK_BYTES];
         let mut total = 0u64;
         loop {
@@ -422,6 +424,7 @@ impl Server {
         // Close the write handle immediately so Windows Media Foundation can open the file with
         // `FILE_SHARE_READ` without `ERROR_SHARING_VIOLATION`.
         drop(file);
+        binding.check("GET", path).map_err(|e| e.to_string())?;
         Ok(TempMediaFile(Arc::new(temp_path)))
     }
 

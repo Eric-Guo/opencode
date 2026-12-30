@@ -1,5 +1,6 @@
 //! Optional host-owned loopback binding. Server.base stays the logical storage
 //! key. Only the native transports see the actual destination and credential.
+use crate::wire_error::{WireError, WireKind};
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -48,6 +49,58 @@ pub(super) fn authorization() -> Option<&'static HeaderValue> {
 
 pub(super) fn epoch() -> Option<u64> {
     LINK.get().map_or(Some(0), |link| (link.epoch)())
+}
+
+// A recovered link can be live again while an old response is still buffered.
+// Capture after authorization (which can itself restore a paused link), never
+// on a pooled socket. Unmanaged transports always use the same generation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Generation(u64);
+
+impl Generation {
+    pub(super) fn capture(method: &'static str, path: &str) -> Result<Self, WireError> {
+        epoch().map(Self).ok_or_else(|| Self::changed(method, path))
+    }
+
+    pub(super) fn current(self) -> bool {
+        epoch() == Some(self.0)
+    }
+
+    pub(super) fn check(self, method: &'static str, path: &str) -> Result<(), WireError> {
+        if self.current() {
+            return Ok(());
+        }
+        Err(Self::changed(method, path))
+    }
+
+    fn changed(method: &'static str, path: &str) -> WireError {
+        WireError::new(method, path, WireKind::Other("binding changed".into()))
+    }
+
+    pub(super) fn reader(self, body: &mut ureq::Body) -> impl Read + '_ {
+        CheckedReader {
+            binding: self,
+            inner: body.as_reader(),
+        }
+    }
+}
+
+struct CheckedReader<'a> {
+    binding: Generation,
+    inner: ureq::BodyReader<'a>,
+}
+
+impl Read for CheckedReader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if !self.binding.current() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let count = self.inner.read(buf)?;
+        if !self.binding.current() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(count)
+    }
 }
 
 pub(super) fn verify(socket: &TcpStream) -> io::Result<()> {

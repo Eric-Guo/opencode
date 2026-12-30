@@ -451,13 +451,14 @@ impl Server {
         F: FnMut() -> Fut,
         Fut: std::future::Future<Output = Result<T, WireError>>,
     {
-        let mut wait = Duration::from_millis(250);
-        for _ in 0..5 {
-            match f().await {
-                Err(e) if e.status() == Some(503) => crate::async_task::sleep_async(wait).await,
+        for ms in [250, 500, 1000, 2000, 4000] {
+            let _error = match f().await {
+                Err(e) if e.status() == Some(503) => e,
                 done => return done,
-            }
-            wait *= 2;
+            };
+            #[cfg(not(target_arch = "wasm32"))] let binding = local::Generation::capture(_error.method, &_error.path)?;
+            crate::async_task::sleep_async(Duration::from_millis(ms)).await;
+            #[cfg(not(target_arch = "wasm32"))] binding.check(_error.method, &_error.path)?;
         }
         f().await
     }

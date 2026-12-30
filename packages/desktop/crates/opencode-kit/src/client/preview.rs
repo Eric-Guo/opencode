@@ -383,7 +383,8 @@ impl Server {
         }
         let verb = if method.eq_ignore_ascii_case("HEAD") { "HEAD" } else { "GET" };
         if super::access::check(self, verb, path).is_err() { return false; }
-        let binding = super::local::epoch();
+        let Ok(binding) = super::local::Generation::capture(verb, path) else { return false };
+        let valid = || !abort.is_aborted() && binding.current();
         let agent = self.preview_agent(abort);
         let Some(_lease) = abort.register_agent(&agent) else {
             return false;
@@ -394,15 +395,12 @@ impl Server {
         let mut req = self.dress(req.header("Accept-Encoding", "identity"), &[], None);
         if let Some(r) = range { req = req.header("Range", r); }
         let Ok(mut resp) = req.call() else { return false };
-        if binding.is_none() || binding != super::local::epoch() || abort.is_aborted() {
-            return false;
-        }
         let head = extract_head(&resp);
-        if !on_head(&head) {
+        if !valid() || !on_head(&head) {
             return false;
         }
         if is_head {
-            return true;
+            return valid();
         }
 
         let stream_cap = head.content_length.map_or(max_bytes, |cl| cl.min(max_bytes));
@@ -410,17 +408,17 @@ impl Server {
         let mut buf = vec![0u8; PREVIEW_CHUNK_BYTES];
         let mut total = 0u64;
         loop {
-            if abort.is_aborted() || binding != super::local::epoch() {
+            if !valid() {
                 return false;
             }
             match reader.read(&mut buf) {
-                Ok(0) => return !abort.is_aborted() && head.content_length.is_none_or(|cl| total == cl),
+                Ok(0) => return valid() && head.content_length.is_none_or(|cl| total == cl),
                 Ok(n) => {
                     total = total.saturating_add(n as u64);
                     if total > stream_cap {
                         return false;
                     }
-                    if !on_chunk(&buf[..n]) {
+                    if !valid() || !on_chunk(&buf[..n]) {
                         return false;
                     }
                 }
