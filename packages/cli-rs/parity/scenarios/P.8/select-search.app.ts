@@ -12,7 +12,7 @@ export default defineApp({
     {
       checkpoint: "ready",
       until: "Ask anything",
-      masks: [{ x: 26, y: 16, width: 90, height: 1, reason: "the placeholder example: random in TS and Rust" }],
+      masks: [{ x: 26, y: 14, width: 90, height: 1, reason: "the placeholder example: random in TS and Rust" }],
     },
     { type: "/find" },
     {
