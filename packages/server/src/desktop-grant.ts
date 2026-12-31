@@ -56,8 +56,7 @@ export async function desktopGrant(root: string, instance: string) {
   )
   const lite = liteGrant(grant, adapter, path.join(root, "state/opencode/service-eric_dev.json"), owner.lease)
   return {
-    ...grant,
-    onRegistrationCheck: observeEnrollment(root, owner.id, grant),
+    ...observeEnrollment(root, owner.id, grant),
     lite,
     enrollment: owner.id,
     scope: owner.scope,
@@ -73,7 +72,12 @@ export async function desktopGrant(root: string, instance: string) {
   }
 }
 
-function observeEnrollment(root: string, id: string, grant: ReturnType<typeof superviseGrant>) {
+export function observeEnrollment(
+  root: string,
+  id: string,
+  grant: ReturnType<typeof superviseGrant>,
+  options = { open: () => watch(root, { recursive: false }), now: () => performance.now() },
+) {
   const names = new Set([".", path.basename(root), "enrolled-" + id, "cleanup-" + id].map((name) => name.toLowerCase()))
   let watcher: FSWatcher | undefined
   const close = () => {
@@ -87,7 +91,8 @@ function observeEnrollment(root: string, id: string, grant: ReturnType<typeof su
     if (grant.signal.aborted) return
     close()
     try {
-      const next = watch(root, { recursive: false }, (_, name) => {
+      const next = options.open()
+      next.on("change", (_, name) => {
         if (watcher !== next) return
         // Some platforms report only the destination or the directory itself.
         if (!name || names.has(name.toLowerCase()) || name.includes("~")) grant.read()
@@ -110,11 +115,11 @@ function observeEnrollment(root: string, id: string, grant: ReturnType<typeof su
   if (grant.signal.aborted) throw new Error("Managed enrollment unavailable")
   // The existing ownership cycle supplies the wake-up. Only a clock jump
   // or a missed cycle needs a new watch. Ordinary events never defer the deadline.
-  let due = performance.now() + enrollmentCheckMs
+  let due = options.now() + enrollmentCheckMs
   let last = Date.now()
-  return (intervalMs: number) => {
+  const onRegistrationCheck = (intervalMs: number) => {
     if (grant.signal.aborted) return
-    const now = performance.now()
+    const now = options.now()
     const wall = Date.now()
     const resume = wall < last || wall - last > 2 * intervalMs
     last = wall
@@ -124,6 +129,7 @@ function observeEnrollment(root: string, id: string, grant: ReturnType<typeof su
     arm(true)
     grant.reschedule()
   }
+  return { ...grant, onRegistrationCheck }
 }
 
 type Identity = Awaited<ReturnType<typeof desktopIdentity>>

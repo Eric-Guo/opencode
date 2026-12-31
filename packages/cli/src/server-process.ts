@@ -214,7 +214,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
                     id: instanceID,
                     file: registrationFile,
                     shutdown,
-                    onCheck: grant?.onRegistrationCheck,
+                    grant,
                     checkInterval:
                       Number.isFinite(registrationInterval) && registrationInterval > 0
                         ? registrationInterval

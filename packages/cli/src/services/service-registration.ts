@@ -18,7 +18,7 @@ export const register = Effect.fnUntraced(function* (options: {
   readonly id: string
   readonly file: string
   readonly shutdown: Effect.Effect<void>
-  readonly onCheck?: (intervalMs: number) => void
+  readonly grant?: { readonly onRegistrationCheck: (intervalMs: number) => void }
   readonly checkInterval?: Duration.Input
 }) {
   const fs = yield* FileSystem.FileSystem
@@ -102,7 +102,7 @@ export const register = Effect.fnUntraced(function* (options: {
           }),
     ),
     Effect.filterOrFail(owns),
-    Effect.tap(() => Effect.sync(() => options.onCheck?.(Duration.toMillis(interval)))),
+    Effect.tap(() => Effect.sync(() => options.grant?.onRegistrationCheck(Duration.toMillis(interval)))),
     Effect.repeat(Schedule.spaced(interval)),
     Effect.ignore,
     Effect.andThen(options.shutdown),
