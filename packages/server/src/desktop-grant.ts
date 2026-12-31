@@ -10,6 +10,7 @@ import path from "node:path"
 import { liteGrant } from "./lite"
 
 const windowMs = 45000
+const enrollmentCheckMs = 60_000
 
 type Failure = "denied" | "rejected" | "unavailable" | "mismatch" | "missing"
 type State = { status: "verified"; scope: string; instance: string; generation: string } | { status: Failure }
@@ -56,7 +57,7 @@ export async function desktopGrant(root: string, instance: string) {
   const lite = liteGrant(grant, adapter, path.join(root, "state/opencode/service-eric_dev.json"), owner.lease)
   return {
     ...grant,
-    recheck: observeEnrollment(root, owner.id, grant),
+    onRegistrationCheck: observeEnrollment(root, owner.id, grant),
     lite,
     enrollment: owner.id,
     scope: owner.scope,
@@ -107,7 +108,19 @@ function observeEnrollment(root: string, id: string, grant: ReturnType<typeof su
   }
   arm(true)
   if (grant.signal.aborted) throw new Error("Managed enrollment unavailable")
-  return () => {
+  // The existing ownership cycle supplies the wake-up. Only a clock jump
+  // or a missed cycle needs a new watch. Ordinary events never defer the deadline.
+  let due = performance.now() + enrollmentCheckMs
+  let last = Date.now()
+  return (intervalMs: number) => {
+    if (grant.signal.aborted) return
+    const now = performance.now()
+    const wall = Date.now()
+    const resume = wall < last || wall - last > 2 * intervalMs
+    last = wall
+    if (!resume && now < due) return
+    due = now + enrollmentCheckMs
+    if (!resume) return void grant.read()
     arm(true)
     grant.reschedule()
   }

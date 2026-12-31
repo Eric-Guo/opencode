@@ -474,21 +474,17 @@ test("preview registration migration never moves stable discovery", async () => 
   }
 })
 
-it.effect("a changed registration wakes a managed grant once without changing owner", () =>
+it.effect("only successful ownership checks notify the managed grant at the configured cadence", () =>
   Effect.gen(function* () {
-    let checks = 0
-    const service = yield* registered(() => checks++)
-    const tick = TestClock.adjust("5 seconds").pipe(Effect.andThen(service.next))
-    yield* tick
-    expect(checks).toBe(0)
-    const current = yield* service.fileSystem.readFileString(service.file)
-    yield* service.fileSystem.writeFileString(service.file, current + "\n")
-    yield* tick
-    expect(checks).toBe(1)
-    yield* tick
-    expect(checks).toBe(1)
-    yield* service.cleanup
-    expect(yield* service.fileSystem.exists(service.file)).toBe(false)
+    const intervals: number[] = []
+    const service = yield* registered((interval) => intervals.push(interval), "7 seconds")
+    expect(intervals).toEqual([7000])
+    yield* TestClock.adjust("7 seconds")
+    yield* service.next
+    expect(intervals).toEqual([7000, 7000])
+    yield* service.fileSystem.remove(service.file)
+    yield* service.stops
+    expect(intervals).toEqual([7000, 7000])
   }),
 )
 
@@ -1027,7 +1023,7 @@ async function availablePort() {
  * A registration watched in-process. The watch runs on a clock that reports each sleep it starts, which it does once a
  * check has read the file for real, so `stops` moves the test clock to the next check only when the watch waits for it.
  */
-const registered = Effect.fnUntraced(function* (onRecheck?: () => void) {
+const registered = Effect.fnUntraced(function* (onCheck?: (interval: number) => void, checkInterval?: Duration.Input) {
   const fileSystem = yield* FileSystem.FileSystem
   const file = path.join(yield* fileSystem.makeTempDirectoryScoped(), "service-local.json")
   const stopped = yield* Deferred.make<void>()
@@ -1041,7 +1037,8 @@ const registered = Effect.fnUntraced(function* (onRecheck?: () => void) {
     address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 4321),
     password: "secret",
     id: "owner",
-    onRecheck,
+    onCheck,
+    checkInterval,
     file,
     shutdown: Deferred.succeed(stopped, undefined).pipe(Effect.asVoid),
   }).pipe(Effect.provideService(Clock.Clock, watched))
@@ -1049,7 +1046,7 @@ const registered = Effect.fnUntraced(function* (onRecheck?: () => void) {
   yield* Queue.take(sleeps)
   const stops = Effect.raceFirst(
     Deferred.await(stopped),
-    TestClock.adjust("5 seconds").pipe(Effect.andThen(Queue.take(sleeps)), Effect.forever),
+    TestClock.adjust(checkInterval ?? "5 seconds").pipe(Effect.andThen(Queue.take(sleeps)), Effect.forever),
   )
   return { fileSystem, file, stops, cleanup, next: Queue.take(sleeps) }
 })

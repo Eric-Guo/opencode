@@ -246,14 +246,15 @@ test.each(["withdraw", "dispose"])("an outstanding presence cannot confirm after
   }
 })
 
-test("an idle grant schedules no enrollment reads, even after the remote window", () => {
+test("a standalone grant has no enrollment polling timer of its own", () => {
   jest.useFakeTimers()
   let reads = 0
   const grant = localGrant(() => ++reads > 0)
   try {
     const original = grant.read()
     const before = reads
-    jest.advanceTimersByTime(65000)
+    jest.advanceTimersByTime(125000)
+    expect(jest.getTimerCount()).toBe(0)
     expect(reads).toBe(before)
     expect(grant.read()).toEqual(original)
     expect(reads).toBe(before + 1)
