@@ -3,6 +3,7 @@ import { desktopIdentity } from "@opencode/thape/sso"
 import { randomUUID } from "node:crypto"
 import { existsSync, fstatSync, statSync, watch, type FSWatcher } from "node:fs"
 import { credential, enrollment, instancePassword, workspaceRoot } from "@opencode/thape/managed"
+import { Effect, Latch } from "effect"
 import type { Socket } from "node:net"
 import { homedir } from "node:os"
 import path from "node:path"
@@ -63,13 +64,44 @@ export async function desktopGrant(root: string, instance: string) {
     database: owner.database,
     password: instancePassword(token, instance),
     catalog: () => MyTodo.lookup(token, grant),
-    idle: () =>
-      grant.idle(
-        () =>
-          (existsSync(path.join(root, "stop-idle")) || existsSync(path.join(root, "retire-" + instance))) &&
-          !lite.occupied(),
-      ),
+    ...manageRetirement(root, grant, lite.occupied),
   }
+}
+
+export function manageRetirement(root: string, grant: ReturnType<typeof superviseGrant>, occupied: () => boolean) {
+  const idle = () =>
+    grant.idle(
+      () =>
+        (existsSync(path.join(root, "stop-idle")) || existsSync(path.join(root, "retire-" + grant.instance))) &&
+        !occupied(),
+    )
+  const retireWhenIdle = Effect.fnUntraced(function* (
+    executing: Effect.Effect<boolean>,
+    delivering: () => boolean,
+    active: Effect.Effect<ReadonlySet<string>>,
+  ) {
+    // Clear before sampling. A change during a work check stays pending for another pass.
+    const changed = grant.changed
+    while (!grant.signal.aborted) {
+      changed.closeUnsafe()
+      const delay = grant.idleDelay()
+      if (delay !== undefined && delay > 0) {
+        yield* Effect.raceFirst(changed.await, Effect.sleep(delay))
+        continue
+      }
+      if (!idle() || (yield* executing) || delivering() || (yield* active).size) {
+        yield* changed.await
+        continue
+      }
+      // Re-read the markers and seal admission synchronously. Grant loss owns shutdown.
+      if (idle() && !changed.isOpen()) {
+        grant.dispose()
+        return
+      }
+      yield* changed.await
+    }
+  })
+  return { idle, retireWhenIdle }
 }
 
 export function observeEnrollment(
@@ -78,7 +110,9 @@ export function observeEnrollment(
   grant: ReturnType<typeof superviseGrant>,
   options = { open: () => watch(root, { recursive: false }), now: () => performance.now() },
 ) {
-  const names = new Set([".", path.basename(root), "enrolled-" + id, "cleanup-" + id].map((name) => name.toLowerCase()))
+  const directory = path.basename(root).toLowerCase()
+  const names = new Set(["enrolled-" + id, "cleanup-" + id].map((name) => name.toLowerCase()))
+  const stop = "retire-" + grant.instance.toLowerCase()
   let watcher: FSWatcher | undefined
   const close = () => {
     const previous = watcher
@@ -95,7 +129,10 @@ export function observeEnrollment(
       next.on("change", (_, name) => {
         if (watcher !== next) return
         // Some platforms report only the destination or the directory itself.
-        if (!name || names.has(name.toLowerCase()) || name.includes("~")) grant.read()
+        const file = name?.toString().toLowerCase()
+        const ambiguous = !file || file === "." || file === directory || file.includes("~")
+        if (ambiguous || names.has(file)) grant.read()
+        if (ambiguous || file === "stop-idle" || file === stop) grant.changed.openUnsafe()
       })
       watcher = next
       const lost = () => {
@@ -107,6 +144,7 @@ export function observeEnrollment(
       next.once("close", lost)
       // Close the gap between verification and registration, including on resume.
       grant.read()
+      grant.changed.openUnsafe()
     } catch {
       grant.dispose()
     }
@@ -123,11 +161,17 @@ export function observeEnrollment(
     const wall = Date.now()
     const resume = wall < last || wall - last > 2 * intervalMs
     last = wall
-    if (!resume && now < due) return
-    due = now + enrollmentCheckMs
-    if (!resume) return void grant.read()
-    arm(true)
-    grant.reschedule()
+    if (resume || now >= due) {
+      due = now + enrollmentCheckMs
+      if (resume) {
+        arm(true)
+        grant.reschedule()
+        return
+      }
+      grant.read()
+    }
+    // Recover missed markers, Lite death and completed work only once grace permits exit.
+    if (!grant.signal.aborted && grant.idleDelay() === 0) grant.changed.openUnsafe()
   }
   return { ...grant, onRegistrationCheck }
 }
@@ -146,6 +190,7 @@ export function superviseGrant(
   const hidden = JSON.stringify(verified.hidden)
   const generation = randomUUID()
   const loss = new AbortController()
+  const changed = Latch.makeUnsafe(true)
   let failure: Failure | undefined
   const lock = (status: Failure) => {
     failure = status
@@ -240,11 +285,16 @@ export function superviseGrant(
     due = started + 30000
     return latest
   }
-  const renew = (source?: typeof tunnel) =>
-    (pending ??= check(source).finally(() => {
+  const renew = (source?: typeof tunnel) => {
+    if (pending) return pending
+    pending = check(source).finally(() => {
       pending = undefined
       reschedule()
-    }))
+      changed.openUnsafe()
+    })
+    changed.openUnsafe()
+    return pending
+  }
 
   const watchTunnel = (close: () => void) => {
     if (!remoteValid()) return close()
@@ -267,21 +317,31 @@ export function superviseGrant(
   const attached = new Map<string, string>()
   let departed: number | undefined
 
+  // Keep admission protected between shared verification settling and reservation creation.
+  let opening = 0
   const attach = async () => {
-    const result = await renew()
-    if (result.status !== "verified") return result
-    const latest = read()
-    if (latest.status !== "verified") return latest
-    const id = randomUUID()
-    const attachment = id + "." + instancePassword(secret, id)
-    // Cover Lite's 24s startup budget on a warm owner, including opening retries.
-    // An owner that has never reached ready still gets just its original 30s.
-    starting.set(attachment, {
-      expires: performance.now() + 25000,
-      timer: setTimeout(() => starting.delete(attachment), 25000).unref(),
-      claimed: false,
-    })
-    return { ...latest, attachment }
+    opening++
+    try {
+      const result = await renew()
+      if (result.status !== "verified") return result
+      const latest = read()
+      if (latest.status !== "verified") return latest
+      const id = randomUUID()
+      const attachment = id + "." + instancePassword(secret, id)
+      // Cover Lite's 24s startup budget on a warm owner, including opening retries.
+      // An owner that has never reached ready still gets just its original 30s.
+      starting.set(attachment, {
+        expires: performance.now() + 25000,
+        timer: setTimeout(() => {
+          if (starting.delete(attachment)) changed.openUnsafe()
+        }, 25000).unref(),
+        claimed: false,
+      })
+      return { ...latest, attachment }
+    } finally {
+      opening--
+      changed.openUnsafe()
+    }
   }
 
   const present = (attachment: string, expected: string) => {
@@ -290,12 +350,14 @@ export function superviseGrant(
     if (attachment !== id + "." + instancePassword(secret, id)) return
     const attempt = randomUUID()
     attached.set(attachment, attempt)
+    changed.openUnsafe()
     return {
       attempt,
       release: () => {
         if (attached.get(attachment) !== attempt) return
         attached.delete(attachment)
         if (!attached.size) departed = Date.now()
+        changed.openUnsafe()
       },
     }
   }
@@ -305,7 +367,7 @@ export function superviseGrant(
   const confirm = (attachment: string, expected: string, attempt: string) => {
     if (expected !== generation || read().status !== "verified" || attached.get(attachment) !== attempt) return false
     clearTimeout(starting.get(attachment)?.timer)
-    starting.delete(attachment)
+    if (starting.delete(attachment)) changed.openUnsafe()
     return true
   }
 
@@ -315,15 +377,22 @@ export function superviseGrant(
       starting.forEach((entry) => clearTimeout(entry.timer))
       starting.clear()
       attached.clear()
+      changed.openUnsafe()
     },
     { once: true },
   )
 
-  const idle = (stopping: () => boolean) =>
-    !pending &&
-    !attached.size &&
-    (departed === undefined ? Date.now() - start > 30000 : !starting.size && Date.now() - departed > 5000 && stopping())
+  const idleDelay = () => {
+    if (loss.signal.aborted || pending || opening || attached.size || (departed !== undefined && starting.size)) return
+    // Strictly greater than the original grace, even at exact millisecond equality.
+    const first = departed === undefined ? start + 30001 : departed + 5001
+    return Math.max(0, first - Date.now())
+  }
+  const idle = (stopping: () => boolean) => idleDelay() === 0 && (departed === undefined || stopping())
   return {
+    instance,
+    changed,
+    idleDelay,
     read,
     renew: attach,
     claim(attachment: string) {

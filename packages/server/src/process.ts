@@ -31,6 +31,7 @@ import type { Socket } from "node:net"
 import { ServerAuth } from "./auth"
 import { isAllowedCorsOrigin } from "./cors"
 import { machinesEnabled } from "./handlers/machine"
+import type { manageRetirement } from "./desktop-grant"
 import type { liteGrant } from "./lite"
 import { LiteRequest, authorizedRequest, pairedRequest, unauthorizedResponse } from "./middleware/authorization"
 import { etagMiddleware } from "./middleware/etag"
@@ -57,6 +58,7 @@ export interface Lifecycle<E = never, R = never> {
     readonly confirm: (attachment: string, generation: string, attempt: string) => boolean
     readonly dispose: () => void
     readonly idle: () => boolean
+    readonly retireWhenIdle?: ReturnType<typeof manageRetirement>["retireWhenIdle"]
     readonly signal: AbortSignal
     readonly catalog: typeof MyTodo.Catalog.Service
   }
@@ -339,24 +341,10 @@ const startScoped = Effect.fnUntraced(function* <E = never, R = never>(
     }
     yield* Ref.set(machinesFlag, yield* machinesEnabled.pipe(Effect.provide(context)))
     yield* Ref.set(application, Option.some(Context.get(context, HttpRouter.HttpRouter).asHttpEffect()))
-    if (grant) {
+    if (grant?.retireWhenIdle) {
       const sessions = Context.get(context, Session.Service)
       const jobs = Context.get(context, Job.Service)
-      yield* Effect.forkIn(
-        Effect.gen(function* () {
-          while (true) {
-            yield* Effect.sleep("1 second")
-            if (!grant.idle() || (yield* jobs.executing) || CodeModeJob.delivering() || (yield* sessions.active).size)
-              continue
-            if (grant.idle()) {
-              // Seal admission in the same synchronous step as the last idle check.
-              grant.dispose()
-              return yield* shutdown.open
-            }
-          }
-        }),
-        applicationScope,
-      )
+      yield* Effect.forkIn(grant.retireWhenIdle(jobs.executing, CodeModeJob.delivering, sessions.active), applicationScope)
     }
     yield* status.ready
     const bus = Context.get(context, Bus.Service)

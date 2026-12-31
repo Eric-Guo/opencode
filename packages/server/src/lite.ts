@@ -48,6 +48,7 @@ export function liteGrant(grant: Grant, adapter: string, registration: string, l
     client.presence?.handle.release()
     client.presence = undefined
     client.sockets.forEach((socket) => socket.destroy())
+    grant.changed.openUnsafe()
   }
 
   grant.signal.addEventListener(
@@ -117,6 +118,7 @@ export function liteGrant(grant: Grant, adapter: string, registration: string, l
       sockets: new Set(),
     }
     holder = client
+    grant.changed.openUnsafe()
     client.expiry = setTimeout(
       () => {
         if (client.state.phase === "preparing") retire(client)
