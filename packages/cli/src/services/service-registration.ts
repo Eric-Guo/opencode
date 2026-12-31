@@ -2,6 +2,7 @@ export * as ServiceRegistration from "./service-registration"
 
 import { Service, type Info } from "@opencode/client/effect/service"
 import { ProcessOwner } from "@opencode/util/process-owner"
+import { readFile } from "node:fs/promises"
 import path from "node:path"
 import { Duration, Effect, FileSystem, Schedule, Schema } from "effect"
 import { HttpServer } from "effect/http"
@@ -18,6 +19,7 @@ export const register = Effect.fnUntraced(function* (options: {
   readonly id: string
   readonly file: string
   readonly shutdown: Effect.Effect<void>
+  readonly onRecheck?: () => void
   readonly checkInterval?: Duration.Input
 }) {
   const fs = yield* FileSystem.FileSystem
@@ -60,7 +62,11 @@ export const register = Effect.fnUntraced(function* (options: {
     windowsStarted,
   }
   const encoded = yield* encodeInfo(info)
-  const current = fs.readFileString(options.file).pipe(Effect.flatMap(decodeInfo))
+  // A managed registration is also the logout notification channel. If it
+  // becomes read-only, retire this owner without withdrawing the enrollment.
+  const current: Effect.Effect<string, unknown> = options.onRecheck
+    ? Effect.tryPromise(() => readFile(options.file, { encoding: "utf8", flag: "r+" }))
+    : fs.readFileString(options.file)
   const owns = (found: Info) =>
     found.id === info.id &&
     found.version === info.version &&
@@ -77,7 +83,25 @@ export const register = Effect.fnUntraced(function* (options: {
         fs.rename(temp, options.file).pipe(Effect.retry({ times: 20, schedule: Schedule.spaced("10 millis") })),
       ),
     )
+  // Reuse the ownership check's bytes. A logout can touch the registration
+  // without changing its JSON value. A missed cycle may also mean system sleep.
+  const interval = options.checkInterval ?? "5 seconds"
+  const gap = 2 * Duration.toMillis(interval)
+  let previousText = encoded
+  let last = Date.now()
   yield* current.pipe(
+    Effect.flatMap((text) =>
+      decodeInfo(text).pipe(
+        Effect.tap((found) => {
+          if (!options.onRecheck || !owns(found)) return Effect.void
+          const now = Date.now()
+          if (text !== previousText || now < last || now - last > gap) options.onRecheck()
+          previousText = text
+          last = now
+          return Effect.void
+        }),
+      ),
+    ),
     Effect.catchCause((cause) =>
       Effect.logWarning("managed service registration check failed; shutting down", {
         cause,
@@ -100,12 +124,13 @@ export const register = Effect.fnUntraced(function* (options: {
           }),
     ),
     Effect.filterOrFail(owns),
-    Effect.repeat(Schedule.spaced(options.checkInterval ?? "5 seconds")),
+    Effect.repeat(Schedule.spaced(interval)),
     Effect.ignore,
     Effect.andThen(options.shutdown),
     Effect.forkScoped,
   )
-  return current.pipe(
+  return fs.readFileString(options.file).pipe(
+    Effect.flatMap(decodeInfo),
     Effect.flatMap((found) => (owns(found) ? fs.remove(options.file) : Effect.void)),
     Effect.ignore,
   )

@@ -1,18 +1,24 @@
 import { execFile, spawnSync } from "node:child_process"
 import { createHmac, randomUUID } from "node:crypto"
 import {
+  closeSync,
+  constants,
   existsSync,
+  fstatSync,
   lstatSync,
+  openSync,
   readFileSync,
   readdirSync,
   realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
+  writeSync,
 } from "node:fs"
 import path from "node:path"
 import { promisify } from "node:util"
 import { Option, Schema } from "effect"
+import { registration } from "./desktop-client.js"
 
 const uuid = Schema.String.check(Schema.isUUID())
 const owner = Schema.decodeUnknownOption(
@@ -27,7 +33,12 @@ const owner = Schema.decodeUnknownOption(
 )
 
 const config = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ port: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 })) })),
+  Schema.fromJsonString(
+    Schema.Struct({
+      port: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 })),
+      desktopEnrollment: Schema.optional(uuid),
+    }),
+  ),
 )
 
 export function serviceConfig(root: string) {
@@ -222,7 +233,34 @@ export async function replaceEnrollment(
   }
 }
 
+// A standalone logout exits synchronously. Leave a durable hint for the
+// existing registration check even if the directory notification is dropped.
+// One trailing newline preserves every JSON field and the file identity.
+function notifyOwner(root: string, id: string) {
+  const file = path.join(root, "state/opencode/service-eric_dev.json")
+  try {
+    const published = lstatSync(file, { bigint: true, throwIfNoEntry: false })
+    if (!published?.isFile() || published.nlink !== 1n || realpathSync.native(file) !== file) return
+    const fd = openSync(file, constants.O_RDWR | constants.O_APPEND | constants.O_NOFOLLOW)
+    try {
+      // Pin the old registration before checking its enrollment. Never create,
+      // replace or write through to a successor's registration.
+      const opened = fstatSync(fd, { bigint: true })
+      if (published.ino !== opened.ino || published.dev !== opened.dev) return
+      const service = serviceConfig(root)
+      if (service.desktopEnrollment !== id) return
+      if (registration(readFileSync(fd, "utf8")).url !== "http://127.0.0.1:" + service.port) return
+      writeSync(fd, "\n")
+    } finally {
+      closeSync(fd)
+    }
+  } catch {
+    // No owner or unwritable state must not prevent offline withdrawal.
+  }
+}
+
 function withdraw(root: string, marker: string, id: string) {
+  const published = marker === path.join(root, "enrolled-" + id)
   try {
     renameSync(marker, path.join(root, "cleanup-" + id))
   } catch (error) {
@@ -234,8 +272,10 @@ function withdraw(root: string, marker: string, id: string) {
     } catch (cause) {
       throw new WithdrawalError({ cause })
     }
+    if (published) notifyOwner(root, id)
     throw new WithdrawalError({ cause: error })
   }
+  if (published) notifyOwner(root, id)
 }
 
 function cleanup(root: string, adapter: string, id: string) {

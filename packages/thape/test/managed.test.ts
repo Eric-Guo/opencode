@@ -3,8 +3,10 @@ import { randomUUID } from "node:crypto"
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   readdirSync,
   realpathSync,
   rmSync,
@@ -133,6 +135,37 @@ test.skipIf(process.platform !== "darwin")(
       expect(existsSync(path.join(root, "legacy-closed"))).toBe(true)
     } finally {
       rmSync(desktop, { recursive: true, force: true })
+    }
+  },
+)
+
+test.skipIf(process.platform !== "darwin")(
+  "withdrawal signals only the matching registration before credential cleanup",
+  () => {
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "managed-")))
+    try {
+      const id = randomUUID()
+      const config = path.join(root, "config/opencode/service-eric_dev.json")
+      const file = path.join(root, "state/opencode/service-eric_dev.json")
+      mkdirSync(path.dirname(config), { recursive: true })
+      mkdirSync(path.dirname(file), { recursive: true })
+      const info = { id: randomUUID(), pid: process.pid, version: "fixture", url: "http://127.0.0.1:4321" }
+      writeFileSync(file, JSON.stringify(info), { mode: 0o600 })
+      const ino = lstatSync(file).ino
+      writeFileSync(config, JSON.stringify({ port: 4321, desktopEnrollment: id }))
+      writeFileSync(path.join(root, "enrolled-" + id), "")
+      expect(() => logoutEnrollment(root, "/usr/bin/false", id)).toThrow()
+      const revision = readFileSync(file, "utf8")
+      expect(revision).not.toBe(JSON.stringify(info))
+      expect(JSON.parse(revision)).toEqual(info)
+      expect(lstatSync(file).ino).toBe(ino)
+
+      const other = randomUUID()
+      writeFileSync(path.join(root, "enrolled-" + other), "")
+      logoutEnrollment(root, "/usr/bin/true", other)
+      expect(readFileSync(file, "utf8")).toBe(revision)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
     }
   },
 )
