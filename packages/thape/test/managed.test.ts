@@ -165,3 +165,23 @@ test.skipIf(process.platform !== "darwin")(
     }
   },
 )
+
+test.skipIf(process.platform !== "darwin")("startup refuses ambiguous enrollment and selects the sole survivor", () => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "managed-")))
+  try {
+    const first = randomUUID()
+    const second = randomUUID()
+    writeFileSync(path.join(root, "owner"), JSON.stringify({ subject: "fixture", scope: randomUUID() }))
+    expect(enrollment(root)).toBeUndefined()
+    writeFileSync(path.join(root, "enrolled-" + first), "")
+    const original = enrollment(root)!
+    expect(original.id).toBe(first)
+    writeFileSync(path.join(root, "enrolled-" + second), "")
+    expect(() => enrollment(root)).toThrow("Ambiguous")
+    rmSync(path.join(root, "enrolled-" + first))
+    expect(original.current()).toBe(false)
+    expect(enrollment(root)?.id).toBe(second)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
