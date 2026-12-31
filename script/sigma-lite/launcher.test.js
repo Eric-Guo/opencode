@@ -63,7 +63,9 @@ test.skipIf(process.platform !== "darwin")("enrolled shortcuts launch Node direc
     for (const dir of [desktop, path.join(desktop, "accounts/active")]) {
       const root = path.join(dir, "managed")
       mkdirSync(root, { recursive: true })
-      writeFileSync(path.join(root, "owner"), "{}")
+      writeFileSync(path.join(root, "owner"), JSON.stringify({ subject: "fixture", scope: crypto.randomUUID() }))
+      // A completed enrollment also seals legacy import. This alone does not mean signed out.
+      writeFileSync(path.join(root, "legacy-closed"), "")
       writeFileSync(path.join(root, "enrolled-" + crypto.randomUUID()), "")
       const result = spawnSync("/bin/sh", [shortcut], {
         env: { HOME: home, PATH: "/bin:/usr/bin", THAPE_SSO_BEARER_API_KEY: "fixture" },
