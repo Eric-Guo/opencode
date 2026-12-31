@@ -257,6 +257,8 @@ const startScoped = Effect.fnUntraced(function* <E = never, R = never>(
   // dropping streams. A locked listener cannot answer discovery or renew.
   const grant = lifecycle?.grant
   if (grant) {
+    // A withdrawal before publication had no registration to notify.
+    if (grant.read().status !== "verified") return yield* Effect.fail(new Error("Managed enrollment unavailable"))
     const lost = Effect.callback<void>((resume) => {
       const revoke = () => resume(Effect.void)
       if (grant.signal.aborted) return revoke()
