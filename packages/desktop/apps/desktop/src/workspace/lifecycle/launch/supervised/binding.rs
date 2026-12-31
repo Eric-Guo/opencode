@@ -54,12 +54,37 @@ impl Binding {
         let root = self.registration.ancestors().nth(3).ok_or_else(denied)?;
         // Only the original zero-length marker's file identity crosses the
         // pipe. Never read enrollment contents or the account credential.
-        let marker = std::fs::read_dir(root)?
-            .flatten()
-            .find(|entry| entry.file_name().to_string_lossy().starts_with("enrolled-"))
-            .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
-        Ok([self.registration.clone(), self.lease.clone(), marker.path()])
+        let mut marker = None;
+        for entry in std::fs::read_dir(root)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(id) = name.as_encoded_bytes().strip_prefix(b"enrolled-") else {
+                continue;
+            };
+            if marker.is_some() || !enrollment_id(id) || !entry.file_type()?.is_file() {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            marker = Some(entry.path());
+        }
+        let marker = marker.ok_or(io::ErrorKind::NotFound)?;
+        Ok([self.registration.clone(), self.lease.clone(), marker])
     }
+}
+
+// The marker UUID is independent of the grant generation in the v4 handoff.
+fn enrollment_id(id: &[u8]) -> bool {
+    if id == b"00000000-0000-0000-0000-000000000000"
+        || id.eq_ignore_ascii_case(b"ffffffff-ffff-ffff-ffff-ffffffffffff")
+    {
+        return true;
+    }
+    id.len() == 36
+        && id.iter().enumerate().all(|(i, &c)| match i {
+            8 | 13 | 18 | 23 => c == b'-',
+            14 => matches!(c, b'1'..=b'8'),
+            19 => matches!(c.to_ascii_lowercase(), b'8' | b'9' | b'a' | b'b'),
+            _ => c.is_ascii_hexdigit(),
+        })
 }
 
 pub(super) fn install(binding: Binding) -> io::Result<()> {
@@ -87,6 +112,7 @@ pub(super) fn current() -> io::Result<()> {
     let b = get();
     let files = match b.files() {
         Err(e) if e.kind() == io::ErrorKind::NotFound => lock(),
+        Err(e) if e.kind() == io::ErrorKind::InvalidData => lock(),
         other => other?,
     };
     for (i, path) in files.iter().enumerate() {
