@@ -245,3 +245,163 @@ test.each(["withdraw", "dispose"])("an outstanding presence cannot confirm after
     grant.dispose()
   }
 })
+
+test("an idle grant schedules no enrollment reads, even after the remote window", () => {
+  jest.useFakeTimers()
+  let reads = 0
+  const grant = localGrant(() => ++reads > 0)
+  try {
+    const original = grant.read()
+    const before = reads
+    jest.advanceTimersByTime(65000)
+    expect(reads).toBe(before)
+    expect(grant.read()).toEqual(original)
+    expect(reads).toBe(before + 1)
+  } finally {
+    grant.dispose()
+  }
+})
+
+test("unreadable enrollment stops admission without withdrawing credentials", () => {
+  let retired = false
+  const grant = superviseGrant(
+    Date.now(),
+    "instance",
+    "scope",
+    verified,
+    () => {
+      throw new Error("unreadable")
+    },
+    () => {
+      retired = true
+    },
+    async () => verified,
+  )
+  expect(grant.read()).toEqual({ status: "missing" })
+  expect(grant.signal.aborted).toBe(true)
+  expect(retired).toBe(false)
+})
+
+test("password sockets arm only expiry, cancelling the deadline on last close", () => {
+  jest.useFakeTimers()
+  let attempts = 0
+  const grant = superviseGrant(
+    Date.now(),
+    "instance",
+    "scope",
+    verified,
+    () => true,
+    () => {},
+    async () => {
+      attempts++
+      return verified
+    },
+  )
+  const first = new Socket()
+  const second = new Socket()
+  try {
+    expect(grant.allowClient(first)).toBe(true)
+    first.emit("close")
+    expect(jest.getTimerCount()).toBe(0)
+    expect(grant.allowClient(second)).toBe(true)
+    jest.advanceTimersByTime(44999)
+    expect(second.destroyed).toBe(false)
+    jest.advanceTimersByTime(1)
+    expect(second.destroyed).toBe(true)
+    expect(attempts).toBe(0)
+    expect(grant.read().status).toBe("verified")
+    expect(jest.getTimerCount()).toBe(0)
+  } finally {
+    grant.dispose()
+    first.destroy()
+    second.destroy()
+  }
+})
+
+test("a pending tunnel check cannot postpone expiry or reopen the stream", async () => {
+  jest.useFakeTimers()
+  const delayed = Promise.withResolvers<typeof verified>()
+  let closed = 0
+  const grant = superviseGrant(
+    Date.now(),
+    "instance",
+    "scope",
+    verified,
+    () => true,
+    () => {},
+    () => delayed.promise,
+  )
+  const socket = new Socket()
+  try {
+    grant.allowClient(socket)
+    grant.watchTunnel(() => closed++)
+    jest.advanceTimersByTime(30000)
+    const result = grant.verifyRemote()
+    jest.advanceTimersByTime(14999)
+    expect(closed).toBe(0)
+    jest.advanceTimersByTime(1)
+    expect(closed).toBe(1)
+    expect(socket.destroyed).toBe(true)
+    delayed.resolve(verified)
+    expect(await result).toBe(false)
+    expect(grant.read().status).toBe("verified")
+    expect(jest.getTimerCount()).toBe(0)
+  } finally {
+    grant.dispose()
+    socket.destroy()
+  }
+})
+
+test("a delayed wake enforces elapsed expiry before a queued timer runs", () => {
+  jest.useFakeTimers()
+  const grant = localGrant()
+  const socket = new Socket()
+  try {
+    grant.allowClient(socket)
+    jest.setSystemTime(Date.now() + 46000)
+    expect(grant.remoteValid()).toBe(false)
+    expect(socket.destroyed).toBe(true)
+    expect(grant.read().status).toBe("verified")
+  } finally {
+    grant.dispose()
+    socket.destroy()
+  }
+})
+
+test("tunnel replacement and disable retire old deadlines, including a late renewal", async () => {
+  jest.useFakeTimers()
+  const delayed = Promise.withResolvers<typeof verified>()
+  let attempts = 0
+  const grant = superviseGrant(
+    Date.now(),
+    "instance",
+    "scope",
+    verified,
+    () => true,
+    () => {},
+    () => (++attempts === 1 ? delayed.promise : Promise.resolve(verified)),
+  )
+  const socket = new Socket()
+  try {
+    grant.allowClient(socket)
+    let closed = 0
+    const cancel = grant.watchTunnel(() => closed++)
+    jest.advanceTimersByTime(30000)
+    expect(attempts).toBe(1)
+    const replacement = grant.watchTunnel(() => closed++)
+    cancel?.()
+    expect(closed).toBe(1)
+    replacement?.()
+    const result = grant.verifyRemote()
+    delayed.resolve(verified)
+    await result
+    jest.advanceTimersByTime(15000)
+    expect(socket.destroyed).toBe(true)
+    expect(attempts).toBe(1)
+    expect(closed).toBe(1)
+    expect(jest.getTimerCount()).toBe(0)
+  } finally {
+    grant.dispose()
+    socket.destroy()
+  }
+})
