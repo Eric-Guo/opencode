@@ -239,6 +239,9 @@ test.each(["withdraw", "dispose"])("an outstanding presence cannot confirm after
     if (action === "dispose") grant.dispose()
     expect(grant.confirm(host.attachment, host.generation, connection.attempt)).toBe(false)
     expect(grant.signal.aborted).toBe(true)
+    // Restoring an empty marker after an observed withdrawal cannot revive this grant.
+    current = true
+    expect(grant.read()).toEqual({ status: "missing" })
     expect(grant.present(host.attachment, host.generation)).toBeUndefined()
     connection.release()
   } finally {
