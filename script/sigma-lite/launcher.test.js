@@ -43,3 +43,36 @@ test("Lite bounds image and PLM reads before importing the launcher", () => {
     rmSync(root, { recursive: true })
   }
 })
+
+test.skipIf(process.platform !== "darwin")("enrolled shortcuts launch Node directly in the selected account", () => {
+  const home = realpathSync(mkdtempSync(path.join(tmpdir(), "lite-")))
+  const resources = path.join(home, "Resources")
+  const stage = path.join(resources, "sigma-lite")
+  const shortcut = path.join(resources, "SigmaAgents Lite.command")
+  const desktop = path.join(home, "Library/Application Support/ai.opencode.desktop")
+  try {
+    mkdirSync(stage, { recursive: true })
+    mkdirSync(path.join(home, "MacOS"))
+    copyFileSync(path.resolve(import.meta.dir, "../sigma-lite.command"), shortcut)
+    writeFileSync(path.join(home, "MacOS/SigmaAgents"), "#!/bin/sh\necho unexpected-account-host\n", { mode: 0o700 })
+    writeFileSync(
+      path.join(stage, "node"),
+      '#!/bin/sh\ntest -z "$THAPE_SSO_BEARER_API_KEY" || exit 1\nprintf "%s\\n" "$@"\n',
+      { mode: 0o700 },
+    )
+    for (const dir of [desktop, path.join(desktop, "accounts/active")]) {
+      const root = path.join(dir, "managed")
+      mkdirSync(root, { recursive: true })
+      writeFileSync(path.join(root, "owner"), "{}")
+      writeFileSync(path.join(root, "enrolled-" + crypto.randomUUID()), "")
+      const result = spawnSync("/bin/sh", [shortcut], {
+        env: { HOME: home, PATH: "/bin:/usr/bin", THAPE_SSO_BEARER_API_KEY: "fixture" },
+        encoding: "utf8",
+      })
+      expect(result.status).toBe(0)
+      expect(result.stdout.trim().split("\n")).toEqual([path.join(stage, "sigma-lite.mjs"), root])
+    }
+  } finally {
+    rmSync(home, { recursive: true })
+  }
+})
