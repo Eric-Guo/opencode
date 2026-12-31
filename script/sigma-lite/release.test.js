@@ -48,6 +48,7 @@ test("verify and finalize enforce the selected package identity before refreshin
         env: { PATH: process.env.PATH, ...options },
         encoding: "utf8",
       })
+    const other = sigmaVersion === "2.7.0" ? "2.7.1" : "2.7.0"
     const valid = { version: sigmaVersion, target: "win32-x64", appID: "ai.opencode.desktop" }
     writeFileSync(receipt, JSON.stringify(valid))
     expect(run("--finalize", sigmaVersion, env).status).toBe(0)
@@ -60,7 +61,7 @@ test("verify and finalize enforce the selected package identity before refreshin
       [{}, sigmaVersion, { ...env, OPENCODE_CHANNEL: "latest" }],
       [{ target: "darwin-arm64" }, sigmaVersion, env],
       [{ appID: "other" }, sigmaVersion, env],
-      [{ version: "2.7.0" }, "2.7.0", env],
+      [{ version: other }, other, env],
     ]) {
       const before = JSON.stringify({ ...saved, ...change })
       writeFileSync(receipt, before)
