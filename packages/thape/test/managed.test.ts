@@ -9,6 +9,7 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs"
@@ -178,9 +179,51 @@ test.skipIf(process.platform !== "darwin")("startup refuses ambiguous enrollment
     expect(original.id).toBe(first)
     writeFileSync(path.join(root, "enrolled-" + second), "")
     expect(() => enrollment(root)).toThrow("Ambiguous")
+    expect(original.current()).toBe(false)
     rmSync(path.join(root, "enrolled-" + first))
     expect(original.current()).toBe(false)
     expect(enrollment(root)?.id).toBe(second)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test.skipIf(process.platform !== "darwin")("a stale observer cannot withdraw or clean up a replacement", async () => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "managed-")))
+  const id = randomUUID()
+  const marker = path.join(root, "enrolled-" + id)
+  try {
+    writeFileSync(path.join(root, "owner"), JSON.stringify({ subject: "fixture", scope: randomUUID() }))
+    writeFileSync(marker, "")
+    const stale = enrollment(root)!
+    const replacement = path.join(root, "pending-" + id)
+    writeFileSync(replacement, "")
+    expect(stale.current()).toBe(true)
+    renameSync(replacement, marker)
+    const fresh = enrollment(root)!
+    // A previous cleanup record must not authorize deletion of the new credential.
+    writeFileSync(path.join(root, "cleanup-" + id), "")
+    await stale.deny("/usr/bin/false")
+    stale.retire("/usr/bin/false")
+    expect(() => stale.unpublish()).toThrow("withdrawal")
+    expect(stale.current()).toBe(false)
+    expect(fresh.current()).toBe(true)
+    expect(enrollment(root)?.id).toBe(id)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test.skipIf(process.platform !== "darwin")("live checks fail closed when account reset moves the profile", () => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "managed-")))
+  const profile = path.join(root, "active")
+  try {
+    mkdirSync(profile, { mode: 0o700 })
+    writeFileSync(path.join(profile, "owner"), JSON.stringify({ subject: "fixture", scope: randomUUID() }))
+    writeFileSync(path.join(profile, "enrolled-" + randomUUID()), "")
+    const previous = enrollment(profile)!
+    renameSync(profile, path.join(root, "archived"))
+    expect(previous.current()).toBe(false)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

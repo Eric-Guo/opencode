@@ -132,16 +132,20 @@ export class WithdrawalError extends Error {
 
 // A nonempty marker is quarantined. Only explicit logout may finish its withdrawal.
 function active(marker: string) {
-  const stat = lstatSync(marker, { throwIfNoEntry: false })
-  return !!stat?.isFile() && stat.size === 0
+  const stat = lstatSync(marker, { bigint: true, throwIfNoEntry: false })
+  if (stat?.isFile() && stat.size === 0n) return stat
+}
+
+function candidates(root: string) {
+  return readdirSync(root).filter((name) => name.startsWith("enrolled-"))
 }
 
 export function enrollment(root: string, adapter?: string, home = root) {
   const file = profile(root, adapter)
-  const markers = readdirSync(root).filter((name) => name.startsWith("enrolled-"))
+  const markers = candidates(root)
   if (!markers.length) return
-  const id = Schema.decodeUnknownSync(Schema.String.check(Schema.isUUID()))(markers[0].slice(9))
   if (markers.length !== 1) throw new Error("Ambiguous managed enrollment")
+  const id = Schema.decodeUnknownSync(uuid)(markers[0].slice(9))
   const binding = desktopOwner(file)
   // The unpackaged development launcher uses its private root as HOME.
   // Packaged clients pass the selected employee’s service home.
@@ -150,17 +154,42 @@ export function enrollment(root: string, adapter?: string, home = root) {
       ? path.join(root, "data/opencode/lite-" + binding.scope + ".db")
       : path.join(home, ".local/share/opencode/opencode-eric_dev.db")
   const marker = path.join(root, markers[0])
-  if (!active(marker)) throw new WithdrawalError()
+  const original = active(marker)
+  if (!original) throw new WithdrawalError()
+  const current = () => {
+    try {
+      const names = candidates(root)
+      if (names.length !== 1 || names[0] !== markers[0]) return false
+      const stat = active(marker)
+      // File IDs can be recycled after unlink, even at the same pathname.
+      return stat?.dev === original.dev && stat.ino === original.ino && stat.birthtimeNs === original.birthtimeNs
+    } catch {
+      // Reset can move the entire profile. An incomplete scan cannot prove uniqueness.
+      return false
+    }
+  }
+  const unpublish = () => {
+    if (!current()) throw new WithdrawalError()
+    withdraw(root, marker, id)
+  }
+  // A retry can finish its own previously unpublished credential. A replacement
+  // at the same path gives the old observer no right to delete either item.
+  const beginCleanup = () => {
+    if (!lstatSync(marker, { throwIfNoEntry: false })) return true
+    if (!current()) return false
+    withdraw(root, marker, id)
+    return true
+  }
   return {
     ...binding,
     id,
     database,
     lease: database + ".owner",
-    current: () => active(marker),
-    unpublish: () => withdraw(root, marker, id),
+    current,
+    unpublish,
     // A relay denial must let the window server repaint while deletion is pending.
     async deny(adapter: string) {
-      withdraw(root, marker, id)
+      if (!beginCleanup()) return
       const file = path.join(root, "cleanup-" + id)
       if (!existsSync(file)) return
       const deletion = promisify(execFile)(adapter, ["delete", id], { timeout: 10000, windowsHide: true, env: {} })
@@ -169,9 +198,7 @@ export function enrollment(root: string, adapter?: string, home = root) {
       rmSync(file, { force: true })
     },
     retire(adapter: string) {
-      // Never unlink a later login, even for the same employee.
-      withdraw(root, marker, id)
-      cleanup(root, adapter, id)
+      if (beginCleanup()) cleanup(root, adapter, id)
     },
   }
 }
