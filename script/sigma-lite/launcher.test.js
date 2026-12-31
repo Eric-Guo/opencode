@@ -1,9 +1,73 @@
 import { expect, test } from "bun:test"
-import { spawnSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { pluginFiles } from "./plugin.mjs"
+
+import { sigmaService } from "../../packages/desktop-electron/src/shared/sigma.mjs"
+
+test("the bundled Lite launcher can locate the active profile and request first-use enrollment", () => {
+  const base = realpathSync(mkdtempSync(path.join(tmpdir(), "managed-account-")))
+
+  try {
+    const stage = path.join(base, "sigma-lite")
+    mkdirSync(stage)
+    execFileSync("bun", [
+      "build",
+      "--target=node",
+      "--outfile",
+      path.join(stage, "managed.mjs"),
+      path.resolve(import.meta.dir, "../../packages/desktop-electron/src/main/service/managed.ts"),
+    ])
+
+    const image = "fixture"
+    const sha256 = new Bun.CryptoHasher("sha256").update(image).digest("hex")
+    const adapter = { path: "sigma-mac", sha256 }
+    const service = { path: "../" + sigmaService(false), sha256 }
+    for (const file of [adapter.path, service.path]) writeFileSync(path.join(stage, file), image)
+    writeFileSync(
+      path.join(stage, "lite-build.json"),
+      JSON.stringify({
+        version: "0.0.0-dev-1234",
+        appID: "ai.opencode.desktop",
+        target: "darwin-arm64",
+        runtime: { path: "node", sha256 },
+        adapter,
+        service,
+      }),
+    )
+
+    // Exercise the packaged macOS account layout on every test host.
+    const result = spawnSync(
+      "node",
+      [
+        "--input-type=module",
+        "-e",
+        `
+          import assert from "node:assert/strict"
+          import { mkdirSync } from "node:fs"
+          import path from "node:path"
+          Object.defineProperty(process, "platform", { value: "darwin" })
+          Object.defineProperty(process, "arch", { value: "arm64" })
+          const { accountDesktop, AccountRequired, attach } = await import("./managed.mjs")
+          const base = path.dirname(process.cwd())
+          assert.equal(accountDesktop(base), base)
+          mkdirSync(path.join(base, "accounts"))
+          const desktop = path.join(base, "accounts", "active")
+          assert.equal(accountDesktop(base), desktop)
+          await assert.rejects(attach(path.join(desktop, "managed"), process.cwd()), AccountRequired)
+        `,
+      ],
+      { cwd: stage, encoding: "utf8" },
+    )
+
+    expect(result.stderr).toBe("")
+    expect(result.status).toBe(0)
+  } finally {
+    rmSync(base, { recursive: true })
+  }
+})
 
 test("Lite bounds image and PLM reads before importing the launcher", () => {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), "lite-")))
