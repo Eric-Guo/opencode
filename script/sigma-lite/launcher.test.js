@@ -44,37 +44,55 @@ test("Lite bounds image and PLM reads before importing the launcher", () => {
   }
 })
 
-test.skipIf(process.platform !== "darwin")("enrolled shortcuts launch Node directly in the selected account", () => {
-  const home = realpathSync(mkdtempSync(path.join(tmpdir(), "lite-")))
-  const resources = path.join(home, "Resources")
-  const stage = path.join(resources, "sigma-lite")
-  const shortcut = path.join(resources, "SigmaAgents Lite.command")
-  const desktop = path.join(home, "Library/Application Support/ai.opencode.desktop")
-  try {
-    mkdirSync(stage, { recursive: true })
-    mkdirSync(path.join(home, "MacOS"))
-    copyFileSync(path.resolve(import.meta.dir, "../sigma-lite.command"), shortcut)
-    writeFileSync(path.join(home, "MacOS/SigmaAgents"), "#!/bin/sh\necho unexpected-account-host\n", { mode: 0o700 })
-    writeFileSync(
-      path.join(stage, "node"),
-      '#!/bin/sh\ntest -z "$THAPE_SSO_BEARER_API_KEY" || exit 1\nprintf "%s\\n" "$@"\n',
-      { mode: 0o700 },
-    )
-    for (const dir of [desktop, path.join(desktop, "accounts/active")]) {
-      const root = path.join(dir, "managed")
-      mkdirSync(root, { recursive: true })
-      writeFileSync(path.join(root, "owner"), JSON.stringify({ subject: "fixture", scope: crypto.randomUUID() }))
-      // A completed enrollment also seals legacy import. This alone does not mean signed out.
-      writeFileSync(path.join(root, "legacy-closed"), "")
-      writeFileSync(path.join(root, "enrolled-" + crypto.randomUUID()), "")
-      const result = spawnSync("/bin/sh", [shortcut], {
-        env: { HOME: home, PATH: "/bin:/usr/bin", THAPE_SSO_BEARER_API_KEY: "fixture" },
-        encoding: "utf8",
-      })
-      expect(result.status).toBe(0)
-      expect(result.stdout.trim().split("\n")).toEqual([path.join(stage, "sigma-lite.mjs"), root])
+test.skipIf(process.platform !== "darwin")(
+  "the shortcut waits for one account request and preserves other exits",
+  () => {
+    const home = realpathSync(mkdtempSync(path.join(tmpdir(), "Lite 测试 ")))
+    const resources = path.join(home, "Resources")
+    const stage = path.join(resources, "sigma-lite")
+    const shortcut = path.join(resources, "SigmaAgents Lite.command")
+    try {
+      mkdirSync(stage, { recursive: true })
+      mkdirSync(path.join(home, "MacOS"))
+      copyFileSync(path.resolve(import.meta.dir, "../sigma-lite.command"), shortcut)
+      writeFileSync(
+        path.join(home, "MacOS/SigmaAgents"),
+        '#!/bin/sh\ntest "$THAPE_SSO_BEARER_API_KEY" = fixture || exit 1\necho "$@"\nexit "$HELPER"\n',
+        { mode: 0o700 },
+      )
+      writeFileSync(
+        path.join(stage, "node"),
+        `#!/bin/sh
+test -z "$THAPE_SSO_BEARER_API_KEY" || exit 1
+test "$1" = "$HOME/Resources/sigma-lite/sigma-lite.mjs" || exit 1
+echo "$2"
+if [ "$2" = --attach ]; then exit 0; fi
+exit "$(cat "$HOME/status")"
+`,
+        { mode: 0o700 },
+      )
+      for (const [args, initial, helper, status, trace] of [
+        [[], 0, 0, 0, ["--shortcut"]],
+        [[], 78, 0, 78, ["--shortcut"]],
+        [[], 79, 0, 79, ["--shortcut"]],
+        [[], 76, 0, 0, ["--shortcut", "--sigma-lite-enroll", "--attach"]],
+        [[], 76, 2, 2, ["--shortcut", "--sigma-lite-enroll"]],
+        [[], 76, 75, 75, ["--shortcut", "--sigma-lite-enroll"]],
+        [[], 76, 78, 78, ["--shortcut", "--sigma-lite-enroll"]],
+        [["--logout"], 76, 0, 76, ["--logout"]],
+        [["--reset-account"], 76, 0, 76, ["--reset-account"]],
+      ]) {
+        writeFileSync(path.join(home, "status"), String(initial))
+        const result = spawnSync("/bin/sh", [shortcut, ...args], {
+          env: { HOME: home, PATH: "/bin:/usr/bin", THAPE_SSO_BEARER_API_KEY: "fixture", HELPER: String(helper) },
+          encoding: "utf8",
+        })
+        expect(result.stderr).toBe("")
+        expect(result.status).toBe(status)
+        expect(result.stdout.trim().split("\n")).toEqual(trace)
+      }
+    } finally {
+      rmSync(home, { recursive: true })
     }
-  } finally {
-    rmSync(home, { recursive: true })
-  }
-})
+  },
+)

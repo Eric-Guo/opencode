@@ -250,7 +250,7 @@ On macOS use the installed bundle.
 "$HOME/Applications/SigmaAgents.app/Contents/Resources/SigmaAgents Lite.command" --reset-account
 ```
 
-Wait for exit code 0. Reset withdraws the current enrollment, removes its credential, waits for the managed service to exit and prepares a new sign-in. If cleanup fails, close both apps and retry reset. The command does not sign in or edit the environment or vault. Before reopening, replace the old `THAPE_SSO_BEARER_API_KEY` in the launch environment (including the macOS login shell) or clear it and sign in through the full desktop. Leaving it in place will import the same employee again.
+Wait for exit code 0. Reset withdraws the current enrollment, removes its credential, waits for the managed service to exit and prepares a new sign-in. If cleanup fails, close both apps and retry reset. The command does not sign in or edit the environment or vault. Before reopening, replace the old `THAPE_SSO_BEARER_API_KEY` in the launch environment (including the macOS login shell) or clear it and sign in through either desktop. Leaving it in place will import the same employee again.
 
 Ordinary `--logout` keeps the employee binding and suppresses unattended import. A reset clears the sign-in so another employee can enroll. It preserves each employee’s projects, sessions, drafts, and Lite state. For example, after A → B → A → B, both employees return to their own workspace. The full app may restart once after verification to select the saved profile.
 
@@ -262,19 +262,19 @@ When a previous version saved several profiles for one employee, sign-in chooses
 
 For a local Apple Silicon install, copy the complete `SigmaAgents.app` bundle to the usual supported location.
 
-Use **SigmaAgents** to sign in. On Windows, choose **☰ → Help → Open SigmaAgents Lite** in the full desktop or **☰ → Help → Open SigmaAgents** in Lite. Both commands stay available while the other app is running and restore its window from the same installation, including when hidden or minimized. If the other app is closed, the command starts it. You can also start Lite from the Windows Start menu or the adjacent `SigmaAgents Lite.cmd`.
+You can sign in from either desktop. On Windows, choose **☰ → Help → Open SigmaAgents Lite** in the full desktop or **☰ → Help → Open SigmaAgents** in Lite. Both commands stay available while the other app is running and restore its window from the same installation, including when hidden or minimized. If the other app is closed, the command starts it. You can also start Lite from the Windows Start menu or the adjacent `SigmaAgents Lite.cmd`.
 
 On macOS choose **SigmaAgents → Open SigmaAgents Lite**. If Lite is already running from this bundle, the same menu item brings its window forward, even if you started Lite independently or restarted Electron. In Lite, choose **Open SigmaAgents** just below About in the application menu to open or activate the full desktop from the same bundle. When the full desktop is closed, use `SigmaAgents.app/Contents/Resources/SigmaAgents Lite.command` or a Finder alias to it.
 
-On Windows and macOS, either desktop can start first with `THAPE_SSO_BEARER_API_KEY` in the launch environment. macOS also checks the login shell. For a new profile, Lite runs the bundled Electron account host just for enrollment. The host verifies the employee and entitlement before saving the credential in macOS Keychain or Windows Credential Manager. Existing enrollments, legacy migrations and explicit sign-out take precedence. If the key is missing or rejected, sign in through SigmaAgents.
+An enrolled Lite shortcut attaches directly without starting Electron. When sign-in is needed, the shortcut waits for the bundled account host without opening a Full workspace. On first use, the host can use `THAPE_SSO_BEARER_API_KEY` from the launch environment. macOS also checks the login shell. If the key is missing or rejected, or you deliberately signed out, use the sign-in form. The host verifies the employee and entitlement before saving the credential in macOS Keychain or Windows Credential Manager.
 
-Lite can run independently after enrollment. If Lite alone is unavailable, open the full desktop. The launcher accepts `--logout` for credential cleanup.
+Only the initial packaged shortcut launch consumes the private account request (76). After the host exits successfully, the shortcut selects the active account again and verifies attachment once. Cancellation (2), another account host already running (75), startup failure (78) and uncertain activation (79) stop the shortcut. If activation is uncertain, check the existing window before reopening. Service failures never start a sign-in attempt. Both `--logout` and `--reset-account` run without prompting for login.
 
 Before upgrading, close both desktops and let active work finish. Stop any standalone OpenCode service using the same database through its normal controls. Preserve a complete previous release and a consistent offline data backup.
 
 ### Continuing a th2.6.7 sign-in
 
-Open the full desktop first. A packaged installation can continue a private sign-in saved by the previous desktop in the same OS profile. It checks the prior CLI layout and drafts database and ignores inherited sign-in variables. These files identify a candidate only. The dev channel has no signed release or device history that can distinguish every restored copy. Do not import an old sign-in file, restore credential markers or copy credentials between profiles.
+Either packaged desktop can continue a private sign-in saved by the previous desktop in the same OS profile. It checks the prior CLI layout and drafts database and ignores inherited sign-in variables. These files identify a candidate only. The dev channel has no signed release or device history that can distinguish every restored copy. Do not import an old sign-in file, restore credential markers or copy credentials between profiles.
 
 Electron verifies the employee online. A separate invocation of the receipt-checked service checks current membership and the encrypted Sigma entitlement before enrollment. The identities and any existing owner must agree. The login travels over a private process pipe. Neither a password request nor an offline grant is part of continuation. Availability outside the office depends on corporate policy for both checks.
 
