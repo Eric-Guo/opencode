@@ -9,6 +9,7 @@ import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { observeEnrollment, superviseGrant } from "../src/desktop-grant"
 import { ServerProcess } from "../src/process"
+import { desktopServer } from "./fixture/desktop-server"
 
 const verified = { status: "verified" as const, subject: "fixture", hidden: [] }
 const presence = "/_desktop/presence"
@@ -55,22 +56,10 @@ const serve = Effect.fnUntraced(function* (root: string) {
   const watcher = watch(silent.path)
   const observed = observeEnrollment(root, owner.id, grant, { open: () => watcher, now: () => now, wall: () => 0 })
   const password = randomUUID()
-  const server = yield* ServerProcess.start(
-    {
-      hostname: "127.0.0.1",
-      port: 0,
-      password,
-      database: { path: ":memory:" },
-      models: { fetch: false },
-      fetch: async () => new Response(null, { status: 404 }),
-      fs: { filewatcher: false },
-      config: { directory: root, project: false, content: "{}" },
-    },
-    {
-      grant: { ...observed, scope: owner.scope, idle: () => false, catalog: undefined },
-      onListen: () => Effect.succeed(Effect.void),
-    },
-  )
+  const server = yield* ServerProcess.start(desktopServer(root, password), {
+    grant: { ...observed, scope: owner.scope, idle: () => false, catalog: undefined },
+    onListen: () => Effect.succeed(Effect.void),
+  })
   const request = (url: string, method = "GET", headers: Record<string, string> = {}) =>
     fetch(new URL(url, HttpServer.formatAddress(server.address)), {
       method,
