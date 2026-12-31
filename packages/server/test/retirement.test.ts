@@ -294,3 +294,23 @@ test("scope interruption and disposal cancel waiting deadlines and invalidate st
   expect(f.state.checks).toBe(0)
   expect(f.state.exits).toBe(1)
 })
+
+test("a named sibling triggers an enrollment read without resetting the registration deadline", async () => {
+  await using f = fixture()
+  const opening = await f.attach()
+  opening.present()
+  const reads = f.state.reads
+  for (let i = 0; i < 11; i++) {
+    jest.advanceTimersByTime(5000)
+    f.tick()
+  }
+  jest.advanceTimersByTime(4999)
+  f.event("pending-other")
+  f.event("cleanup-other")
+  expect(f.state.reads).toBe(reads)
+  f.event("ENROLLED-OTHER")
+  expect(f.state.reads).toBe(reads + 1)
+  jest.advanceTimersByTime(1)
+  f.tick()
+  expect(f.state.reads).toBe(reads + 2)
+})

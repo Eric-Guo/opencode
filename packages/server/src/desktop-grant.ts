@@ -108,10 +108,13 @@ export function observeEnrollment(
   root: string,
   id: string,
   grant: ReturnType<typeof superviseGrant>,
-  options = { open: () => watch(root, { recursive: false }), now: () => performance.now() },
+  options: { open: () => FSWatcher; now: () => number; wall?: () => number } = {
+    open: () => watch(root, { recursive: false }),
+    now: () => performance.now(),
+  },
 ) {
   const directory = path.basename(root).toLowerCase()
-  const names = new Set(["enrolled-" + id, "cleanup-" + id].map((name) => name.toLowerCase()))
+  const cleanup = "cleanup-" + id.toLowerCase()
   const stop = "retire-" + grant.instance.toLowerCase()
   let watcher: FSWatcher | undefined
   const close = () => {
@@ -131,7 +134,7 @@ export function observeEnrollment(
         // Some platforms report only the destination or the directory itself.
         const file = name?.toString().toLowerCase()
         const ambiguous = !file || file === "." || file === directory || file.includes("~")
-        if (ambiguous || names.has(file)) grant.read()
+        if (ambiguous || file.startsWith("enrolled-") || file === cleanup) grant.read()
         if (ambiguous || file === "stop-idle" || file === stop) grant.changed.openUnsafe()
       })
       watcher = next
@@ -154,11 +157,12 @@ export function observeEnrollment(
   // The existing ownership cycle supplies the wake-up. Only a clock jump
   // or a missed cycle needs a new watch. Ordinary events never defer the deadline.
   let due = options.now() + enrollmentCheckMs
-  let last = Date.now()
+  const wallTime = options.wall ?? Date.now
+  let last = wallTime()
   const onRegistrationCheck = (intervalMs: number) => {
     if (grant.signal.aborted) return
     const now = options.now()
-    const wall = Date.now()
+    const wall = wallTime()
     const resume = wall < last || wall - last > 2 * intervalMs
     last = wall
     if (resume || now >= due) {
