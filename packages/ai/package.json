@@ -1,6 +1,6 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
-  "version": "2.6.8",
+  "version": "2.7.0",
   "name": "@opencode/ai",
   "description": "Type-safe, multi-provider AI SDK for TypeScript with Promise and Effect APIs for text, streaming, tools, agent loops, embeddings, and media.",
   "type": "module",
