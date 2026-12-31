@@ -208,7 +208,7 @@ export function enrollment(root: string, adapter?: string, home = root) {
 export async function replaceEnrollment(
   root: string,
   adapter: string,
-  authenticate: () => Promise<string>,
+  authenticate: (assertPending: () => void) => Promise<string>,
   current: () => boolean,
   replace: () => void,
 ) {
@@ -217,12 +217,17 @@ export async function replaceEnrollment(
   const pending = path.join(root, "pending-" + id)
   const marker = path.join(root, "enrolled-" + id)
   writeFileSync(pending, "", { flag: "wx", mode: 0o600 })
-  const token = await authenticate().catch((error) => {
+  // Authentication can suspend again while preparing the employee's workspace.
+  // An external logout consumes this attempt even if the form is still open.
+  const assertPending = () => {
+    if (!current() || !active(pending)) throw new Error("Sign-in ended")
+  }
+  const token = await authenticate(assertPending).catch((error) => {
     rmSync(pending, { force: true })
     throw error
   })
   try {
-    if (!current() || !active(pending)) throw new Error("Sign-in ended")
+    assertPending()
     // Keep the host's grant poll running while Keychain is awaiting approval.
     await new Promise<void>((resolve, reject) => {
       const child = execFile(adapter, ["add", id], { timeout: 10000, windowsHide: true, env: {} }, (error) =>
@@ -230,13 +235,13 @@ export async function replaceEnrollment(
       )
       child.stdin?.on("error", () => reject(new CredentialStoreError())).end(token)
     })
-    if (!current() || !active(pending)) throw new Error("Sign-in ended")
+    assertPending()
     // A successful write alone does not guarantee the next launcher can read the item.
     const read = promisify(execFile)(adapter, ["read", id], { timeout: 10000, windowsHide: true, env: {} })
     read.child.stdin?.end()
     const stored = await read.catch(() => undefined)
     if (stored?.stdout !== token) throw new CredentialStoreError()
-    if (!current() || !active(pending)) throw new Error("Sign-in ended")
+    assertPending()
     replace()
     renameSync(pending, marker)
   } catch (error) {

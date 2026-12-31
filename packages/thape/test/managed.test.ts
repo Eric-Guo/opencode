@@ -124,13 +124,18 @@ test.skipIf(process.platform !== "darwin")(
       const start = replaceEnrollment(
         root,
         "/usr/bin/true",
-        () => gate.promise,
+        async (assertPending) => {
+          assertPending()
+          await gate.promise
+          assertPending()
+          throw new Error("Withdrawn attempt reached metadata setup")
+        },
         () => true,
         () => {},
       )
       logoutEnrollment(root, "/usr/bin/true", undefined, true)
       gate.resolve("fixture")
-      await expect(start).rejects.toThrow()
+      await expect(start).rejects.toThrow("Sign-in ended")
       expect(enrollment(root)).toBeUndefined()
       expect(existsSync(file)).toBe(false)
       expect(existsSync(path.join(root, "legacy-closed"))).toBe(true)
