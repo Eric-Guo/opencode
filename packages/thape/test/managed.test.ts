@@ -140,7 +140,7 @@ test.skipIf(process.platform !== "darwin")(
 )
 
 test.skipIf(process.platform !== "darwin")(
-  "withdrawal signals only the matching registration before credential cleanup",
+  "logout leaves the service registration untouched even when credential cleanup fails",
   () => {
     const root = realpathSync(mkdtempSync(path.join(tmpdir(), "managed-")))
     try {
@@ -151,19 +151,15 @@ test.skipIf(process.platform !== "darwin")(
       mkdirSync(path.dirname(file), { recursive: true })
       const info = { id: randomUUID(), pid: process.pid, version: "fixture", url: "http://127.0.0.1:4321" }
       writeFileSync(file, JSON.stringify(info), { mode: 0o600 })
-      const ino = lstatSync(file).ino
+      const original = lstatSync(file, { bigint: true })
       writeFileSync(config, JSON.stringify({ port: 4321, desktopEnrollment: id }))
       writeFileSync(path.join(root, "enrolled-" + id), "")
       expect(() => logoutEnrollment(root, "/usr/bin/false", id)).toThrow()
-      const revision = readFileSync(file, "utf8")
-      expect(revision).not.toBe(JSON.stringify(info))
-      expect(JSON.parse(revision)).toEqual(info)
-      expect(lstatSync(file).ino).toBe(ino)
-
-      const other = randomUUID()
-      writeFileSync(path.join(root, "enrolled-" + other), "")
-      logoutEnrollment(root, "/usr/bin/true", other)
-      expect(readFileSync(file, "utf8")).toBe(revision)
+      expect(existsSync(path.join(root, "cleanup-" + id))).toBe(true)
+      expect(readFileSync(file, "utf8")).toBe(JSON.stringify(info))
+      logoutEnrollment(root, "/usr/bin/true", id)
+      expect(lstatSync(file, { bigint: true }).mtimeNs).toBe(original.mtimeNs)
+      expect(lstatSync(file, { bigint: true }).ino).toBe(original.ino)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
