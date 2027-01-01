@@ -1,6 +1,5 @@
-// `device` against the registered service: `add` prints only the pairing code; `list` aligns id, name,
-// role, status, and details (transport, running processes, platform, last seen, current, incompatible reason);
-// `remove` requires confirmation off a terminal (with warnings) and succeeds with `--yes`; the bare group prints help.
+// Exercise `link` against the registered service, including worker invitations, aligned device details,
+// removal with and without confirmation, and help.
 import { defineCli } from "../../cli/run"
 import { env, info, register, script } from "../C.8/fixture"
 
@@ -61,6 +60,14 @@ export default defineCli({
               platform: "darwin/arm64",
               current: true,
               status: { type: "offline" },
+            },
+            {
+              id: "dev_phone",
+              name: "My phone 📱",
+              capability: "client",
+              platform: "iOS",
+              current: false,
+              status: { type: "online" },
             },
             {
               id: "dev_desk",
