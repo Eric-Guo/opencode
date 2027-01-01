@@ -208,9 +208,9 @@ export default { path: file, sha256: ${JSON.stringify(ripgrep.sha256)} }`
         const source = await Bun.file(args.path).text()
         const cut = source.indexOf("function loadModule")
         if (cut === -1) throw new Error(`Unexpected p2p-binding.ts structure at ${args.path}`)
-        const prefix = source.slice(0, cut).replace(/^import \{ createRequire \} from "node:module"\r?\n\r?\n?/, "")
+        const prefix = source.slice(0, cut).replace(/^import \{ createRequire \} from "node:module"\r?\n/, "")
         const loader = p2pAsset
-          ? `import { lstat, readFile } from "node:fs/promises"
+          ? `import { lstat } from "node:fs/promises"
 import path from "node:path"
 import { Global } from "@opencode/util/global"
 import { privateDirectory, sha256, write } from "../util/private-executable.js"
@@ -243,6 +243,7 @@ async function extractP2pLib(): Promise<string> {
 }
 
 export async function loadBinding(): Promise<Binding | undefined> {
+  if (!(await supportsP2pLibrary())) return undefined
   const envLib = () => process.env.OPENCODE_P2P_LIB || process.env.BLOOD_P2P_LIB || undefined
   let extractedPath: string | undefined
   if (!envLib()) {

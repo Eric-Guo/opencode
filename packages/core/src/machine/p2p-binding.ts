@@ -1,4 +1,5 @@
 import { createRequire } from "node:module"
+import { readFile } from "node:fs/promises"
 
 // The `blood-p2p` binding (`@anomaly/p2p/bun` + `@anomaly/p2p/pair-token`), an optional dependency targeting Bun
 // (`bun:ffi` + `Bun.udpSocket`). On runtimes without Bun FFI (`workerd`, Node SEA, unsupported platforms), this loader
@@ -293,6 +294,15 @@ const bunPackage = "@anomaly/p2p/bun"
 const ffiPackage = "@anomaly/p2p/ffi"
 const pairPackage = "@anomaly/p2p/pair-token"
 
+// The prebuilt Linux x64 library executes BMI2 (SHLX) in bp_pair_code_encode.
+// Without it the process receives SIGILL, which the loader cannot catch.
+async function supportsP2pLibrary() {
+  if (process.platform !== "linux" || process.arch !== "x64") return true
+  if (process.env.OPENCODE_P2P_LIB || process.env.BLOOD_P2P_LIB) return true
+  const info = await readFile("/proc/cpuinfo", "utf8").catch(() => "")
+  return /^flags\s*:[^\n]*\bbmi2\b/m.test(info)
+}
+
 function loadModule<T>(specifier: string, requireFn: NodeRequire): T {
   // Use createRequire only (Bun loads ESM via require natively); dynamic import(variable) fails Miniflare's
   // workerd module analyzer with ERR_MODULE_DYNAMIC_SPEC.
@@ -311,6 +321,7 @@ export async function loadBinding(): Promise<Binding | undefined> {
   cached = (async (): Promise<Binding | undefined> => {
     if (typeof (globalThis as Record<string, unknown>).Bun === "undefined") return undefined
     if (typeof import.meta.url !== "string" || import.meta.url.length === 0) return undefined
+    if (!(await supportsP2pLibrary())) return undefined
     try {
       const req = createRequire(import.meta.url)
       const rawBun = loadModule<BunBinding>(bunPackage, req)
