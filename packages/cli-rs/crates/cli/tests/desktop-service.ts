@@ -88,7 +88,6 @@ async function verify(data: SidecarCredentials.Data, cors: boolean) {
   assert(info.id && info.password === password)
   assert.equal(info.url, data.url)
   assert.equal(info.version, version)
-  assert.equal(await run("service", "status"), data.url)
   const url = new URL("/api/info", data.url).href
   const authorization = SidecarCredentials.authorization(data, url)
   assert(authorization)
@@ -103,6 +102,8 @@ async function verify(data: SidecarCredentials.Data, cors: boolean) {
   const health = await api.server.info({ signal })
   assert.equal(health.pid, info.pid)
   assert.equal(health.version, version)
+  // The native status probe allows only two seconds. Let the HTTP checks absorb cold startup on busy runners.
+  assert.equal(await run("service", "status"), data.url)
   const entries = await api.config.get({ location: { directory: process.cwd() } }, { signal })
   assert(entries.some((entry) => entry.type === "document" && entry.info.default_agent === "custom-agent"))
   assert(entries.some((entry) => entry.type === "document" && entry.info.username === "saved-user"))
