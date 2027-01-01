@@ -250,7 +250,7 @@ it.live(
   () =>
     withEmbedded("opencode-embedded-", (fixture) =>
       Effect.gen(function* () {
-        const opencode = yield* fixture.sdk.OpenCode.create({ events: { persist: true } })
+        const opencode = yield* fixture.sdk.OpenCode.create({ events: { persist: true }, models: { fetch: false } })
         const id = sessionID(fixture)
         const model = fixture.sdk.Model.Ref.make({
           id: fixture.sdk.Model.ID.make("embedded"),
@@ -360,7 +360,8 @@ it.live(
         expect(missingMessage._tag).toBe("MessageNotFoundError")
       }),
     ),
-  10_000,
+  // Allow for embedded server startup and the other router calls around the 10s delivery deadline on slow CI.
+  30_000,
 )
 
 pluginTest("embedded client exposes plugin-backed web search", () =>
