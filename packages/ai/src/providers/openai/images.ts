@@ -3,6 +3,7 @@ import { Effect, Schema, Stream } from "effect"
 import { Api } from "../../api.js"
 import { collectImageResponse, ImageResponse, type ImageRequest } from "../../image.js"
 import { routeOf } from "../../media-model.js"
+import { imagePath } from "../../protocols/openai-images.js"
 import { ProviderShared } from "../../protocols/shared.js"
 import type { ProviderPackage } from "../../provider-package.js"
 import { Provider } from "../../provider.js"
@@ -18,7 +19,12 @@ export const model = Provider.entrypoint(openai, { api: "openai-images" })
 // Reuse the media route so authentication, multipart edits, timeouts, and decoding have one owner.
 const transport = {
   id: "openai-images",
-  prepare: (input) => Effect.succeed({ request: input.body, middleware: input.middleware }),
+  prepare: (input) => {
+    const path = input.endpoint.path
+    const model = input.body.model
+    const api = model.api.with({ path: typeof path === "string" ? path : path(input) })
+    return Effect.succeed({ request: { ...input.body, model: { ...model, api } }, middleware: input.middleware })
+  },
   execute: (prepared, request, runtime) => {
     const route = routeOf(prepared.request.model, collectImageResponse, request.apiKey)
 
@@ -83,7 +89,13 @@ export const languageModel: ProviderPackage.Definition<Settings & { readonly pro
     baseURL: "https://api.openai.com/v1",
     auth: Provider.apiKey("OPENAI_API_KEY"),
     apis: {
-      language: Api.http({ name: "openai-images", kind: "language", protocol, path: "/images/generations", transport }),
+      language: Api.http({
+        name: "openai-images",
+        kind: "language",
+        protocol,
+        path: ({ body }) => imagePath(body),
+        transport,
+      }),
     },
   })(connection).model(modelID)
 }

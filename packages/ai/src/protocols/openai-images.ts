@@ -207,7 +207,7 @@ const streamOptions = (request: MediaProtocol.Addressed<Request>) => {
   return Effect.succeed({ stream: true, partial_images: request.native?.partialImages ?? 2 })
 }
 
-const isEdit = (request: Request) => (request.images?.length ?? 0) > 0
+export const imagePath = (request: ImageRequest) => (request.images?.length ? EDIT_PATH : PATH)
 
 const isInline = (asset: Media.Asset) => asset.source.type === "bytes" || asset.source.type === "base64"
 
@@ -473,7 +473,7 @@ export const api = Api.http({
   name: "openai-images",
   kind: "image",
   protocol,
-  path: ({ request }) => (isEdit(request) ? EDIT_PATH : PATH),
+  path: ({ request }) => imagePath(request),
 })
 
 const OPENROUTER_IMAGE_RESOLUTIONS = new Set(["512", "768", "1K", "1.5K", "2K", "4K"])
@@ -513,7 +513,7 @@ export const variant = <const Name extends string = "openai-images">(input: {
       imageInput,
       imageField: input.imageField ?? "image[]",
     }),
-    path: ({ request }) => (imageInput !== "references" && isEdit(request) ? EDIT_PATH : PATH),
+    path: ({ request }) => (imageInput === "references" ? PATH : imagePath(request)),
   })
 }
 
