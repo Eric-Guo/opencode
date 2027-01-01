@@ -71,7 +71,7 @@ import { PersistentPty } from "@opencode/core/persistent-pty"
 import { withEnv } from "./fixture/env"
 import { disabledPersistentPtyLayer } from "./fixture/persistent-pty"
 import { fakeDaemon } from "./fixture/persistent-pty-daemon"
-import { tmpdir, tmpdirScoped, withTempDir } from "./fixture/tmpdir"
+import { tmpdirScoped, withTempDir } from "./fixture/tmpdir"
 import { tempGlobalLayer } from "./fixture/global"
 import { offlineModels } from "./fixture/models"
 import { testEffect } from "./lib/effect"
@@ -2121,8 +2121,8 @@ describe("ShellTool", () => {
   it.live(
     "deduplicates external directory approvals across workdir and directory-change commands",
     () =>
-      Effect.acquireUseRelease(
-        Effect.promise(() => Promise.all([tmpdir(), tmpdir()])),
+      Effect.flatMap(
+        Effect.all([tmpdirScoped(), tmpdirScoped()], { concurrency: "unbounded" }),
         ([active, outside]) => {
           const command = isWindows
             ? `Set-Location -LiteralPath '${outside.path}'; (Get-Location).Path`
@@ -2144,10 +2144,6 @@ describe("ShellTool", () => {
             ),
           )
         },
-        ([active, outside]) =>
-          Effect.promise(() =>
-            Promise.all([active[Symbol.asyncDispose](), outside[Symbol.asyncDispose]()]).then(() => undefined),
-          ),
       ),
     { timeout: 15_000 },
   )
@@ -2170,26 +2166,20 @@ describe("ShellTool", () => {
   it.live(
     "does not execute after external-directory or shell denial",
     () =>
-      Effect.acquireUseRelease(
-        Effect.promise(() => Promise.all([tmpdir(), tmpdir()])),
-        ([active, outside]) =>
-          Effect.gen(function* () {
-            reset()
-            denyAction = "external_directory"
-            yield* withSession(active.path, (registry) =>
-              executeTool(registry, call({ command: cwdCommand, workdir: outside.path })),
-            )
-            expect(assertions.map((item) => item.action)).toEqual(["external_directory"])
+      Effect.flatMap(Effect.all([tmpdirScoped(), tmpdirScoped()], { concurrency: "unbounded" }), ([active, outside]) =>
+        Effect.gen(function* () {
+          reset()
+          denyAction = "external_directory"
+          yield* withSession(active.path, (registry) =>
+            executeTool(registry, call({ command: cwdCommand, workdir: outside.path })),
+          )
+          expect(assertions.map((item) => item.action)).toEqual(["external_directory"])
 
-            reset()
-            denyAction = "shell"
-            yield* withSession(active.path, (registry) => executeTool(registry, call({ command: cwdCommand })))
-            expect(assertions.map((item) => item.action)).toEqual(["shell"])
-          }),
-        ([active, outside]) =>
-          Effect.promise(() =>
-            Promise.all([active[Symbol.asyncDispose](), outside[Symbol.asyncDispose]()]).then(() => undefined),
-          ),
+          reset()
+          denyAction = "shell"
+          yield* withSession(active.path, (registry) => executeTool(registry, call({ command: cwdCommand })))
+          expect(assertions.map((item) => item.action)).toEqual(["shell"])
+        }),
       ),
     { timeout: 15_000 },
   )

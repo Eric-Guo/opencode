@@ -143,6 +143,18 @@ export const layer = (options?: Options) =>
         { readonly identity: string; readonly token: symbol; readonly handle: DirectoryHandle }
       >()
       const directoriesByPath = new Map<string, Set<DirectoryHandle>>()
+      // An interrupted subscribe can still be opening a native stream. Drain late closes
+      // after RcMap shutdown, before the owner is free to remove the watched roots.
+      yield* Effect.addFinalizer(() => {
+        const closing = Array.from(directoriesByPath.values()).flatMap((handles) =>
+          Array.from(handles, (handle) => handle.closePromise),
+        )
+        if (closing.length === 0) return Effect.void
+        return Effect.promise(() => Promise.all(closing)).pipe(
+          Effect.timeoutOption(SUBSCRIBE_TIMEOUT_MS),
+          Effect.asVoid,
+        )
+      })
       let nextSeq = 0
       const targetId = (key: Target) => JSON.stringify(key)
       const pathKey = (target: string) => (process.platform === "win32" ? target.toLowerCase() : target)

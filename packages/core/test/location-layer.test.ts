@@ -40,7 +40,7 @@ import { Session } from "@opencode/core/session"
 import { Workspace } from "@opencode/core/workspace"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
-import { tmpdir, tmpdirScoped } from "./fixture/tmpdir"
+import { tmpdirScoped } from "./fixture/tmpdir"
 import { tempGlobalLayer } from "./fixture/global"
 import { offlineModels } from "./fixture/models"
 import { testEffect } from "./lib/effect"
@@ -388,10 +388,7 @@ describe("LocationServiceMap", () => {
   )
 
   it.live("routes located events only to their location", () =>
-    Effect.acquireRelease(
-      Effect.promise(() => Promise.all([tmpdir(), tmpdir()])),
-      (dirs) => Effect.promise(() => Promise.all(dirs.map((dir) => dir[Symbol.asyncDispose]())).then(() => undefined)),
-    ).pipe(
+    Effect.all([tmpdirScoped(), tmpdirScoped()], { concurrency: "unbounded" }).pipe(
       Effect.flatMap(([first, second]) =>
         Effect.scoped(
           Effect.gen(function* () {
@@ -478,10 +475,7 @@ describe("LocationServiceMap", () => {
   )
 
   it.live("isolates provider state by location", () =>
-    Effect.acquireRelease(
-      Effect.promise(() => Promise.all([tmpdir(), tmpdir()])),
-      (dirs) => Effect.promise(() => Promise.all(dirs.map((dir) => dir[Symbol.asyncDispose]())).then(() => undefined)),
-    ).pipe(
+    Effect.all([tmpdirScoped(), tmpdirScoped()], { concurrency: "unbounded" }).pipe(
       Effect.flatMap(([blocked, allowed]) =>
         Effect.gen(function* () {
           const update = (directory: string, providerID: Provider.ID) =>
@@ -527,7 +521,7 @@ describe("LocationServiceMap", () => {
   )
 
   it.live("allows the built-in Plan agent to be disabled", () =>
-    Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
+    tmpdirScoped().pipe(
       Effect.flatMap((dir) =>
         Effect.gen(function* () {
           yield* Effect.promise(() =>

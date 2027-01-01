@@ -3,6 +3,7 @@ import { Cause, Effect, Exit, Layer, type Scope } from "effect"
 import { TestClock, TestConsole } from "effect/testing"
 import { FetchHttpClient } from "effect/http"
 import { P2p } from "../../src/machine/p2p.js"
+import { TempDirScope } from "../fixture/tmpdir"
 
 type Body<A, E, R> = Effect.Effect<A, E, R> | (() => Effect.Effect<A, E, R>)
 
@@ -32,9 +33,12 @@ export const refuseNetwork = (violations: string[]): typeof fetch =>
 const run = <A, E, R, E2>(value: Body<A, E, R | Scope.Scope>, layer: Layer.Layer<R, E2>) =>
   Effect.gen(function* () {
     const violations: string[] = []
+    // Test finalizers need live services, but workspace directories must outlive their watchers.
+    const directories = yield* Effect.scope
     const exit = yield* body(value).pipe(
       Effect.scoped,
       Effect.provide(layer),
+      Effect.provideService(TempDirScope, directories),
       Effect.provideService(FetchHttpClient.Fetch, refuseNetwork(violations)),
       Effect.provideService(P2p.Testing, { offline: true, load: async () => undefined, watch: () => {} }),
       Effect.exit,
@@ -46,7 +50,7 @@ const run = <A, E, R, E2>(value: Body<A, E, R | Scope.Scope>, layer: Layer.Layer
     }
     if (violations.length > 0) return yield* Effect.fail(new Error(violations.join("\n")))
     return yield* exit
-  }).pipe(Effect.runPromise)
+  }).pipe(Effect.scoped, Effect.runPromise)
 
 const make = <R, E>(testLayer: Layer.Layer<R, E>, liveLayer: Layer.Layer<R, E>) => {
   const effect = <A, E2>(name: string, value: Body<A, E2, R | Scope.Scope>, opts?: number | TestOptions) =>
