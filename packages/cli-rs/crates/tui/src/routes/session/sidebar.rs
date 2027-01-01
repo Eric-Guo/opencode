@@ -381,19 +381,17 @@ impl Inner {
     fn set_shown(&self, tui: &Tui, shown: bool) {
         self.settle();
         self.floating.set(false);
-        let visible = !shown;
-        // Showing and hiding is layout, kept beside the tabs' widths, not a config edit.
-        // On a narrow terminal the sidebar is a temporary overlay, so leave the saved layout alone.
+        // A narrow overlay is temporary. Only a docked sidebar changes the saved layout.
         if Self::wide(tui) {
-            let value = if visible { "hide" } else { "auto" };
+            let value = if shown { "auto" } else { "hide" };
             crate::frame::save_layout(tui, crate::frame::SIDEBAR_LAYOUT, json!(value), None);
         }
-        self.open.set(!visible);
-        if !visible && tui.panels.current().is_some_and(|panel| panel.session == self.session.0) {
+        self.open.set(shown);
+        if shown && tui.panels.current().is_some_and(|panel| panel.session == self.session.0) {
             tui.panels.close(tui);
             self.panel_shown.set(false);
         }
-        if !visible && tui.terminals.selected(&self.session.0).is_some() {
+        if shown && tui.terminals.selected(&self.session.0).is_some() {
             crate::terminal::select(tui, &self.session.0, None, true);
         }
         self.layout(tui);
