@@ -429,18 +429,48 @@ mod platform {
         due: Option<Instant>,
     }
 
+    fn watcher(tx: mpsc::Sender<Cmd>) -> notify::Result<notify::RecommendedWatcher> {
+        notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            if let Ok(event) = event {
+                let _ = tx.send(Cmd::Event(event.paths));
+            }
+        })
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    type Backend = notify::RecommendedWatcher;
+
+    // notify restarts its entire FSEvents stream from "now" on every watch or unwatch.
+    // Keep a stream per canonical directory so changing one cannot discard pending events for another.
+    #[cfg(target_os = "macos")]
+    struct Backend {
+        tx: mpsc::Sender<Cmd>,
+        streams: HashMap<PathBuf, notify::RecommendedWatcher>,
+    }
+
+    #[cfg(target_os = "macos")]
+    impl Backend {
+        fn watch(&mut self, dir: &Path, mode: RecursiveMode) -> notify::Result<()> {
+            let mut stream = watcher(self.tx.clone())?;
+            stream.watch(dir, mode)?;
+            self.streams.insert(dir.to_path_buf(), stream);
+            Ok(())
+        }
+
+        fn unwatch(&mut self, dir: &Path) -> Option<notify::RecommendedWatcher> {
+            self.streams.remove(dir)
+        }
+    }
+
     static HUB: OnceLock<Result<mpsc::Sender<Cmd>, String>> = OnceLock::new();
 
     fn hub() -> Result<&'static mpsc::Sender<Cmd>, String> {
         HUB.get_or_init(|| {
             let (tx, rx) = mpsc::channel::<Cmd>();
-            let event_tx = tx.clone();
-            let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-                if let Ok(event) = event {
-                    let _ = event_tx.send(Cmd::Event(event.paths));
-                }
-            })
-            .map_err(|error| error.to_string())?;
+            #[cfg(target_os = "macos")]
+            let watcher = Backend { tx: tx.clone(), streams: HashMap::new() };
+            #[cfg(not(target_os = "macos"))]
+            let watcher = watcher(tx.clone()).map_err(|error| error.to_string())?;
             thread::Builder::new()
                 .name("file-watch".to_owned())
                 .spawn(move || run(watcher, rx))
@@ -471,7 +501,7 @@ mod platform {
         }
     }
 
-    fn run(mut watcher: notify::RecommendedWatcher, rx: mpsc::Receiver<Cmd>) {
+    fn run(mut watcher: Backend, rx: mpsc::Receiver<Cmd>) {
         let mut entries: HashMap<u64, Entry> = HashMap::new();
         let mut next_rearm = Instant::now() + REARM_INTERVAL;
 
@@ -547,7 +577,7 @@ mod platform {
         }
     }
 
-    fn handle_cmd(watcher: &mut notify::RecommendedWatcher, entries: &mut HashMap<u64, Entry>, cmd: Cmd) {
+    fn handle_cmd(watcher: &mut Backend, entries: &mut HashMap<u64, Entry>, cmd: Cmd) {
         match cmd {
             Cmd::Add { id, dir, filter, debounce, on_change, reply } => {
                 // Watch the resolved target so macOS FSEvents follows a trailing symlink and unwatch still removes the
@@ -623,6 +653,18 @@ mod tests {
         assert!(quiet.elapsed() >= Duration::from_millis(300));
         std::fs::write(dir.path().join("other"), "y").unwrap();
         assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+    }
+
+    #[test]
+    fn changing_other_watches_keeps_pending_events() {
+        let dir = opencode_util::temp::tempdir().unwrap();
+        let other = opencode_util::temp::tempdir().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let _watch = watch(dir.path(), |name| name == "model.json", DEBOUNCE, move || tx.send(()).unwrap()).unwrap();
+        std::fs::write(dir.path().join("model.json"), "{}").unwrap();
+        let sibling = watch(other.path(), |_| true, DEBOUNCE, || {}).unwrap();
+        drop(sibling);
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
     }
 
     #[test]
