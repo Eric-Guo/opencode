@@ -130,7 +130,7 @@ Run `bun run disk report` at the repository root for a read-only preview of free
 
 The launcher requires **30 GiB free plus the larger of the initial estimate and the highest measured growth for that command**. The estimates include temporary downloads and scratch files. Each measurement uses the checkout volume, so other disk activity counts too. The launcher samples every half second and stops the command's process group at the reserve. Bursts of writes and unrelated processes can still take the volume below 30 GiB. No background job runs between builds.
 
-Only under space pressure on macOS, the launcher checks for active builds and open files and reclaims groups unused for 14 days, oldest first within each row below. It rechecks actual free space after each group. If space is still short it reports the deficit and skips the build. If a running build reaches the reserve, cleanup waits for the command to exit. Retry the command manually.
+Only under space pressure on macOS, the launcher checks for active builds and open files and reclaims groups unused for 9 days, oldest first within each row below. It rechecks actual free space after each group. If space is still short it reports the deficit and skips the build. If a running build reaches the reserve, cleanup waits for the command to exit. Retry the command manually.
 
 1. Turbo cache entries identified by hash in `.turbo/cache`.
 2. Windows `x86_64-pc-windows-msvc` outputs for the native CLI (`release`) and Rune (`release-thin`).

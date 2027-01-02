@@ -4,7 +4,7 @@ import path from "node:path"
 
 export const gib = 1024 ** 3
 export const reserve = 30 * gib
-const age = 14 * 86400000
+const age = 9 * 86400000
 
 export function free(root: string) {
   const fs = statfsSync(root)
