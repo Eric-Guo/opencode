@@ -849,6 +849,8 @@ it.live(
         })
       })
     }),
+  // Booting and disposing both embedded Workerd hosts can exceed 5s on slow CI runners.
+  30_000,
 )
 
 // Only a positive relative delay is required; the host's loop wakes at the due time.
