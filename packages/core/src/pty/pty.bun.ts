@@ -20,7 +20,13 @@ if (process.platform === "win32") {
 }
 
 function spawnPty(file: string, args: string[], opts: Opts): Proc {
-  const pty = new Terminal(file, args, opts)
+  // bun-pty overlays the native process environment. Omission alone would restore
+  // inherited collector credentials, so blank them unless explicitly supplied.
+  const env = { ...opts.env }
+  for (const key of Object.keys(process.env)) {
+    if (key.toUpperCase().startsWith("OTEL_")) env[key] ??= ""
+  }
+  const pty = new Terminal(file, args, { ...opts, env })
   return {
     pid: pty.pid,
     onData(listener) {
