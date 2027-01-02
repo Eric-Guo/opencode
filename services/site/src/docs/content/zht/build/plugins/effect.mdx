@@ -10,7 +10,7 @@ OpenCode 會在載入外掛及其 `node_modules` 相依性時，於執行階段�
 而不要將它們打包進外掛。
 
 ```sh
-bun add --peer @opencode/plugin effect@4.0.1
+bun add --peer @opencode/plugin effect@4.1.0
 ```
 
 從 `.opencode/plugins/` 匯出 Effect 外掛即可自動載入。
@@ -1555,7 +1555,7 @@ type Transform<Input> = (callback: (input: Input) => void) => Effect.Effect<Regi
     "effect": "^4.0.1"
   },
   "devDependencies": {
-    "effect": "4.0.1"
+    "effect": "4.1.0"
   }
 }
 ```

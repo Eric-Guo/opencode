@@ -8,7 +8,7 @@ description: "Effect ネイティブのプラグイン API でサーバープラ
 OpenCode は、プラグインとその `node_modules` の依存関係を読み込むときに、`effect`（エクスポートされた `effect/*` サブパスを含む）と `@opencode/plugin` を実行時に提供します。プラグインにバンドルするのではなく、ローカルの型チェックとテストのために peer/dev 依存関係としてインストールしてください。
 
 ```sh
-bun add --peer @opencode/plugin effect@4.0.1
+bun add --peer @opencode/plugin effect@4.1.0
 ```
 
 `.opencode/plugins/` から Effect プラグインをエクスポートすると、自動的に読み込まれます。
@@ -1489,7 +1489,7 @@ type Transform<Input> = (callback: (input: Input) => void) => Effect.Effect<Regi
     "effect": "^4.0.1"
   },
   "devDependencies": {
-    "effect": "4.0.1"
+    "effect": "4.1.0"
   }
 }
 ```

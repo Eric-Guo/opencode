@@ -8,7 +8,7 @@ description: "使用 Effect 原生的插件 API 编写服务器插件。"
 OpenCode 在加载插件及其 `node_modules` 依赖时，会在运行时提供 `effect`（包括其导出的 `effect/*` 子路径）和 `@opencode/plugin`。请把它们安装为 peer 依赖或开发依赖，仅用于本地类型检查和测试，不要打包进插件。
 
 ```sh
-bun add --peer @opencode/plugin effect@4.0.1
+bun add --peer @opencode/plugin effect@4.1.0
 ```
 
 从 `.opencode/plugins/` 导出 Effect 插件，OpenCode 就会自动加载它。
@@ -1489,7 +1489,7 @@ type Transform<Input> = (callback: (input: Input) => void) => Effect.Effect<Regi
     "effect": "^4.0.1"
   },
   "devDependencies": {
-    "effect": "4.0.1"
+    "effect": "4.1.0"
   }
 }
 ```

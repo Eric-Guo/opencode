@@ -481,8 +481,8 @@ it.live("discovers exported specifiers from the resolved tree even when dist/ ex
     ).toBe(false)
     expect(winFilter.test("C:\\Users\\plugin\\node_modules\\effect\\dist\\index.js")).toBe(true)
     expect(winFilter.test("C:/Users/plugin/node_modules/effect/dist/index.js")).toBe(true)
-    expect(winFilter.test("C:\\Users\\user\\.bun\\install\\cache\\effect@4.0.1@@@1\\dist\\index.js")).toBe(true)
-    expect(winFilter.test("C:/Users/user/.bun/install/cache/effect@4.0.1@@@1/dist/index.js")).toBe(true)
+    expect(winFilter.test("C:\\Users\\user\\.bun\\install\\cache\\effect@4.1.0@@@1\\dist\\index.js")).toBe(true)
+    expect(winFilter.test("C:/Users/user/.bun/install/cache/effect@4.1.0@@@1/dist/index.js")).toBe(true)
   }),
 )
 
